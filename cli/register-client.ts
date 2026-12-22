@@ -4,7 +4,9 @@
 // and pipes both straight into `void secret put` on the target Worker. Never prints the secret.
 import { resolve } from "node:path";
 
-const DEFAULT_ISSUER = "https://remy-id.gedw99.workers.dev";
+const DEFAULT_ISSUER_HOST = "id.remy.ubuntusoftware.net";
+const DEFAULT_ISSUER = `https://${DEFAULT_ISSUER_HOST}`;
+const DEFAULT_WORKERS_DOMAIN = "gedw99.workers.dev";
 const root = resolve(import.meta.dir, "..");
 
 function stop(message: string): never {
@@ -104,7 +106,7 @@ async function main() {
   const issuer = (flagValue("--issuer")?.trim() || DEFAULT_ISSUER).replace(/\/$/, "");
   const derivedRedirect =
     clientId && redirectPath
-      ? `https://${new URL(issuer).hostname.replace(/^remy-id\./, `${clientId}.`)}${redirectPath.startsWith("/") ? "" : "/"}${redirectPath}`
+      ? `https://${clientId}.${DEFAULT_WORKERS_DOMAIN}${redirectPath.startsWith("/") ? "" : "/"}${redirectPath}`
       : undefined;
   const redirectUris = [...flagValues("--redirect"), ...(derivedRedirect ? [derivedRedirect] : [])];
   const targetFolder = flagValue("--target-folder")?.trim();

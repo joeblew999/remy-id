@@ -1,5 +1,6 @@
 // Live smoke test for remy-id: checks /health and root OIDC discovery metadata.
-const base = process.env.REMY_ID_URL ?? "https://remy-id.gedw99.workers.dev";
+const REMY_ID_HOST = "id.remy.ubuntusoftware.net";
+const base = process.env.REMY_ID_URL ?? `https://${REMY_ID_HOST}`;
 
 const healthRes = await fetch(`${base}/health`);
 if (!healthRes.ok) {

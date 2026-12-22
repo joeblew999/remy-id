@@ -1,0 +1,330 @@
+import { useEffect, useState, type FormEvent } from "react";
+
+interface OAuthClientItem {
+  clientId: string;
+  name: string;
+  disabled: boolean;
+  skipConsent: boolean;
+  redirectUris: string[];
+  postLogoutRedirectUris: string[];
+  scopes: string[];
+  launchUrl: string | null;
+}
+
+export default function AdminClientsPage() {
+  const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
+  const [clients, setClients] = useState<OAuthClientItem[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [issuedSecret, setIssuedSecret] = useState<{ clientId: string; secret: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const [showCreate, setShowCreate] = useState(false);
+  const [newClientId, setNewClientId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newRedirectUris, setNewRedirectUris] = useState("");
+  const [newLogoutUris, setNewLogoutUris] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  async function loadClients() {
+    setError(null);
+    const res = await fetch("/api/clients");
+    if (res.status === 401) {
+      setStatus("signed_out");
+      return;
+    }
+    if (res.status === 403) {
+      setStatus("forbidden");
+      return;
+    }
+    if (!res.ok) {
+      setError(`Could not load clients (${res.status}).`);
+      setStatus("ready");
+      return;
+    }
+    const data = (await res.json()) as { clients?: OAuthClientItem[] };
+    setClients(data.clients ?? []);
+    setStatus("ready");
+  }
+
+  useEffect(() => {
+    void loadClients();
+  }, []);
+
+  async function toggleDisabled(client: OAuthClientItem) {
+    setBusyId(client.clientId);
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/clients", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clientId: client.clientId, disabled: !client.disabled }),
+    });
+    setBusyId(null);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+    const data = (await res.json()) as { client: OAuthClientItem };
+    setClients((prev) => prev.map((c) => (c.clientId === client.clientId ? data.client : c)));
+    setNotice(`${data.client.name} is now ${data.client.disabled ? "disabled" : "active"}.`);
+  }
+
+  async function rotateSecret(client: OAuthClientItem) {
+    setBusyId(`rotate:${client.clientId}`);
+    setError(null);
+    setNotice(null);
+    setCopied(false);
+    const res = await fetch("/api/clients", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clientId: client.clientId, rotate: true }),
+    });
+    setBusyId(null);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+    const data = (await res.json()) as { client: OAuthClientItem; client_secret: string | null };
+    if (data.client_secret) {
+      setIssuedSecret({ clientId: client.clientId, secret: data.client_secret });
+    }
+    setNotice(`Rotated secret for ${client.name}. Copy it now — it will not be shown again.`);
+  }
+
+  async function createClient(e: FormEvent) {
+    e.preventDefault();
+    const redirectUris = newRedirectUris
+      .split(/\n|,/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+    const postLogoutRedirectUris = newLogoutUris
+      .split(/\n|,/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+
+    if (!newName.trim() || redirectUris.length === 0) {
+      setError("Name and at least one redirect URI are required.");
+      return;
+    }
+
+    setCreating(true);
+    setError(null);
+    setNotice(null);
+    setCopied(false);
+    const res = await fetch("/api/clients", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...(newClientId.trim() ? { clientId: newClientId.trim() } : {}),
+        name: newName.trim(),
+        redirectUris,
+        ...(postLogoutRedirectUris.length > 0 ? { postLogoutRedirectUris } : {}),
+      }),
+    });
+    setCreating(false);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+    const data = (await res.json()) as { client_id: string; client_secret: string | null };
+    if (data.client_secret) {
+      setIssuedSecret({ clientId: data.client_id, secret: data.client_secret });
+    }
+    setNewClientId("");
+    setNewName("");
+    setNewRedirectUris("");
+    setNewLogoutUris("");
+    setShowCreate(false);
+    setNotice(`Saved OAuth client ${data.client_id}.`);
+    await loadClients();
+  }
+
+  async function copySecret() {
+    if (!issuedSecret) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(issuedSecret.secret);
+      setCopied(true);
+    } catch {
+      setError("Could not copy automatically — select and copy manually.");
+    }
+  }
+
+  return (
+    <div className="hub-page">
+      <div className="auth-header-block">
+        <span className="auth-eyebrow">
+          <span className="auth-eyebrow-dot" />
+          Admin console
+        </span>
+        <h1 className="auth-h1">OAuth clients</h1>
+        <p className="auth-lead">
+          Manage Remy apps allowed to sign in with Remy ID, inspect redirect URLs, or rotate secrets.
+        </p>
+      </div>
+
+      {status === "loading" ? (
+        <p className="muted">Loading registered apps...</p>
+      ) : status === "signed_out" ? (
+        <div className="row-actions">
+          <a href="/sign-in" className="btn primary lg">
+            Sign in with email
+          </a>
+        </div>
+      ) : status === "forbidden" ? (
+        <p className="err" role="alert">
+          Your account is not in ADMIN_EMAILS for Remy ID.
+        </p>
+      ) : (
+        <>
+          {issuedSecret ? (
+            <div className="secret-box" role="status">
+              <div className="hub-section-head">
+                <strong>Client secret for {issuedSecret.clientId}</strong>
+                <button type="button" className="link-btn" onClick={() => setIssuedSecret(null)}>
+                  Dismiss
+                </button>
+              </div>
+              <p className="small muted">Shown once. Store it in NodeWarden or your Worker secret immediately.</p>
+              <div className="secret-code-row">
+                <code>{issuedSecret.secret}</code>
+                <button type="button" className="btn sm primary" onClick={copySecret}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {notice && <p className="notice">{notice}</p>}
+          {error && (
+            <p className="err" role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="hub-section-head">
+            <span className="small muted">
+              {clients.length} {clients.length === 1 ? "client" : "clients"} registered
+            </span>
+            <div className="row-actions">
+              <a href="/account" className="btn sm">
+                Back to account
+              </a>
+              <button type="button" className="btn sm primary" onClick={() => setShowCreate((v) => !v)}>
+                {showCreate ? "Cancel" : "Register client"}
+              </button>
+            </div>
+          </div>
+
+          {showCreate ? (
+            <form onSubmit={createClient} className="client-create-card">
+              <div className="field">
+                <label htmlFor="client-name" className="flabel">
+                  App name
+                </label>
+                <input
+                  id="client-name"
+                  className="input"
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Remy Social"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="client-id" className="flabel">
+                  Client ID (optional)
+                </label>
+                <input
+                  id="client-id"
+                  className="input mono"
+                  value={newClientId}
+                  onChange={(e) => setNewClientId(e.target.value)}
+                  placeholder="remy-social"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="redirect-uris" className="flabel">
+                  Redirect URIs (one per line)
+                </label>
+                <textarea
+                  id="redirect-uris"
+                  className="textarea"
+                  required
+                  value={newRedirectUris}
+                  onChange={(e) => setNewRedirectUris(e.target.value)}
+                  placeholder="/api/auth/callback/remy-id"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="logout-uris" className="flabel">
+                  Post-logout redirect URIs (optional, defaults to origin /)
+                </label>
+                <textarea
+                  id="logout-uris"
+                  className="textarea"
+                  value={newLogoutUris}
+                  onChange={(e) => setNewLogoutUris(e.target.value)}
+                  placeholder="Origin root URL ending with /"
+                />
+              </div>
+              <div className="row-actions">
+                <button type="submit" disabled={creating} className="btn primary">
+                  {creating ? "Creating..." : "Create client"}
+                </button>
+              </div>
+            </form>
+          ) : null}
+
+          <div className="client-list">
+            {clients.map((client) => (
+              <article key={client.clientId} className="client-row">
+                <div className="client-row-top">
+                  <div className="client-title-group">
+                    <span className="client-name">{client.name}</span>
+                    <span className="mono muted">{client.clientId}</span>
+                    {client.disabled ? (
+                      <span className="badge-danger">Disabled</span>
+                    ) : (
+                      <span className="badge-ok">Active</span>
+                    )}
+                    {client.skipConsent ? <span className="badge-muted">First-party</span> : null}
+                  </div>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={busyId === `rotate:${client.clientId}`}
+                      onClick={() => rotateSecret(client)}
+                    >
+                      {busyId === `rotate:${client.clientId}` ? "Rotating..." : "Rotate secret"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn sm${client.disabled ? "" : " danger-outline"}`}
+                      disabled={busyId === client.clientId}
+                      onClick={() => toggleDisabled(client)}
+                    >
+                      {busyId === client.clientId ? "Saving..." : client.disabled ? "Enable" : "Disable"}
+                    </button>
+                  </div>
+                </div>
+                <dl className="client-meta-list">
+                  <dt>Redirect URIs</dt>
+                  <dd>{client.redirectUris.join(", ") || "—"}</dd>
+                  <dt>Logout URIs</dt>
+                  <dd>{client.postLogoutRedirectUris.join(", ") || "—"}</dd>
+                  <dt>Scopes</dt>
+                  <dd>{client.scopes.join(" ") || "—"}</dd>
+                </dl>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

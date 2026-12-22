@@ -1,0 +1,35 @@
+/* Shared Remy design tokens — warm editorial palette.
+   Apps can load this stylesheet directly or mirror these variables in their root stylesheet. */
+
+:root,
+.root {
+  --remy-bg: #faf8f4;
+  --remy-panel: #ffffff;
+  --remy-panel-2: #fbf9f5;
+  --remy-panel-side: #f4f0e8;
+  --remy-line: #e5dfd4;
+  --remy-line-soft: #efeae2;
+  --remy-line-2: #dad3c6;
+  --remy-line-3: #c4bbab;
+  --remy-text: #1f1b16;
+  --remy-text-2: #463f36;
+  --remy-muted: #6d6559;
+  --remy-placeholder: #a69e91;
+  --remy-hover: #f1ede6;
+  --remy-selected: #eae4d9;
+  --remy-accent: #c2410c;
+  --remy-accent-hover: #ab390a;
+  --remy-accent-text: #ffffff;
+  --remy-ring: rgba(194, 65, 12, 0.18);
+  --remy-link: #a93a0b;
+  --remy-ok: #2e7a4e;
+  --remy-ok-bg: #e5f1e9;
+  --remy-warn: #9a5b00;
+  --remy-danger: #b42318;
+  --remy-danger-bg: #fcebe7;
+  --remy-radius: 2px;
+  --remy-radius-lg: 3px;
+  --remy-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --remy-font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --remy-font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+}

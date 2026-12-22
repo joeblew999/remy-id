@@ -29,7 +29,10 @@ export default function Layout({ children }: { children: ReactNode }) {
           <BrandMark />
           <span className="brand-name">Remy ID</span>
         </a>
-        <span className="auth-head-meta">Identity · OIDC</span>
+        <nav className="head-nav" aria-label="Primary">
+          <a href="/account">Account</a>
+          <span className="auth-head-meta">Identity · OIDC</span>
+        </nav>
       </header>
       <main className="auth-main">{children}</main>
       <footer className="auth-foot">
@@ -37,6 +40,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <nav className="auth-foot-links" aria-label="Footer">
           <a href="/sign-in">Sign in</a>
           <a href="/account">Account</a>
+          <a href="/brand/tokens.css">Tokens</a>
         </nav>
       </footer>
     </div>

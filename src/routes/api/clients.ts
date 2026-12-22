@@ -1,11 +1,19 @@
-// Admin-only endpoint to register first-party OAuth 2.1 / OIDC clients (e.g., remy-workforce).
+// Admin-only endpoint to list, register, update, and rotate first-party OAuth 2.1 / OIDC clients.
 // Supports two auth modes:
-//   1. Browser admin session (`getSession()` + `ADMIN_EMAILS`) via in-process `getAuth(c).api`.
+//   1. Browser admin session (`getSession()` + `ADMIN_EMAILS`).
 //   2. HMAC-SHA256 signed CLI request (`x-remy-admin-ts` + `x-remy-admin-sig` signed with BETTER_AUTH_SECRET)
-//      writing directly to D1 with the same SHA-256 base64url secret hashing used by @better-auth/oauth-provider.
+//      on POST for automated zero-copy-paste client registration (`bun run register:client`).
+// All writes persist to D1 with the same SHA-256 base64url secret hashing used by @better-auth/oauth-provider.
 import { defineHandler } from "void";
-import { getAuth, getSession } from "void/auth";
+import { getSession } from "void/auth";
 import { z } from "zod";
+import {
+  deriveLaunchUrl,
+  isAdminEmail,
+  safeParseStringArray,
+  type D1DatabaseLike,
+  type RemyIdEnv,
+} from "../../lib/admin";
 
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
@@ -19,17 +27,27 @@ const CreateClientSchema = z.object({
   rotate: z.boolean().default(false),
 });
 
-interface EnvWithDb {
-  ADMIN_EMAILS?: string;
-  BETTER_AUTH_SECRET?: string;
-  DB?: {
-    prepare(query: string): {
-      bind(...values: unknown[]): {
-        first<T = Record<string, unknown>>(): Promise<T | null>;
-        run(): Promise<unknown>;
-      };
-    };
-  };
+const PatchClientSchema = z.object({
+  clientId: z.string().min(1),
+  name: z.string().min(1).optional(),
+  disabled: z.boolean().optional(),
+  skipConsent: z.boolean().optional(),
+  redirectUris: z.array(z.url()).min(1).optional(),
+  postLogoutRedirectUris: z.array(z.url()).min(1).optional(),
+  scopes: z.array(z.string()).min(1).optional(),
+  rotate: z.boolean().optional(),
+});
+
+interface OAuthClientRow {
+  clientId: string;
+  name: string | null;
+  disabled: number | boolean | null;
+  skipConsent: number | boolean | null;
+  redirectUris: string | null;
+  postLogoutRedirectUris: string | null;
+  scopes: string | null;
+  createdAt: number | string | null;
+  updatedAt: number | string | null;
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -98,10 +116,172 @@ async function verifyAdminSignature(
   return valid ? { ok: true } : { ok: false, reason: "signature_mismatch" };
 }
 
+async function requireBrowserAdmin(req: Request, env: RemyIdEnv, checkOrigin: boolean): Promise<Response | null> {
+  if (checkOrigin) {
+    const origin = req.headers.get("origin");
+    const url = new URL(req.url);
+    if (origin && origin !== url.origin) {
+      return Response.json({ error: "Invalid origin" }, { status: 403 });
+    }
+  }
+  const session = getSession();
+  const email = session?.user.email?.toLowerCase();
+  if (!email) {
+    return Response.json({ error: "Sign in required" }, { status: 401 });
+  }
+  if (!(await isAdminEmail(email, env))) {
+    return Response.json({ error: "Admin access required" }, { status: 403 });
+  }
+  return null;
+}
+
+function serializeClient(row: OAuthClientRow) {
+  const redirectUris = safeParseStringArray(row.redirectUris);
+  const postLogoutRedirectUris = safeParseStringArray(row.postLogoutRedirectUris);
+  const scopes = safeParseStringArray(row.scopes);
+  return {
+    clientId: row.clientId,
+    name: row.name?.trim() || row.clientId,
+    disabled: Boolean(row.disabled),
+    skipConsent: Boolean(row.skipConsent),
+    redirectUris,
+    postLogoutRedirectUris,
+    scopes,
+    launchUrl: deriveLaunchUrl(postLogoutRedirectUris, redirectUris),
+    createdAt: row.createdAt ? Number(row.createdAt) : null,
+    updatedAt: row.updatedAt ? Number(row.updatedAt) : null,
+  };
+}
+
+async function upsertClient(db: D1DatabaseLike, input: z.infer<typeof CreateClientSchema>) {
+  const {
+    clientId: requestedId,
+    name,
+    redirectUris,
+    postLogoutRedirectUris: requestedLogoutUris,
+    scopes,
+    skipConsent,
+    rotate,
+  } = input;
+
+  const postLogoutRedirectUris =
+    requestedLogoutUris && requestedLogoutUris.length > 0
+      ? requestedLogoutUris
+      : [...new Set(redirectUris.map((u) => `${new URL(u).origin}/`))];
+  const clientId = requestedId ?? randomToken(24);
+  const now = Date.now();
+
+  const existing = await db
+    .prepare("SELECT id, clientId FROM oauthClient WHERE clientId = ?")
+    .bind(clientId)
+    .first<{ id: string; clientId: string }>();
+
+  if (existing && !rotate) {
+    await db
+      .prepare(
+        "UPDATE oauthClient SET name = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
+      )
+      .bind(
+        name,
+        JSON.stringify(redirectUris),
+        JSON.stringify(postLogoutRedirectUris),
+        JSON.stringify(scopes),
+        skipConsent ? 1 : 0,
+        now,
+        clientId,
+      )
+      .run();
+    return Response.json({
+      client_id: clientId,
+      client_secret: null,
+      already_exists: true,
+    });
+  }
+
+  const clientSecret = randomToken(32);
+  const secretHash = await hashClientSecret(clientSecret);
+
+  if (existing && rotate) {
+    await db
+      .prepare(
+        "UPDATE oauthClient SET name = ?, clientSecret = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
+      )
+      .bind(
+        name,
+        secretHash,
+        JSON.stringify(redirectUris),
+        JSON.stringify(postLogoutRedirectUris),
+        JSON.stringify(scopes),
+        skipConsent ? 1 : 0,
+        now,
+        clientId,
+      )
+      .run();
+    return Response.json({
+      client_id: clientId,
+      client_secret: clientSecret,
+      rotated: true,
+    });
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO oauthClient (
+        id, clientId, clientSecret, disabled, skipConsent, enableEndSession,
+        scopes, clientCredentialsScopes, createdAt, updatedAt, name,
+        redirectUris, postLogoutRedirectUris, tokenEndpointAuthMethod, applicationType, grantTypes,
+        responseTypes, requirePKCE, dpopBoundAccessTokens
+      ) VALUES (?, ?, ?, 0, ?, 1, ?, '[]', ?, ?, ?, ?, ?, 'client_secret_basic', 'web', ?, '["code"]', 1, 0)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      clientId,
+      secretHash,
+      skipConsent ? 1 : 0,
+      JSON.stringify(scopes),
+      now,
+      now,
+      name,
+      JSON.stringify(redirectUris),
+      JSON.stringify(postLogoutRedirectUris),
+      JSON.stringify(["authorization_code", "refresh_token"]),
+    )
+    .run();
+
+  return Response.json(
+    {
+      client_id: clientId,
+      client_secret: clientSecret,
+    },
+    { status: 201 },
+  );
+}
+
+export const GET = defineHandler(async (c) => {
+  const env = c.env as unknown as RemyIdEnv;
+  const denied = await requireBrowserAdmin(c.req.raw, env, false);
+  if (denied) {
+    return denied;
+  }
+  const db = env.DB;
+  if (!db) {
+    return Response.json({ error: "Database binding unavailable" }, { status: 500 });
+  }
+  const res = await db
+    .prepare(
+      "SELECT clientId, name, disabled, skipConsent, redirectUris, postLogoutRedirectUris, scopes, createdAt, updatedAt FROM oauthClient ORDER BY name ASC, createdAt DESC",
+    )
+    .all<OAuthClientRow>();
+  return Response.json({
+    clients: (res.results ?? []).map(serializeClient),
+  });
+});
+
 export const POST = defineHandler(async (c) => {
   const req = c.req.raw;
-  const env = c.env as unknown as EnvWithDb;
+  const env = c.env as unknown as RemyIdEnv;
   const rawBody = await req.text();
+  const db = env.DB;
 
   const hasHmacHeaders = req.headers.has("x-remy-admin-ts") || req.headers.has("x-remy-admin-sig");
   if (hasHmacHeaders) {
@@ -115,145 +295,11 @@ export const POST = defineHandler(async (c) => {
     if (!check.ok) {
       return Response.json({ error: "Invalid admin signature", reason: check.reason }, { status: 401 });
     }
-
-    let json: unknown;
-    try {
-      json = JSON.parse(rawBody);
-    } catch {
-      return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  } else {
+    const denied = await requireBrowserAdmin(req, env, true);
+    if (denied) {
+      return denied;
     }
-    const parsed = CreateClientSchema.safeParse(json);
-    if (!parsed.success) {
-      return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
-    }
-
-    const db = env.DB;
-    if (!db) {
-      return Response.json({ error: "Database binding unavailable" }, { status: 500 });
-    }
-
-    const {
-      clientId: requestedId,
-      name,
-      redirectUris,
-      postLogoutRedirectUris: requestedLogoutUris,
-      scopes,
-      skipConsent,
-      rotate,
-    } = parsed.data;
-    const postLogoutRedirectUris =
-      requestedLogoutUris && requestedLogoutUris.length > 0
-        ? requestedLogoutUris
-        : [...new Set(redirectUris.map((u) => `${new URL(u).origin}/`))];
-    const clientId = requestedId ?? randomToken(24);
-    const now = Date.now();
-
-    const existing = await db
-      .prepare("SELECT id, clientId FROM oauthClient WHERE clientId = ?")
-      .bind(clientId)
-      .first<{ id: string; clientId: string }>();
-
-    if (existing && !rotate) {
-      await db
-        .prepare(
-          "UPDATE oauthClient SET name = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
-        )
-        .bind(
-          name,
-          JSON.stringify(redirectUris),
-          JSON.stringify(postLogoutRedirectUris),
-          JSON.stringify(scopes),
-          skipConsent ? 1 : 0,
-          now,
-          clientId,
-        )
-        .run();
-      return Response.json({
-        client_id: clientId,
-        client_secret: null,
-        already_exists: true,
-      });
-    }
-
-    const clientSecret = randomToken(32);
-    const secretHash = await hashClientSecret(clientSecret);
-
-    if (existing && rotate) {
-      await db
-        .prepare(
-          "UPDATE oauthClient SET name = ?, clientSecret = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
-        )
-        .bind(
-          name,
-          secretHash,
-          JSON.stringify(redirectUris),
-          JSON.stringify(postLogoutRedirectUris),
-          JSON.stringify(scopes),
-          skipConsent ? 1 : 0,
-          now,
-          clientId,
-        )
-        .run();
-      return Response.json({
-        client_id: clientId,
-        client_secret: clientSecret,
-        rotated: true,
-      });
-    }
-
-    await db
-      .prepare(
-        `INSERT INTO oauthClient (
-          id, clientId, clientSecret, disabled, skipConsent, enableEndSession,
-          scopes, clientCredentialsScopes, createdAt, updatedAt, name,
-          redirectUris, postLogoutRedirectUris, tokenEndpointAuthMethod, applicationType, grantTypes,
-          responseTypes, requirePKCE, dpopBoundAccessTokens
-        ) VALUES (?, ?, ?, 0, ?, 1, ?, '[]', ?, ?, ?, ?, ?, 'client_secret_basic', 'web', ?, '["code"]', 1, 0)`,
-      )
-      .bind(
-        crypto.randomUUID(),
-        clientId,
-        secretHash,
-        skipConsent ? 1 : 0,
-        JSON.stringify(scopes),
-        now,
-        now,
-        name,
-        JSON.stringify(redirectUris),
-        JSON.stringify(postLogoutRedirectUris),
-        JSON.stringify(["authorization_code", "refresh_token"]),
-      )
-      .run();
-
-    return Response.json(
-      {
-        client_id: clientId,
-        client_secret: clientSecret,
-      },
-      { status: 201 },
-    );
-  }
-
-  // Browser admin session mode.
-  const origin = req.headers.get("origin");
-  const url = new URL(req.url);
-  if (origin && origin !== url.origin) {
-    return Response.json({ error: "Invalid origin" }, { status: 403 });
-  }
-
-  const session = getSession();
-  const email = session?.user.email?.toLowerCase();
-  if (!email) {
-    return Response.json({ error: "Sign in required" }, { status: 401 });
-  }
-
-  const rawAllowlist = env.ADMIN_EMAILS ?? "";
-  const allowlist = rawAllowlist
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  if (!allowlist.includes(email)) {
-    return Response.json({ error: "Admin access required" }, { status: 403 });
   }
 
   let json: unknown;
@@ -266,18 +312,107 @@ export const POST = defineHandler(async (c) => {
   if (!parsed.success) {
     return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
   }
+  if (!db) {
+    return Response.json({ error: "Database binding unavailable" }, { status: 500 });
+  }
 
-  const { clientId, name, redirectUris, scopes, skipConsent } = parsed.data;
-  const created = await getAuth(c).api.adminCreateOAuthClient({
-    headers: req.headers,
-    body: {
-      ...(clientId ? { client_id: clientId } : {}),
-      client_name: name,
-      redirect_uris: redirectUris,
-      scope: scopes.join(" "),
-      skip_consent: skipConsent,
-    },
+  return upsertClient(db, parsed.data);
+});
+
+export const PATCH = defineHandler(async (c) => {
+  const req = c.req.raw;
+  const env = c.env as unknown as RemyIdEnv;
+  const denied = await requireBrowserAdmin(req, env, true);
+  if (denied) {
+    return denied;
+  }
+  const db = env.DB;
+  if (!db) {
+    return Response.json({ error: "Database binding unavailable" }, { status: 500 });
+  }
+
+  let json: unknown;
+  try {
+    json = await req.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  const parsed = PatchClientSchema.safeParse(json);
+  if (!parsed.success) {
+    return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
+  }
+
+  const { clientId, name, disabled, skipConsent, redirectUris, postLogoutRedirectUris, scopes, rotate } =
+    parsed.data;
+  const existing = await db
+    .prepare(
+      "SELECT clientId, name, disabled, skipConsent, redirectUris, postLogoutRedirectUris, scopes, createdAt, updatedAt FROM oauthClient WHERE clientId = ?",
+    )
+    .bind(clientId)
+    .first<OAuthClientRow>();
+
+  if (!existing) {
+    return Response.json({ error: `Client not found: ${clientId}` }, { status: 404 });
+  }
+
+  const nextName = name ?? (existing.name?.trim() || existing.clientId);
+  const nextDisabled = disabled !== undefined ? (disabled ? 1 : 0) : existing.disabled ? 1 : 0;
+  const nextSkipConsent = skipConsent !== undefined ? (skipConsent ? 1 : 0) : existing.skipConsent ? 1 : 0;
+  const nextRedirectUris = redirectUris ?? safeParseStringArray(existing.redirectUris);
+  const nextLogoutUris = postLogoutRedirectUris ?? safeParseStringArray(existing.postLogoutRedirectUris);
+  const nextScopes = scopes ?? safeParseStringArray(existing.scopes);
+  const now = Date.now();
+
+  let newSecret: string | null = null;
+  if (rotate) {
+    newSecret = randomToken(32);
+    const secretHash = await hashClientSecret(newSecret);
+    await db
+      .prepare(
+        "UPDATE oauthClient SET name = ?, clientSecret = ?, disabled = ?, skipConsent = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, updatedAt = ? WHERE clientId = ?",
+      )
+      .bind(
+        nextName,
+        secretHash,
+        nextDisabled,
+        nextSkipConsent,
+        JSON.stringify(nextRedirectUris),
+        JSON.stringify(nextLogoutUris),
+        JSON.stringify(nextScopes),
+        now,
+        clientId,
+      )
+      .run();
+  } else {
+    await db
+      .prepare(
+        "UPDATE oauthClient SET name = ?, disabled = ?, skipConsent = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, updatedAt = ? WHERE clientId = ?",
+      )
+      .bind(
+        nextName,
+        nextDisabled,
+        nextSkipConsent,
+        JSON.stringify(nextRedirectUris),
+        JSON.stringify(nextLogoutUris),
+        JSON.stringify(nextScopes),
+        now,
+        clientId,
+      )
+      .run();
+  }
+
+  return Response.json({
+    client: serializeClient({
+      clientId,
+      name: nextName,
+      disabled: nextDisabled,
+      skipConsent: nextSkipConsent,
+      redirectUris: JSON.stringify(nextRedirectUris),
+      postLogoutRedirectUris: JSON.stringify(nextLogoutUris),
+      scopes: JSON.stringify(nextScopes),
+      createdAt: existing.createdAt,
+      updatedAt: now,
+    }),
+    client_secret: newSecret,
   });
-
-  return Response.json(created, { status: 201 });
 });

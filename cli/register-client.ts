@@ -4,7 +4,7 @@
 // and pipes both straight into `void secret put` on the target Worker. Never prints the secret.
 import { resolve } from "node:path";
 
-const DEFAULT_ISSUER_HOST = "id.remy.ubuntusoftware.net";
+const DEFAULT_ISSUER_HOST = "remy-id.ubuntusoftware.net";
 const DEFAULT_ISSUER = `https://${DEFAULT_ISSUER_HOST}`;
 const DEFAULT_WORKERS_DOMAIN = "gedw99.workers.dev";
 const root = resolve(import.meta.dir, "..");

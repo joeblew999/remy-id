@@ -17,7 +17,7 @@ export default defineConfig({
   email: { from: "remy-id <remy-id@ubuntusoftware.net>" },
   cloudflare: {
     observability: { enabled: true },
-    routes: [{ pattern: "id.remy.ubuntusoftware.net", custom_domain: true }],
+    routes: [{ pattern: "remy-id.ubuntusoftware.net", custom_domain: true }],
     workers_dev: true,
     preview_urls: true,
   },

@@ -1,46 +1,66 @@
-// Minimal Better Auth OAuth 2.1 / OIDC identity provider (Identity only, zero ReBAC).
-import { betterAuth } from "better-auth";
-import { emailOTP, jwt } from "better-auth/plugins";
+// Minimal Better Auth OAuth 2.1 / OIDC identity provider through Void (`defineAuth`).
+// Identity only: answers "who is this person?" (`sub`, `email`, `email_verified`, `name`).
+// Every Remy app keeps its own permissions (`remy-sport` keeps ReBAC; `remy-workforce` keeps roles).
 import { oauthProvider } from "@better-auth/oauth-provider";
+import { emailOTP, jwt } from "better-auth/plugins";
+import { waitUntil } from "void";
+import { defineAuth } from "void/auth";
 
-export interface AuthEnv {
-  DB: D1Database;
-  BETTER_AUTH_SECRET?: string;
-  EMAIL?: {
-    send(message: { from: string; to: string; subject: string; text: string }): Promise<unknown>;
-  };
-}
+export const CODE_MINUTES = 10;
 
-export function createAuth(env: AuthEnv) {
-  return betterAuth({
-    database: env.DB,
-    secret: env.BETTER_AUTH_SECRET,
+export default defineAuth(({ defaults }) => ({
+  ...defaults,
+  emailAndPassword: { ...defaults.emailAndPassword, enabled: false },
+  disabledPaths: [
     // Required by @better-auth/oauth-provider: clients fetch tokens from /oauth2/token.
-    disabledPaths: ["/token"],
-    plugins: [
-      emailOTP({
-        sendVerificationOTP: async ({ email, otp }) => {
-          if (!env.EMAIL) {
-            return;
-          }
-          await env.EMAIL.send({
-            from: "remy-id <remy-id@ubuntusoftware.net>",
+    "/token",
+    // Disable unused password and alternate email-code paths.
+    "/sign-up/email",
+    "/sign-in/email",
+    "/request-password-reset",
+    "/reset-password",
+    "/change-password",
+    "/set-password",
+    "/email-otp/request-password-reset",
+    "/forget-password/email-otp",
+    "/email-otp/reset-password",
+    "/email-otp/request-email-change",
+    "/email-otp/change-email",
+  ],
+  plugins: [
+    emailOTP({
+      otpLength: 6,
+      expiresIn: CODE_MINUTES * 60,
+      allowedAttempts: 3,
+      sendVerificationOTP: async ({ email, otp, type }) => {
+        if (type !== "sign-in") {
+          return;
+        }
+        // Dynamic import: Void also reads src/auth.ts in Node for db:generate, where void/email fails to load.
+        const { sendEmail } = await import("void/email");
+        waitUntil(
+          sendEmail({
             to: email,
-            subject: "Your Remy sign-in code",
-            text: `Your sign-in code is: ${otp}`,
-          });
-        },
-      }),
-      jwt({
-        // Prevent browser session JWTs from leaking via response headers.
-        disableSettingJwtHeader: true,
-      }),
-      oauthProvider({
-        loginPage: "/sign-in",
-        consentPage: "/consent",
-        scopes: ["openid", "profile", "email", "offline_access"],
-        requireOpenId: true,
-      }),
-    ],
-  });
-}
+            subject: `${otp} is your Remy sign-in code`,
+            text: `Your code to sign in to Remy is ${otp}.\n\nIt works once, for ${CODE_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
+          }).then((r) => {
+            if (!r.ok) {
+              // oxlint-disable-next-line no-console
+              console.error("remy-id: sign-in code email failed", JSON.stringify(r));
+            }
+          }),
+        );
+      },
+    }),
+    jwt({
+      // Prevent browser session JWTs from leaking via response headers.
+      disableSettingJwtHeader: true,
+    }),
+    oauthProvider({
+      loginPage: "/sign-in",
+      consentPage: "/consent",
+      scopes: ["openid", "profile", "email", "offline_access"],
+      requireOpenId: true,
+    }),
+  ],
+}));

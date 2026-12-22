@@ -1,0 +1,102 @@
+// `bun run setup:secrets`: idempotent setup for remy-id secrets matching remy-remotion/cli/r2-key.ts.
+// Generates BETTER_AUTH_SECRET automatically if missing, stores it in NodeWarden
+// (Projects/remy-id), and pipes it straight into `void secret put` on stdin — never printed.
+// Pass `--admin you@example.com` once to store and push ADMIN_EMAILS too.
+const root = `${import.meta.dir}/..`;
+const FOLDER = "Projects/remy-id";
+
+function stop(message: string): never {
+  console.log(`\n${message}`);
+  process.exit(1);
+}
+
+function run(cmd: Array<string>, input?: string) {
+  const done = Bun.spawnSync(cmd, {
+    cwd: root,
+    env: process.env,
+    stdin: input === undefined ? "ignore" : new TextEncoder().encode(input),
+  });
+  return { ok: done.exitCode === 0, out: done.stdout.toString(), err: done.stderr.toString() };
+}
+
+function workerSecretNames() {
+  const listed = run(["bunx", "void", "secret", "list"]);
+  if (!listed.ok) {
+    stop(`void secret list failed:\n${listed.err.trim()}${listed.out.trim()}`);
+  }
+  return listed.out;
+}
+
+async function vaultSet(name: string, value: string) {
+  const proc = Bun.spawn(["mise", "run", "vault:set", name, "--folder", FOLDER], {
+    cwd: root,
+    env: { ...process.env, VAULT_VALUE: value },
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const err = new Response(proc.stderr).text();
+  const code = await proc.exited;
+  if (code !== 0) {
+    stop(`mise run vault:set ${name} failed:\n${(await err).trim()}`);
+  }
+}
+
+function putSecret(name: string, value: string) {
+  const put = run(["bunx", "void", "secret", "put", name], value);
+  if (!put.ok) {
+    stop(`void secret put ${name} failed:\n${put.err.trim()}${put.out.trim()}`);
+  }
+  console.log(`ok   ${name} put on the Worker`);
+}
+
+function randomSecret() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Buffer.from(bytes).toString("base64");
+}
+
+function flagValue(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  return idx >= 0 ? process.argv[idx + 1] : undefined;
+}
+
+async function main() {
+  const onWorker = workerSecretNames();
+
+  // 1. BETTER_AUTH_SECRET — generate once, keep in NodeWarden, pipe straight to Cloudflare.
+  const hasAuthOnWorker = /\bBETTER_AUTH_SECRET\b/.test(onWorker);
+  const existingAuth = process.env.BETTER_AUTH_SECRET?.trim();
+  if (existingAuth && hasAuthOnWorker) {
+    console.log("ok   BETTER_AUTH_SECRET already in NodeWarden and on the Worker");
+  } else {
+    const secret = existingAuth || randomSecret();
+    if (!existingAuth) {
+      await vaultSet("BETTER_AUTH_SECRET", secret);
+      console.log("ok   generated and stored BETTER_AUTH_SECRET in NodeWarden");
+    }
+    putSecret("BETTER_AUTH_SECRET", secret);
+  }
+
+  // 2. ADMIN_EMAILS — from `--admin <email>` or existing NodeWarden value.
+  const adminArg = flagValue("--admin")?.trim();
+  const adminVal = adminArg || process.env.ADMIN_EMAILS?.trim();
+  const hasAdminOnWorker = /\bADMIN_EMAILS\b/.test(onWorker);
+  if (adminVal) {
+    if (adminArg) {
+      await vaultSet("ADMIN_EMAILS", adminVal);
+      console.log("ok   stored ADMIN_EMAILS in NodeWarden");
+    }
+    if (!hasAdminOnWorker || adminArg) {
+      putSecret("ADMIN_EMAILS", adminVal);
+    } else {
+      console.log("ok   ADMIN_EMAILS already on the Worker");
+    }
+  } else if (!hasAdminOnWorker) {
+    console.log("skip ADMIN_EMAILS not set yet (run: bun run setup:secrets -- --admin you@example.com)");
+  } else {
+    console.log("ok   ADMIN_EMAILS already on the Worker");
+  }
+}
+
+await main();

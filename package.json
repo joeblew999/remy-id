@@ -17,7 +17,10 @@
     "connect": "fnox exec -- void connect --platform cloudflare",
     "deploy": "bun run connect && fnox exec -- void deploy --platform cloudflare",
     "email:status": "fnox exec -- void email status --platform cloudflare",
-    "email:setup": "fnox exec -- void email setup --platform cloudflare"
+    "email:setup": "fnox exec -- void email setup --platform cloudflare",
+    "secret:auth": "fnox exec -- void secret put BETTER_AUTH_SECRET",
+    "secret:admins": "fnox exec -- void secret put ADMIN_EMAILS",
+    "smoke": "bun cli/check-live.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",

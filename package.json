@@ -15,7 +15,7 @@
     "db:generate": "void db generate",
     "db:reset": "void db reset",
     "connect": "fnox exec -- void connect --platform cloudflare",
-    "deploy": "bun run connect && fnox exec -- void deploy --platform cloudflare",
+    "deploy": "bun run db:generate && bun run connect && fnox exec -- void deploy --platform cloudflare",
     "email:status": "fnox exec -- void email status --platform cloudflare",
     "email:setup": "fnox exec -- void email setup --platform cloudflare",
     "secret:auth": "fnox exec -- void secret put BETTER_AUTH_SECRET",

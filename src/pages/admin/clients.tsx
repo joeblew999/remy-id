@@ -11,10 +11,38 @@ interface OAuthClientItem {
   launchUrl: string | null;
 }
 
+function buildGenericOAuthSnippet(clientId: string, origin: string): string {
+  const discovery = `${origin}/.well-known/openid-configuration`;
+  return `import { genericOAuth } from "better-auth/plugins";
+import { defineAuth } from "void/auth";
+
+export default defineAuth(({ defaults, env }) => ({
+  ...defaults,
+  plugins: [
+    genericOAuth({
+      config: [
+        {
+          providerId: "remy-id",
+          discoveryUrl: "${discovery}",
+          clientId: env.REMY_ID_CLIENT_ID ?? "${clientId}",
+          clientSecret: env.REMY_ID_CLIENT_SECRET ?? "",
+          authentication: "basic",
+          postLogoutRedirectURI: "/",
+          scopes: ["openid", "profile", "email", "offline_access"],
+          pkce: true,
+        },
+      ],
+    }),
+  ],
+}));`;
+}
+
 export default function AdminClientsPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
   const [clients, setClients] = useState<OAuthClientItem[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [snippetClientId, setSnippetClientId] = useState<string | null>(null);
+  const [snippetCopied, setSnippetCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [issuedSecret, setIssuedSecret] = useState<{ clientId: string; secret: string } | null>(null);
@@ -26,6 +54,8 @@ export default function AdminClientsPage() {
   const [newRedirectUris, setNewRedirectUris] = useState("");
   const [newLogoutUris, setNewLogoutUris] = useState("");
   const [creating, setCreating] = useState(false);
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
 
   async function loadClients() {
     setError(null);
@@ -132,6 +162,7 @@ export default function AdminClientsPage() {
     if (data.client_secret) {
       setIssuedSecret({ clientId: data.client_id, secret: data.client_secret });
     }
+    setSnippetClientId(data.client_id);
     setNewClientId("");
     setNewName("");
     setNewRedirectUris("");
@@ -141,13 +172,14 @@ export default function AdminClientsPage() {
     await loadClients();
   }
 
-  async function copySecret() {
-    if (!issuedSecret) {
-      return;
-    }
+  async function copyText(text: string, which: "secret" | "snippet") {
     try {
-      await navigator.clipboard.writeText(issuedSecret.secret);
-      setCopied(true);
+      await navigator.clipboard.writeText(text);
+      if (which === "secret") {
+        setCopied(true);
+      } else {
+        setSnippetCopied(true);
+      }
     } catch {
       setError("Could not copy automatically — select and copy manually.");
     }
@@ -162,7 +194,8 @@ export default function AdminClientsPage() {
         </span>
         <h1 className="auth-h1">OAuth clients</h1>
         <p className="auth-lead">
-          Manage Remy apps allowed to sign in with Remy ID, inspect redirect URLs, or rotate secrets.
+          Manage Remy apps allowed to sign in with Remy ID, inspect redirect URLs, rotate secrets, or copy
+          onboarding snippets.
         </p>
       </div>
 
@@ -191,7 +224,11 @@ export default function AdminClientsPage() {
               <p className="small muted">Shown once. Store it in NodeWarden or your Worker secret immediately.</p>
               <div className="secret-code-row">
                 <code>{issuedSecret.secret}</code>
-                <button type="button" className="btn sm primary" onClick={copySecret}>
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={() => copyText(issuedSecret.secret, "secret")}
+                >
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>
@@ -211,7 +248,10 @@ export default function AdminClientsPage() {
             </span>
             <div className="row-actions">
               <a href="/account" className="btn sm">
-                Back to account
+                Account
+              </a>
+              <a href="/admin/audit" className="btn sm">
+                Audit log
               </a>
               <button type="button" className="btn sm primary" onClick={() => setShowCreate((v) => !v)}>
                 {showCreate ? "Cancel" : "Register client"}
@@ -280,48 +320,89 @@ export default function AdminClientsPage() {
           ) : null}
 
           <div className="client-list">
-            {clients.map((client) => (
-              <article key={client.clientId} className="client-row">
-                <div className="client-row-top">
-                  <div className="client-title-group">
-                    <span className="client-name">{client.name}</span>
-                    <span className="mono muted">{client.clientId}</span>
-                    {client.disabled ? (
-                      <span className="badge-danger">Disabled</span>
-                    ) : (
-                      <span className="badge-ok">Active</span>
-                    )}
-                    {client.skipConsent ? <span className="badge-muted">First-party</span> : null}
+            {clients.map((client) => {
+              const showSnippet = snippetClientId === client.clientId;
+              const snippet = showSnippet ? buildGenericOAuthSnippet(client.clientId, origin) : "";
+              return (
+                <article key={client.clientId} className="client-row">
+                  <div className="client-row-top">
+                    <div className="client-title-group">
+                      <span className="client-name">{client.name}</span>
+                      <span className="mono muted">{client.clientId}</span>
+                      {client.disabled ? (
+                        <span className="badge-danger">Disabled</span>
+                      ) : (
+                        <span className="badge-ok">Active</span>
+                      )}
+                      {client.skipConsent ? <span className="badge-muted">First-party</span> : null}
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => {
+                          setSnippetCopied(false);
+                          setSnippetClientId(showSnippet ? null : client.clientId);
+                        }}
+                      >
+                        {showSnippet ? "Hide snippet" : "Setup snippet"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={busyId === `rotate:${client.clientId}`}
+                        onClick={() => rotateSecret(client)}
+                      >
+                        {busyId === `rotate:${client.clientId}` ? "Rotating..." : "Rotate secret"}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn sm${client.disabled ? "" : " danger-outline"}`}
+                        disabled={busyId === client.clientId}
+                        onClick={() => toggleDisabled(client)}
+                      >
+                        {busyId === client.clientId ? "Saving..." : client.disabled ? "Enable" : "Disable"}
+                      </button>
+                    </div>
                   </div>
-                  <div className="row-actions">
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={busyId === `rotate:${client.clientId}`}
-                      onClick={() => rotateSecret(client)}
-                    >
-                      {busyId === `rotate:${client.clientId}` ? "Rotating..." : "Rotate secret"}
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn sm${client.disabled ? "" : " danger-outline"}`}
-                      disabled={busyId === client.clientId}
-                      onClick={() => toggleDisabled(client)}
-                    >
-                      {busyId === client.clientId ? "Saving..." : client.disabled ? "Enable" : "Disable"}
-                    </button>
-                  </div>
-                </div>
-                <dl className="client-meta-list">
-                  <dt>Redirect URIs</dt>
-                  <dd>{client.redirectUris.join(", ") || "—"}</dd>
-                  <dt>Logout URIs</dt>
-                  <dd>{client.postLogoutRedirectUris.join(", ") || "—"}</dd>
-                  <dt>Scopes</dt>
-                  <dd>{client.scopes.join(" ") || "—"}</dd>
-                </dl>
-              </article>
-            ))}
+                  <dl className="client-meta-list">
+                    <dt>Redirect URIs</dt>
+                    <dd>{client.redirectUris.join(", ") || "—"}</dd>
+                    <dt>Logout URIs</dt>
+                    <dd>{client.postLogoutRedirectUris.join(", ") || "—"}</dd>
+                    <dt>Scopes</dt>
+                    <dd>{client.scopes.join(" ") || "—"}</dd>
+                  </dl>
+                  {showSnippet ? (
+                    <div className="client-create-card">
+                      <div className="hub-section-head">
+                        <span className="small muted">Paste into src/auth.ts in {client.name}</span>
+                        <button
+                          type="button"
+                          className="btn sm primary"
+                          onClick={() => copyText(snippet, "snippet")}
+                        >
+                          {snippetCopied ? "Copied" : "Copy snippet"}
+                        </button>
+                      </div>
+                      <pre
+                        style={{
+                          margin: 0,
+                          padding: "12px",
+                          background: "#1f1b16",
+                          color: "#f3eee6",
+                          borderRadius: 2,
+                          fontSize: 12,
+                          overflowX: "auto",
+                        }}
+                      >
+                        <code>{snippet}</code>
+                      </pre>
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
           </div>
         </>
       )}

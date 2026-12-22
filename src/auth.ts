@@ -1,16 +1,31 @@
 // Minimal Better Auth OAuth 2.1 / OIDC identity provider through Void (`defineAuth`).
-// Identity only: answers "who is this person?" (`sub`, `email`, `email_verified`, `name`).
-// Every Remy app keeps its own permissions (`remy-sport` keeps ReBAC; `remy-workforce` keeps roles).
+// Identity + coarse internal `staff` claim (from ADMIN_EMAILS).
+// Every Remy app keeps its own domain permissions (`remy-sport` keeps ReBAC; `remy-workforce` keeps roles).
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
+import { isAdminEmail } from "./lib/admin";
 
 export const CODE_MINUTES = 10;
+
+async function staffClaimsFor(email: string | null | undefined): Promise<{ staff: boolean }> {
+  const staff = await isAdminEmail(email);
+  return { staff };
+}
 
 export default defineAuth(({ defaults }) => ({
   ...defaults,
   emailAndPassword: { ...defaults.emailAndPassword, enabled: false },
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 30,
+    customRules: {
+      "/email-otp/send-verification-otp": { window: 60, max: 5 },
+      "/sign-in/email-otp": { window: 60, max: 10 },
+    },
+  },
   disabledPaths: [
     // Required by @better-auth/oauth-provider: clients fetch tokens from /oauth2/token.
     "/token",
@@ -61,6 +76,32 @@ export default defineAuth(({ defaults }) => ({
       consentPage: "/consent",
       scopes: ["openid", "profile", "email", "offline_access"],
       requireOpenId: true,
+      rateLimit: {
+        token: { window: 60, max: 20 },
+        authorize: { window: 60, max: 30 },
+        revoke: { window: 60, max: 30 },
+        register: { window: 60, max: 5 },
+      },
+      customIdTokenClaims: async ({ user }) => staffClaimsFor(user.email),
+      customUserInfoClaims: async ({ user }) => staffClaimsFor(user.email),
+      advertisedMetadata: {
+        claims_supported: [
+          "sub",
+          "iss",
+          "aud",
+          "exp",
+          "nbf",
+          "iat",
+          "jti",
+          "email",
+          "email_verified",
+          "name",
+          "sid",
+          "scope",
+          "azp",
+          "staff",
+        ],
+      },
     }),
   ],
 }));

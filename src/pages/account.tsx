@@ -14,6 +14,13 @@ interface LauncherApp {
   launchUrl: string;
 }
 
+interface GrantItem {
+  clientId: string;
+  name: string;
+  scopes: string[];
+  updatedAt: number | null;
+}
+
 interface SessionItem {
   id: string;
   token: string;
@@ -50,7 +57,7 @@ function summarizeDevice(ua: string | null | undefined): string {
   return `${browser} on ${os}`;
 }
 
-function formatWhen(value: string | Date | null | undefined): string {
+function formatWhen(value: string | number | Date | null | undefined): string {
   if (!value) {
     return "";
   }
@@ -65,6 +72,7 @@ export default function AccountPage() {
   const [user, setUser] = useState<MeUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [apps, setApps] = useState<LauncherApp[]>([]);
+  const [grants, setGrants] = useState<GrantItem[]>([]);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [currentToken, setCurrentToken] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
@@ -91,13 +99,18 @@ export default function AccountPage() {
       if (meRes.signedIn && meRes.user) {
         setUser(meRes.user);
         setNameDraft(meRes.user.name ?? "");
-        const listRes = await authClient.listSessions();
+        const [listRes, grantsRes] = await Promise.all([
+          authClient.listSessions(),
+          fetch("/api/grants").then((r) => (r.ok ? (r.json() as Promise<{ grants?: GrantItem[] }>) : { grants: [] })),
+        ]);
         if (Array.isArray(listRes.data)) {
           setSessions(listRes.data as SessionItem[]);
         }
+        setGrants(grantsRes.grants ?? []);
       } else {
         setUser(null);
         setSessions([]);
+        setGrants([]);
       }
     } catch {
       setError("Could not load your account details.");
@@ -128,6 +141,24 @@ export default function AccountPage() {
     }
     setUser((prev) => (prev ? { ...prev, name: trimmed } : prev));
     setNotice("Display name saved.");
+  }
+
+  async function revokeGrant(clientId: string, name: string) {
+    setRevokingId(`grant:${clientId}`);
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/grants", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clientId }),
+    });
+    setRevokingId(null);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+    setGrants((prev) => prev.filter((g) => g.clientId !== clientId));
+    setNotice(`Revoked access for ${name}.`);
   }
 
   async function revokeSession(token: string, id: string) {
@@ -179,7 +210,7 @@ export default function AccountPage() {
           {loading
             ? "Checking your active session and connected apps."
             : user
-              ? "Manage your profile, jump into Remy apps, and review active devices."
+              ? "Manage your profile, jump into Remy apps, revoke connected access, and review active devices."
               : "Sign in with a one-time email code to manage your Remy ID session."}
         </p>
       </div>
@@ -201,7 +232,7 @@ export default function AccountPage() {
               <span className="account-email">{user.email}</span>
               <div className="row-actions">
                 {user.emailVerified ? <span className="badge-ok">Verified email</span> : null}
-                {isAdmin ? <span className="badge-accent">Admin</span> : null}
+                {isAdmin ? <span className="badge-accent">Staff / Admin</span> : null}
               </div>
             </div>
             <button type="button" onClick={signOut} disabled={signingOut} className="btn sm">
@@ -238,9 +269,14 @@ export default function AccountPage() {
             <div className="hub-section-head">
               <h2 className="hub-section-title">Remy apps</h2>
               {isAdmin ? (
-                <a href="/admin/clients" className="small">
-                  Manage OAuth clients
-                </a>
+                <div className="row-actions">
+                  <a href="/admin/clients" className="small">
+                    OAuth clients
+                  </a>
+                  <a href="/admin/audit" className="small">
+                    Audit log
+                  </a>
+                </div>
               ) : null}
             </div>
             {apps.length > 0 ? (
@@ -259,6 +295,41 @@ export default function AccountPage() {
               </div>
             ) : (
               <p className="small muted">No enabled apps are registered yet.</p>
+            )}
+          </section>
+
+          <section className="hub-section" aria-label="Connected app grants">
+            <div className="hub-section-head">
+              <h2 className="hub-section-title">Connected apps</h2>
+              <span className="small muted">Apps with active consent or tokens</span>
+            </div>
+            {grants.length > 0 ? (
+              <div className="session-list">
+                {grants.map((g) => (
+                  <div key={g.clientId} className="session-row">
+                    <div className="list-body">
+                      <div className="row-actions">
+                        <span className="list-title">{g.name}</span>
+                        <span className="mono small muted">{g.clientId}</span>
+                      </div>
+                      <span className="list-desc">
+                        Scopes: {g.scopes.join(", ") || "openid"}
+                        {g.updatedAt ? ` · ${formatWhen(g.updatedAt)}` : ""}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn sm danger-outline"
+                      disabled={revokingId === `grant:${g.clientId}`}
+                      onClick={() => revokeGrant(g.clientId, g.name)}
+                    >
+                      {revokingId === `grant:${g.clientId}` ? "Revoking..." : "Revoke access"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="small muted">No stored app consent grants yet.</p>
             )}
           </section>
 

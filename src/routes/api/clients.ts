@@ -14,6 +14,7 @@ import {
   type D1DatabaseLike,
   type RemyIdEnv,
 } from "../../lib/admin";
+import { logAudit } from "../../lib/audit";
 
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
@@ -116,23 +117,27 @@ async function verifyAdminSignature(
   return valid ? { ok: true } : { ok: false, reason: "signature_mismatch" };
 }
 
-async function requireBrowserAdmin(req: Request, env: RemyIdEnv, checkOrigin: boolean): Promise<Response | null> {
+async function requireBrowserAdmin(
+  req: Request,
+  env: RemyIdEnv,
+  checkOrigin: boolean,
+): Promise<{ error: Response; email: null } | { error: null; email: string }> {
   if (checkOrigin) {
     const origin = req.headers.get("origin");
     const url = new URL(req.url);
     if (origin && origin !== url.origin) {
-      return Response.json({ error: "Invalid origin" }, { status: 403 });
+      return { error: Response.json({ error: "Invalid origin" }, { status: 403 }), email: null };
     }
   }
   const session = getSession();
   const email = session?.user.email?.toLowerCase();
   if (!email) {
-    return Response.json({ error: "Sign in required" }, { status: 401 });
+    return { error: Response.json({ error: "Sign in required" }, { status: 401 }), email: null };
   }
   if (!(await isAdminEmail(email, env))) {
-    return Response.json({ error: "Admin access required" }, { status: 403 });
+    return { error: Response.json({ error: "Admin access required" }, { status: 403 }), email: null };
   }
-  return null;
+  return { error: null, email };
 }
 
 function serializeClient(row: OAuthClientRow) {
@@ -153,7 +158,11 @@ function serializeClient(row: OAuthClientRow) {
   };
 }
 
-async function upsertClient(db: D1DatabaseLike, input: z.infer<typeof CreateClientSchema>) {
+async function upsertClient(
+  db: D1DatabaseLike,
+  input: z.infer<typeof CreateClientSchema>,
+  actorEmail: string | null,
+) {
   const {
     clientId: requestedId,
     name,
@@ -191,6 +200,12 @@ async function upsertClient(db: D1DatabaseLike, input: z.infer<typeof CreateClie
         clientId,
       )
       .run();
+    await logAudit(db, {
+      action: "client.updated",
+      actorEmail,
+      target: clientId,
+      detail: `Synced metadata for ${name}`,
+    });
     return Response.json({
       client_id: clientId,
       client_secret: null,
@@ -217,6 +232,12 @@ async function upsertClient(db: D1DatabaseLike, input: z.infer<typeof CreateClie
         clientId,
       )
       .run();
+    await logAudit(db, {
+      action: "client.secret_rotated",
+      actorEmail,
+      target: clientId,
+      detail: `Rotated secret for ${name}`,
+    });
     return Response.json({
       client_id: clientId,
       client_secret: clientSecret,
@@ -248,6 +269,13 @@ async function upsertClient(db: D1DatabaseLike, input: z.infer<typeof CreateClie
     )
     .run();
 
+  await logAudit(db, {
+    action: "client.created",
+    actorEmail,
+    target: clientId,
+    detail: `Registered ${name}`,
+  });
+
   return Response.json(
     {
       client_id: clientId,
@@ -259,9 +287,9 @@ async function upsertClient(db: D1DatabaseLike, input: z.infer<typeof CreateClie
 
 export const GET = defineHandler(async (c) => {
   const env = c.env as unknown as RemyIdEnv;
-  const denied = await requireBrowserAdmin(c.req.raw, env, false);
-  if (denied) {
-    return denied;
+  const auth = await requireBrowserAdmin(c.req.raw, env, false);
+  if (auth.error) {
+    return auth.error;
   }
   const db = env.DB;
   if (!db) {
@@ -283,6 +311,7 @@ export const POST = defineHandler(async (c) => {
   const rawBody = await req.text();
   const db = env.DB;
 
+  let actorEmail: string | null = "cli/hmac";
   const hasHmacHeaders = req.headers.has("x-remy-admin-ts") || req.headers.has("x-remy-admin-sig");
   if (hasHmacHeaders) {
     const { env: voidEnv } = await import("void/env");
@@ -296,10 +325,11 @@ export const POST = defineHandler(async (c) => {
       return Response.json({ error: "Invalid admin signature", reason: check.reason }, { status: 401 });
     }
   } else {
-    const denied = await requireBrowserAdmin(req, env, true);
-    if (denied) {
-      return denied;
+    const auth = await requireBrowserAdmin(req, env, true);
+    if (auth.error) {
+      return auth.error;
     }
+    actorEmail = auth.email;
   }
 
   let json: unknown;
@@ -316,15 +346,15 @@ export const POST = defineHandler(async (c) => {
     return Response.json({ error: "Database binding unavailable" }, { status: 500 });
   }
 
-  return upsertClient(db, parsed.data);
+  return upsertClient(db, parsed.data, actorEmail);
 });
 
 export const PATCH = defineHandler(async (c) => {
   const req = c.req.raw;
   const env = c.env as unknown as RemyIdEnv;
-  const denied = await requireBrowserAdmin(req, env, true);
-  if (denied) {
-    return denied;
+  const auth = await requireBrowserAdmin(req, env, true);
+  if (auth.error) {
+    return auth.error;
   }
   const db = env.DB;
   if (!db) {
@@ -383,6 +413,12 @@ export const PATCH = defineHandler(async (c) => {
         clientId,
       )
       .run();
+    await logAudit(db, {
+      action: "client.secret_rotated",
+      actorEmail: auth.email,
+      target: clientId,
+      detail: `Rotated secret for ${nextName}`,
+    });
   } else {
     await db
       .prepare(
@@ -399,6 +435,17 @@ export const PATCH = defineHandler(async (c) => {
         clientId,
       )
       .run();
+    await logAudit(db, {
+      action:
+        disabled !== undefined
+          ? nextDisabled
+            ? "client.disabled"
+            : "client.enabled"
+          : "client.updated",
+      actorEmail: auth.email,
+      target: clientId,
+      detail: `${nextName}`,
+    });
   }
 
   return Response.json({

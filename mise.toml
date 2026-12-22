@@ -1,0 +1,9 @@
+# Tools this repo needs. `mise install` provides them; inside the repo they are on PATH.
+
+[tools]
+bun = "latest"
+node = "26"
+fnox = "latest"
+bitwarden = "latest"
+cloudflared = "latest"
+jq = "latest"

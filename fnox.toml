@@ -1,0 +1,23 @@
+# ── NodeWarden ─────────────────────────────────────────────────────────────────
+# remy-id's secrets live in NodeWarden; only their names are here.
+#   provider "shared"  = folder "Shared"
+#   provider "project" = folder "Projects/remy-id"
+# Add or change a value: mise run vault:set NAME   (in the nodewarden repo)
+# ──────────────────────────────────────────────────────────────────────────────
+
+[providers.shared]
+type = "bitwarden"
+profile = "NodeWarden"
+folder = "Shared"
+
+[providers.project]
+type = "bitwarden"
+profile = "NodeWarden"
+folder = "Projects/remy-id"
+
+[secrets]
+CLOUDFLARE_API_TOKEN = { provider = "shared", value = "CLOUDFLARE_API_TOKEN" }
+CLOUDFLARE_ACCOUNT_ID = { provider = "shared", value = "CLOUDFLARE_ACCOUNT_ID" }
+
+# Better Auth signing secret (32+ random bytes). Generate once and store in Projects/remy-id.
+BETTER_AUTH_SECRET = { provider = "project", value = "BETTER_AUTH_SECRET", if_missing = "warn" }

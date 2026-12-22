@@ -1,0 +1,51 @@
+{
+  "name": "remy-id",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "fnox exec -- vp dev",
+    "build": "vp build",
+    "check": "vp check && bun run test",
+    "test": "vp build --logLevel warn && vp test run",
+    "lint": "vp lint",
+    "format": "vp fmt",
+    "postinstall": "void prepare",
+    "gen": "void gen",
+    "db:generate": "void db generate",
+    "db:reset": "void db reset",
+    "connect": "fnox exec -- void connect --platform cloudflare",
+    "deploy": "bun run connect && fnox exec -- void deploy --platform cloudflare",
+    "email:status": "fnox exec -- void email status --platform cloudflare",
+    "email:setup": "fnox exec -- void email setup --platform cloudflare"
+  },
+  "dependencies": {
+    "@better-auth/oauth-provider": "^1.7.0",
+    "better-auth": "^1.7.0",
+    "hono": "^4.11.9",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.3.0",
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@void/md": "1.18.1",
+    "@void/react": "1.18.1",
+    "typescript": "^7.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
+    "vite-plus": "1.11.0",
+    "void": "1.18.1"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "bun",
+      "onFail": "download"
+    }
+  }
+}

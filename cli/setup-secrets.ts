@@ -62,12 +62,13 @@ function flagValue(flag: string): string | undefined {
 }
 
 async function main() {
+  const forceSync = process.argv.includes("--sync");
   const onWorker = workerSecretNames();
 
   // 1. BETTER_AUTH_SECRET — generate once, keep in NodeWarden, pipe straight to Cloudflare.
   const hasAuthOnWorker = /\bBETTER_AUTH_SECRET\b/.test(onWorker);
   const existingAuth = process.env.BETTER_AUTH_SECRET?.trim();
-  if (existingAuth && hasAuthOnWorker) {
+  if (existingAuth && hasAuthOnWorker && !forceSync) {
     console.log("ok   BETTER_AUTH_SECRET already in NodeWarden and on the Worker");
   } else {
     const secret = existingAuth || randomSecret();
@@ -87,7 +88,7 @@ async function main() {
       await vaultSet("ADMIN_EMAILS", adminVal);
       console.log("ok   stored ADMIN_EMAILS in NodeWarden");
     }
-    if (!hasAdminOnWorker || adminArg) {
+    if (!hasAdminOnWorker || adminArg || forceSync) {
       putSecret("ADMIN_EMAILS", adminVal);
     } else {
       console.log("ok   ADMIN_EMAILS already on the Worker");

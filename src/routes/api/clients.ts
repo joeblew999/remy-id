@@ -64,19 +64,26 @@ function randomToken(byteLength = 32): string {
   return toBase64Url(bytes);
 }
 
-async function verifyAdminSignature(req: Request, rawBody: string, secret: string): Promise<boolean> {
+async function verifyAdminSignature(
+  req: Request,
+  rawBody: string,
+  secret: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
   const tsHeader = req.headers.get("x-remy-admin-ts");
   const sigHeader = req.headers.get("x-remy-admin-sig");
-  if (!tsHeader || !sigHeader || !secret) {
-    return false;
+  if (!tsHeader || !sigHeader) {
+    return { ok: false, reason: "missing_headers" };
+  }
+  if (!secret) {
+    return { ok: false, reason: "missing_secret" };
   }
   const ts = Number(tsHeader);
   if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > MAX_CLOCK_SKEW_MS) {
-    return false;
+    return { ok: false, reason: "clock_skew" };
   }
   const sigBytes = fromBase64Url(sigHeader);
   if (!sigBytes) {
-    return false;
+    return { ok: false, reason: "bad_sig_encoding" };
   }
   const key = await crypto.subtle.importKey(
     "raw",
@@ -86,7 +93,8 @@ async function verifyAdminSignature(req: Request, rawBody: string, secret: strin
     ["verify"],
   );
   const payload = new TextEncoder().encode(`${tsHeader}.${rawBody}`);
-  return crypto.subtle.verify("HMAC", key, sigBytes, payload);
+  const valid = await crypto.subtle.verify("HMAC", key, sigBytes, payload);
+  return valid ? { ok: true } : { ok: false, reason: "signature_mismatch" };
 }
 
 export const POST = defineHandler(async (c) => {
@@ -96,9 +104,15 @@ export const POST = defineHandler(async (c) => {
 
   const hasHmacHeaders = req.headers.has("x-remy-admin-ts") || req.headers.has("x-remy-admin-sig");
   if (hasHmacHeaders) {
-    const ok = await verifyAdminSignature(req, rawBody, env.BETTER_AUTH_SECRET ?? "");
-    if (!ok) {
-      return Response.json({ error: "Invalid admin signature" }, { status: 401 });
+    const { env: voidEnv } = await import("void/env");
+    const secret = (
+      (voidEnv as unknown as { BETTER_AUTH_SECRET?: string }).BETTER_AUTH_SECRET ??
+      env.BETTER_AUTH_SECRET ??
+      ""
+    ).trim();
+    const check = await verifyAdminSignature(req, rawBody, secret);
+    if (!check.ok) {
+      return Response.json({ error: "Invalid admin signature", reason: check.reason }, { status: 401 });
     }
 
     let json: unknown;

@@ -13,6 +13,7 @@ const CreateClientSchema = z.object({
   clientId: z.string().min(1).optional(),
   name: z.string().min(1),
   redirectUris: z.array(z.url()).min(1),
+  postLogoutRedirectUris: z.array(z.url()).optional(),
   scopes: z.array(z.string()).default(["openid", "profile", "email", "offline_access"]),
   skipConsent: z.boolean().default(true),
   rotate: z.boolean().default(false),
@@ -131,7 +132,19 @@ export const POST = defineHandler(async (c) => {
       return Response.json({ error: "Database binding unavailable" }, { status: 500 });
     }
 
-    const { clientId: requestedId, name, redirectUris, scopes, skipConsent, rotate } = parsed.data;
+    const {
+      clientId: requestedId,
+      name,
+      redirectUris,
+      postLogoutRedirectUris: requestedLogoutUris,
+      scopes,
+      skipConsent,
+      rotate,
+    } = parsed.data;
+    const postLogoutRedirectUris =
+      requestedLogoutUris && requestedLogoutUris.length > 0
+        ? requestedLogoutUris
+        : [...new Set(redirectUris.map((u) => `${new URL(u).origin}/`))];
     const clientId = requestedId ?? randomToken(24);
     const now = Date.now();
 
@@ -143,9 +156,17 @@ export const POST = defineHandler(async (c) => {
     if (existing && !rotate) {
       await db
         .prepare(
-          "UPDATE oauthClient SET name = ?, redirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
+          "UPDATE oauthClient SET name = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
         )
-        .bind(name, JSON.stringify(redirectUris), JSON.stringify(scopes), skipConsent ? 1 : 0, now, clientId)
+        .bind(
+          name,
+          JSON.stringify(redirectUris),
+          JSON.stringify(postLogoutRedirectUris),
+          JSON.stringify(scopes),
+          skipConsent ? 1 : 0,
+          now,
+          clientId,
+        )
         .run();
       return Response.json({
         client_id: clientId,
@@ -160,12 +181,13 @@ export const POST = defineHandler(async (c) => {
     if (existing && rotate) {
       await db
         .prepare(
-          "UPDATE oauthClient SET name = ?, clientSecret = ?, redirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
+          "UPDATE oauthClient SET name = ?, clientSecret = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
         )
         .bind(
           name,
           secretHash,
           JSON.stringify(redirectUris),
+          JSON.stringify(postLogoutRedirectUris),
           JSON.stringify(scopes),
           skipConsent ? 1 : 0,
           now,
@@ -184,9 +206,9 @@ export const POST = defineHandler(async (c) => {
         `INSERT INTO oauthClient (
           id, clientId, clientSecret, disabled, skipConsent, enableEndSession,
           scopes, clientCredentialsScopes, createdAt, updatedAt, name,
-          redirectUris, tokenEndpointAuthMethod, applicationType, grantTypes,
+          redirectUris, postLogoutRedirectUris, tokenEndpointAuthMethod, applicationType, grantTypes,
           responseTypes, requirePKCE, dpopBoundAccessTokens
-        ) VALUES (?, ?, ?, 0, ?, 1, ?, '[]', ?, ?, ?, ?, 'client_secret_basic', 'web', ?, '["code"]', 1, 0)`,
+        ) VALUES (?, ?, ?, 0, ?, 1, ?, '[]', ?, ?, ?, ?, ?, 'client_secret_basic', 'web', ?, '["code"]', 1, 0)`,
       )
       .bind(
         crypto.randomUUID(),
@@ -198,6 +220,7 @@ export const POST = defineHandler(async (c) => {
         now,
         name,
         JSON.stringify(redirectUris),
+        JSON.stringify(postLogoutRedirectUris),
         JSON.stringify(["authorization_code", "refresh_token"]),
       )
       .run();

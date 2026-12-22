@@ -98,6 +98,32 @@ async function main() {
   } else {
     console.log("ok   ADMIN_EMAILS already on the Worker");
   }
+
+  // 3. Optional Turnstile keys — from flags or existing NodeWarden values.
+  const optionalPairs: Array<{ name: string; flag: string }> = [
+    { name: "TURNSTILE_SITE_KEY", flag: "--turnstile-site" },
+    { name: "TURNSTILE_SECRET_KEY", flag: "--turnstile-secret" },
+  ];
+  for (const { name, flag } of optionalPairs) {
+    const argVal = flagValue(flag)?.trim();
+    const val = argVal || process.env[name]?.trim();
+    const hasOnWorker = new RegExp(`\\b${name}\\b`).test(onWorker);
+    if (val) {
+      if (argVal) {
+        await vaultSet(name, val);
+        console.log(`ok   stored ${name} in NodeWarden`);
+      }
+      if (!hasOnWorker || argVal || forceSync) {
+        putSecret(name, val);
+      } else {
+        console.log(`ok   ${name} already on the Worker`);
+      }
+    } else if (!hasOnWorker) {
+      console.log(`skip ${name} not set (optional; pass ${flag} <value> to enable Turnstile)`);
+    } else {
+      console.log(`ok   ${name} already on the Worker`);
+    }
+  }
 }
 
 await main();

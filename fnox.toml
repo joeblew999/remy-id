@@ -22,3 +22,7 @@ CLOUDFLARE_ACCOUNT_ID = { provider = "shared", value = "CLOUDFLARE_ACCOUNT_ID" }
 # Better Auth signing secret (32+ random bytes) and admin allowlist (managed by bun run setup:secrets).
 BETTER_AUTH_SECRET = { provider = "project", value = "BETTER_AUTH_SECRET", if_missing = "warn" }
 ADMIN_EMAILS = { provider = "project", value = "ADMIN_EMAILS", if_missing = "warn" }
+
+# Optional Cloudflare Turnstile keys for /sign-in bot protection (managed by bun run setup:secrets).
+TURNSTILE_SITE_KEY = { provider = "project", value = "TURNSTILE_SITE_KEY", if_missing = "warn" }
+TURNSTILE_SECRET_KEY = { provider = "project", value = "TURNSTILE_SECRET_KEY", if_missing = "warn" }

@@ -17,3 +17,27 @@ if (!oidc.issuer || !oidc.authorization_endpoint) {
   throw new Error(`Invalid OIDC metadata: ${JSON.stringify(oidc)}`);
 }
 console.log("OK OIDC issuer:", oidc.issuer);
+
+const configRes = await fetch(`${base}/api/config`);
+if (!configRes.ok) {
+  throw new Error(`/api/config failed: ${configRes.status}`);
+}
+const cfg = (await configRes.json()) as { turnstileSiteKey?: string | null };
+console.log("OK /api/config turnstile:", cfg.turnstileSiteKey ? "enabled" : "disabled");
+
+const routes = [
+  "/sign-in",
+  "/account",
+  "/admin/clients",
+  "/admin/audit",
+  "/brand/tokens.css",
+  "/brand/logo.svg",
+  "/favicon.svg",
+];
+for (const path of routes) {
+  const res = await fetch(`${base}${path}`);
+  if (!res.ok) {
+    throw new Error(`${path} failed: ${res.status}`);
+  }
+  console.log(`OK ${path}: ${res.status}`);
+}

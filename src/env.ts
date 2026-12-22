@@ -6,4 +6,8 @@ export default defineEnv({
   BETTER_AUTH_SECRET: string().optional(),
   /** Comma-separated allowlist of admin emails allowed to call POST /api/clients. */
   ADMIN_EMAILS: string().optional(),
+  /** Optional Cloudflare Turnstile public site key for /sign-in bot protection. */
+  TURNSTILE_SITE_KEY: string().optional(),
+  /** Optional Cloudflare Turnstile secret key verified server-side on OTP send. */
+  TURNSTILE_SECRET_KEY: string().optional(),
 });

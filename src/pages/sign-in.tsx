@@ -95,7 +95,7 @@ export default function SignInPage() {
   }, []);
 
   useEffect(() => {
-    if (!turnstileSiteKey || step !== "email") {
+    if (!turnstileSiteKey) {
       return;
     }
     let cancelled = false;
@@ -172,6 +172,7 @@ export default function SignInPage() {
       setError(res.error.message ?? "Could not send a sign-in code. Please try again.");
       return;
     }
+    setTurnstileToken("");
     setOtp("");
     setCooldown(30);
     setStep("code");
@@ -182,8 +183,7 @@ export default function SignInPage() {
       return;
     }
     if (turnstileSiteKey && !turnstileToken) {
-      setStep("email");
-      setError("Please complete the verification check to resend a code.");
+      setError("Please complete the verification check below to resend a code.");
       return;
     }
     setResending(true);
@@ -197,6 +197,7 @@ export default function SignInPage() {
       turnstileToken ? { headers: { "x-turnstile-token": turnstileToken } } : undefined,
     );
     setResending(false);
+    resetTurnstile();
     if (res.error) {
       setError(res.error.message ?? "Could not resend the code.");
       return;
@@ -339,6 +340,8 @@ export default function SignInPage() {
             <button type="submit" disabled={busy || otp.length !== 6} className="btn primary lg full">
               {busy ? "Verifying..." : "Verify and sign in"}
             </button>
+
+            {turnstileSiteKey ? <div ref={turnstileBoxRef} aria-label="Verification check" /> : null}
 
             <div className="code-footer-actions">
               <button

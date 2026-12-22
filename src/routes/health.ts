@@ -1,4 +1,4 @@
 // Simple liveness endpoint for deploy checks and monitoring.
-export function GET(): Response {
-  return Response.json({ ok: true, service: "remy-id" });
-}
+import { defineHandler } from "void";
+
+export const GET = defineHandler(() => Response.json({ ok: true, service: "remy-id" }));

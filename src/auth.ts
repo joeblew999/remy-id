@@ -2,10 +2,12 @@
 // Identity + coarse internal `staff` claim (from ADMIN_EMAILS).
 // Every Remy app keeps its own domain permissions (`remy-sport` keeps ReBAC; `remy-workforce` keeps roles).
 import { oauthProvider } from "@better-auth/oauth-provider";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
-import { isAdminEmail } from "./lib/admin";
+import { isAdminEmail, type D1DatabaseLike } from "./lib/admin";
+import { logAudit } from "./lib/audit";
 
 export const CODE_MINUTES = 10;
 
@@ -14,94 +16,189 @@ async function staffClaimsFor(email: string | null | undefined): Promise<{ staff
   return { staff };
 }
 
-export default defineAuth(({ defaults }) => ({
-  ...defaults,
-  emailAndPassword: { ...defaults.emailAndPassword, enabled: false },
-  rateLimit: {
-    enabled: true,
-    window: 60,
-    max: 30,
-    customRules: {
-      "/email-otp/send-verification-otp": { window: 60, max: 5 },
-      "/sign-in/email-otp": { window: 60, max: 10 },
+async function readTurnstileSecret(): Promise<string> {
+  try {
+    const { env: voidEnv } = await import("void/env");
+    return ((voidEnv as unknown as { TURNSTILE_SECRET_KEY?: string }).TURNSTILE_SECRET_KEY ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+async function verifyTurnstileToken(token: string, secret: string, remoteIp: string | null): Promise<boolean> {
+  const body = new URLSearchParams({ secret, response: token });
+  if (remoteIp) {
+    body.set("remoteip", remoteIp);
+  }
+  const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+    method: "POST",
+    body,
+  });
+  if (!res.ok) {
+    return false;
+  }
+  const data = (await res.json()) as { success?: boolean };
+  return Boolean(data.success);
+}
+
+function getDbFromCtx(ctx: unknown): D1DatabaseLike | undefined {
+  const env = (ctx as { context?: { adapter?: unknown }; env?: { DB?: D1DatabaseLike } })?.env;
+  return env?.DB;
+}
+
+export default defineAuth(({ defaults, env }) => {
+  const db = (env as unknown as { DB?: D1DatabaseLike } | undefined)?.DB;
+  return {
+    ...defaults,
+    emailAndPassword: { ...defaults.emailAndPassword, enabled: false },
+    rateLimit: {
+      enabled: true,
+      window: 60,
+      max: 30,
+      customRules: {
+        "/email-otp/send-verification-otp": { window: 60, max: 5 },
+        "/sign-in/email-otp": { window: 60, max: 10 },
+      },
     },
-  },
-  disabledPaths: [
-    // Required by @better-auth/oauth-provider: clients fetch tokens from /oauth2/token.
-    "/token",
-    // Disable unused password and alternate email-code paths.
-    "/sign-up/email",
-    "/sign-in/email",
-    "/request-password-reset",
-    "/reset-password",
-    "/change-password",
-    "/set-password",
-    "/email-otp/request-password-reset",
-    "/forget-password/email-otp",
-    "/email-otp/reset-password",
-    "/email-otp/request-email-change",
-    "/email-otp/change-email",
-  ],
-  plugins: [
-    emailOTP({
-      otpLength: 6,
-      expiresIn: CODE_MINUTES * 60,
-      allowedAttempts: 3,
-      sendVerificationOTP: async ({ email, otp, type }) => {
-        if (type !== "sign-in") {
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/email-otp/send-verification-otp") {
           return;
         }
-        // Dynamic import: Void also reads src/auth.ts in Node for db:generate, where void/email fails to load.
-        const { sendEmail } = await import("void/email");
-        waitUntil(
-          sendEmail({
-            to: email,
-            subject: `${otp} is your Remy sign-in code`,
-            text: `Your code to sign in to Remy is ${otp}.\n\nIt works once, for ${CODE_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
-          }).then((r) => {
-            if (!r.ok) {
-              // oxlint-disable-next-line no-console
-              console.error("remy-id: sign-in code email failed", JSON.stringify(r));
-            }
-          }),
-        );
-      },
-    }),
-    jwt({
-      // Prevent browser session JWTs from leaking via response headers.
-      disableSettingJwtHeader: true,
-    }),
-    oauthProvider({
-      loginPage: "/sign-in",
-      consentPage: "/consent",
-      scopes: ["openid", "profile", "email", "offline_access"],
-      requireOpenId: true,
-      rateLimit: {
-        token: { window: 60, max: 20 },
-        authorize: { window: 60, max: 30 },
-        revoke: { window: 60, max: 30 },
-        register: { window: 60, max: 5 },
-      },
-      customIdTokenClaims: async ({ user }) => staffClaimsFor(user.email),
-      customUserInfoClaims: async ({ user }) => staffClaimsFor(user.email),
-      advertisedMetadata: {
-        claims_supported: [
-          "sub",
-          "iss",
-          "aud",
-          "exp",
-          "nbf",
-          "iat",
-          "jti",
-          "email",
-          "email_verified",
-          "name",
-          "sid",
-          "scope",
-          "azp",
-          "staff",
-        ],
-      },
-    }),
-  ],
-}));
+        const secret = await readTurnstileSecret();
+        if (!secret) {
+          return;
+        }
+        const token = ctx.headers?.get("x-turnstile-token")?.trim() ?? "";
+        if (!token) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Please complete the verification check and try again.",
+          });
+        }
+        const remoteIp =
+          ctx.headers?.get("cf-connecting-ip") ??
+          ctx.headers?.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+          null;
+        const ok = await verifyTurnstileToken(token, secret, remoteIp);
+        if (!ok) {
+          await logAudit(db ?? getDbFromCtx(ctx), {
+            action: "auth.turnstile_failed",
+            target: (ctx.body as { email?: string } | undefined)?.email ?? null,
+            detail: "Blocked OTP request with invalid Turnstile token",
+          });
+          throw new APIError("FORBIDDEN", {
+            message: "Verification check failed. Please refresh and try again.",
+          });
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        const targetDb = db ?? getDbFromCtx(ctx);
+        if (ctx.path === "/email-otp/send-verification-otp") {
+          const email = (ctx.body as { email?: string } | undefined)?.email?.toLowerCase() ?? null;
+          const returned = ctx.context.returned;
+          const failed = returned instanceof APIError || (returned instanceof Response && !returned.ok);
+          waitUntil(
+            logAudit(targetDb, {
+              action: failed ? "auth.otp_send_failed" : "auth.otp_sent",
+              actorEmail: email,
+              target: "email-otp",
+              detail: failed ? "Failed to send sign-in code" : "Sent 6-digit sign-in code",
+            }),
+          );
+          return;
+        }
+        if (ctx.path === "/sign-in/email-otp") {
+          const email = (ctx.body as { email?: string } | undefined)?.email?.toLowerCase() ?? null;
+          const returned = ctx.context.returned;
+          const failed = returned instanceof APIError || (returned instanceof Response && !returned.ok);
+          waitUntil(
+            logAudit(targetDb, {
+              action: failed ? "auth.sign_in_failed" : "auth.sign_in",
+              actorEmail: email,
+              target: "email-otp",
+              detail: failed ? "Invalid or expired OTP code" : "Signed in with 6-digit email code",
+            }),
+          );
+        }
+      }),
+    },
+    disabledPaths: [
+      // Required by @better-auth/oauth-provider: clients fetch tokens from /oauth2/token.
+      "/token",
+      // Disable unused password and alternate email-code paths.
+      "/sign-up/email",
+      "/sign-in/email",
+      "/request-password-reset",
+      "/reset-password",
+      "/change-password",
+      "/set-password",
+      "/email-otp/request-password-reset",
+      "/forget-password/email-otp",
+      "/email-otp/reset-password",
+      "/email-otp/request-email-change",
+      "/email-otp/change-email",
+    ],
+    plugins: [
+      emailOTP({
+        otpLength: 6,
+        expiresIn: CODE_MINUTES * 60,
+        allowedAttempts: 3,
+        sendVerificationOTP: async ({ email, otp, type }) => {
+          if (type !== "sign-in") {
+            return;
+          }
+          // Dynamic import: Void also reads src/auth.ts in Node for db:generate, where void/email fails to load.
+          const { sendEmail } = await import("void/email");
+          waitUntil(
+            sendEmail({
+              to: email,
+              subject: `${otp} is your Remy sign-in code`,
+              text: `Your code to sign in to Remy is ${otp}.\n\nIt works once, for ${CODE_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
+            }).then((r) => {
+              if (!r.ok) {
+                // oxlint-disable-next-line no-console
+                console.error("remy-id: sign-in code email failed", JSON.stringify(r));
+              }
+            }),
+          );
+        },
+      }),
+      jwt({
+        // Prevent browser session JWTs from leaking via response headers.
+        disableSettingJwtHeader: true,
+      }),
+      oauthProvider({
+        loginPage: "/sign-in",
+        consentPage: "/consent",
+        scopes: ["openid", "profile", "email", "offline_access"],
+        requireOpenId: true,
+        rateLimit: {
+          token: { window: 60, max: 20 },
+          authorize: { window: 60, max: 30 },
+          revoke: { window: 60, max: 30 },
+          register: { window: 60, max: 5 },
+        },
+        customIdTokenClaims: async ({ user }) => staffClaimsFor(user.email),
+        customUserInfoClaims: async ({ user }) => staffClaimsFor(user.email),
+        advertisedMetadata: {
+          claims_supported: [
+            "sub",
+            "iss",
+            "aud",
+            "exp",
+            "nbf",
+            "iat",
+            "jti",
+            "email",
+            "email_verified",
+            "name",
+            "sid",
+            "scope",
+            "azp",
+            "staff",
+          ],
+        },
+      }),
+    ],
+  };
+});

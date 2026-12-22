@@ -8,6 +8,27 @@ const KNOWN_APPS: Record<string, string> = {
   "remy-sport": "Remy Sport",
 };
 
+interface TurnstileApi {
+  render(
+    container: HTMLElement,
+    options: {
+      sitekey: string;
+      theme?: "light" | "dark" | "auto";
+      callback?: (token: string) => void;
+      "expired-callback"?: () => void;
+      "error-callback"?: () => void;
+    },
+  ): string;
+  reset(widgetId: string): void;
+  remove(widgetId: string): void;
+}
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi;
+  }
+}
+
 function readAppName(): string | null {
   if (typeof window === "undefined") {
     return null;
@@ -17,6 +38,30 @@ function readAppName(): string | null {
     return null;
   }
   return KNOWN_APPS[clientId] ?? clientId;
+}
+
+function loadTurnstileScript(): Promise<void> {
+  if (typeof window === "undefined" || window.turnstile) {
+    return Promise.resolve();
+  }
+  const existing = document.querySelector<HTMLScriptElement>('script[data-remy-turnstile="1"]');
+  if (existing) {
+    return new Promise((resolve) => {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      if (window.turnstile) {
+        resolve();
+      }
+    });
+  }
+  return new Promise((resolve) => {
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.defer = true;
+    script.dataset.remyTurnstile = "1";
+    script.onload = () => resolve();
+    document.head.appendChild(script);
+  });
 }
 
 export default function SignInPage() {
@@ -29,11 +74,54 @@ export default function SignInPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [appName, setAppName] = useState<string | null>(null);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string>("");
   const codeInputRef = useRef<HTMLInputElement>(null);
+  const turnstileBoxRef = useRef<HTMLDivElement>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setAppName(readAppName());
+    void fetch("/api/config")
+      .then((r) => (r.ok ? (r.json() as Promise<{ turnstileSiteKey?: string | null }>) : { turnstileSiteKey: null }))
+      .then((cfg) => {
+        if (cfg.turnstileSiteKey) {
+          setTurnstileSiteKey(cfg.turnstileSiteKey);
+        }
+      })
+      .catch(() => {
+        // Turnstile is optional.
+      });
   }, []);
+
+  useEffect(() => {
+    if (!turnstileSiteKey || step !== "email") {
+      return;
+    }
+    let cancelled = false;
+    void loadTurnstileScript().then(() => {
+      if (cancelled || !turnstileBoxRef.current || !window.turnstile) {
+        return;
+      }
+      if (turnstileWidgetIdRef.current) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+      }
+      turnstileWidgetIdRef.current = window.turnstile.render(turnstileBoxRef.current, {
+        sitekey: turnstileSiteKey,
+        theme: "light",
+        callback: (tok) => setTurnstileToken(tok),
+        "expired-callback": () => setTurnstileToken(""),
+        "error-callback": () => setTurnstileToken(""),
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [turnstileSiteKey, step]);
 
   useEffect(() => {
     if (step === "code") {
@@ -51,21 +139,36 @@ export default function SignInPage() {
     return () => window.clearInterval(timer);
   }, [cooldown]);
 
+  function resetTurnstile() {
+    setTurnstileToken("");
+    if (turnstileWidgetIdRef.current && window.turnstile) {
+      window.turnstile.reset(turnstileWidgetIdRef.current);
+    }
+  }
+
   async function sendCode(e: FormEvent) {
     e.preventDefault();
     const cleanEmail = email.trim();
     if (!cleanEmail) {
       return;
     }
+    if (turnstileSiteKey && !turnstileToken) {
+      setError("Please complete the verification check first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
-    const res = await authClient.emailOtp.sendVerificationOtp({
-      email: cleanEmail,
-      type: "sign-in",
-    });
+    const res = await authClient.emailOtp.sendVerificationOtp(
+      {
+        email: cleanEmail,
+        type: "sign-in",
+      },
+      turnstileToken ? { headers: { "x-turnstile-token": turnstileToken } } : undefined,
+    );
     setBusy(false);
     if (res.error) {
+      resetTurnstile();
       setError(res.error.message ?? "Could not send a sign-in code. Please try again.");
       return;
     }
@@ -78,13 +181,21 @@ export default function SignInPage() {
     if (cooldown > 0 || resending) {
       return;
     }
+    if (turnstileSiteKey && !turnstileToken) {
+      setStep("email");
+      setError("Please complete the verification check to resend a code.");
+      return;
+    }
     setResending(true);
     setError(null);
     setNotice(null);
-    const res = await authClient.emailOtp.sendVerificationOtp({
-      email: email.trim(),
-      type: "sign-in",
-    });
+    const res = await authClient.emailOtp.sendVerificationOtp(
+      {
+        email: email.trim(),
+        type: "sign-in",
+      },
+      turnstileToken ? { headers: { "x-turnstile-token": turnstileToken } } : undefined,
+    );
     setResending(false);
     if (res.error) {
       setError(res.error.message ?? "Could not resend the code.");
@@ -171,7 +282,12 @@ export default function SignInPage() {
                 placeholder="you@example.com"
               />
             </div>
-            <button type="submit" disabled={busy} className="btn primary lg full">
+            {turnstileSiteKey ? <div ref={turnstileBoxRef} aria-label="Verification check" /> : null}
+            <button
+              type="submit"
+              disabled={busy || Boolean(turnstileSiteKey && !turnstileToken)}
+              className="btn primary lg full"
+            >
               {busy ? "Sending code..." : "Send sign-in code"}
             </button>
           </form>
@@ -229,6 +345,7 @@ export default function SignInPage() {
                 type="button"
                 className="link-btn"
                 onClick={() => {
+                  resetTurnstile();
                   setStep("email");
                   setError(null);
                   setNotice(null);

@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797934062184,
+      "tag": "20261222100742_friendly_karen_page",
+      "breakpoints": true
+    }
+  ]
+}

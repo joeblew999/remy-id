@@ -1,0 +1,8 @@
+{
+  "observability": {
+    "enabled": true
+  },
+  "routes": [],
+  "workers_dev": true,
+  "preview_urls": true
+}

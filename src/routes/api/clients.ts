@@ -1,6 +1,7 @@
 // Admin-only endpoint to register first-party OAuth 2.1 / OIDC clients (e.g., remy-workforce).
-// Guarded by ADMIN_EMAILS (comma-separated) + same-origin check + authenticated session.
+// Uses Void's in-process getSession() + getAuth(c).api (no self-fetch / no Cloudflare error 1042).
 import { defineHandler } from "void";
+import { getAuth, getSession } from "void/auth";
 import { z } from "zod";
 
 const CreateClientSchema = z.object({
@@ -19,14 +20,8 @@ export const POST = defineHandler(async (c) => {
     return Response.json({ error: "Invalid origin" }, { status: 403 });
   }
 
-  // Check current session via Better Auth's mounted endpoint using the caller's cookies/headers.
-  const sessionRes = await fetch(new URL("/api/auth/get-session", url.origin), {
-    headers: req.headers,
-  });
-  const session = sessionRes.ok
-    ? ((await sessionRes.json()) as { user?: { email?: string } } | null)
-    : null;
-  const email = session?.user?.email?.toLowerCase();
+  const session = getSession();
+  const email = session?.user.email?.toLowerCase();
   if (!email) {
     return Response.json({ error: "Sign in required" }, { status: 401 });
   }
@@ -46,25 +41,16 @@ export const POST = defineHandler(async (c) => {
   }
 
   const { clientId, name, redirectUris, scopes, skipConsent } = parsed.data;
-  const createRes = await fetch(new URL("/api/auth/admin/oauth2/create-client", url.origin), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      cookie: req.headers.get("cookie") ?? "",
-      origin: url.origin,
-    },
-    body: JSON.stringify({
+  const created = await getAuth(c).api.adminCreateOAuthClient({
+    headers: req.headers,
+    body: {
       ...(clientId ? { client_id: clientId } : {}),
       client_name: name,
       redirect_uris: redirectUris,
       scope: scopes.join(" "),
       skip_consent: skipConsent,
-    }),
+    },
   });
 
-  const body = await createRes.text();
-  return new Response(body, {
-    status: createRes.status,
-    headers: { "content-type": "application/json" },
-  });
+  return Response.json(created, { status: 201 });
 });

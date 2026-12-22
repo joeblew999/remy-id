@@ -4,5 +4,24 @@
   },
   "routes": [],
   "workers_dev": true,
-  "preview_urls": true
+  "preview_urls": true,
+  "send_email": [
+    {
+      "name": "SEND_EMAIL"
+    }
+  ],
+  "vars": {
+    "__VOID_EMAIL_FROM": "remy-id <remy-id@ubuntusoftware.net>"
+  },
+  "account_id": "7384af54e33b8a54ff240371ea368440",
+  "compatibility_date": "2026-03-24",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "remy-id-db",
+      "database_id": "856ec34a-9158-4257-95f7-02fa29c0f4ec",
+      "migrations_dir": "./src/db/migrations"
+    }
+  ],
+  "name": "remy-id"
 }

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "source": {
+    "observability": {
+      "enabled": true
+    },
+    "routes": [],
+    "workers_dev": true,
+    "preview_urls": true
+  },
+  "resolved": {
+    "observability": {
+      "enabled": true
+    },
+    "routes": [],
+    "workers_dev": true,
+    "preview_urls": true,
+    "send_email": [
+      {
+        "name": "SEND_EMAIL"
+      }
+    ],
+    "vars": {
+      "__VOID_EMAIL_FROM": "remy-id <remy-id@ubuntusoftware.net>"
+    },
+    "account_id": "7384af54e33b8a54ff240371ea368440",
+    "compatibility_date": "2026-03-24",
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "remy-id-db",
+        "database_id": "856ec34a-9158-4257-95f7-02fa29c0f4ec",
+        "migrations_dir": "./src/db/migrations"
+      }
+    ],
+    "name": "remy-id"
+  },
+  "text": "{\n  \"observability\": {\n    \"enabled\": true\n  },\n  \"routes\": [],\n  \"workers_dev\": true,\n  \"preview_urls\": true,\n  \"send_email\": [\n    {\n      \"name\": \"SEND_EMAIL\"\n    }\n  ],\n  \"vars\": {\n    \"__VOID_EMAIL_FROM\": \"remy-id <remy-id@ubuntusoftware.net>\"\n  },\n  \"account_id\": \"7384af54e33b8a54ff240371ea368440\",\n  \"compatibility_date\": \"2026-03-24\",\n  \"d1_databases\": [\n    {\n      \"binding\": \"DB\",\n      \"database_name\": \"remy-id-db\",\n      \"database_id\": \"856ec34a-9158-4257-95f7-02fa29c0f4ec\",\n      \"migrations_dir\": \"./src/db/migrations\"\n    }\n  ],\n  \"name\": \"remy-id\"\n}\n"
+}

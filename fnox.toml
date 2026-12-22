@@ -19,5 +19,6 @@ folder = "Projects/remy-id"
 CLOUDFLARE_API_TOKEN = { provider = "shared", value = "CLOUDFLARE_API_TOKEN" }
 CLOUDFLARE_ACCOUNT_ID = { provider = "shared", value = "CLOUDFLARE_ACCOUNT_ID" }
 
-# Better Auth signing secret (32+ random bytes). Generate once and store in Projects/remy-id.
+# Better Auth signing secret (32+ random bytes) and admin allowlist (managed by bun run setup:secrets).
 BETTER_AUTH_SECRET = { provider = "project", value = "BETTER_AUTH_SECRET", if_missing = "warn" }
+ADMIN_EMAILS = { provider = "project", value = "ADMIN_EMAILS", if_missing = "warn" }

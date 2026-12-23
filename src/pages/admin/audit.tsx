@@ -1,7 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { AdminNav } from "../../components/AdminNav";
+import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
@@ -123,19 +123,30 @@ export default function AdminAuditPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Admin console
-        </span>
-        <h1 className="text-3xl font-semibold tracking-tight">Audit log</h1>
-        <p className="text-sm text-foreground/80">
-          Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants
-          across Remy ID.
-        </p>
-      </header>
-
+    <AdminLayout
+      current="/admin/audit"
+      title="Audit log"
+      description="Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants."
+      actions={
+        status === "ready" ? (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
+              disabled={pruning}
+              onClick={() => void pruneOld()}
+            >
+              {pruning ? "Pruning..." : "Prune >90d"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
       {status === "loading" ? (
         <p className="text-sm text-muted-foreground">Loading audit events...</p>
       ) : status === "signed_out" ? (
@@ -184,25 +195,6 @@ export default function AdminAuditPage() {
               <span className="text-xs text-muted-foreground">Admin</span>
               <div className="mt-1 text-2xl font-semibold">{summary.admin}</div>
             </Card>
-          </div>
-
-          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-            <AdminNav current="/admin/audit" />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
-                disabled={pruning}
-                onClick={() => void pruneOld()}
-              >
-                {pruning ? "Pruning..." : "Prune >90d"}
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => void load()}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                Refresh
-              </Button>
-            </div>
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -305,6 +297,6 @@ export default function AdminAuditPage() {
           )}
         </>
       )}
-    </div>
+    </AdminLayout>
   );
 }

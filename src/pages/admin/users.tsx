@@ -1,7 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { AdminNav } from "../../components/AdminNav";
+import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card, CardContent, CardHeader } from "../../components/ui/card";
@@ -104,19 +104,19 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Admin console
-        </span>
-        <h1 className="text-3xl font-semibold tracking-tight">Users & sessions</h1>
-        <p className="text-sm text-foreground/80">
-          Inspect Remy ID accounts, see active browser sessions, and revoke all sessions for a user
-          in one click.
-        </p>
-      </header>
-
+    <AdminLayout
+      current="/admin/users"
+      title="Users & sessions"
+      description="Inspect Remy ID accounts, see active browser sessions, and revoke all sessions in one click."
+      actions={
+        status === "ready" ? (
+          <Button variant="outline" size="sm" onClick={() => void loadUsers()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
+          </Button>
+        ) : undefined
+      }
+    >
       {status === "loading" ? (
         <p className="text-sm text-muted-foreground">Loading users...</p>
       ) : status === "signed_out" ? (
@@ -161,19 +161,6 @@ export default function AdminUsersPage() {
               <span className="text-xs text-muted-foreground">Active sessions</span>
               <div className="mt-1 text-2xl font-semibold">{summary.activeSessions}</div>
             </Card>
-          </div>
-
-          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-            <AdminNav current="/admin/users" />
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start sm:self-auto"
-              onClick={() => void loadUsers()}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh
-            </Button>
           </div>
 
           <form
@@ -252,6 +239,6 @@ export default function AdminUsersPage() {
           )}
         </>
       )}
-    </div>
+    </AdminLayout>
   );
 }

@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { AdminNav } from "../../components/AdminNav";
+import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card, CardContent, CardHeader } from "../../components/ui/card";
@@ -98,19 +98,30 @@ export default function AdminKeysPage() {
   const expiredCount = keys.filter((k) => k.status === "expired").length;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Admin console
-        </span>
-        <h1 className="text-3xl font-semibold tracking-tight">Signing keys</h1>
-        <p className="text-sm text-foreground/80">
-          Inspect JWKS key status, retire old keys with a 25-hour grace period so in-flight tokens
-          stay valid, and prune expired entries.
-        </p>
-      </header>
-
+    <AdminLayout
+      current="/admin/keys"
+      title="Signing keys"
+      description="Inspect JWKS key status, retire old keys with a 25-hour grace period, and prune expired entries."
+      actions={
+        status === "ready" ? (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
+              disabled={busyId === "prune" || expiredCount === 0}
+              onClick={() => void pruneExpired()}
+            >
+              {busyId === "prune" ? "Pruning..." : `Prune expired (${expiredCount})`}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void loadKeys()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
       {status === "loading" ? (
         <p className="text-sm text-muted-foreground">Loading JWKS metadata...</p>
       ) : status === "signed_out" ? (
@@ -141,25 +152,6 @@ export default function AdminKeysPage() {
               {error}
             </p>
           ) : null}
-
-          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-            <AdminNav current="/admin/keys" />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
-                disabled={busyId === "prune" || expiredCount === 0}
-                onClick={() => void pruneExpired()}
-              >
-                {busyId === "prune" ? "Pruning..." : `Prune expired (${expiredCount})`}
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => void loadKeys()}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                Refresh
-              </Button>
-            </div>
-          </div>
 
           <p className="text-xs text-muted-foreground">
             {keys.length} {keys.length === 1 ? "key" : "keys"} in JWKS
@@ -214,6 +206,6 @@ export default function AdminKeysPage() {
           )}
         </>
       )}
-    </div>
+    </AdminLayout>
   );
 }

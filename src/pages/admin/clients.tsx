@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { AdminNav } from "../../components/AdminNav";
+import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card, CardContent, CardHeader } from "../../components/ui/card";
@@ -247,19 +247,18 @@ export default function AdminClientsPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Admin console
-        </span>
-        <h1 className="text-3xl font-semibold tracking-tight">OAuth clients</h1>
-        <p className="text-sm text-foreground/80">
-          Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients
-          allowed on Remy ID.
-        </p>
-      </header>
-
+    <AdminLayout
+      current="/admin/clients"
+      title="OAuth clients"
+      description="Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients."
+      actions={
+        status === "ready" ? (
+          <Button size="sm" onClick={() => setShowCreate((v) => !v)}>
+            {showCreate ? "Cancel" : "Register client"}
+          </Button>
+        ) : undefined
+      }
+    >
       {status === "loading" ? (
         <p className="text-sm text-muted-foreground">Loading registered apps...</p>
       ) : status === "signed_out" ? (
@@ -318,17 +317,6 @@ export default function AdminClientsPage() {
               {error}
             </p>
           ) : null}
-
-          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-            <AdminNav current="/admin/clients" />
-            <Button
-              size="sm"
-              className="self-start sm:self-auto"
-              onClick={() => setShowCreate((v) => !v)}
-            >
-              {showCreate ? "Cancel" : "Register client"}
-            </Button>
-          </div>
 
           {showCreate ? (
             <Card>
@@ -587,6 +575,6 @@ export default function AdminClientsPage() {
           </div>
         </>
       )}
-    </div>
+    </AdminLayout>
   );
 }

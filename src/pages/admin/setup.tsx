@@ -4,7 +4,7 @@
 // Secret *values* never cross the browser — only key names, booleans, public hints, and URLs.
 import { Check, ChevronDown, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { AdminNav } from "../../components/AdminNav";
+import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import {
@@ -176,20 +176,19 @@ export default function AdminSetupPage() {
   }, []);
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Admin console
-        </span>
-        <h1 className="text-3xl font-semibold tracking-tight">Setup guide</h1>
-        <p className="text-sm leading-relaxed text-foreground/80">
-          <strong>Web GUI</strong> shows live status, warnings, and copy-ready URLs.{" "}
-          <strong>Terminal</strong> (<code className="font-mono text-xs">bun run setup</code>) saves
-          secrets to NodeWarden, checks drift, and syncs to Cloudflare.
-        </p>
-      </header>
-
+    <AdminLayout
+      current="/admin/setup"
+      title="Setup guide"
+      description="Live status, warnings, and copy-ready URLs. Run bun run setup in Terminal to save secrets and sync."
+      actions={
+        status === "ready" ? (
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={refreshing}>
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+            Refresh status
+          </Button>
+        ) : undefined
+      }
+    >
       {status === "loading" ? (
         <p className="text-sm text-muted-foreground">Loading live setup status...</p>
       ) : status === "signed_out" ? (
@@ -215,20 +214,6 @@ export default function AdminSetupPage() {
               {error}
             </div>
           ) : null}
-
-          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-            <AdminNav current="/admin/setup" />
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start sm:self-auto"
-              onClick={() => void load()}
-              disabled={refreshing}
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
-              Refresh status
-            </Button>
-          </div>
 
           {setup?.nextAction ? (
             <Card className="border-primary/30 bg-card">
@@ -457,6 +442,6 @@ export default function AdminSetupPage() {
           })}
         </>
       )}
-    </div>
+    </AdminLayout>
   );
 }

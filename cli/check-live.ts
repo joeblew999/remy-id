@@ -22,8 +22,9 @@ const configRes = await fetch(`${base}/api/config`);
 if (!configRes.ok) {
   throw new Error(`/api/config failed: ${configRes.status}`);
 }
-const cfg = (await configRes.json()) as { turnstileSiteKey?: string | null };
+const cfg = (await configRes.json()) as { turnstileSiteKey?: string | null; googleEnabled?: boolean };
 console.log("OK /api/config turnstile:", cfg.turnstileSiteKey ? "enabled" : "disabled");
+console.log("OK /api/config google:", cfg.googleEnabled ? "enabled" : "disabled");
 
 const routes = [
   "/sign-in",

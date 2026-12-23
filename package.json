@@ -23,7 +23,8 @@
     "setup:secrets": "fnox exec -- bun cli/setup-secrets.ts",
     "register:client": "fnox exec -- bun cli/register-client.ts",
     "smoke": "bun cli/check-live.ts",
-    "setup:turnstile": "fnox exec -- bun cli/setup-turnstile.ts"
+    "setup:turnstile": "fnox exec -- bun cli/setup-turnstile.ts",
+    "setup:google": "fnox exec -- bun cli/setup-google.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",

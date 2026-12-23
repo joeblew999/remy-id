@@ -22,7 +22,8 @@
     "secret:admins": "fnox exec -- void secret put ADMIN_EMAILS",
     "setup:secrets": "fnox exec -- bun cli/setup-secrets.ts",
     "register:client": "fnox exec -- bun cli/register-client.ts",
-    "smoke": "bun cli/check-live.ts"
+    "smoke": "bun cli/check-live.ts",
+    "setup:turnstile": "fnox exec -- bun cli/setup-turnstile.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",

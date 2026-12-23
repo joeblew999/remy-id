@@ -168,6 +168,32 @@ export default defineAuth(({ defaults, env }) => {
               meta,
             }),
           );
+          return;
+        }
+        if (ctx.path === "/callback/google" || ctx.path.startsWith("/callback/")) {
+          const provider = ctx.path.slice("/callback/".length) || "oauth";
+          const newSessionEmail =
+            (ctx.context as { newSession?: { user?: { email?: string } } } | undefined)?.newSession?.user?.email?.toLowerCase() ??
+            null;
+          const returned = ctx.context.returned;
+          const redirectLocation = returned instanceof Response ? returned.headers.get("location") ?? "" : "";
+          const redirectHasError = redirectLocation.includes("error=");
+          const failed =
+            returned instanceof APIError ||
+            redirectHasError ||
+            (returned instanceof Response && returned.status >= 400) ||
+            !newSessionEmail;
+          waitUntil(
+            logAudit(targetDb, {
+              action: failed ? "auth.sign_in_failed" : "auth.sign_in",
+              actorEmail: newSessionEmail,
+              target: provider,
+              detail: failed
+                ? `Failed to sign in with ${provider}`
+                : `Signed in with ${provider}`,
+              meta,
+            }),
+          );
         }
       }),
     },

@@ -102,10 +102,20 @@ function copyToClipboard(text: string): boolean {
   return res.ok;
 }
 
+function detectProjectRef(): string | null {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+  const match = clientId.match(/^(\d+)-/);
+  if (match) {
+    return match[1];
+  }
+  const projectId = process.env.GCP_PROJECT_ID?.trim() ?? "";
+  return projectId || null;
+}
+
 function openCredentialsConsole() {
-  const projectId = process.env.GCP_PROJECT_ID?.trim();
+  const projectRef = detectProjectRef();
   const base = "https://console.cloud.google.com/apis/credentials";
-  const url = projectId ? `${base}?project=${encodeURIComponent(projectId)}` : base;
+  const url = projectRef ? `${base}?project=${encodeURIComponent(projectRef)}` : base;
   if (process.platform === "darwin") {
     const res = run(["open", url]);
     if (res.ok) {

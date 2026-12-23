@@ -6,9 +6,11 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
-import { isAdminEmail, type D1DatabaseLike } from "./lib/admin";
+import { isAdminEmail } from "./lib/admin";
+import type { D1DatabaseLike } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
 import { isClientStaffOnly } from "./lib/policy";
+import { APPLE_TRUSTED_ORIGIN, readStringProp } from "./lib/setup-spec";
 
 export const CODE_MINUTES = 10;
 
@@ -17,7 +19,9 @@ async function staffClaimsFor(email: string | null | undefined): Promise<{ staff
   return { staff };
 }
 
-async function readSecret(key: "TURNSTILE_SECRET_KEY" | "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET"): Promise<string> {
+async function readSecret(
+  key: "TURNSTILE_SECRET_KEY" | "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET",
+): Promise<string> {
   try {
     const { env: voidEnv } = await import("void/env");
     return ((voidEnv as unknown as Record<string, string | undefined>)[key] ?? "").trim();
@@ -26,7 +30,11 @@ async function readSecret(key: "TURNSTILE_SECRET_KEY" | "GOOGLE_CLIENT_ID" | "GO
   }
 }
 
-async function verifyTurnstileToken(token: string, secret: string, remoteIp: string | null): Promise<boolean> {
+async function verifyTurnstileToken(
+  token: string,
+  secret: string,
+  remoteIp: string | null,
+): Promise<boolean> {
   const body = new URLSearchParams({ secret, response: token });
   if (remoteIp) {
     body.set("remoteip", remoteIp);
@@ -48,28 +56,26 @@ function getDbFromCtx(ctx: unknown): D1DatabaseLike | undefined {
 }
 
 export default defineAuth(({ defaults, env }) => {
-  const runtimeEnv = env as unknown as {
-    DB?: D1DatabaseLike;
-    GOOGLE_CLIENT_ID?: string;
-    GOOGLE_CLIENT_SECRET?: string;
-  } | undefined;
-  const db = runtimeEnv?.DB;
-  const googleClientId = runtimeEnv?.GOOGLE_CLIENT_ID?.trim() ?? "";
-  const googleClientSecret = runtimeEnv?.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+  const db = (env as { DB?: D1DatabaseLike } | undefined)?.DB;
+  const googleClientId = readStringProp(env, "GOOGLE_CLIENT_ID");
+  const googleClientSecret = readStringProp(env, "GOOGLE_CLIENT_SECRET");
+  const appleClientId = readStringProp(env, "APPLE_CLIENT_ID");
+  const appleClientSecret = readStringProp(env, "APPLE_CLIENT_SECRET");
+  const hasGoogle = Boolean(googleClientId && googleClientSecret);
+  const hasApple = Boolean(appleClientId && appleClientSecret);
+  const socialProviders: Record<string, { clientId: string; clientSecret: string }> = {};
+  if (hasGoogle) {
+    socialProviders.google = { clientId: googleClientId, clientSecret: googleClientSecret };
+  }
+  if (hasApple) {
+    socialProviders.apple = { clientId: appleClientId, clientSecret: appleClientSecret };
+  }
 
   return {
     ...defaults,
     emailAndPassword: { ...defaults.emailAndPassword, enabled: false },
-    ...(googleClientId && googleClientSecret
-      ? {
-          socialProviders: {
-            google: {
-              clientId: googleClientId,
-              clientSecret: googleClientSecret,
-            },
-          },
-        }
-      : {}),
+    ...(hasApple ? { trustedOrigins: [APPLE_TRUSTED_ORIGIN] } : {}),
+    ...(hasGoogle || hasApple ? { socialProviders } : {}),
     rateLimit: {
       enabled: true,
       window: 60,
@@ -91,8 +97,9 @@ export default defineAuth(({ defaults, env }) => {
             (ctx.body as { client_id?: string } | undefined)?.client_id?.trim() ??
             "";
           const sessionEmail =
-            (ctx.context as { session?: { user?: { email?: string } } } | undefined)?.session?.user?.email?.toLowerCase() ??
-            null;
+            (
+              ctx.context as { session?: { user?: { email?: string } } } | undefined
+            )?.session?.user?.email?.toLowerCase() ?? null;
           if (clientId && sessionEmail && (await isClientStaffOnly(targetDb, clientId))) {
             const allowed = await isAdminEmail(sessionEmail);
             if (!allowed) {
@@ -143,7 +150,8 @@ export default defineAuth(({ defaults, env }) => {
         if (ctx.path === "/email-otp/send-verification-otp") {
           const email = (ctx.body as { email?: string } | undefined)?.email?.toLowerCase() ?? null;
           const returned = ctx.context.returned;
-          const failed = returned instanceof APIError || (returned instanceof Response && !returned.ok);
+          const failed =
+            returned instanceof APIError || (returned instanceof Response && !returned.ok);
           waitUntil(
             logAudit(targetDb, {
               action: failed ? "auth.otp_send_failed" : "auth.otp_sent",
@@ -158,7 +166,8 @@ export default defineAuth(({ defaults, env }) => {
         if (ctx.path === "/sign-in/email-otp") {
           const email = (ctx.body as { email?: string } | undefined)?.email?.toLowerCase() ?? null;
           const returned = ctx.context.returned;
-          const failed = returned instanceof APIError || (returned instanceof Response && !returned.ok);
+          const failed =
+            returned instanceof APIError || (returned instanceof Response && !returned.ok);
           waitUntil(
             logAudit(targetDb, {
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
@@ -173,10 +182,12 @@ export default defineAuth(({ defaults, env }) => {
         if (ctx.path === "/callback/google" || ctx.path.startsWith("/callback/")) {
           const provider = ctx.path.slice("/callback/".length) || "oauth";
           const newSessionEmail =
-            (ctx.context as { newSession?: { user?: { email?: string } } } | undefined)?.newSession?.user?.email?.toLowerCase() ??
-            null;
+            (
+              ctx.context as { newSession?: { user?: { email?: string } } } | undefined
+            )?.newSession?.user?.email?.toLowerCase() ?? null;
           const returned = ctx.context.returned;
-          const redirectLocation = returned instanceof Response ? returned.headers.get("location") ?? "" : "";
+          const redirectLocation =
+            returned instanceof Response ? (returned.headers.get("location") ?? "") : "";
           const redirectHasError = redirectLocation.includes("error=");
           const failed =
             returned instanceof APIError ||
@@ -188,9 +199,7 @@ export default defineAuth(({ defaults, env }) => {
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
               actorEmail: newSessionEmail,
               target: provider,
-              detail: failed
-                ? `Failed to sign in with ${provider}`
-                : `Signed in with ${provider}`,
+              detail: failed ? `Failed to sign in with ${provider}` : `Signed in with ${provider}`,
               meta,
             }),
           );

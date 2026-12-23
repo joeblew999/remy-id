@@ -1,15 +1,22 @@
 // Single source of truth for remy-id's admin/setup API (oRPC contract).
 // Shared by the Admin Setup Guide UI (/admin/setup), smoke checks, and CLI tools.
-// Secret *values* never cross this contract — only booleans, URLs, folder names, and setup specs.
+// Secret *values* never cross this contract — only booleans, key names, URLs, and setup specs.
 import { oc } from "@orpc/contract";
 import { z } from "zod";
 
 export const ProviderIdSchema = z.enum(["google", "apple"]);
-export const ProviderStateSchema = z.enum(["enabled", "not_configured", "planned"]);
+export const ProviderStateSchema = z.enum(["enabled", "partial", "not_configured", "planned"]);
 
 export const CopyFieldSchema = z.object({
   label: z.string(),
   value: z.string(),
+});
+
+export const ChecklistItemSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  done: z.boolean(),
+  detail: z.string(),
 });
 
 export const SetupStepSchema = z.object({
@@ -28,6 +35,8 @@ export const ProviderSetupSchema = z.object({
   state: ProviderStateSchema,
   vaultFolder: z.string(),
   secretNames: z.array(z.string()),
+  configuredKeys: z.array(z.string()),
+  missingKeys: z.array(z.string()),
   callbackUrl: z.string(),
   setupCommand: z.string().nullable(),
   openCommand: z.string().nullable(),
@@ -41,7 +50,25 @@ export const SetupStatusSchema = z.object({
   emailOtpEnabled: z.boolean(),
   turnstileEnabled: z.boolean(),
   adminEmail: z.string().nullable(),
+  readiness: z.array(ChecklistItemSchema),
+  progress: z.object({
+    completed: z.number(),
+    total: z.number(),
+  }),
   providers: z.array(ProviderSetupSchema),
+});
+
+export const MeUserSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string().nullable(),
+  emailVerified: z.boolean(),
+});
+
+export const MeResponseSchema = z.object({
+  signedIn: z.boolean(),
+  isAdmin: z.boolean(),
+  user: MeUserSchema.nullable(),
 });
 
 export const contract = {
@@ -51,5 +78,8 @@ export const contract = {
 };
 
 export type Contract = typeof contract;
+export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 export type ProviderSetup = z.infer<typeof ProviderSetupSchema>;
 export type SetupStatus = z.infer<typeof SetupStatusSchema>;
+export type MeUser = z.infer<typeof MeUserSchema>;
+export type MeResponse = z.infer<typeof MeResponseSchema>;

@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { AdminNav } from "../../components/AdminNav";
 
 type CategoryFilter = "all" | "auth" | "admin";
 type OutcomeFilter = "all" | "success" | "failure";
@@ -35,7 +37,7 @@ function formatWhen(ms: number): string {
 
 export default function AdminAuditPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
-  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [events, setEvents] = useState<Array<AuditEvent>>([]);
   const [summary, setSummary] = useState<AuditSummary24h>({
     total: 0,
     succeeded: 0,
@@ -78,7 +80,7 @@ export default function AdminAuditPage() {
       return;
     }
     const data = (await res.json()) as {
-      events?: AuditEvent[];
+      events?: Array<AuditEvent>;
       summary24h?: AuditSummary24h;
     };
     setEvents(data.events ?? []);
@@ -125,7 +127,8 @@ export default function AdminAuditPage() {
         </span>
         <h1 className="auth-h1">Audit log</h1>
         <p className="auth-lead">
-          Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants across Remy ID.
+          Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants
+          across Remy ID.
         </p>
       </div>
 
@@ -181,15 +184,7 @@ export default function AdminAuditPage() {
               {events.length} {events.length === 1 ? "event" : "events"} shown
             </span>
             <div className="row-actions">
-              <a href="/admin/clients" className="btn sm">
-                OAuth clients
-              </a>
-              <a href="/admin/users" className="btn sm">
-                Users
-              </a>
-              <a href="/admin/keys" className="btn sm">
-                Signing keys
-              </a>
+              <AdminNav current="/admin/audit" />
               <button
                 type="button"
                 className="btn sm danger-outline"

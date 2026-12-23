@@ -71,7 +71,7 @@ export default function SignInPage() {
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
-  const [googleBusy, setGoogleBusy] = useState(false);
+  const [socialBusy, setSocialBusy] = useState<"google" | "apple" | null>(null);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -79,18 +79,25 @@ export default function SignInPage() {
   const [appName, setAppName] = useState<string | null>(null);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [appleEnabled, setAppleEnabled] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string>("");
   const codeInputRef = useRef<HTMLInputElement>(null);
   const turnstileBoxRef = useRef<HTMLDivElement>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
+
+  const hasSocial = googleEnabled || appleEnabled;
 
   useEffect(() => {
     setAppName(readAppName());
     void fetch("/api/config")
       .then((r) =>
         r.ok
-          ? (r.json() as Promise<{ turnstileSiteKey?: string | null; googleEnabled?: boolean }>)
-          : { turnstileSiteKey: null, googleEnabled: false },
+          ? (r.json() as Promise<{
+              turnstileSiteKey?: string | null;
+              googleEnabled?: boolean;
+              appleEnabled?: boolean;
+            }>)
+          : { turnstileSiteKey: null, googleEnabled: false, appleEnabled: false },
       )
       .then((cfg) => {
         if (cfg.turnstileSiteKey) {
@@ -98,6 +105,9 @@ export default function SignInPage() {
         }
         if (cfg.googleEnabled) {
           setGoogleEnabled(true);
+        }
+        if (cfg.appleEnabled) {
+          setAppleEnabled(true);
         }
       })
       .catch(() => {
@@ -158,18 +168,21 @@ export default function SignInPage() {
     }
   }
 
-  async function signInWithGoogle() {
-    setGoogleBusy(true);
+  async function signInWithProvider(provider: "google" | "apple") {
+    setSocialBusy(provider);
     setError(null);
     setNotice(null);
     const callbackURL = `${window.location.pathname}${window.location.search}` || "/account";
     const res = await authClient.signIn.social({
-      provider: "google",
+      provider,
       callbackURL: window.location.search.includes("sig=") ? callbackURL : "/account",
     });
     if (res?.error) {
-      setGoogleBusy(false);
-      setError(res.error.message ?? "Could not start Google sign-in.");
+      setSocialBusy(null);
+      setError(
+        res.error.message ??
+          `Could not start ${provider === "apple" ? "Apple" : "Google"} sign-in.`,
+      );
     }
   }
 
@@ -268,6 +281,14 @@ export default function SignInPage() {
   }
 
   const activeIndex = Math.min(otp.length, 5);
+  const socialLead =
+    googleEnabled && appleEnabled
+      ? "Sign in with Google, Apple, or get a 6-digit code by email."
+      : googleEnabled
+        ? "Sign in with Google or get a 6-digit code by email."
+        : appleEnabled
+          ? "Sign in with Apple or get a 6-digit code by email."
+          : "Enter your email address and we will send a 6-digit code to sign you in.";
 
   return (
     <>
@@ -279,11 +300,7 @@ export default function SignInPage() {
         <h1 className="auth-h1">{step === "email" ? "Sign in to Remy" : "Check your email"}</h1>
         <p className="auth-lead">
           {step === "email" ? (
-            googleEnabled ? (
-              "Sign in with Google or get a 6-digit code by email."
-            ) : (
-              "Enter your email address and we will send a 6-digit code to sign you in."
-            )
+            socialLead
           ) : (
             <>
               We sent a 6-digit code to <strong>{email.trim()}</strong>.
@@ -294,34 +311,52 @@ export default function SignInPage() {
 
       {step === "email" ? (
         <section className="step" aria-label="Sign in options">
-          {googleEnabled ? (
+          {hasSocial ? (
             <div className="social-block">
-              <button
-                type="button"
-                className="btn btn-google lg full"
-                disabled={googleBusy}
-                onClick={() => void signInWithGoogle()}
-              >
-                <svg className="google-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.84z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.96-1.07 7.94-2.9l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.28v3.11A12 12 0 0 0 12 24z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.28a7.16 7.16 0 0 1 0-4.56V6.61H1.28a12 12 0 0 0 0 10.78l4-3.11z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.61l4 3.11C6.23 6.87 8.88 4.76 12 4.76z"
-                  />
-                </svg>
-                {googleBusy ? "Redirecting to Google..." : "Continue with Google"}
-              </button>
+              {googleEnabled ? (
+                <button
+                  type="button"
+                  className="btn btn-google lg full"
+                  disabled={socialBusy !== null}
+                  onClick={() => void signInWithProvider("google")}
+                >
+                  <svg className="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.84z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.96-1.07 7.94-2.9l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.28v3.11A12 12 0 0 0 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.28a7.16 7.16 0 0 1 0-4.56V6.61H1.28a12 12 0 0 0 0 10.78l4-3.11z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.61l4 3.11C6.23 6.87 8.88 4.76 12 4.76z"
+                    />
+                  </svg>
+                  {socialBusy === "google" ? "Redirecting to Google..." : "Continue with Google"}
+                </button>
+              ) : null}
+              {appleEnabled ? (
+                <button
+                  type="button"
+                  className="btn btn-google lg full"
+                  disabled={socialBusy !== null}
+                  onClick={() => void signInWithProvider("apple")}
+                >
+                  <svg className="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M17.05 20.28c-.98.95-2.05.88-3.08.4-1.09-.5-2.08-.48-3.24 0-1.44.62-2.2.44-3.06-.4C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.53 4.08zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
+                    />
+                  </svg>
+                  {socialBusy === "apple" ? "Redirecting to Apple..." : "Continue with Apple"}
+                </button>
+              ) : null}
               <div className="or-divider" role="separator">
                 <span>or</span>
               </div>
@@ -342,7 +377,7 @@ export default function SignInPage() {
                 className="input"
                 type="email"
                 required
-                autoFocus={!googleEnabled}
+                autoFocus={!hasSocial}
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

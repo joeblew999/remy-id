@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AdminNav } from "../../components/AdminNav";
 
 interface JwksKeyItem {
   id: string;
@@ -132,18 +133,7 @@ export default function AdminKeysPage() {
               {keys.length} {keys.length === 1 ? "key" : "keys"} in JWKS
             </span>
             <div className="row-actions">
-              <a href="/admin/clients" className="btn sm">
-                OAuth clients
-              </a>
-              <a href="/admin/users" className="btn sm">
-                Users
-              </a>
-              <a href="/admin/audit" className="btn sm">
-                Audit log
-              </a>
-              <a href="/admin/setup" className="btn sm">
-                Setup guide
-              </a>
+              <AdminNav current="/admin/keys" />
               <button
                 type="button"
                 className="btn sm danger-outline"

@@ -25,7 +25,9 @@
     "smoke": "bun cli/check-live.ts",
     "setup:turnstile": "fnox exec -- bun cli/setup-turnstile.ts",
     "setup:google": "fnox exec -- bun cli/setup-google.ts",
-    "setup:google:open": "fnox exec -- bun cli/setup-google.ts --open"
+    "setup:google:open": "fnox exec -- bun cli/setup-google.ts --open",
+    "setup:apple": "fnox exec -- bun cli/setup-apple.ts",
+    "setup:apple:open": "fnox exec -- bun cli/setup-apple.ts --open"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",

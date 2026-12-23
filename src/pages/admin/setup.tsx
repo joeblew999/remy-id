@@ -1,8 +1,10 @@
 // Integrated Admin Setup Guide powered by oRPC (`rpc.setup.status`).
-// Renders live provider status and copy-ready checklists dynamically for every provider
-// defined in src/app/router.ts (Google today, Apple next). Secrets never cross the browser.
+// Shows live idempotent readiness progress (X / Y configured) from nothing to ready
+// for Email OTP, Turnstile, Google Sign-In, and Sign in with Apple.
+// Secret *values* never cross the browser — only key names, booleans, and URLs.
 import { useEffect, useState } from "react";
-import type { ProviderSetup, SetupStatus } from "../../contract";
+import { AdminNav } from "../../components/AdminNav";
+import type { MeResponse, ProviderSetup, SetupStatus } from "../../contract";
 import { rpc } from "../../lib/rpc-client";
 
 const STORAGE_KEY = "remy_id_setup_steps_v2";
@@ -60,6 +62,9 @@ function stateBadge(state: ProviderSetup["state"]) {
   if (state === "enabled") {
     return <span className="badge-ok">Enabled</span>;
   }
+  if (state === "partial") {
+    return <span className="badge-danger">Partial</span>;
+  }
   if (state === "planned") {
     return <span className="badge-muted">Planned</span>;
   }
@@ -79,8 +84,12 @@ export default function AdminSetupPage() {
       setStatus("signed_out");
       return;
     }
-    const me = meRes.ok ? ((await meRes.json()) as { staff?: boolean }) : null;
-    if (!me?.staff) {
+    const me = meRes.ok ? ((await meRes.json()) as MeResponse) : null;
+    if (!me?.signedIn) {
+      setStatus("signed_out");
+      return;
+    }
+    if (!me.isAdmin) {
       setStatus("forbidden");
       return;
     }
@@ -105,11 +114,15 @@ export default function AdminSetupPage() {
         setStatus("signed_out");
         return;
       }
-      const me = meRes.ok ? ((await meRes.json()) as { staff?: boolean }) : null;
+      const me = meRes.ok ? ((await meRes.json()) as MeResponse) : null;
       if (!active) {
         return;
       }
-      if (!me?.staff) {
+      if (!me?.signedIn) {
+        setStatus("signed_out");
+        return;
+      }
+      if (!me.isAdmin) {
         setStatus("forbidden");
         return;
       }
@@ -153,14 +166,10 @@ export default function AdminSetupPage() {
     }
   }
 
-  const totalSteps =
-    setup?.providers.reduce((sum, p) => sum + (p.state === "planned" ? 0 : p.steps.length), 0) ?? 0;
-  const completedSteps =
-    setup?.providers.reduce(
-      (sum, p) =>
-        sum + (p.state === "planned" ? 0 : p.steps.filter((s) => Boolean(done[s.id])).length),
-      0,
-    ) ?? 0;
+  const readinessPct =
+    setup && setup.progress.total > 0
+      ? Math.round((setup.progress.completed / setup.progress.total) * 100)
+      : 0;
 
   return (
     <div className="hub-page">
@@ -171,8 +180,8 @@ export default function AdminSetupPage() {
         </span>
         <h1 className="auth-h1">Setup guide</h1>
         <p className="auth-lead">
-          Live provider checklists driven by the shared oRPC contract. Secrets stay in NodeWarden
-          and are synced only through the CLI — never pasted into the browser.
+          Live provider readiness driven by the shared oRPC contract. Secrets stay in NodeWarden and
+          are synced only through the CLI — never pasted into the browser.
         </p>
       </div>
 
@@ -197,130 +206,159 @@ export default function AdminSetupPage() {
           ) : null}
 
           <div className="hub-section-head">
+            <AdminNav current="/admin/setup" />
             <div className="row-actions">
-              <span className={setup?.emailOtpEnabled ? "badge-ok" : "badge-muted"}>
-                Email OTP: {setup?.emailOtpEnabled ? "Ready" : "Off"}
-              </span>
-              <span className={setup?.turnstileEnabled ? "badge-ok" : "badge-muted"}>
-                Turnstile: {setup?.turnstileEnabled ? "Enabled" : "Off"}
-              </span>
-              {setup?.providers.map((p) => (
-                <span
-                  key={p.id}
-                  className={
-                    p.state === "enabled"
-                      ? "badge-ok"
-                      : p.state === "planned"
-                        ? "badge-muted"
-                        : "badge-accent"
-                  }
-                >
-                  {p.name}:{" "}
-                  {p.state === "enabled"
-                    ? "Enabled"
-                    : p.state === "planned"
-                      ? "Planned"
-                      : "Not configured"}
-                </span>
-              ))}
-            </div>
-            <div className="row-actions">
-              <a href="/admin/clients" className="btn sm">
-                OAuth clients
-              </a>
-              <a href="/admin/users" className="btn sm">
-                Users
-              </a>
-              <a href="/admin/audit" className="btn sm">
-                Audit log
-              </a>
-              <a href="/admin/keys" className="btn sm">
-                Keys
-              </a>
+              {Object.values(done).some(Boolean) ? (
+                <button type="button" className="link-btn small" onClick={resetChecklist}>
+                  Reset checkboxes
+                </button>
+              ) : null}
               <button type="button" className="btn sm" onClick={() => void load()}>
                 Refresh status
               </button>
             </div>
           </div>
 
-          {setup?.providers.map((provider) => (
-            <section
-              key={provider.id}
-              className="hub-section"
-              aria-label={`${provider.name} setup`}
-            >
+          {setup ? (
+            <section className="hub-section" aria-label="Overall setup readiness">
               <div className="hub-section-head">
-                <div className="client-title-group">
-                  <h2 className="hub-section-title">{provider.name}</h2>
-                  {stateBadge(provider.state)}
-                </div>
-                <div className="row-actions">
-                  {provider.id === "google" && totalSteps > 0 ? (
-                    <span className="small muted mono">
-                      {completedSteps}/{totalSteps} done
-                    </span>
-                  ) : null}
-                  {provider.id === "google" && completedSteps > 0 ? (
-                    <button type="button" className="link-btn small" onClick={resetChecklist}>
-                      Reset
-                    </button>
-                  ) : null}
-                </div>
+                <h2 className="hub-section-title">Overall progress</h2>
+                <span className="small muted mono">
+                  {setup.progress.completed}/{setup.progress.total} ready ({readinessPct}%)
+                </span>
               </div>
-
-              <p className="small muted">
-                NodeWarden folder: <code>{provider.vaultFolder}</code> · Keys:{" "}
-                {provider.secretNames.map((name, i) => (
-                  <span key={name}>
-                    {i > 0 ? ", " : ""}
-                    <code>{name}</code>
-                  </span>
-                ))}
-              </p>
-
-              <div className="setup-list">
-                {provider.steps.map((step) => {
-                  const checked = Boolean(done[step.id]);
-                  return (
-                    <article
-                      key={step.id}
-                      className={`setup-step${checked ? " setup-step-done" : ""}`}
-                    >
-                      <div className="setup-step-head">
-                        <label className="setup-check">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggle(step.id)}
-                          />
-                          <span className="step-n">{step.number}</span>
-                          <span className="client-name">{step.title}</span>
-                        </label>
-                        {step.actionUrl && step.actionLabel ? (
-                          <a
-                            href={step.actionUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="btn sm"
-                          >
-                            {step.actionLabel}
-                          </a>
-                        ) : null}
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={setup.progress.total}
+                aria-valuenow={setup.progress.completed}
+                style={{
+                  width: "100%",
+                  height: "8px",
+                  background: "var(--surface-2, #ebe5dc)",
+                  borderRadius: "999px",
+                  overflow: "hidden",
+                  marginBottom: "14px",
+                }}
+              >
+                <div
+                  style={{
+                    width: `${readinessPct}%`,
+                    height: "100%",
+                    background: "var(--accent, #1f5c4d)",
+                    transition: "width 180ms ease",
+                  }}
+                />
+              </div>
+              <div className="session-list">
+                {setup.readiness.map((item) => (
+                  <div key={item.id} className="session-row">
+                    <div className="list-body">
+                      <div className="row-actions">
+                        <span className="list-title">{item.label}</span>
+                        <span className={item.done ? "badge-ok" : "badge-muted"}>
+                          {item.done ? "Ready" : "Pending"}
+                        </span>
                       </div>
-                      <p className="small muted">{step.description}</p>
-                      {step.fields.map((field) => (
-                        <CopyRow
-                          key={`${step.id}:${field.label}`}
-                          label={field.label}
-                          value={field.value}
-                        />
-                      ))}
-                    </article>
-                  );
-                })}
+                      <span className="list-desc">{item.detail}</span>
+                    </div>
+                  </div>
+                ))}
               </div>
             </section>
-          ))}
+          ) : null}
+
+          {setup?.providers.map((provider) => {
+            const completed = provider.steps.filter((s) => Boolean(done[s.id])).length;
+            return (
+              <section
+                key={provider.id}
+                className="hub-section"
+                aria-label={`${provider.name} setup`}
+              >
+                <div className="hub-section-head">
+                  <div className="client-title-group">
+                    <h2 className="hub-section-title">{provider.name}</h2>
+                    {stateBadge(provider.state)}
+                  </div>
+                  <span className="small muted mono">
+                    {provider.state === "enabled"
+                      ? "All keys set"
+                      : `${completed}/${provider.steps.length} steps checked`}
+                  </span>
+                </div>
+
+                <p className="small muted">
+                  NodeWarden folder: <code>{provider.vaultFolder}</code> · Configured:{" "}
+                  {provider.configuredKeys.length > 0 ? (
+                    provider.configuredKeys.map((name, i) => (
+                      <span key={name}>
+                        {i > 0 ? ", " : ""}
+                        <code>{name}</code>
+                      </span>
+                    ))
+                  ) : (
+                    <span>none</span>
+                  )}
+                  {provider.missingKeys.length > 0 ? (
+                    <>
+                      {" "}
+                      · Missing:{" "}
+                      {provider.missingKeys.map((name, i) => (
+                        <span key={name}>
+                          {i > 0 ? ", " : ""}
+                          <code>{name}</code>
+                        </span>
+                      ))}
+                    </>
+                  ) : null}
+                </p>
+
+                <div className="setup-list">
+                  {provider.steps.map((step) => {
+                    const checked = provider.state === "enabled" || Boolean(done[step.id]);
+                    return (
+                      <article
+                        key={step.id}
+                        className={`setup-step${checked ? " setup-step-done" : ""}`}
+                      >
+                        <div className="setup-step-head">
+                          <label className="setup-check">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={provider.state === "enabled"}
+                              onChange={() => toggle(step.id)}
+                            />
+                            <span className="step-n">{step.number}</span>
+                            <span className="client-name">{step.title}</span>
+                          </label>
+                          {step.actionUrl && step.actionLabel ? (
+                            <a
+                              href={step.actionUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="btn sm"
+                            >
+                              {step.actionLabel}
+                            </a>
+                          ) : null}
+                        </div>
+                        <p className="small muted">{step.description}</p>
+                        {step.fields.map((field) => (
+                          <CopyRow
+                            key={`${step.id}:${field.label}`}
+                            label={field.label}
+                            value={field.value}
+                          />
+                        ))}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </>
       )}
     </div>

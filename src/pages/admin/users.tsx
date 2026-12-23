@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { AdminNav } from "../../components/AdminNav";
 
 interface AdminUserItem {
   id: string;
@@ -30,7 +32,7 @@ function formatWhen(ms: number | null): string {
 
 export default function AdminUsersPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
-  const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [users, setUsers] = useState<Array<AdminUserItem>>([]);
   const [summary, setSummary] = useState<UsersSummary>({
     totalUsers: 0,
     adminUsers: 0,
@@ -62,7 +64,7 @@ export default function AdminUsersPage() {
       setStatus("ready");
       return;
     }
-    const data = (await res.json()) as { users?: AdminUserItem[]; summary?: UsersSummary };
+    const data = (await res.json()) as { users?: Array<AdminUserItem>; summary?: UsersSummary };
     setUsers(data.users ?? []);
     if (data.summary) {
       setSummary(data.summary);
@@ -106,7 +108,8 @@ export default function AdminUsersPage() {
         </span>
         <h1 className="auth-h1">Users & sessions</h1>
         <p className="auth-lead">
-          Inspect Remy ID accounts, see active browser sessions, and revoke all sessions for a user in one click.
+          Inspect Remy ID accounts, see active browser sessions, and revoke all sessions for a user
+          in one click.
         </p>
       </div>
 
@@ -158,15 +161,7 @@ export default function AdminUsersPage() {
               {users.length} {users.length === 1 ? "user" : "users"} shown
             </span>
             <div className="row-actions">
-              <a href="/admin/clients" className="btn sm">
-                OAuth clients
-              </a>
-              <a href="/admin/audit" className="btn sm">
-                Audit log
-              </a>
-              <a href="/admin/keys" className="btn sm">
-                Signing keys
-              </a>
+              <AdminNav current="/admin/users" />
               <button type="button" className="btn sm" onClick={() => void loadUsers()}>
                 Refresh
               </button>

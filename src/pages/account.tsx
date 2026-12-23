@@ -1,12 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { AdminNav } from "../components/AdminNav";
+import type { MeResponse, MeUser } from "../contract";
 import { authClient } from "../lib/auth-client";
-
-interface MeUser {
-  id: string;
-  email: string;
-  name: string | null;
-  emailVerified: boolean;
-}
 
 interface LauncherApp {
   clientId: string;
@@ -17,7 +13,7 @@ interface LauncherApp {
 interface GrantItem {
   clientId: string;
   name: string;
-  scopes: string[];
+  scopes: Array<string>;
   updatedAt: number | null;
 }
 
@@ -71,9 +67,9 @@ function formatWhen(value: string | number | Date | null | undefined): string {
 export default function AccountPage() {
   const [user, setUser] = useState<MeUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [apps, setApps] = useState<LauncherApp[]>([]);
-  const [grants, setGrants] = useState<GrantItem[]>([]);
-  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [apps, setApps] = useState<Array<LauncherApp>>([]);
+  const [grants, setGrants] = useState<Array<GrantItem>>([]);
+  const [sessions, setSessions] = useState<Array<SessionItem>>([]);
   const [currentToken, setCurrentToken] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
@@ -87,8 +83,8 @@ export default function AccountPage() {
     setLoading(true);
     try {
       const [meRes, appsRes, sessionRes] = await Promise.all([
-        fetch("/api/me").then((r) => r.json() as Promise<{ signedIn: boolean; isAdmin: boolean; user: MeUser | null }>),
-        fetch("/api/apps").then((r) => r.json() as Promise<{ apps?: LauncherApp[] }>),
+        fetch("/api/me").then((r) => r.json() as Promise<MeResponse>),
+        fetch("/api/apps").then((r) => r.json() as Promise<{ apps?: Array<LauncherApp> }>),
         authClient.getSession(),
       ]);
 
@@ -101,10 +97,12 @@ export default function AccountPage() {
         setNameDraft(meRes.user.name ?? "");
         const [listRes, grantsRes] = await Promise.all([
           authClient.listSessions(),
-          fetch("/api/grants").then((r) => (r.ok ? (r.json() as Promise<{ grants?: GrantItem[] }>) : { grants: [] })),
+          fetch("/api/grants").then((r) =>
+            r.ok ? (r.json() as Promise<{ grants?: Array<GrantItem> }>) : { grants: [] },
+          ),
         ]);
         if (Array.isArray(listRes.data)) {
-          setSessions(listRes.data as SessionItem[]);
+          setSessions(listRes.data);
         }
         setGrants(grantsRes.grants ?? []);
       } else {
@@ -205,7 +203,9 @@ export default function AccountPage() {
           <span className="auth-eyebrow-dot" />
           Account hub
         </span>
-        <h1 className="auth-h1">{loading ? "Loading account" : user ? "Your Remy ID" : "Not signed in"}</h1>
+        <h1 className="auth-h1">
+          {loading ? "Loading account" : user ? "Your Remy ID" : "Not signed in"}
+        </h1>
         <p className="auth-lead">
           {loading
             ? "Checking your active session and connected apps."
@@ -265,19 +265,19 @@ export default function AccountPage() {
             </form>
           </section>
 
+          {isAdmin ? (
+            <section className="hub-section" aria-label="Admin console">
+              <div className="hub-section-head">
+                <h2 className="hub-section-title">Admin console</h2>
+                <span className="small muted">Staff only</span>
+              </div>
+              <AdminNav />
+            </section>
+          ) : null}
+
           <section className="hub-section" aria-label="Your Remy apps">
             <div className="hub-section-head">
               <h2 className="hub-section-title">Remy apps</h2>
-              {isAdmin ? (
-                <div className="row-actions">
-                  <a href="/admin/clients" className="small">
-                    OAuth clients
-                  </a>
-                  <a href="/admin/audit" className="small">
-                    Audit log
-                  </a>
-                </div>
-              ) : null}
             </div>
             {apps.length > 0 ? (
               <div className="app-grid">
@@ -289,7 +289,9 @@ export default function AccountPage() {
                         ↗
                       </span>
                     </div>
-                    <span className="app-card-url">{app.launchUrl.replace(/^https?:\/\//, "")}</span>
+                    <span className="app-card-url">
+                      {app.launchUrl.replace(/^https?:\/\//, "")}
+                    </span>
                   </a>
                 ))}
               </div>
@@ -343,7 +345,9 @@ export default function AccountPage() {
                   disabled={revokingId === "others"}
                   onClick={revokeOthers}
                 >
-                  {revokingId === "others" ? "Signing out..." : `Sign out ${otherSessionsCount} other`}
+                  {revokingId === "others"
+                    ? "Signing out..."
+                    : `Sign out ${otherSessionsCount} other`}
                 </button>
               ) : null}
             </div>

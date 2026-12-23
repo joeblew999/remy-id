@@ -1,5 +1,6 @@
-// Live smoke test for remy-id: checks /health, OIDC discovery, config, pages, and oRPC setup status.
+// Live smoke test for remy-id: checks /health, OIDC discovery, config, pages, and setup progress.
 import { REMY_ID_PRIMARY_HOST } from "../src/lib/setup-spec";
+import { say } from "./_lib";
 
 const base = process.env.REMY_ID_URL ?? `https://${REMY_ID_PRIMARY_HOST}`;
 
@@ -7,7 +8,7 @@ const healthRes = await fetch(`${base}/health`);
 if (!healthRes.ok) {
   throw new Error(`/health failed: ${healthRes.status} ${await healthRes.text()}`);
 }
-console.log("OK /health:", await healthRes.json());
+say(`OK /health: ${JSON.stringify(await healthRes.json())}`);
 
 const oidcRes = await fetch(`${base}/.well-known/openid-configuration`);
 if (!oidcRes.ok) {
@@ -17,7 +18,7 @@ const oidc = (await oidcRes.json()) as { issuer?: string; authorization_endpoint
 if (!oidc.issuer || !oidc.authorization_endpoint) {
   throw new Error(`Invalid OIDC metadata: ${JSON.stringify(oidc)}`);
 }
-console.log("OK OIDC issuer:", oidc.issuer);
+say(`OK OIDC issuer: ${oidc.issuer}`);
 
 const configRes = await fetch(`${base}/api/config`);
 if (!configRes.ok) {
@@ -26,9 +27,11 @@ if (!configRes.ok) {
 const cfg = (await configRes.json()) as {
   turnstileSiteKey?: string | null;
   googleEnabled?: boolean;
+  appleEnabled?: boolean;
 };
-console.log("OK /api/config turnstile:", cfg.turnstileSiteKey ? "enabled" : "disabled");
-console.log("OK /api/config google:", cfg.googleEnabled ? "enabled" : "disabled");
+say(`OK /api/config turnstile: ${cfg.turnstileSiteKey ? "enabled" : "disabled"}`);
+say(`OK /api/config google: ${cfg.googleEnabled ? "enabled" : "disabled"}`);
+say(`OK /api/config apple: ${cfg.appleEnabled ? "enabled" : "disabled"}`);
 
 const routes = [
   "/sign-in",
@@ -47,7 +50,7 @@ for (const path of routes) {
   if (!res.ok) {
     throw new Error(`${path} failed: ${res.status}`);
   }
-  console.log(`OK ${path}: ${res.status}`);
+  say(`OK ${path}: ${res.status}`);
 }
 
 const rpcRes = await fetch(`${base}/api/rpc/setup/status`, {
@@ -59,10 +62,25 @@ if (!rpcRes.ok) {
   throw new Error(`/api/rpc/setup/status failed: ${rpcRes.status}`);
 }
 const rpcData = (await rpcRes.json()) as {
-  json?: { providers?: Array<{ id: string; state: string }> };
+  json?: {
+    progress?: { completed: number; total: number };
+    readiness?: Array<{ label: string; done: boolean; detail: string }>;
+    providers?: Array<{ id: string; state: string; missingKeys?: Array<string> }>;
+  };
 };
 const providers = rpcData.json?.providers ?? [];
-console.log(
-  "OK /api/rpc/setup/status providers:",
-  providers.map((p) => `${p.id}=${p.state}`).join(", "),
+say(
+  `OK /api/rpc/setup/status providers: ${providers
+    .map((p) =>
+      p.missingKeys && p.missingKeys.length > 0 && p.state === "partial"
+        ? `${p.id}=${p.state}(missing:${p.missingKeys.join("+")})`
+        : `${p.id}=${p.state}`,
+    )
+    .join(", ")}`,
 );
+if (rpcData.json?.progress) {
+  say(`OK Setup progress: ${rpcData.json.progress.completed}/${rpcData.json.progress.total} ready`);
+}
+for (const item of rpcData.json?.readiness ?? []) {
+  say(`   [${item.done ? "x" : " "}] ${item.label} — ${item.detail}`);
+}

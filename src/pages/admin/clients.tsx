@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { AdminNav } from "../../components/AdminNav";
 
 type AppClientType = "web" | "native" | "service";
 
@@ -9,10 +11,10 @@ interface OAuthClientItem {
   disabled: boolean;
   skipConsent: boolean;
   staffOnly: boolean;
-  redirectUris: string[];
-  postLogoutRedirectUris: string[];
-  scopes: string[];
-  clientCredentialsScopes: string[];
+  redirectUris: Array<string>;
+  postLogoutRedirectUris: Array<string>;
+  scopes: Array<string>;
+  clientCredentialsScopes: Array<string>;
   launchUrl: string | null;
 }
 
@@ -44,13 +46,15 @@ export default defineAuth(({ defaults, env }) => ({
 
 export default function AdminClientsPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
-  const [clients, setClients] = useState<OAuthClientItem[]>([]);
+  const [clients, setClients] = useState<Array<OAuthClientItem>>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [snippetClientId, setSnippetClientId] = useState<string | null>(null);
   const [snippetCopied, setSnippetCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [issuedSecret, setIssuedSecret] = useState<{ clientId: string; secret: string } | null>(null);
+  const [issuedSecret, setIssuedSecret] = useState<{ clientId: string; secret: string } | null>(
+    null,
+  );
   const [copied, setCopied] = useState(false);
 
   const [showCreate, setShowCreate] = useState(false);
@@ -81,7 +85,7 @@ export default function AdminClientsPage() {
       setStatus("ready");
       return;
     }
-    const data = (await res.json()) as { clients?: OAuthClientItem[] };
+    const data = (await res.json()) as { clients?: Array<OAuthClientItem> };
     setClients(data.clients ?? []);
     setStatus("ready");
   }
@@ -125,7 +129,9 @@ export default function AdminClientsPage() {
     }
     const data = (await res.json()) as { client: OAuthClientItem };
     setClients((prev) => prev.map((c) => (c.clientId === client.clientId ? data.client : c)));
-    setNotice(`${data.client.name} is now ${data.client.staffOnly ? "restricted to staff" : "open to all users"}.`);
+    setNotice(
+      `${data.client.name} is now ${data.client.staffOnly ? "restricted to staff" : "open to all users"}.`,
+    );
   }
 
   async function rotateSecret(client: OAuthClientItem) {
@@ -243,7 +249,8 @@ export default function AdminClientsPage() {
         </span>
         <h1 className="auth-h1">OAuth clients</h1>
         <p className="auth-lead">
-          Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients allowed on Remy ID.
+          Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients
+          allowed on Remy ID.
         </p>
       </div>
 
@@ -269,7 +276,9 @@ export default function AdminClientsPage() {
                   Dismiss
                 </button>
               </div>
-              <p className="small muted">Shown once. Store it in NodeWarden or your Worker secret immediately.</p>
+              <p className="small muted">
+                Shown once. Store it in NodeWarden or your Worker secret immediately.
+              </p>
               <div className="secret-code-row">
                 <code>{issuedSecret.secret}</code>
                 <button
@@ -295,19 +304,12 @@ export default function AdminClientsPage() {
               {clients.length} {clients.length === 1 ? "client" : "clients"} registered
             </span>
             <div className="row-actions">
-              <a href="/account" className="btn sm">
-                Account
-              </a>
-              <a href="/admin/users" className="btn sm">
-                Users
-              </a>
-              <a href="/admin/audit" className="btn sm">
-                Audit log
-              </a>
-              <a href="/admin/keys" className="btn sm">
-                Signing keys
-              </a>
-              <button type="button" className="btn sm primary" onClick={() => setShowCreate((v) => !v)}>
+              <AdminNav current="/admin/clients" />
+              <button
+                type="button"
+                className="btn sm primary"
+                onClick={() => setShowCreate((v) => !v)}
+              >
                 {showCreate ? "Cancel" : "Register client"}
               </button>
             </div>
@@ -326,7 +328,9 @@ export default function AdminClientsPage() {
                   onChange={(e) => setNewAppType(e.target.value as AppClientType)}
                 >
                   <option value="web">Web (confidential, https:// redirects)</option>
-                  <option value="native">Native mobile (public PKCE, reverse-DNS scheme:/path)</option>
+                  <option value="native">
+                    Native mobile (public PKCE, reverse-DNS scheme:/path)
+                  </option>
                   <option value="service">Service (M2M client_credentials, narrow scopes)</option>
                 </select>
               </div>
@@ -482,7 +486,11 @@ export default function AdminClientsPage() {
                         disabled={busyId === client.clientId}
                         onClick={() => toggleDisabled(client)}
                       >
-                        {busyId === client.clientId ? "Saving..." : client.disabled ? "Enable" : "Disable"}
+                        {busyId === client.clientId
+                          ? "Saving..."
+                          : client.disabled
+                            ? "Enable"
+                            : "Disable"}
                       </button>
                     </div>
                   </div>

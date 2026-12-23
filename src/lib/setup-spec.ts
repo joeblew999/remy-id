@@ -1,5 +1,5 @@
-// Single source of truth for Remy ID's canonical origins, vault folder, and provider callback URLs.
-// Imported by the oRPC router (src/app/router.ts), auth config (src/auth.ts), and CLI setup scripts.
+// Single source of truth for Remy ID's canonical origins, vault folder, MCP endpoint, and provider URLs.
+// Imported by the oRPC router (src/app/router.ts), auth config (src/auth.ts), MCP route, and CLI scripts.
 
 export const REMY_ID_VAULT_FOLDER = "Projects/remy-id";
 export const REMY_ID_APP_NAME = "Remy ID";
@@ -11,6 +11,8 @@ export const REMY_ID_ORIGINS = [
   `https://${REMY_ID_WORKERS_HOST}`,
 ] as const;
 export const REMY_ID_ISSUER = `${REMY_ID_ORIGINS[0]}/api/auth`;
+export const REMY_ID_MCP_URL = `${REMY_ID_ORIGINS[0]}/api/mcp`;
+export const REMY_ID_MCP_METADATA_URL = `${REMY_ID_ORIGINS[0]}/.well-known/oauth-protected-resource`;
 export const APPLE_TRUSTED_ORIGIN = "https://appleid.apple.com";
 export const APPLE_JWT_MAX_DAYS = 180;
 export const APPLE_JWT_WARN_DAYS = 30;

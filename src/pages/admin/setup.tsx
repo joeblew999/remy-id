@@ -265,6 +265,9 @@ export default function AdminSetupPage() {
                 <div className="client-title-group">
                   <h2 className="hub-section-title">MCP connector</h2>
                   <span className="badge-ok">Admin OAuth 2.1</span>
+                  <span className={setup.mcp.clientRegistered ? "badge-ok" : "badge-accent"}>
+                    {setup.mcp.clientRegistered ? "Client registered" : "No staff client yet"}
+                  </span>
                 </div>
                 <a href="/admin/clients" className="btn sm">
                   Register OAuth client
@@ -274,14 +277,19 @@ export default function AdminSetupPage() {
                 Protected by Remy ID&apos;s own OAuth 2.1 and restricted to{" "}
                 <code>ADMIN_EMAILS</code>. Create a staff-only OAuth client in{" "}
                 <a href="/admin/clients">OAuth clients</a> before connecting Gemini, Claude, or
-                Cursor.
+                Cursor. Read-only tools:{" "}
+                {setup.mcp.tools.map((tool, i) => (
+                  <span key={tool}>
+                    {i > 0 ? ", " : ""}
+                    <code>{tool}</code>
+                  </span>
+                ))}
+                .
               </p>
               <div className="setup-list" style={{ marginTop: "10px" }}>
-                <CopyRow label="MCP URL" value={`${new URL(setup.issuer).origin}/api/mcp`} />
-                <CopyRow
-                  label="OAuth discovery"
-                  value={`${new URL(setup.issuer).origin}/.well-known/oauth-protected-resource`}
-                />
+                <CopyRow label="MCP URL" value={setup.mcp.url} />
+                <CopyRow label="OAuth discovery" value={setup.mcp.metadataUrl} />
+                <CopyRow label="Terminal helper" value="bun run setup mcp" />
               </div>
             </section>
           ) : null}

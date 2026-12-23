@@ -1,15 +1,19 @@
 // oRPC router implementation for remy-id.
-// Returns live readiness flags + canonical URLs/steps + safe public metadata for Google and Apple.
+// Returns live readiness flags + canonical URLs/steps + safe public metadata for Google, Apple, and MCP.
 // Never returns secret values over HTTP — only key names, booleans, public GCP project prefix, and JWT expiry.
 import { implement } from "@orpc/server";
 import { contract } from "../contract";
 import type { ChecklistItem, NextAction, ProviderSetup } from "../contract";
 import { isAdminEmail } from "../lib/admin";
+import type { D1DatabaseLike, RemyIdEnv } from "../lib/admin";
+import { getClientPolicyMap } from "../lib/policy";
 import {
   APPLE_JWT_WARN_DAYS,
   REMY_ID_APP_NAME,
   REMY_ID_CLIENT_NAME,
   REMY_ID_ISSUER,
+  REMY_ID_MCP_METADATA_URL,
+  REMY_ID_MCP_URL,
   REMY_ID_ORIGINS,
   REMY_ID_VAULT_FOLDER,
   decodeJwtExp,
@@ -22,6 +26,7 @@ import {
 
 const ORIGINS = [...REMY_ID_ORIGINS];
 const DOMAINS = providerDomains();
+const MCP_TOOLS = ["setup_status"];
 
 export interface RpcContext {
   userEmail: string | null;
@@ -30,6 +35,24 @@ export interface RpcContext {
 
 function readEnvValue(env: unknown, key: string): string {
   return readStringProp(env, key);
+}
+
+async function hasStaffOnlyOAuthClient(env: unknown): Promise<boolean> {
+  const db = (env as { DB?: D1DatabaseLike } | undefined)?.DB;
+  if (!db) {
+    return false;
+  }
+  try {
+    const policyMap = await getClientPolicyMap(db);
+    for (const staffOnly of policyMap.values()) {
+      if (staffOnly) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function resolveProviderState(
@@ -167,7 +190,8 @@ function buildAppleProvider(hasId: boolean, clientSecret: string): ProviderSetup
     const daysLeft = Math.floor((expMs - Date.now()) / 86_400_000);
     if (daysLeft < 0) {
       hint = `JWT expired ${Math.abs(daysLeft)}d ago`;
-      warning = "APPLE_CLIENT_SECRET JWT has expired — run `bun run setup apple -- --wizard` to rotate it.";
+      warning =
+        "APPLE_CLIENT_SECRET JWT has expired — run `bun run setup apple -- --wizard` to rotate it.";
     } else {
       hint = `JWT expires in ${daysLeft}d`;
       if (daysLeft <= APPLE_JWT_WARN_DAYS) {
@@ -302,9 +326,12 @@ export const router = os.router({
       const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");
       const appleId = readEnvValue(context.env, "APPLE_CLIENT_ID");
       const appleSecret = readEnvValue(context.env, "APPLE_CLIENT_SECRET");
-      const staff = context.userEmail
-        ? await isAdminEmail(context.userEmail, context.env as { ADMIN_EMAILS?: string } | undefined)
-        : false;
+      const [staff, clientRegistered] = await Promise.all([
+        context.userEmail
+          ? isAdminEmail(context.userEmail, context.env as RemyIdEnv | undefined)
+          : Promise.resolve(false),
+        hasStaffOnlyOAuthClient(context.env),
+      ]);
       const turnstileEnabled = turnstileSiteKey.length > 0;
       const adminEmail = staff ? context.userEmail : null;
       const google = buildGoogleProvider(googleId, googleSecret.length > 0, adminEmail);
@@ -357,10 +384,22 @@ export const router = os.router({
                 : "Not configured",
           command: apple.state === "enabled" ? null : "bun run setup apple",
         },
+        {
+          id: "mcp",
+          label: "MCP OAuth client",
+          tier: "optional",
+          done: clientRegistered,
+          detail: clientRegistered
+            ? "Staff-only OAuth client registered for /api/mcp"
+            : "Create a staff-only OAuth client in /admin/clients to connect Gemini, Claude, or Cursor",
+          command: clientRegistered ? null : "bun run setup mcp",
+        },
       ];
 
       const requiredItems = readiness.filter((item) => item.tier === "required");
-      const optionalItems = readiness.filter((item) => item.tier === "optional");
+      const optionalSocialItems = readiness.filter(
+        (item) => item.tier === "optional" && item.id !== "mcp",
+      );
 
       return {
         issuer: REMY_ID_ISSUER,
@@ -373,10 +412,17 @@ export const router = os.router({
         progress: {
           requiredCompleted: requiredItems.filter((item) => item.done).length,
           requiredTotal: requiredItems.length,
-          optionalCompleted: optionalItems.filter((item) => item.done).length,
-          optionalTotal: optionalItems.length,
+          optionalCompleted: optionalSocialItems.filter((item) => item.done).length,
+          optionalTotal: optionalSocialItems.length,
         },
         nextAction: computeNextAction(turnstileEnabled, google, apple),
+        mcp: {
+          url: REMY_ID_MCP_URL,
+          metadataUrl: REMY_ID_MCP_METADATA_URL,
+          authMode: "oauth2_admin",
+          tools: MCP_TOOLS,
+          clientRegistered,
+        },
         providers: [google, apple],
       };
     }),

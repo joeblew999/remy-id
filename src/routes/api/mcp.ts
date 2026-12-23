@@ -10,10 +10,10 @@ import { getAuth, getSession } from "void/auth";
 import { router } from "../../app/router";
 import { isAdminEmail } from "../../lib/admin";
 import type { RemyIdEnv } from "../../lib/admin";
-import { REMY_ID_ORIGINS } from "../../lib/setup-spec";
+import { REMY_ID_MCP_METADATA_URL } from "../../lib/setup-spec";
 
 const registrar = new McpRegistrar(router);
-const PROTECTED_RESOURCE_METADATA = `${REMY_ID_ORIGINS[0]}/.well-known/oauth-protected-resource`;
+const PROTECTED_RESOURCE_METADATA = REMY_ID_MCP_METADATA_URL;
 
 function unauthorizedResponse(): Response {
   return Response.json(

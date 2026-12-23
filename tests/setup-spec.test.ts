@@ -78,6 +78,13 @@ describe("setup-spec SSOT", () => {
         reason: "Missing GOOGLE_CLIENT_SECRET.",
         command: "bun run setup google",
       },
+      mcp: {
+        url: `${new URL(REMY_ID_ISSUER).origin}/api/mcp`,
+        metadataUrl: `${new URL(REMY_ID_ISSUER).origin}/.well-known/oauth-protected-resource`,
+        authMode: "oauth2_admin",
+        tools: ["setup_status"],
+        clientRegistered: false,
+      },
       providers: [
         {
           id: "google",

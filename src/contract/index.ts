@@ -56,6 +56,14 @@ export const ProviderSetupSchema = z.object({
   steps: z.array(SetupStepSchema),
 });
 
+export const McpInfoSchema = z.object({
+  url: z.string(),
+  metadataUrl: z.string(),
+  authMode: z.literal("oauth2_admin"),
+  tools: z.array(z.string()),
+  clientRegistered: z.boolean(),
+});
+
 export const SetupStatusSchema = z.object({
   issuer: z.string(),
   origins: z.array(z.string()),
@@ -71,6 +79,7 @@ export const SetupStatusSchema = z.object({
     optionalTotal: z.number(),
   }),
   nextAction: NextActionSchema.nullable(),
+  mcp: McpInfoSchema,
   providers: z.array(ProviderSetupSchema),
 });
 

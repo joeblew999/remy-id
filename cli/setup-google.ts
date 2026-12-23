@@ -119,16 +119,22 @@ function runGuidedBrowserWizard(): { clientId: string; clientSecret: string } {
   say("  Just paste with Cmd+V and press Enter to move on.");
   say("=============================================================");
 
-  say("\nStep 1 of 6 — Create a dedicated Google Cloud project");
+  say("\nStep 1 of 6 — Create or select a dedicated Google Cloud project");
   say("     Keeping Remy ID in its own project keeps branding and secrets clean.");
-  say("     (If you already created a 'Remy ID' project, just make sure it is selected.)");
+  say("     Note: Google may add digits to the Project ID (e.g. remy-id-123456).");
   openUrl("https://console.cloud.google.com/projectcreate", "New GCP Project");
   copyValue(REMY_ID_APP_NAME, "Project name");
-  waitEnter("     Create/select the project, then press Enter... ");
+  const enteredProject = readLine(
+    "     Paste the exact Project ID from Google Cloud [remy-id]: ",
+    false,
+  ).trim();
+  const projectId = enteredProject || REMY_ID_CLIENT_NAME;
+  const projectQuery = `?project=${encodeURIComponent(projectId)}`;
+  say(`     Using GCP project: ${projectId}`);
 
   say("\nStep 2 of 6 — Configure Google Auth Branding (Consent Screen)");
   say("     Choose Audience: External (if asked).");
-  openUrl("https://console.cloud.google.com/auth/branding", "OAuth Branding");
+  openUrl(`https://console.cloud.google.com/auth/branding${projectQuery}`, "OAuth Branding");
   copyValue(REMY_ID_APP_NAME, "App name");
   waitEnter("     Paste App name, then press Enter to copy your support email... ");
   if (adminEmail) {
@@ -141,7 +147,10 @@ function runGuidedBrowserWizard(): { clientId: string; clientSecret: string } {
 
   say("\nStep 3 of 6 — Create the Web OAuth Client");
   say("     Set Application type to: Web application");
-  openUrl("https://console.cloud.google.com/auth/clients/create", "Create OAuth Client");
+  openUrl(
+    `https://console.cloud.google.com/auth/clients/create${projectQuery}`,
+    "Create OAuth Client",
+  );
   copyValue(REMY_ID_CLIENT_NAME, "Client name");
   waitEnter("     Select 'Web application', paste the name, then press Enter... ");
 

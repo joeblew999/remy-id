@@ -23,7 +23,7 @@ function flagValues(flag: string): Array<string> {
   const out: Array<string> = [];
   for (let i = 0; i < process.argv.length; i++) {
     if (process.argv[i] === flag && process.argv[i + 1]) {
-      out.push(process.argv[i + 1]!);
+      out.push(process.argv[i + 1]);
     }
   }
   return out;
@@ -34,7 +34,11 @@ function hasFlag(flag: string): boolean {
 }
 
 function toBase64Url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return Buffer.from(bytes)
+    .toString("base64")
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
 }
 
 async function signBody(ts: string, rawBody: string, secret: string): Promise<string> {
@@ -157,10 +161,14 @@ async function main() {
   if (result.already_exists && !result.client_secret && targetDir) {
     const present = hasWorkerSecrets(targetDir);
     if (!present.id || !present.secret) {
-      console.log(`info ${result.client_id} already exists but Worker is missing secrets; rotating secret`);
+      console.log(
+        `info ${result.client_id} already exists but Worker is missing secrets; rotating secret`,
+      );
       result = await requestRegister(true);
     } else {
-      console.log(`ok   ${result.client_id} already registered and Worker already has both secrets`);
+      console.log(
+        `ok   ${result.client_id} already registered and Worker already has both secrets`,
+      );
       return;
     }
   } else if (result.already_exists && !result.client_secret) {
@@ -175,7 +183,9 @@ async function main() {
   if (targetFolder) {
     await vaultSet(targetFolder, "REMY_ID_CLIENT_ID", result.client_id);
     await vaultSet(targetFolder, "REMY_ID_CLIENT_SECRET", result.client_secret);
-    console.log(`ok   stored REMY_ID_CLIENT_ID and REMY_ID_CLIENT_SECRET in NodeWarden (${targetFolder})`);
+    console.log(
+      `ok   stored REMY_ID_CLIENT_ID and REMY_ID_CLIENT_SECRET in NodeWarden (${targetFolder})`,
+    );
   }
 
   if (targetDir) {

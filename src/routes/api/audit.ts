@@ -2,15 +2,10 @@
 import { defineHandler } from "void";
 import { getSession } from "void/auth";
 import { z } from "zod";
-import { isAdminEmail, type RemyIdEnv } from "../../lib/admin";
-import {
-  extractRequestMeta,
-  listAudit,
-  logAudit,
-  pruneAudit,
-  type AuditCategory,
-  type AuditOutcome,
-} from "../../lib/audit";
+import { isAdminEmail } from "../../lib/admin";
+import type { RemyIdEnv } from "../../lib/admin";
+import { extractRequestMeta, listAudit, logAudit, pruneAudit } from "../../lib/audit";
+import type { AuditCategory, AuditOutcome } from "../../lib/audit";
 
 const PruneSchema = z.object({
   action: z.literal("prune"),
@@ -24,7 +19,10 @@ async function requireAdmin(env: RemyIdEnv) {
     return { error: Response.json({ error: "Sign in required" }, { status: 401 }), email: null };
   }
   if (!(await isAdminEmail(email, env))) {
-    return { error: Response.json({ error: "Admin access required" }, { status: 403 }), email: null };
+    return {
+      error: Response.json({ error: "Admin access required" }, { status: 403 }),
+      email: null,
+    };
   }
   return { error: null, email };
 }
@@ -84,7 +82,10 @@ export const POST = defineHandler(async (c) => {
   }
   const parsed = PruneSchema.safeParse(json);
   if (!parsed.success) {
-    return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
+    return Response.json(
+      { error: "Invalid payload", issues: parsed.error.issues },
+      { status: 400 },
+    );
   }
   const deleted = await pruneAudit(env.DB, parsed.data.days);
   await logAudit(env.DB, {

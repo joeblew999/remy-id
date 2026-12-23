@@ -1,6 +1,7 @@
 # remy-id — Ordered Build & Rollout Plan
 
 ## Done
+
 - [x] Scaffold `remy-id` with Void + `mise` + `fnox` + `package.json` (`remy-remotion` pattern).
 - [x] Install `better-auth@1.7.31`, `@better-auth/oauth-provider@1.7.31`, and `oxc-transform-react`.
 - [x] Wire `src/auth.ts` (`defineAuth` + `emailOTP` + `jwt` + `oauthProvider`).
@@ -9,6 +10,7 @@
 - [x] Add `/health` and admin-only `POST /api/clients` (`adminCreateOAuthClient`, guarded by `ADMIN_EMAILS` + Origin).
 
 ## Next
+
 1. **Check email sending:** `bun run email:status` (verify `remy-id@ubuntusoftware.net` is ready on Cloudflare Email Sending).
 2. **Set `BETTER_AUTH_SECRET` and `ADMIN_EMAILS`** via NodeWarden / `fnox` (and Cloudflare Secrets on deploy).
 3. **Deploy:** `bun run deploy` and verify `/health` and `/.well-known/openid-configuration`.

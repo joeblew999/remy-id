@@ -78,9 +78,7 @@ function sanitizeMeta(raw: string | null | undefined, maxLen: number): string | 
   return trimmed ? trimmed : null;
 }
 
-export function extractRequestMeta(
-  source?: Request | Headers | null,
-): RequestMeta {
+export function extractRequestMeta(source?: Request | Headers | null): RequestMeta {
   if (!source) {
     return { ip: null, country: null, userAgent: null };
   }
@@ -91,9 +89,7 @@ export function extractRequestMeta(
       : undefined;
 
   const rawIp =
-    headers.get("cf-connecting-ip") ??
-    headers.get("x-forwarded-for")?.split(",")[0] ??
-    null;
+    headers.get("cf-connecting-ip") ?? headers.get("x-forwarded-for")?.split(",")[0] ?? null;
   const rawCountry = cfCountry ?? headers.get("cf-ipcountry") ?? null;
   const rawUa = headers.get("user-agent") ?? null;
 
@@ -119,10 +115,16 @@ async function ensureTable(db: D1DatabaseLike): Promise<void> {
   ensured = true;
 }
 
-export function classifyAuditEvent(action: string): { category: AuditCategory; outcome: AuditOutcome } {
+export function classifyAuditEvent(action: string): {
+  category: AuditCategory;
+  outcome: AuditOutcome;
+} {
   const category: AuditCategory = action.startsWith("auth.") ? "auth" : "admin";
   const failed =
-    action.includes("failed") || action.includes("denied") || action.includes("blocked") || action.includes("error");
+    action.includes("failed") ||
+    action.includes("denied") ||
+    action.includes("blocked") ||
+    action.includes("error");
   return { category, outcome: failed ? "failure" : "success" };
 }
 
@@ -174,10 +176,10 @@ export async function logAudit(
         Date.now(),
       )
       .run();
-  } catch (err) {
+  } catch (error) {
     // Audit logging must never block sign-in or admin operations.
     // oxlint-disable-next-line no-console
-    console.error("remy-id: audit log write failed", err);
+    console.error("remy-id: audit log write failed", error);
   }
 }
 
@@ -206,7 +208,7 @@ export interface ListAuditOptions {
 export async function listAudit(
   db: D1DatabaseLike,
   opts: ListAuditOptions = {},
-): Promise<{ events: AuditEvent[]; summary24h: AuditSummary24h }> {
+): Promise<{ events: Array<AuditEvent>; summary24h: AuditSummary24h }> {
   await ensureTable(db);
   const safeLimit = Math.min(Math.max(1, Math.floor(opts.limit ?? 100)), 250);
   const res = await db

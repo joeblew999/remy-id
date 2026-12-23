@@ -1,6 +1,7 @@
 // Returns public, non-secret metadata for enabled Remy apps (used by the /account app launcher).
 import { defineHandler } from "void";
-import { deriveLaunchUrl, safeParseStringArray, type RemyIdEnv } from "../../lib/admin";
+import { deriveLaunchUrl, safeParseStringArray } from "../../lib/admin";
+import type { RemyIdEnv } from "../../lib/admin";
 
 interface OAuthClientAppRow {
   clientId: string;

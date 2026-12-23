@@ -30,7 +30,10 @@ export async function getClientPolicyMap(db: D1DatabaseLike): Promise<Map<string
   return map;
 }
 
-export async function isClientStaffOnly(db: D1DatabaseLike | undefined, clientId: string): Promise<boolean> {
+export async function isClientStaffOnly(
+  db: D1DatabaseLike | undefined,
+  clientId: string,
+): Promise<boolean> {
   if (!db || !clientId) {
     return false;
   }

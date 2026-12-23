@@ -2,7 +2,8 @@
 import { defineHandler } from "void";
 import { getSession } from "void/auth";
 import { z } from "zod";
-import { safeParseStringArray, type RemyIdEnv } from "../../lib/admin";
+import { safeParseStringArray } from "../../lib/admin";
+import type { RemyIdEnv } from "../../lib/admin";
 import { logAudit } from "../../lib/audit";
 
 const RevokeGrantSchema = z.object({

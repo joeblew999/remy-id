@@ -2,7 +2,8 @@
 import { defineHandler } from "void";
 import { getSession } from "void/auth";
 import { z } from "zod";
-import { isAdminEmail, readAdminEmails, type RemyIdEnv } from "../../lib/admin";
+import { isAdminEmail, readAdminEmails } from "../../lib/admin";
+import type { RemyIdEnv } from "../../lib/admin";
 import { extractRequestMeta, logAudit } from "../../lib/audit";
 
 interface UserRow {
@@ -31,7 +32,10 @@ async function requireAdmin(env: RemyIdEnv) {
     return { error: Response.json({ error: "Sign in required" }, { status: 401 }), email: null };
   }
   if (!(await isAdminEmail(email, env))) {
-    return { error: Response.json({ error: "Admin access required" }, { status: 403 }), email: null };
+    return {
+      error: Response.json({ error: "Admin access required" }, { status: 403 }),
+      email: null,
+    };
   }
   return { error: null, email };
 }
@@ -52,16 +56,15 @@ export const GET = defineHandler(async (c) => {
   const now = Date.now();
   const adminSet = new Set(await readAdminEmails(env));
 
-  const usersRes = await env.DB
-    .prepare("SELECT id, name, email, emailVerified, createdAt FROM user ORDER BY createdAt DESC LIMIT 500")
-    .all<UserRow>();
-  const sessionsRes = await env.DB
-    .prepare(
-      `SELECT userId, COUNT(*) as activeSessions, MAX(updatedAt) as lastSessionAt
+  const usersRes = await env.DB.prepare(
+    "SELECT id, name, email, emailVerified, createdAt FROM user ORDER BY createdAt DESC LIMIT 500",
+  ).all<UserRow>();
+  const sessionsRes = await env.DB.prepare(
+    `SELECT userId, COUNT(*) as activeSessions, MAX(updatedAt) as lastSessionAt
        FROM session
        WHERE expiresAt > ?
        GROUP BY userId`,
-    )
+  )
     .bind(now)
     .all<SessionCountRow>();
 
@@ -94,7 +97,10 @@ export const GET = defineHandler(async (c) => {
   const adminUsers = allUsers.filter((u) => u.isAdmin).length;
   const filtered = q
     ? allUsers.filter(
-        (u) => u.email.toLowerCase().includes(q) || u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q),
+        (u) =>
+          u.email.toLowerCase().includes(q) ||
+          u.name.toLowerCase().includes(q) ||
+          u.id.toLowerCase().includes(q),
       )
     : allUsers;
 
@@ -134,11 +140,13 @@ export const POST = defineHandler(async (c) => {
   }
   const parsed = UserActionSchema.safeParse(json);
   if (!parsed.success) {
-    return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
+    return Response.json(
+      { error: "Invalid payload", issues: parsed.error.issues },
+      { status: 400 },
+    );
   }
 
-  const targetUser = await env.DB
-    .prepare("SELECT id, email FROM user WHERE id = ?")
+  const targetUser = await env.DB.prepare("SELECT id, email FROM user WHERE id = ?")
     .bind(parsed.data.userId)
     .first<{ id: string; email: string }>();
   if (!targetUser) {

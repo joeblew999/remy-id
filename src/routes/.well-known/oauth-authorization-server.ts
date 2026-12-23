@@ -5,7 +5,9 @@ import { getAuth } from "void/auth";
 
 export const GET = defineHandler(async (c) => {
   const url = new URL("/api/auth/.well-known/oauth-authorization-server", c.req.raw.url);
-  const res = await getAuth(c).handler(new Request(url, { method: "GET", headers: c.req.raw.headers }));
+  const res = await getAuth(c).handler(
+    new Request(url, { method: "GET", headers: c.req.raw.headers }),
+  );
   return new Response(await res.text(), {
     status: res.status,
     headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },

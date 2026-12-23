@@ -1,4 +1,7 @@
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
 import { authClient } from "../lib/auth-client";
 
 const KNOWN_APPS: Record<string, string> = {
@@ -74,66 +77,55 @@ export default function ConsentPage() {
   }
 
   return (
-    <>
-      <div className="auth-header-block">
-        <span className="auth-eyebrow">
-          <span className="auth-eyebrow-dot" />
+    <div className="mx-auto flex w-full max-w-md flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Authorize access
         </span>
-        <h1 className="auth-h1">{appName}</h1>
-        <p className="auth-lead">
+        <h1 className="font-serif text-4xl font-normal leading-tight">{appName}</h1>
+        <p className="text-sm text-foreground/80">
           {appName} is requesting permission to verify your identity with Remy ID.
         </p>
-      </div>
+      </header>
 
-      <div className="list-panel" aria-label="Requested permissions">
+      <Card className="divide-y divide-border" aria-label="Requested permissions">
         {scopes.map((scope) => {
           const info = SCOPE_LABELS[scope] ?? {
             title: scope,
             desc: "Basic identity scope requested by this application.",
           };
           return (
-            <div key={scope} className="list-row">
-              <span className="list-icon" aria-hidden="true">
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.4"
-                >
-                  <path d="m5 12 5 5L20 7" />
-                </svg>
+            <div key={scope} className="flex items-start gap-3 p-4">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-primary">
+                <Check className="h-3.5 w-3.5" />
               </span>
-              <div className="list-body">
-                <span className="list-title">{info.title}</span>
-                <span className="list-desc">{info.desc}</span>
+              <div className="space-y-0.5">
+                <p className="text-sm font-semibold">{info.title}</p>
+                <p className="text-xs text-muted-foreground">{info.desc}</p>
               </div>
             </div>
           );
         })}
-      </div>
+      </Card>
 
-      <div className="row-actions">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => decide(true)}
-          className="btn primary lg"
-        >
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="lg" disabled={busy} onClick={() => void decide(true)}>
           {busy ? "Continuing..." : "Allow access"}
-        </button>
-        <button type="button" disabled={busy} onClick={() => decide(false)} className="btn lg">
+        </Button>
+        <Button variant="outline" size="lg" disabled={busy} onClick={() => void decide(false)}>
           Deny
-        </button>
+        </Button>
       </div>
 
-      {error && (
-        <p className="err" role="alert">
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
           {error}
         </p>
-      )}
-    </>
+      ) : null}
+    </div>
   );
 }

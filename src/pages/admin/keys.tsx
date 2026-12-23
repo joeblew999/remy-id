@@ -1,5 +1,9 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AdminNav } from "../../components/AdminNav";
+import { Badge } from "../../components/ui/badge";
+import { Button, buttonVariants } from "../../components/ui/button";
+import { Card, CardContent, CardHeader } from "../../components/ui/card";
 
 interface JwksKeyItem {
   id: string;
@@ -94,101 +98,119 @@ export default function AdminKeysPage() {
   const expiredCount = keys.filter((k) => k.status === "expired").length;
 
   return (
-    <div className="hub-page">
-      <div className="auth-header-block">
-        <span className="auth-eyebrow">
-          <span className="auth-eyebrow-dot" />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="auth-h1">Signing keys</h1>
-        <p className="auth-lead">
+        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">Signing keys</h1>
+        <p className="text-sm text-foreground/80">
           Inspect JWKS key status, retire old keys with a 25-hour grace period so in-flight tokens
           stay valid, and prune expired entries.
         </p>
-      </div>
+      </header>
 
       {status === "loading" ? (
-        <p className="muted">Loading JWKS metadata...</p>
+        <p className="text-sm text-muted-foreground">Loading JWKS metadata...</p>
       ) : status === "signed_out" ? (
-        <div className="row-actions">
-          <a href="/sign-in" className="btn primary lg">
+        <div>
+          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
             Sign in with email
           </a>
         </div>
       ) : status === "forbidden" ? (
-        <p className="err" role="alert">
+        <p
+          role="alert"
+          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
           Your account is not in ADMIN_EMAILS for Remy ID.
         </p>
       ) : (
         <>
-          {notice && <p className="notice">{notice}</p>}
-          {error && (
-            <p className="err" role="alert">
+          {notice ? (
+            <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+              {notice}
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+            >
               {error}
             </p>
-          )}
+          ) : null}
 
-          <div className="hub-section-head">
-            <span className="small muted">
-              {keys.length} {keys.length === 1 ? "key" : "keys"} in JWKS
-            </span>
-            <div className="row-actions">
-              <AdminNav current="/admin/keys" />
-              <button
-                type="button"
-                className="btn sm danger-outline"
+          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <AdminNav current="/admin/keys" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
                 disabled={busyId === "prune" || expiredCount === 0}
                 onClick={() => void pruneExpired()}
               >
                 {busyId === "prune" ? "Pruning..." : `Prune expired (${expiredCount})`}
-              </button>
-              <button type="button" className="btn sm" onClick={() => void loadKeys()}>
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void loadKeys()}>
+                <RefreshCw className="h-3.5 w-3.5" />
                 Refresh
-              </button>
+              </Button>
             </div>
           </div>
 
+          <p className="text-xs text-muted-foreground">
+            {keys.length} {keys.length === 1 ? "key" : "keys"} in JWKS
+          </p>
+
           {keys.length > 0 ? (
-            <div className="client-list">
+            <div className="space-y-3">
               {keys.map((key) => (
-                <article key={key.id} className="client-row">
-                  <div className="client-row-top">
-                    <div className="client-title-group">
-                      <span className="mono">{key.id}</span>
-                      <span className="badge-muted">
-                        {key.alg}
-                        {key.crv ? ` (${key.crv})` : ""}
-                      </span>
+                <Card key={key.id}>
+                  <CardHeader className="pb-2">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="break-all font-mono text-xs font-medium">{key.id}</span>
+                        <Badge variant="secondary">
+                          {key.alg}
+                          {key.crv ? ` (${key.crv})` : ""}
+                        </Badge>
+                        {key.status === "active" ? (
+                          <Badge variant="success">Active</Badge>
+                        ) : key.status === "retiring" ? (
+                          <Badge variant="warning">Retiring</Badge>
+                        ) : (
+                          <Badge variant="destructive">Expired</Badge>
+                        )}
+                      </div>
                       {key.status === "active" ? (
-                        <span className="badge-ok">Active</span>
-                      ) : key.status === "retiring" ? (
-                        <span className="badge-muted">Retiring</span>
-                      ) : (
-                        <span className="badge-danger">Expired</span>
-                      )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="self-start sm:self-auto"
+                          disabled={busyId === `retire:${key.id}`}
+                          onClick={() => void retireKey(key.id)}
+                        >
+                          {busyId === `retire:${key.id}` ? "Retiring..." : "Retire (25h grace)"}
+                        </Button>
+                      ) : null}
                     </div>
-                    {key.status === "active" ? (
-                      <button
-                        type="button"
-                        className="btn sm"
-                        disabled={busyId === `retire:${key.id}`}
-                        onClick={() => void retireKey(key.id)}
-                      >
-                        {busyId === `retire:${key.id}` ? "Retiring..." : "Retire (25h grace)"}
-                      </button>
-                    ) : null}
-                  </div>
-                  <dl className="client-meta-list">
-                    <dt>Created</dt>
-                    <dd>{formatWhen(key.createdAt)}</dd>
-                    <dt>Expires</dt>
-                    <dd>{formatWhen(key.expiresAt)}</dd>
-                  </dl>
-                </article>
+                  </CardHeader>
+                  <CardContent>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                      <dt className="text-muted-foreground">Created</dt>
+                      <dd className="font-mono">{formatWhen(key.createdAt)}</dd>
+                      <dt className="text-muted-foreground">Expires</dt>
+                      <dd className="font-mono">{formatWhen(key.expiresAt)}</dd>
+                    </dl>
+                  </CardContent>
+                </Card>
               ))}
             </div>
           ) : (
-            <p className="small muted">No signing keys found in JWKS yet.</p>
+            <p className="text-xs text-muted-foreground">No signing keys found in JWKS yet.</p>
           )}
         </>
       )}

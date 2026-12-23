@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { AdminNav } from "../../components/AdminNav";
+import { Badge } from "../../components/ui/badge";
+import { Button, buttonVariants } from "../../components/ui/button";
+import { Card, CardContent, CardHeader } from "../../components/ui/card";
 
 type AppClientType = "web" | "native" | "service";
 
@@ -43,6 +46,9 @@ export default defineAuth(({ defaults, env }) => ({
   ],
 }));`;
 }
+
+const inputCls =
+  "h-9 w-full rounded-sm border border-input bg-card px-3 text-base sm:text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/20";
 
 export default function AdminClientsPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
@@ -241,304 +247,341 @@ export default function AdminClientsPage() {
   }
 
   return (
-    <div className="hub-page">
-      <div className="auth-header-block">
-        <span className="auth-eyebrow">
-          <span className="auth-eyebrow-dot" />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="auth-h1">OAuth clients</h1>
-        <p className="auth-lead">
+        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">OAuth clients</h1>
+        <p className="text-sm text-foreground/80">
           Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients
           allowed on Remy ID.
         </p>
-      </div>
+      </header>
 
       {status === "loading" ? (
-        <p className="muted">Loading registered apps...</p>
+        <p className="text-sm text-muted-foreground">Loading registered apps...</p>
       ) : status === "signed_out" ? (
-        <div className="row-actions">
-          <a href="/sign-in" className="btn primary lg">
+        <div>
+          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
             Sign in with email
           </a>
         </div>
       ) : status === "forbidden" ? (
-        <p className="err" role="alert">
+        <p
+          role="alert"
+          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
           Your account is not in ADMIN_EMAILS for Remy ID.
         </p>
       ) : (
         <>
           {issuedSecret ? (
-            <div className="secret-box" role="status">
-              <div className="hub-section-head">
-                <strong>Client secret for {issuedSecret.clientId}</strong>
-                <button type="button" className="link-btn" onClick={() => setIssuedSecret(null)}>
-                  Dismiss
-                </button>
-              </div>
-              <p className="small muted">
-                Shown once. Store it in NodeWarden or your Worker secret immediately.
-              </p>
-              <div className="secret-code-row">
-                <code>{issuedSecret.secret}</code>
-                <button
-                  type="button"
-                  className="btn sm primary"
-                  onClick={() => copyText(issuedSecret.secret, "secret")}
-                >
+            <Card className="border-primary/40 bg-orange-50/40" role="status">
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-sm">Client secret for {issuedSecret.clientId}</strong>
+                  <button
+                    type="button"
+                    className="text-xs text-primary underline underline-offset-2 cursor-pointer"
+                    onClick={() => setIssuedSecret(null)}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Shown once. Store it in NodeWarden or your Worker secret immediately.
+                </p>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <code className="min-w-0 flex-1 break-all rounded-sm border border-input bg-card px-2.5 py-1.5 font-mono text-xs">
+                  {issuedSecret.secret}
+                </code>
+                <Button size="sm" onClick={() => void copyText(issuedSecret.secret, "secret")}>
                   {copied ? "Copied" : "Copy"}
-                </button>
-              </div>
-            </div>
+                </Button>
+              </CardContent>
+            </Card>
           ) : null}
 
-          {notice && <p className="notice">{notice}</p>}
-          {error && (
-            <p className="err" role="alert">
+          {notice ? (
+            <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+              {notice}
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+            >
               {error}
             </p>
-          )}
+          ) : null}
 
-          <div className="hub-section-head">
-            <span className="small muted">
-              {clients.length} {clients.length === 1 ? "client" : "clients"} registered
-            </span>
-            <div className="row-actions">
-              <AdminNav current="/admin/clients" />
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={() => setShowCreate((v) => !v)}
-              >
-                {showCreate ? "Cancel" : "Register client"}
-              </button>
-            </div>
+          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <AdminNav current="/admin/clients" />
+            <Button
+              size="sm"
+              className="self-start sm:self-auto"
+              onClick={() => setShowCreate((v) => !v)}
+            >
+              {showCreate ? "Cancel" : "Register client"}
+            </Button>
           </div>
 
           {showCreate ? (
-            <form onSubmit={createClient} className="client-create-card">
-              <div className="field">
-                <label htmlFor="client-type" className="flabel">
-                  App type
-                </label>
-                <select
-                  id="client-type"
-                  className="input"
-                  value={newAppType}
-                  onChange={(e) => setNewAppType(e.target.value as AppClientType)}
-                >
-                  <option value="web">Web (confidential, https:// redirects)</option>
-                  <option value="native">
-                    Native mobile (public PKCE, reverse-DNS scheme:/path)
-                  </option>
-                  <option value="service">Service (M2M client_credentials, narrow scopes)</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="client-name" className="flabel">
-                  App name
-                </label>
-                <input
-                  id="client-name"
-                  className="input"
-                  required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder={newAppType === "service" ? "Workforce Sync Worker" : "Remy Social"}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="client-id" className="flabel">
-                  Client ID (optional)
-                </label>
-                <input
-                  id="client-id"
-                  className="input mono"
-                  value={newClientId}
-                  onChange={(e) => setNewClientId(e.target.value)}
-                  placeholder="remy-social"
-                />
-              </div>
-              {newAppType === "service" ? (
-                <div className="field">
-                  <label htmlFor="m2m-scopes" className="flabel">
-                    Service scopes (comma or space separated; no wildcards or openid/profile/email)
-                  </label>
-                  <input
-                    id="m2m-scopes"
-                    className="input mono"
-                    required
-                    value={newM2mScopes}
-                    onChange={(e) => setNewM2mScopes(e.target.value)}
-                    placeholder="workforce:read workforce:sync"
-                  />
-                </div>
-              ) : (
-                <>
-                  <div className="field">
-                    <label htmlFor="redirect-uris" className="flabel">
-                      Redirect URIs (one per line)
+            <Card>
+              <CardContent className="p-4">
+                <form onSubmit={createClient} className="space-y-3">
+                  <div className="space-y-1">
+                    <label htmlFor="client-type" className="text-xs font-medium text-foreground/80">
+                      App type
                     </label>
-                    <textarea
-                      id="redirect-uris"
-                      className="textarea"
+                    <select
+                      id="client-type"
+                      className={inputCls}
+                      value={newAppType}
+                      onChange={(e) => setNewAppType(e.target.value as AppClientType)}
+                    >
+                      <option value="web">Web (confidential, https:// redirects)</option>
+                      <option value="native">
+                        Native mobile (public PKCE, reverse-DNS scheme:/path)
+                      </option>
+                      <option value="service">
+                        Service (M2M client_credentials, narrow scopes)
+                      </option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="client-name" className="text-xs font-medium text-foreground/80">
+                      App name
+                    </label>
+                    <input
+                      id="client-name"
+                      className={inputCls}
                       required
-                      value={newRedirectUris}
-                      onChange={(e) => setNewRedirectUris(e.target.value)}
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
                       placeholder={
-                        newAppType === "native"
-                          ? "net.ubuntusoftware.remy:/oauth-callback"
-                          : "/api/auth/callback/remy-id"
+                        newAppType === "service" ? "Workforce Sync Worker" : "Remy Social"
                       }
                     />
                   </div>
-                  <div className="field">
-                    <label htmlFor="logout-uris" className="flabel">
-                      Post-logout redirect URIs (optional, defaults to https/http origin /)
+                  <div className="space-y-1">
+                    <label htmlFor="client-id" className="text-xs font-medium text-foreground/80">
+                      Client ID (optional)
                     </label>
-                    <textarea
-                      id="logout-uris"
-                      className="textarea"
-                      value={newLogoutUris}
-                      onChange={(e) => setNewLogoutUris(e.target.value)}
-                      placeholder="Origin root URL ending with /"
+                    <input
+                      id="client-id"
+                      className={`${inputCls} font-mono`}
+                      value={newClientId}
+                      onChange={(e) => setNewClientId(e.target.value)}
+                      placeholder="remy-social"
                     />
                   </div>
-                  <label className="row-actions small" style={{ cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={newStaffOnly}
-                      onChange={(e) => setNewStaffOnly(e.target.checked)}
-                    />
-                    <span>Staff only (allow only emails in ADMIN_EMAILS)</span>
-                  </label>
-                </>
-              )}
-              <div className="row-actions">
-                <button type="submit" disabled={creating} className="btn primary">
-                  {creating ? "Creating..." : "Create client"}
-                </button>
-              </div>
-            </form>
+                  {newAppType === "service" ? (
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="m2m-scopes"
+                        className="text-xs font-medium text-foreground/80"
+                      >
+                        Service scopes (comma or space separated; no wildcards or
+                        openid/profile/email)
+                      </label>
+                      <input
+                        id="m2m-scopes"
+                        className={`${inputCls} font-mono`}
+                        required
+                        value={newM2mScopes}
+                        onChange={(e) => setNewM2mScopes(e.target.value)}
+                        placeholder="workforce:read workforce:sync"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="redirect-uris"
+                          className="text-xs font-medium text-foreground/80"
+                        >
+                          Redirect URIs (one per line)
+                        </label>
+                        <textarea
+                          id="redirect-uris"
+                          className="min-h-16 w-full rounded-sm border border-input bg-card px-3 py-2 font-mono text-xs outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
+                          required
+                          value={newRedirectUris}
+                          onChange={(e) => setNewRedirectUris(e.target.value)}
+                          placeholder={
+                            newAppType === "native"
+                              ? "net.ubuntusoftware.remy:/oauth-callback"
+                              : "/api/auth/callback/remy-id"
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="logout-uris"
+                          className="text-xs font-medium text-foreground/80"
+                        >
+                          Post-logout redirect URIs (optional)
+                        </label>
+                        <textarea
+                          id="logout-uris"
+                          className="min-h-16 w-full rounded-sm border border-input bg-card px-3 py-2 font-mono text-xs outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
+                          value={newLogoutUris}
+                          onChange={(e) => setNewLogoutUris(e.target.value)}
+                          placeholder="Origin root URL ending with /"
+                        />
+                      </div>
+                      <label className="flex cursor-pointer items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-primary"
+                          checked={newStaffOnly}
+                          onChange={(e) => setNewStaffOnly(e.target.checked)}
+                        />
+                        <span>Staff only (allow only emails in ADMIN_EMAILS)</span>
+                      </label>
+                    </>
+                  )}
+                  <Button type="submit" disabled={creating}>
+                    {creating ? "Creating..." : "Create client"}
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
           ) : null}
 
-          <div className="client-list">
+          <p className="text-xs text-muted-foreground">
+            {clients.length} {clients.length === 1 ? "client" : "clients"} registered
+          </p>
+
+          <div className="space-y-3">
             {clients.map((client) => {
               const showSnippet = snippetClientId === client.clientId;
               const snippet = showSnippet ? buildGenericOAuthSnippet(client.clientId, origin) : "";
               return (
-                <article key={client.clientId} className="client-row">
-                  <div className="client-row-top">
-                    <div className="client-title-group">
-                      <span className="client-name">{client.name}</span>
-                      <span className="mono muted">{client.clientId}</span>
-                      <span className="badge-muted">{client.applicationType}</span>
-                      {client.disabled ? (
-                        <span className="badge-danger">Disabled</span>
-                      ) : (
-                        <span className="badge-ok">Active</span>
-                      )}
-                      {client.staffOnly ? <span className="badge-danger">Staff only</span> : null}
-                      {client.skipConsent && client.applicationType !== "service" ? (
-                        <span className="badge-muted">First-party</span>
-                      ) : null}
-                    </div>
-                    <div className="row-actions">
-                      {client.applicationType !== "service" ? (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          disabled={busyId === `policy:${client.clientId}`}
-                          onClick={() => toggleStaffOnly(client)}
-                        >
-                          {busyId === `policy:${client.clientId}`
-                            ? "Saving..."
-                            : client.staffOnly
-                              ? "Open to all"
-                              : "Staff only"}
-                        </button>
-                      ) : null}
-                      {client.applicationType === "web" ? (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          onClick={() => {
-                            setSnippetCopied(false);
-                            setSnippetClientId(showSnippet ? null : client.clientId);
-                          }}
-                        >
-                          {showSnippet ? "Hide snippet" : "Setup snippet"}
-                        </button>
-                      ) : null}
-                      {client.applicationType !== "native" ? (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          disabled={busyId === `rotate:${client.clientId}`}
-                          onClick={() => rotateSecret(client)}
-                        >
-                          {busyId === `rotate:${client.clientId}` ? "Rotating..." : "Rotate secret"}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className={`btn sm${client.disabled ? "" : " danger-outline"}`}
-                        disabled={busyId === client.clientId}
-                        onClick={() => toggleDisabled(client)}
-                      >
-                        {busyId === client.clientId
-                          ? "Saving..."
-                          : client.disabled
-                            ? "Enable"
-                            : "Disable"}
-                      </button>
-                    </div>
-                  </div>
-                  <dl className="client-meta-list">
-                    {client.applicationType === "service" ? (
-                      <>
-                        <dt>Service scopes</dt>
-                        <dd className="mono">{client.clientCredentialsScopes.join(" ") || "—"}</dd>
-                      </>
-                    ) : (
-                      <>
-                        <dt>Redirect URIs</dt>
-                        <dd>{client.redirectUris.join(", ") || "—"}</dd>
-                        <dt>Logout URIs</dt>
-                        <dd>{client.postLogoutRedirectUris.join(", ") || "—"}</dd>
-                        <dt>Scopes</dt>
-                        <dd>{client.scopes.join(" ") || "—"}</dd>
-                      </>
-                    )}
-                  </dl>
-                  {showSnippet ? (
-                    <div className="client-create-card">
-                      <div className="hub-section-head">
-                        <span className="small muted">Paste into src/auth.ts in {client.name}</span>
-                        <button
-                          type="button"
-                          className="btn sm primary"
-                          onClick={() => copyText(snippet, "snippet")}
-                        >
-                          {snippetCopied ? "Copied" : "Copy snippet"}
-                        </button>
+                <Card key={client.clientId}>
+                  <CardHeader className="pb-2">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="text-sm font-semibold">{client.name}</span>
+                        <span className="break-all font-mono text-xs text-muted-foreground">
+                          {client.clientId}
+                        </span>
+                        <Badge variant="secondary">{client.applicationType}</Badge>
+                        {client.disabled ? (
+                          <Badge variant="destructive">Disabled</Badge>
+                        ) : (
+                          <Badge variant="success">Active</Badge>
+                        )}
+                        {client.staffOnly ? <Badge variant="destructive">Staff only</Badge> : null}
+                        {client.skipConsent && client.applicationType !== "service" ? (
+                          <Badge variant="secondary">First-party</Badge>
+                        ) : null}
                       </div>
-                      <pre
-                        style={{
-                          margin: 0,
-                          padding: "12px",
-                          background: "#1f1b16",
-                          color: "#f3eee6",
-                          borderRadius: 2,
-                          fontSize: 12,
-                          overflowX: "auto",
-                        }}
-                      >
-                        <code>{snippet}</code>
-                      </pre>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {client.applicationType !== "service" ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busyId === `policy:${client.clientId}`}
+                            onClick={() => void toggleStaffOnly(client)}
+                          >
+                            {busyId === `policy:${client.clientId}`
+                              ? "Saving..."
+                              : client.staffOnly
+                                ? "Open to all"
+                                : "Staff only"}
+                          </Button>
+                        ) : null}
+                        {client.applicationType === "web" ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setSnippetCopied(false);
+                              setSnippetClientId(showSnippet ? null : client.clientId);
+                            }}
+                          >
+                            {showSnippet ? "Hide snippet" : "Setup snippet"}
+                          </Button>
+                        ) : null}
+                        {client.applicationType !== "native" ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busyId === `rotate:${client.clientId}`}
+                            onClick={() => void rotateSecret(client)}
+                          >
+                            {busyId === `rotate:${client.clientId}`
+                              ? "Rotating..."
+                              : "Rotate secret"}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className={
+                            client.disabled
+                              ? ""
+                              : "border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
+                          }
+                          disabled={busyId === client.clientId}
+                          onClick={() => void toggleDisabled(client)}
+                        >
+                          {busyId === client.clientId
+                            ? "Saving..."
+                            : client.disabled
+                              ? "Enable"
+                              : "Disable"}
+                        </Button>
+                      </div>
                     </div>
-                  ) : null}
-                </article>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                      {client.applicationType === "service" ? (
+                        <>
+                          <dt className="text-muted-foreground">Service scopes</dt>
+                          <dd className="break-all font-mono">
+                            {client.clientCredentialsScopes.join(" ") || "—"}
+                          </dd>
+                        </>
+                      ) : (
+                        <>
+                          <dt className="text-muted-foreground">Redirect URIs</dt>
+                          <dd className="break-all font-mono">
+                            {client.redirectUris.join(", ") || "—"}
+                          </dd>
+                          <dt className="text-muted-foreground">Logout URIs</dt>
+                          <dd className="break-all font-mono">
+                            {client.postLogoutRedirectUris.join(", ") || "—"}
+                          </dd>
+                          <dt className="text-muted-foreground">Scopes</dt>
+                          <dd className="break-all font-mono">{client.scopes.join(" ") || "—"}</dd>
+                        </>
+                      )}
+                    </dl>
+                    {showSnippet ? (
+                      <div className="space-y-2 rounded-sm border border-border bg-secondary/40 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs text-muted-foreground">
+                            Paste into src/auth.ts in {client.name}
+                          </span>
+                          <Button size="sm" onClick={() => void copyText(snippet, "snippet")}>
+                            {snippetCopied ? "Copied" : "Copy snippet"}
+                          </Button>
+                        </div>
+                        <pre className="overflow-x-auto rounded-sm bg-[#1f1b16] p-3 font-mono text-xs text-[#f3eee6]">
+                          <code>{snippet}</code>
+                        </pre>
+                      </div>
+                    ) : null}
+                  </CardContent>
+                </Card>
               );
             })}
           </div>

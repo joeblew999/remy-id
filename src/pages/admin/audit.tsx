@@ -1,6 +1,10 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { AdminNav } from "../../components/AdminNav";
+import { Badge } from "../../components/ui/badge";
+import { Button, buttonVariants } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
 
 type CategoryFilter = "all" | "auth" | "admin";
 type OutcomeFilter = "all" | "success" | "failure";
@@ -119,176 +123,185 @@ export default function AdminAuditPage() {
   }
 
   return (
-    <div className="hub-page">
-      <div className="auth-header-block">
-        <span className="auth-eyebrow">
-          <span className="auth-eyebrow-dot" />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="auth-h1">Audit log</h1>
-        <p className="auth-lead">
+        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">Audit log</h1>
+        <p className="text-sm text-foreground/80">
           Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants
           across Remy ID.
         </p>
-      </div>
+      </header>
 
       {status === "loading" ? (
-        <p className="muted">Loading audit events...</p>
+        <p className="text-sm text-muted-foreground">Loading audit events...</p>
       ) : status === "signed_out" ? (
-        <div className="row-actions">
-          <a href="/sign-in" className="btn primary lg">
+        <div>
+          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
             Sign in with email
           </a>
         </div>
       ) : status === "forbidden" ? (
-        <p className="err" role="alert">
+        <p
+          role="alert"
+          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
           Your account is not in ADMIN_EMAILS for Remy ID.
         </p>
       ) : (
         <>
-          {notice && <p className="notice">{notice}</p>}
-          {error && (
-            <p className="err" role="alert">
+          {notice ? (
+            <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+              {notice}
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+            >
               {error}
             </p>
-          )}
+          ) : null}
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
-              gap: "8px",
-              marginBottom: "16px",
-            }}
-          >
-            <div className="client-row" style={{ padding: "12px" }}>
-              <span className="small muted">24h total</span>
-              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.total}</div>
-            </div>
-            <div className="client-row" style={{ padding: "12px" }}>
-              <span className="small muted">Succeeded</span>
-              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.succeeded}</div>
-            </div>
-            <div className="client-row" style={{ padding: "12px" }}>
-              <span className="small muted">Failed</span>
-              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.failed}</div>
-            </div>
-            <div className="client-row" style={{ padding: "12px" }}>
-              <span className="small muted">Admin</span>
-              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.admin}</div>
-            </div>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+            <Card className="p-3 sm:p-4">
+              <span className="text-xs text-muted-foreground">24h total</span>
+              <div className="mt-1 text-2xl font-semibold">{summary.total}</div>
+            </Card>
+            <Card className="p-3 sm:p-4">
+              <span className="text-xs text-muted-foreground">Succeeded</span>
+              <div className="mt-1 text-2xl font-semibold">{summary.succeeded}</div>
+            </Card>
+            <Card className="p-3 sm:p-4">
+              <span className="text-xs text-muted-foreground">Failed</span>
+              <div className="mt-1 text-2xl font-semibold">{summary.failed}</div>
+            </Card>
+            <Card className="p-3 sm:p-4">
+              <span className="text-xs text-muted-foreground">Admin</span>
+              <div className="mt-1 text-2xl font-semibold">{summary.admin}</div>
+            </Card>
           </div>
 
-          <div className="hub-section-head">
-            <span className="small muted">
-              {events.length} {events.length === 1 ? "event" : "events"} shown
-            </span>
-            <div className="row-actions">
-              <AdminNav current="/admin/audit" />
-              <button
-                type="button"
-                className="btn sm danger-outline"
+          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <AdminNav current="/admin/audit" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
                 disabled={pruning}
                 onClick={() => void pruneOld()}
               >
                 {pruning ? "Pruning..." : "Prune >90d"}
-              </button>
-              <button type="button" className="btn sm" onClick={() => void load()}>
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void load()}>
+                <RefreshCw className="h-3.5 w-3.5" />
                 Refresh
-              </button>
+              </Button>
             </div>
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "12px",
-              alignItems: "center",
-              marginBottom: "14px",
-            }}
-          >
-            <div className="row-actions">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="flex flex-wrap gap-1.5">
               {(["all", "auth", "admin"] as const).map((item) => (
-                <button
+                <Button
                   key={item}
-                  type="button"
-                  className={`btn sm${category === item ? " primary" : ""}`}
+                  variant={category === item ? "default" : "outline"}
+                  size="sm"
                   onClick={() => setCategory(item)}
                 >
                   {item === "all" ? "All" : item === "auth" ? "Auth" : "Admin"}
-                </button>
+                </Button>
               ))}
             </div>
-            <div className="row-actions">
+            <div className="flex flex-wrap gap-1.5">
               {(["all", "success", "failure"] as const).map((item) => (
-                <button
+                <Button
                   key={item}
-                  type="button"
-                  className={`btn sm${outcome === item ? " primary" : ""}`}
+                  variant={outcome === item ? "default" : "outline"}
+                  size="sm"
                   onClick={() => setOutcome(item)}
                 >
                   {item === "all" ? "All outcomes" : item === "success" ? "Success" : "Failure"}
-                </button>
+                </Button>
               ))}
             </div>
-            <form onSubmit={onSearchSubmit} className="row-actions" style={{ marginLeft: "auto" }}>
+            <form onSubmit={onSearchSubmit} className="flex gap-2 sm:ml-auto">
               <input
                 type="search"
-                className="input"
-                style={{ width: "200px", padding: "6px 10px" }}
+                className="h-8 w-full rounded-sm border border-input bg-card px-2.5 text-base sm:w-48 sm:text-xs outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search actor, target, IP..."
               />
-              <button type="submit" className="btn sm">
+              <Button type="submit" variant="outline" size="sm">
                 Filter
-              </button>
+              </Button>
               {searchQuery ? (
-                <button
+                <Button
                   type="button"
-                  className="btn sm"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => {
                     setSearchInput("");
                     setSearchQuery("");
                   }}
                 >
                   Clear
-                </button>
+                </Button>
               ) : null}
             </form>
           </div>
 
+          <p className="text-xs text-muted-foreground">
+            {events.length} {events.length === 1 ? "event" : "events"} shown
+          </p>
+
           {events.length > 0 ? (
-            <div className="session-list">
+            <div className="divide-y divide-border border-y border-border">
               {events.map((ev) => (
-                <div key={ev.id} className="session-row">
-                  <div className="list-body">
-                    <div className="row-actions">
-                      <span className="badge-muted mono">{ev.action}</span>
+                <div
+                  key={ev.id}
+                  className="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="secondary" className="font-mono font-normal">
+                        {ev.action}
+                      </Badge>
                       {ev.outcome === "failure" ? (
-                        <span className="badge-danger">Failed</span>
+                        <Badge variant="destructive">Failed</Badge>
                       ) : ev.outcome === "success" ? (
-                        <span className="badge-ok">OK</span>
+                        <Badge variant="success">OK</Badge>
                       ) : null}
-                      {ev.target ? <span className="mono small">{ev.target}</span> : null}
+                      {ev.target ? (
+                        <span className="break-all font-mono text-xs">{ev.target}</span>
+                      ) : null}
                       {ev.ip || ev.country ? (
-                        <span className="badge-muted mono">
+                        <Badge variant="secondary" className="font-mono font-normal">
                           {[ev.ip, ev.country].filter(Boolean).join(" · ")}
-                        </span>
+                        </Badge>
                       ) : null}
                     </div>
-                    <span className="list-desc">
+                    <p className="break-words text-xs text-muted-foreground">
                       {ev.actorEmail ?? "cli/admin"}
                       {ev.detail ? ` · ${ev.detail}` : ""}
-                    </span>
+                    </p>
                   </div>
-                  <span className="small muted">{formatWhen(ev.createdAt)}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {formatWhen(ev.createdAt)}
+                  </span>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="small muted">No audit events match the current filters.</p>
+            <p className="text-xs text-muted-foreground">
+              No audit events match the current filters.
+            </p>
           )}
         </>
       )}

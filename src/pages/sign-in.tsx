@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { Button } from "../components/ui/button";
 import { authClient } from "../lib/auth-client";
+import { cn } from "../lib/utils";
 
 const KNOWN_APPS: Record<string, string> = {
   "remy-workforce": "Remy Workforce",
@@ -291,14 +293,16 @@ export default function SignInPage() {
           : "Enter your email address and we will send a 6-digit code to sign you in.";
 
   return (
-    <>
-      <div className="auth-header-block">
-        <span className="auth-eyebrow">
-          <span className="auth-eyebrow-dot" />
+    <div className="mx-auto flex w-full max-w-md flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           {appName ? `Continuing to ${appName}` : "Passwordless sign-in"}
         </span>
-        <h1 className="auth-h1">{step === "email" ? "Sign in to Remy" : "Check your email"}</h1>
-        <p className="auth-lead">
+        <h1 className="font-serif text-4xl font-normal leading-tight sm:text-5xl">
+          {step === "email" ? "Sign in to Remy" : "Check your email"}
+        </h1>
+        <p className="text-sm text-foreground/80">
           {step === "email" ? (
             socialLead
           ) : (
@@ -307,20 +311,21 @@ export default function SignInPage() {
             </>
           )}
         </p>
-      </div>
+      </header>
 
       {step === "email" ? (
-        <section className="step" aria-label="Sign in options">
+        <section className="space-y-4 border-t border-border pt-5" aria-label="Sign in options">
           {hasSocial ? (
-            <div className="social-block">
+            <div className="space-y-3">
               {googleEnabled ? (
-                <button
-                  type="button"
-                  className="btn btn-google lg full"
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full"
                   disabled={socialBusy !== null}
                   onClick={() => void signInWithProvider("google")}
                 >
-                  <svg className="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
                       fill="#4285F4"
                       d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.84z"
@@ -339,80 +344,101 @@ export default function SignInPage() {
                     />
                   </svg>
                   {socialBusy === "google" ? "Redirecting to Google..." : "Continue with Google"}
-                </button>
+                </Button>
               ) : null}
               {appleEnabled ? (
-                <button
-                  type="button"
-                  className="btn btn-google lg full"
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full"
                   disabled={socialBusy !== null}
                   onClick={() => void signInWithProvider("apple")}
                 >
-                  <svg className="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
                       fill="currentColor"
                       d="M17.05 20.28c-.98.95-2.05.88-3.08.4-1.09-.5-2.08-.48-3.24 0-1.44.62-2.2.44-3.06-.4C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.53 4.08zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
                     />
                   </svg>
                   {socialBusy === "apple" ? "Redirecting to Apple..." : "Continue with Apple"}
-                </button>
+                </Button>
               ) : null}
-              <div className="or-divider" role="separator">
+              <div
+                className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+                role="separator"
+              >
+                <span className="h-px flex-1 bg-border" />
                 <span>or</span>
+                <span className="h-px flex-1 bg-border" />
               </div>
             </div>
           ) : (
-            <div className="step-head">
-              <span className="step-n">01</span>
+            <div className="flex items-baseline gap-2.5 text-sm font-semibold">
+              <span className="font-mono text-xs font-medium text-primary">01</span>
               <span>Your email address</span>
             </div>
           )}
-          <form onSubmit={sendCode} className="form">
-            <div className="field">
-              <label htmlFor="email" className="flabel">
+          <form onSubmit={sendCode} className="space-y-3.5">
+            <div className="space-y-1.5">
+              <label htmlFor="email" className="text-xs font-medium text-foreground/80">
                 Email
               </label>
               <input
                 id="email"
-                className="input"
                 type="email"
                 required
                 autoFocus={!hasSocial}
                 autoComplete="email"
+                className="h-10 w-full rounded-sm border border-input bg-card px-3 text-base sm:text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
               />
             </div>
             {turnstileSiteKey ? (
-              <div className="turnstile-wrap">
-                <div ref={turnstileBoxRef} aria-label="Verification check" />
+              <div className="flex min-h-16 w-full items-center justify-center">
+                <div
+                  ref={turnstileBoxRef}
+                  className="flex w-full justify-center"
+                  aria-label="Verification check"
+                />
               </div>
             ) : null}
-            <button
+            <Button
               type="submit"
+              size="lg"
+              className="w-full"
               disabled={busy || Boolean(turnstileSiteKey && !turnstileToken)}
-              className="btn primary lg full"
             >
               {busy ? "Sending code..." : "Send sign-in code"}
-            </button>
+            </Button>
           </form>
         </section>
       ) : (
-        <section className="step" aria-label="Step 2: Verification code">
-          <div className="step-head">
-            <span className="step-n">02</span>
+        <section
+          className="space-y-4 border-t border-border pt-5"
+          aria-label="Step 2: Verification code"
+        >
+          <div className="flex items-baseline gap-2.5 text-sm font-semibold">
+            <span className="font-mono text-xs font-medium text-primary">02</span>
             <span>Enter 6-digit code</span>
           </div>
-          <form onSubmit={verifyCode} className="form">
-            <label htmlFor="otp" className="flabel">
+          <form onSubmit={verifyCode} className="space-y-4">
+            <label htmlFor="otp" className="block text-xs font-medium text-foreground/80">
               One-time code
             </label>
-            <div className="cboxes" onClick={() => codeInputRef.current?.focus()}>
+            <div
+              className="relative grid grid-cols-[repeat(3,minmax(0,1fr))_10px_repeat(3,minmax(0,1fr))] gap-1.5 sm:gap-2"
+              onClick={() => codeInputRef.current?.focus()}
+            >
               {[0, 1, 2].map((idx) => (
                 <div
                   key={idx}
-                  className={`cbox${otp[idx] ? " cbox-fill" : ""}${activeIndex === idx ? " cbox-on" : ""}`}
+                  className={cn(
+                    "flex h-12 sm:h-14 items-center justify-center rounded-sm border bg-card font-mono text-xl sm:text-2xl font-medium",
+                    otp[idx] ? "border-foreground/40" : "border-input",
+                    activeIndex === idx && "border-primary ring-2 ring-ring/20",
+                  )}
                 >
                   {otp[idx] ?? ""}
                 </div>
@@ -421,7 +447,11 @@ export default function SignInPage() {
               {[3, 4, 5].map((idx) => (
                 <div
                   key={idx}
-                  className={`cbox${otp[idx] ? " cbox-fill" : ""}${activeIndex === idx ? " cbox-on" : ""}`}
+                  className={cn(
+                    "flex h-12 sm:h-14 items-center justify-center rounded-sm border bg-card font-mono text-xl sm:text-2xl font-medium",
+                    otp[idx] ? "border-foreground/40" : "border-input",
+                    activeIndex === idx && "border-primary ring-2 ring-ring/20",
+                  )}
                 >
                   {otp[idx] ?? ""}
                 </div>
@@ -429,37 +459,37 @@ export default function SignInPage() {
               <input
                 ref={codeInputRef}
                 id="otp"
-                className="cinput"
                 type="text"
                 inputMode="numeric"
                 pattern="[0-9]{6}"
                 maxLength={6}
                 required
                 autoComplete="one-time-code"
+                className="absolute inset-0 h-full w-full cursor-text opacity-0 text-base"
                 value={otp}
                 onChange={(e) => handleOtpChange(e.target.value)}
                 aria-label="6-digit sign-in code"
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={busy || otp.length !== 6}
-              className="btn primary lg full"
-            >
+            <Button type="submit" size="lg" className="w-full" disabled={busy || otp.length !== 6}>
               {busy ? "Verifying..." : "Verify and sign in"}
-            </button>
+            </Button>
 
             {turnstileSiteKey ? (
-              <div className="turnstile-wrap">
-                <div ref={turnstileBoxRef} aria-label="Verification check" />
+              <div className="flex min-h-16 w-full items-center justify-center">
+                <div
+                  ref={turnstileBoxRef}
+                  className="flex w-full justify-center"
+                  aria-label="Verification check"
+                />
               </div>
             ) : null}
 
-            <div className="code-footer-actions">
+            <div className="flex items-center justify-between gap-3 pt-1">
               <button
                 type="button"
-                className="link-btn"
+                className="text-xs text-primary underline underline-offset-4 cursor-pointer"
                 onClick={() => {
                   resetTurnstile();
                   setStep("email");
@@ -471,9 +501,9 @@ export default function SignInPage() {
               </button>
               <button
                 type="button"
-                className="link-btn"
+                className="text-xs text-primary underline underline-offset-4 disabled:text-muted-foreground disabled:no-underline cursor-pointer disabled:cursor-default"
                 disabled={cooldown > 0 || resending}
-                onClick={resendCode}
+                onClick={() => void resendCode()}
               >
                 {resending ? "Sending..." : cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
               </button>
@@ -482,12 +512,19 @@ export default function SignInPage() {
         </section>
       )}
 
-      {notice && <p className="notice">{notice}</p>}
-      {error && (
-        <p className="err" role="alert">
+      {notice ? (
+        <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+          {notice}
+        </p>
+      ) : null}
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
           {error}
         </p>
-      )}
-    </>
+      ) : null}
+    </div>
   );
 }

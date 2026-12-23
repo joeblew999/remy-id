@@ -1,6 +1,10 @@
+import { ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { AdminNav } from "../components/AdminNav";
+import { Badge } from "../components/ui/badge";
+import { Button, buttonVariants } from "../components/ui/button";
+import { Card } from "../components/ui/card";
 import type { MeResponse, MeUser } from "../contract";
 import { authClient } from "../lib/auth-client";
 
@@ -197,198 +201,231 @@ export default function AccountPage() {
   const otherSessionsCount = sessions.filter((s) => s.token !== currentToken).length;
 
   return (
-    <div className="hub-page">
-      <div className="auth-header-block">
-        <span className="auth-eyebrow">
-          <span className="auth-eyebrow-dot" />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Account hub
         </span>
-        <h1 className="auth-h1">
+        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">
           {loading ? "Loading account" : user ? "Your Remy ID" : "Not signed in"}
         </h1>
-        <p className="auth-lead">
+        <p className="text-sm text-foreground/80">
           {loading
             ? "Checking your active session and connected apps."
             : user
               ? "Manage your profile, jump into Remy apps, revoke connected access, and review active devices."
               : "Sign in with a one-time email code to manage your Remy ID session."}
         </p>
-      </div>
+      </header>
 
-      {notice && <p className="notice">{notice}</p>}
-      {error && (
-        <p className="err" role="alert">
+      {notice ? (
+        <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+          {notice}
+        </p>
+      ) : null}
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
           {error}
         </p>
-      )}
+      ) : null}
 
       {loading ? null : user ? (
         <>
-          <div className="account-card">
-            <div className="avatar" aria-hidden="true">
+          <div className="flex items-center gap-3.5 border-y border-border py-4">
+            <div
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-foreground font-serif text-xl text-background"
+              aria-hidden="true"
+            >
               {initial}
             </div>
-            <div className="account-meta">
-              <span className="account-email">{user.email}</span>
-              <div className="row-actions">
-                {user.emailVerified ? <span className="badge-ok">Verified email</span> : null}
-                {isAdmin ? <span className="badge-accent">Staff / Admin</span> : null}
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="break-all text-sm font-semibold">{user.email}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {user.emailVerified ? <Badge variant="success">Verified email</Badge> : null}
+                {isAdmin ? <Badge variant="default">Staff / Admin</Badge> : null}
               </div>
             </div>
-            <button type="button" onClick={signOut} disabled={signingOut} className="btn sm">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={signingOut}
+              onClick={() => void signOut()}
+            >
               {signingOut ? "Signing out..." : "Sign out"}
-            </button>
+            </Button>
           </div>
 
-          <section className="hub-section" aria-label="Profile">
-            <div className="hub-section-head">
-              <h2 className="hub-section-title">Profile</h2>
-              <span className="small muted">Shared across connected apps</span>
+          <section className="space-y-3 border-t border-border pt-5" aria-label="Profile">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-serif text-2xl font-normal">Profile</h2>
+              <span className="text-xs text-muted-foreground">Shared across connected apps</span>
             </div>
-            <form onSubmit={saveName} className="inline-form">
-              <div className="field">
-                <label htmlFor="display-name" className="flabel">
+            <form onSubmit={saveName} className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+              <div className="flex-1 space-y-1">
+                <label htmlFor="display-name" className="text-xs font-medium text-foreground/80">
                   Display name
                 </label>
                 <input
                   id="display-name"
-                  className="input"
                   type="text"
+                  className="h-9 w-full rounded-sm border border-input bg-card px-3 text-base sm:text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
                   placeholder="Your name"
                 />
               </div>
-              <button type="submit" disabled={savingName} className="btn primary">
+              <Button type="submit" disabled={savingName}>
                 {savingName ? "Saving..." : "Save name"}
-              </button>
+              </Button>
             </form>
           </section>
 
           {isAdmin ? (
-            <section className="hub-section" aria-label="Admin console">
-              <div className="hub-section-head">
-                <h2 className="hub-section-title">Admin console</h2>
-                <span className="small muted">Staff only</span>
+            <section className="space-y-3 border-t border-border pt-5" aria-label="Admin console">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="font-serif text-2xl font-normal">Admin console</h2>
+                <span className="text-xs text-muted-foreground">Staff only</span>
               </div>
               <AdminNav />
             </section>
           ) : null}
 
-          <section className="hub-section" aria-label="Your Remy apps">
-            <div className="hub-section-head">
-              <h2 className="hub-section-title">Remy apps</h2>
-            </div>
+          <section className="space-y-3 border-t border-border pt-5" aria-label="Your Remy apps">
+            <h2 className="font-serif text-2xl font-normal">Remy apps</h2>
             {apps.length > 0 ? (
-              <div className="app-grid">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {apps.map((app) => (
-                  <a key={app.clientId} href={app.launchUrl} className="app-card">
-                    <div className="app-card-top">
-                      <span className="app-card-name">{app.name}</span>
-                      <span className="muted" aria-hidden="true">
-                        ↗
-                      </span>
-                    </div>
-                    <span className="app-card-url">
-                      {app.launchUrl.replace(/^https?:\/\//, "")}
-                    </span>
+                  <a
+                    key={app.clientId}
+                    href={app.launchUrl}
+                    className="no-underline text-foreground"
+                  >
+                    <Card className="p-3.5 transition-colors hover:bg-muted/60">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">{app.name}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
+                      </div>
+                      <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+                        {app.launchUrl.replace(/^https?:\/\//, "")}
+                      </p>
+                    </Card>
                   </a>
                 ))}
               </div>
             ) : (
-              <p className="small muted">No enabled apps are registered yet.</p>
+              <p className="text-xs text-muted-foreground">No enabled apps are registered yet.</p>
             )}
           </section>
 
-          <section className="hub-section" aria-label="Connected app grants">
-            <div className="hub-section-head">
-              <h2 className="hub-section-title">Connected apps</h2>
-              <span className="small muted">Apps with active consent or tokens</span>
+          <section
+            className="space-y-3 border-t border-border pt-5"
+            aria-label="Connected app grants"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-serif text-2xl font-normal">Connected apps</h2>
+              <span className="text-xs text-muted-foreground">Apps with active consent</span>
             </div>
             {grants.length > 0 ? (
-              <div className="session-list">
+              <div className="divide-y divide-border border-y border-border">
                 {grants.map((g) => (
-                  <div key={g.clientId} className="session-row">
-                    <div className="list-body">
-                      <div className="row-actions">
-                        <span className="list-title">{g.name}</span>
-                        <span className="mono small muted">{g.clientId}</span>
+                  <div
+                    key={g.clientId}
+                    className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold">{g.name}</span>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {g.clientId}
+                        </span>
                       </div>
-                      <span className="list-desc">
+                      <p className="text-xs text-muted-foreground">
                         Scopes: {g.scopes.join(", ") || "openid"}
                         {g.updatedAt ? ` · ${formatWhen(g.updatedAt)}` : ""}
-                      </span>
+                      </p>
                     </div>
-                    <button
-                      type="button"
-                      className="btn sm danger-outline"
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="self-start border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800 sm:self-auto"
                       disabled={revokingId === `grant:${g.clientId}`}
-                      onClick={() => revokeGrant(g.clientId, g.name)}
+                      onClick={() => void revokeGrant(g.clientId, g.name)}
                     >
                       {revokingId === `grant:${g.clientId}` ? "Revoking..." : "Revoke access"}
-                    </button>
+                    </Button>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="small muted">No stored app consent grants yet.</p>
+              <p className="text-xs text-muted-foreground">No stored app consent grants yet.</p>
             )}
           </section>
 
-          <section className="hub-section" aria-label="Active sessions">
-            <div className="hub-section-head">
-              <h2 className="hub-section-title">Active sessions</h2>
+          <section className="space-y-3 border-t border-border pt-5" aria-label="Active sessions">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-serif text-2xl font-normal">Active sessions</h2>
               {otherSessionsCount > 0 ? (
-                <button
-                  type="button"
-                  className="btn sm danger-outline"
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
                   disabled={revokingId === "others"}
-                  onClick={revokeOthers}
+                  onClick={() => void revokeOthers()}
                 >
                   {revokingId === "others"
                     ? "Signing out..."
                     : `Sign out ${otherSessionsCount} other`}
-                </button>
+                </Button>
               ) : null}
             </div>
             {sessions.length > 0 ? (
-              <div className="session-list">
+              <div className="divide-y divide-border border-y border-border">
                 {sessions.map((s) => {
                   const isCurrent = currentToken !== null && s.token === currentToken;
                   return (
-                    <div key={s.id} className="session-row">
-                      <div className="list-body">
-                        <div className="row-actions">
-                          <span className="list-title">{summarizeDevice(s.userAgent)}</span>
-                          {isCurrent ? <span className="badge-ok">This device</span> : null}
+                    <div
+                      key={s.id}
+                      className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold">
+                            {summarizeDevice(s.userAgent)}
+                          </span>
+                          {isCurrent ? <Badge variant="success">This device</Badge> : null}
                         </div>
-                        <span className="list-desc">
+                        <p className="text-xs text-muted-foreground">
                           {formatWhen(s.updatedAt ?? s.createdAt)}
                           {s.ipAddress ? ` · ${s.ipAddress}` : ""}
-                        </span>
+                        </p>
                       </div>
                       {!isCurrent ? (
-                        <button
-                          type="button"
-                          className="btn sm"
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="self-start sm:self-auto"
                           disabled={revokingId === s.id}
-                          onClick={() => revokeSession(s.token, s.id)}
+                          onClick={() => void revokeSession(s.token, s.id)}
                         >
                           {revokingId === s.id ? "Revoking..." : "Revoke"}
-                        </button>
+                        </Button>
                       ) : null}
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <p className="small muted">No session details available.</p>
+              <p className="text-xs text-muted-foreground">No session details available.</p>
             )}
           </section>
         </>
       ) : (
-        <div className="row-actions">
-          <a href="/sign-in" className="btn primary lg">
+        <div>
+          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
             Sign in with email
           </a>
         </div>

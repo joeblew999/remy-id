@@ -1,11 +1,17 @@
-// Integrated Admin Setup Guide powered by oRPC (`rpc.setup.status`).
+// Integrated Admin Setup Guide powered by oRPC (`rpc.setup.status`) and shadcn/ui.
 // Single rule: Web GUI = live status, warnings, and copy-ready URLs.
 // Terminal (`bun run setup`) = save secrets to NodeWarden, sync to Cloudflare, and check drift.
 // Secret *values* never cross the browser — only key names, booleans, public hints, and URLs.
+import { Check, ChevronDown, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AdminNav } from "../../components/AdminNav";
+import { Badge } from "../../components/ui/badge";
+import { Button, buttonVariants } from "../../components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
+import { Progress } from "../../components/ui/progress";
 import type { MeResponse, ProviderSetup, SetupStatus } from "../../contract";
 import { rpc } from "../../lib/rpc-client";
+import { cn } from "../../lib/utils";
 
 function CopyRow({ label, value }: { label?: string; value: string }) {
   const [copied, setCopied] = useState(false);
@@ -21,30 +27,49 @@ function CopyRow({ label, value }: { label?: string; value: string }) {
   }
 
   return (
-    <div className="setup-copy-row">
-      {label ? <span className="small muted setup-copy-label">{label}</span> : null}
-      <code className="setup-code">{value}</code>
-      <button type="button" className="btn sm" onClick={() => void copy()}>
-        {copied ? "Copied!" : "Copy"}
-      </button>
+    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+      {label ? (
+        <span className="shrink-0 text-xs font-medium text-muted-foreground sm:w-28">{label}</span>
+      ) : null}
+      <code className="min-w-0 flex-1 break-all rounded-sm border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground">
+        {value}
+      </code>
+      <Button
+        variant="outline"
+        size="sm"
+        className="w-full shrink-0 sm:w-auto"
+        onClick={() => void copy()}
+      >
+        {copied ? (
+          <>
+            <Check className="h-3.5 w-3.5 text-emerald-700" />
+            Copied
+          </>
+        ) : (
+          <>
+            <Copy className="h-3.5 w-3.5" />
+            Copy
+          </>
+        )}
+      </Button>
     </div>
   );
 }
 
 function stateBadge(state: ProviderSetup["state"]) {
   if (state === "enabled") {
-    return <span className="badge-ok">Enabled</span>;
+    return <Badge variant="success">Enabled</Badge>;
   }
   if (state === "partial") {
-    return <span className="badge-danger">Partial</span>;
+    return <Badge variant="destructive">Partial</Badge>;
   }
   if (state === "planned") {
-    return <span className="badge-muted">Planned</span>;
+    return <Badge variant="secondary">Planned</Badge>;
   }
-  return <span className="badge-accent">Not configured</span>;
+  return <Badge variant="warning">Not configured</Badge>;
 }
 
-function ProgressBar({
+function ProgressRow({
   label,
   completed,
   total,
@@ -55,36 +80,14 @@ function ProgressBar({
 }) {
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
   return (
-    <div style={{ marginBottom: "12px" }}>
-      <div className="hub-section-head" style={{ marginBottom: "6px" }}>
-        <span className="small">{label}</span>
-        <span className="small muted mono">
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-foreground">{label}</span>
+        <span className="font-mono text-muted-foreground">
           {completed}/{total} ({pct}%)
         </span>
       </div>
-      <div
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={total}
-        aria-valuenow={completed}
-        style={{
-          width: "100%",
-          height: "8px",
-          background: "var(--surface-2, #ebe5dc)",
-          borderRadius: "999px",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            width: `${pct}%`,
-            height: "100%",
-            background: completed === total ? "var(--accent, #1f5c4d)" : "var(--ink, #1f1b16)",
-            transition: "width 180ms ease",
-          }}
-        />
-      </div>
+      <Progress value={completed} max={total} aria-label={label} />
     </div>
   );
 }
@@ -93,30 +96,34 @@ export default function AdminSetupPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   async function load() {
     setError(null);
-    const meRes = await fetch("/api/me");
-    if (meRes.status === 401) {
-      setStatus("signed_out");
-      return;
-    }
-    const me = meRes.ok ? ((await meRes.json()) as MeResponse) : null;
-    if (!me?.signedIn) {
-      setStatus("signed_out");
-      return;
-    }
-    if (!me.isAdmin) {
-      setStatus("forbidden");
-      return;
-    }
+    setRefreshing(true);
     try {
+      const meRes = await fetch("/api/me");
+      if (meRes.status === 401) {
+        setStatus("signed_out");
+        return;
+      }
+      const me = meRes.ok ? ((await meRes.json()) as MeResponse) : null;
+      if (!me?.signedIn) {
+        setStatus("signed_out");
+        return;
+      }
+      if (!me.isAdmin) {
+        setStatus("forbidden");
+        return;
+      }
       const data = await rpc.setup.status({});
       setSetup(data);
       setStatus("ready");
     } catch (error_) {
       setError(error_ instanceof Error ? error_.message : "Could not load setup status.");
       setStatus("ready");
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -163,96 +170,123 @@ export default function AdminSetupPage() {
   }, []);
 
   return (
-    <div className="hub-page">
-      <div className="auth-header-block">
-        <span className="auth-eyebrow">
-          <span className="auth-eyebrow-dot" />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="auth-h1">Setup guide</h1>
-        <p className="auth-lead">
+        <h1 className="font-serif text-4xl font-normal leading-none tracking-tight sm:text-5xl">
+          Setup guide
+        </h1>
+        <p className="text-sm leading-relaxed text-foreground/80">
           <strong>Web GUI</strong> shows live status, warnings, and copy-ready URLs.{" "}
-          <strong>Terminal</strong> (<code>bun run setup</code>) saves secrets to NodeWarden, checks
-          drift, and syncs to Cloudflare.
+          <strong>Terminal</strong> (<code className="font-mono text-xs">bun run setup</code>) saves
+          secrets to NodeWarden, checks drift, and syncs to Cloudflare.
         </p>
-      </div>
+      </header>
 
       {status === "loading" ? (
-        <p className="muted">Loading live setup status...</p>
+        <p className="text-sm text-muted-foreground">Loading live setup status...</p>
       ) : status === "signed_out" ? (
-        <div className="row-actions">
-          <a href="/sign-in" className="btn primary lg">
+        <div>
+          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
             Sign in
           </a>
         </div>
       ) : status === "forbidden" ? (
-        <p className="err" role="alert">
+        <div
+          role="alert"
+          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
           Your account is not in ADMIN_EMAILS for Remy ID.
-        </p>
+        </div>
       ) : (
         <>
           {error ? (
-            <p className="err" role="alert">
+            <div
+              role="alert"
+              className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+            >
               {error}
-            </p>
+            </div>
           ) : null}
 
-          <div className="hub-section-head">
+          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
             <AdminNav current="/admin/setup" />
-            <button type="button" className="btn sm" onClick={() => void load()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="self-start sm:self-auto"
+              onClick={() => void load()}
+              disabled={refreshing}
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
               Refresh status
-            </button>
+            </Button>
           </div>
 
           {setup?.nextAction ? (
-            <section className="hub-section" aria-label="Next recommended action">
-              <div className="client-create-card">
-                <div className="hub-section-head">
-                  <div className="client-title-group">
-                    <span className="badge-accent">Next action</span>
-                    <span className="client-name">{setup.nextAction.title}</span>
-                  </div>
+            <Card className="border-primary/30 bg-card">
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="default">Next action</Badge>
+                  <CardTitle className="font-sans text-sm font-semibold">
+                    {setup.nextAction.title}
+                  </CardTitle>
                 </div>
-                <p className="small muted">{setup.nextAction.reason}</p>
+                <CardDescription>{setup.nextAction.reason}</CardDescription>
+              </CardHeader>
+              <CardContent>
                 <CopyRow label="Run in terminal" value={setup.nextAction.command} />
-              </div>
-            </section>
+              </CardContent>
+            </Card>
           ) : null}
 
           {setup ? (
-            <section className="hub-section" aria-label="Readiness overview">
-              <div className="hub-section-head">
-                <h2 className="hub-section-title">Readiness</h2>
-                <span className="small muted">To detect NodeWarden drift, run bun run doctor</span>
+            <section className="flex flex-col gap-4 border-t border-border pt-5" aria-label="Readiness overview">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+                <h2 className="font-serif text-2xl font-normal leading-tight">Readiness</h2>
+                <span className="text-xs text-muted-foreground">
+                  To detect NodeWarden drift, run{" "}
+                  <code className="font-mono">bun run doctor</code>
+                </span>
               </div>
 
-              <ProgressBar
-                label="Required to run in production"
-                completed={setup.progress.requiredCompleted}
-                total={setup.progress.requiredTotal}
-              />
-              <ProgressBar
-                label="Optional social providers"
-                completed={setup.progress.optionalCompleted}
-                total={setup.progress.optionalTotal}
-              />
+              <div className="space-y-3">
+                <ProgressRow
+                  label="Required to run in production"
+                  completed={setup.progress.requiredCompleted}
+                  total={setup.progress.requiredTotal}
+                />
+                <ProgressRow
+                  label="Optional social providers"
+                  completed={setup.progress.optionalCompleted}
+                  total={setup.progress.optionalTotal}
+                />
+              </div>
 
-              <div className="session-list" style={{ marginTop: "14px" }}>
+              <div className="divide-y divide-border border-y border-border">
                 {setup.readiness.map((item) => (
-                  <div key={item.id} className="session-row">
-                    <div className="list-body">
-                      <div className="row-actions">
-                        <span className="list-title">{item.label}</span>
-                        <span className={item.tier === "required" ? "badge-muted" : "badge-muted"}>
-                          {item.tier}
-                        </span>
-                        <span className={item.done ? "badge-ok" : "badge-accent"}>
+                  <div
+                    key={item.id}
+                    className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-foreground">{item.label}</span>
+                        <Badge variant="secondary">{item.tier}</Badge>
+                        <Badge variant={item.done ? "success" : "warning"}>
                           {item.done ? "Ready" : "Pending"}
-                        </span>
+                        </Badge>
                       </div>
-                      <span className="list-desc">{item.detail}</span>
+                      <p className="text-xs text-muted-foreground">{item.detail}</p>
                     </div>
-                    {item.command ? <code className="small mono muted">{item.command}</code> : null}
+                    {item.command ? (
+                      <code className="shrink-0 self-start rounded-sm bg-secondary px-2 py-1 font-mono text-[11.5px] text-muted-foreground sm:self-center">
+                        {item.command}
+                      </code>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -260,38 +294,46 @@ export default function AdminSetupPage() {
           ) : null}
 
           {setup ? (
-            <section className="hub-section" aria-label="MCP connector">
-              <div className="hub-section-head">
-                <div className="client-title-group">
-                  <h2 className="hub-section-title">MCP connector</h2>
-                  <span className="badge-ok">Admin OAuth 2.1</span>
-                  <span className={setup.mcp.clientRegistered ? "badge-ok" : "badge-accent"}>
-                    {setup.mcp.clientRegistered ? "Client registered" : "No staff client yet"}
-                  </span>
+            <Card aria-label="MCP connector">
+              <CardHeader>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle>MCP connector</CardTitle>
+                    <Badge variant="success">Admin OAuth 2.1</Badge>
+                    <Badge variant={setup.mcp.clientRegistered ? "success" : "warning"}>
+                      {setup.mcp.clientRegistered ? "Client registered" : "No staff client yet"}
+                    </Badge>
+                  </div>
+                  <a
+                    href="/admin/clients"
+                    className={buttonVariants({ variant: "outline", size: "sm" })}
+                  >
+                    Register OAuth client
+                  </a>
                 </div>
-                <a href="/admin/clients" className="btn sm">
-                  Register OAuth client
-                </a>
-              </div>
-              <p className="small muted">
-                Protected by Remy ID&apos;s own OAuth 2.1 and restricted to{" "}
-                <code>ADMIN_EMAILS</code>. Create a staff-only OAuth client in{" "}
-                <a href="/admin/clients">OAuth clients</a> before connecting Gemini, Claude, or
-                Cursor. Read-only tools:{" "}
-                {setup.mcp.tools.map((tool, i) => (
-                  <span key={tool}>
-                    {i > 0 ? ", " : ""}
-                    <code>{tool}</code>
-                  </span>
-                ))}
-                .
-              </p>
-              <div className="setup-list" style={{ marginTop: "10px" }}>
+                <CardDescription>
+                  Protected by Remy ID&apos;s own OAuth 2.1 and restricted to{" "}
+                  <code className="font-mono">ADMIN_EMAILS</code>. Create a staff-only OAuth client
+                  in{" "}
+                  <a href="/admin/clients" className="text-primary underline underline-offset-2">
+                    OAuth clients
+                  </a>{" "}
+                  before connecting Gemini, Claude, or Cursor. Read-only tools:{" "}
+                  {setup.mcp.tools.map((tool, i) => (
+                    <span key={tool}>
+                      {i > 0 ? ", " : ""}
+                      <code className="font-mono">{tool}</code>
+                    </span>
+                  ))}
+                  .
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2.5">
                 <CopyRow label="MCP URL" value={setup.mcp.url} />
                 <CopyRow label="OAuth discovery" value={setup.mcp.metadataUrl} />
                 <CopyRow label="Terminal helper" value="bun run setup mcp" />
-              </div>
-            </section>
+              </CardContent>
+            </Card>
           ) : null}
 
           {setup?.providers.map((provider) => {
@@ -299,40 +341,47 @@ export default function AdminSetupPage() {
             return (
               <section
                 key={provider.id}
-                className="hub-section"
+                className="border-t border-border pt-5"
                 aria-label={`${provider.name} setup`}
               >
-                <details open={shouldExpand}>
-                  <summary
-                    className="hub-section-head"
-                    style={{ cursor: "pointer", listStyle: "none" }}
-                  >
-                    <div className="client-title-group">
-                      <h2 className="hub-section-title">{provider.name}</h2>
+                <details open={shouldExpand} className="group">
+                  <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-serif text-2xl font-normal leading-tight">
+                        {provider.name}
+                      </h2>
                       {stateBadge(provider.state)}
                       {provider.hint ? (
-                        <span className="badge-muted mono">{provider.hint}</span>
+                        <Badge variant="secondary" className="font-mono font-normal">
+                          {provider.hint}
+                        </Badge>
                       ) : null}
                     </div>
-                    <span className="small muted">
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                       {shouldExpand ? "Details" : "Show URLs & commands"}
+                      <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
                     </span>
                   </summary>
 
-                  <div style={{ marginTop: "12px" }}>
+                  <div className="mt-4 space-y-3">
                     {provider.warning ? (
-                      <p className="err" role="alert">
+                      <div
+                        role="alert"
+                        className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+                      >
                         {provider.warning}
-                      </p>
+                      </div>
                     ) : null}
 
-                    <p className="small muted">
-                      NodeWarden folder: <code>{provider.vaultFolder}</code> · Configured:{" "}
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      NodeWarden folder:{" "}
+                      <code className="font-mono text-foreground">{provider.vaultFolder}</code> ·
+                      Configured:{" "}
                       {provider.configuredKeys.length > 0 ? (
                         provider.configuredKeys.map((name, i) => (
                           <span key={name}>
                             {i > 0 ? ", " : ""}
-                            <code>{name}</code>
+                            <code className="font-mono text-foreground">{name}</code>
                           </span>
                         ))
                       ) : (
@@ -345,41 +394,56 @@ export default function AdminSetupPage() {
                           {provider.missingKeys.map((name, i) => (
                             <span key={name}>
                               {i > 0 ? ", " : ""}
-                              <code>{name}</code>
+                              <code className="font-mono text-foreground">{name}</code>
                             </span>
                           ))}
                         </>
                       ) : null}
                     </p>
 
-                    <div className="setup-list" style={{ marginTop: "10px" }}>
+                    <div className="space-y-3">
                       {provider.steps.map((step) => (
-                        <article key={step.id} className="setup-step">
-                          <div className="setup-step-head">
-                            <div className="row-actions">
-                              <span className="step-n">{step.number}</span>
-                              <span className="client-name">{step.title}</span>
+                        <Card key={step.id}>
+                          <CardHeader className="pb-2.5">
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                              <div className="flex items-center gap-2.5">
+                                <span className="font-mono text-xs font-medium text-primary">
+                                  {step.number}
+                                </span>
+                                <span className="text-sm font-semibold text-foreground">
+                                  {step.title}
+                                </span>
+                              </div>
+                              {step.actionUrl && step.actionLabel ? (
+                                <a
+                                  href={step.actionUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={buttonVariants({
+                                    variant: "outline",
+                                    size: "sm",
+                                    className: "self-start sm:self-auto",
+                                  })}
+                                >
+                                  {step.actionLabel}
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              ) : null}
                             </div>
-                            {step.actionUrl && step.actionLabel ? (
-                              <a
-                                href={step.actionUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="btn sm"
-                              >
-                                {step.actionLabel}
-                              </a>
-                            ) : null}
-                          </div>
-                          <p className="small muted">{step.description}</p>
-                          {step.fields.map((field) => (
-                            <CopyRow
-                              key={`${step.id}:${field.label}`}
-                              label={field.label}
-                              value={field.value}
-                            />
-                          ))}
-                        </article>
+                            <CardDescription>{step.description}</CardDescription>
+                          </CardHeader>
+                          {step.fields.length > 0 ? (
+                            <CardContent className="space-y-2">
+                              {step.fields.map((field) => (
+                                <CopyRow
+                                  key={`${step.id}:${field.label}`}
+                                  label={field.label}
+                                  value={field.value}
+                                />
+                              ))}
+                            </CardContent>
+                          ) : null}
+                        </Card>
                       ))}
                     </div>
                   </div>

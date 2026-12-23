@@ -1,4 +1,5 @@
 import cloudflare from "@cloudflare/oxlint-config/vite-plus";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 import { voidPlugin } from "void";
 import { voidMarkdown } from "@void/md/plugin";
@@ -27,5 +28,5 @@ export default defineConfig({
     ignorePatterns: ["src/db/migrations/meta/**"],
   },
   test: { include: ["tests/**/*.test.ts"], testTimeout: 30_000, hookTimeout: 60_000 },
-  plugins: [voidPlugin(), voidReact({ react: { compiler: true } }), voidMarkdown()],
+  plugins: [tailwindcss(), voidPlugin(), voidReact({ react: { compiler: true } }), voidMarkdown()],
 });

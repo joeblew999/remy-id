@@ -1,4 +1,5 @@
 // Single source of truth for Remy ID admin console navigation links.
+import { buttonVariants } from "./ui/button";
 
 export const ADMIN_LINKS = [
   { href: "/admin/setup", label: "Setup guide" },
@@ -16,20 +17,23 @@ interface AdminNavProps {
 
 export function AdminNav({ current }: AdminNavProps) {
   return (
-    <div className="row-actions" role="navigation" aria-label="Admin console">
+    <nav className="flex flex-wrap items-center gap-2" aria-label="Admin console">
       {ADMIN_LINKS.map((link) => {
         const isCurrent = current === link.href;
         return (
           <a
             key={link.href}
             href={link.href}
-            className={isCurrent ? "btn sm primary" : "btn sm"}
+            className={buttonVariants({
+              variant: isCurrent ? "default" : "outline",
+              size: "sm",
+            })}
             aria-current={isCurrent ? "page" : undefined}
           >
             {link.label}
           </a>
         );
       })}
-    </div>
+    </nav>
   );
 }

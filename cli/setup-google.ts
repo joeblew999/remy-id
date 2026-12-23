@@ -1,10 +1,10 @@
 // `bun run setup:google`: interactive Google OAuth setup via fnox + NodeWarden + Void secrets.
 // No secrets are passed as CLI args or printed.
-// - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET resolve via fnox (currently from NodeWarden
-//   Unused/UBUNTU_WEBSITE_GOOGLE_CLIENT_ID and Unused/UBUNTU_WEBSITE_GOOGLE_CLIENT_SECRET),
+// - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already exist in NodeWarden (Projects/remy-id),
 //   syncs them straight to the Worker (pass `--sync` to force overwrite).
-// - Otherwise prints the exact redirect URIs, prompts securely on stdin (secret masked),
-//   stores both in NodeWarden, and pipes them to `void secret put`.
+// - Otherwise opens Google Cloud Console to create a dedicated OAuth Web client,
+//   copies the primary redirect URI to the clipboard, prompts securely on stdin (secret masked),
+//   stores both in NodeWarden (Projects/remy-id), and pipes them to `void secret put`.
 const root = `${import.meta.dir}/..`;
 const FOLDER = "Projects/remy-id";
 const REMY_ID_HOST = "remy-id.ubuntusoftware.net";
@@ -102,24 +102,29 @@ function copyToClipboard(text: string): boolean {
   return res.ok;
 }
 
-function detectProjectRef(): string | null {
+function detectClientTarget(): { url: string; note: string } {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
   const match = clientId.match(/^(\d+)-/);
   if (match) {
-    return match[1];
+    const projectNum = match[1];
+    return {
+      url: `https://console.cloud.google.com/auth/clients/${encodeURIComponent(clientId)}?project=${encodeURIComponent(projectNum)}`,
+      note: `existing client in project ${projectNum}`,
+    };
   }
-  const projectId = process.env.GCP_PROJECT_ID?.trim() ?? "";
-  return projectId || null;
+  return {
+    url: "https://console.cloud.google.com/auth/clients/create",
+    note: "create a new dedicated Remy ID Web OAuth client",
+  };
 }
 
 function openCredentialsConsole() {
-  const projectRef = detectProjectRef();
-  const base = "https://console.cloud.google.com/apis/credentials";
-  const url = projectRef ? `${base}?project=${encodeURIComponent(projectRef)}` : base;
+  const { url, note } = detectClientTarget();
+  console.log(`info ${note}`);
   if (process.platform === "darwin") {
     const res = run(["open", url]);
     if (res.ok) {
-      console.log(`ok   opened ${url}`);
+      console.log(`ok   opened Google Cloud Console (${note})`);
       return;
     }
   }

@@ -1,21 +1,33 @@
-# remy-id — Ordered Build & Rollout Plan
+# Plans
+
+How plans work (rule in AGENTS.md; `tests/plans.test.ts` fails when this index and the plans disagree):
+
+- Every plan starts with `Status: **<state>** — <what's left, or what it waits on>`. States: **proposed** (not
+  agreed yet), **agreed** (the owner said yes; not started), **building**, **parked** (waits on a named thing or
+  date), **done**.
+- This index lists every plan with the same state. A change that moves a plan's state updates both.
+- **Closing a plan:** set it to done in the change that finishes it. Every open item is either done or moved to a
+  named active plan — never left dangling. Its status line says what it delivered. Done plans stay where they are,
+  because the code cites their decisions.
+- A plan replaced by another is deleted (git keeps it); the new plan says what it replaces.
+
+## Active
+
+| Plan                                                 | State    | What's left / waits on                                                                                                                              |
+| ---------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [scopes.md](scopes.md)                               | parked   | Scopes on the oRPC contract, one access check, account procedures, REST face, MCP by scope. Step 12 (delete legacy REST) from 2027-01-06.           |
+| [apps-on-remy-id.md](apps-on-remy-id.md)             | building | Shared client built (desktop + Android proven), Remy ID honours `idp_hint`; left: "add app" item, token exchange. Social next, then Remotion.       |
+| [remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) | building | Remy ID side: gaps 1–6, N1 deployed; N2, N3 built (deploy pending). Audit: not ready — Remy Sport moves only when every gate is ticked and you say. |
+| [mobile-sign-in.md](mobile-sign-in.md)               | building | Phones: sheet everywhere + native Apple on iPhone; Apple server side built; building the token exchange, "add app", Apple revoke retry queue.       |
 
 ## Done
 
-- [x] Scaffold `remy-id` with Void + `mise` + `fnox` + `package.json` (`remy-remotion` pattern).
-- [x] Install `better-auth@1.7.31`, `@better-auth/oauth-provider@1.7.31`, and `oxc-transform-react`.
-- [x] Wire `src/auth.ts` (`defineAuth` + `emailOTP` + `jwt` + `oauthProvider`).
-- [x] Generate initial 12-table D1 migration (`src/db/migrations/20261222100742_friendly_karen_page.sql`).
-- [x] Build minimal screens (`/`, `/sign-in`, `/consent`, `/account`) and verify `bun run build`.
-- [x] Add `/health` and admin-only `POST /api/clients` (`adminCreateOAuthClient`, guarded by `ADMIN_EMAILS` + Origin).
+| Plan                                           | State | What it delivered                                                                                                                       |
+| ---------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [alignment.md](alignment.md)                   | done  | CLI ↔ Web ↔ MCP over the oRPC contract; decisions D1–D12 (2026-12-23), cited by the code.                                               |
+| [identity-lifecycle.md](identity-lifecycle.md) | done  | Disable/enable/delete identities and tell the apps (RFC 8417 notices, retries); deployed 2026-12-23.                                    |
+| [languages.md](languages.md)                   | done  | 27 languages on every page people see, and the `locale` claim; deployed 2026-12-23.                                                     |
+| [native-apps.md](native-apps.md)               | done  | Native (public PKCE) sign-in, proven with Tauri; native clients ask for consent; the `http://localhost` web-redirect rule (2026-12-23). |
 
-## Next
-
-1. **Check email sending:** `bun run email:status` (verify `remy-id@ubuntusoftware.net` is ready on Cloudflare Email Sending).
-2. **Set `BETTER_AUTH_SECRET` and `ADMIN_EMAILS`** via NodeWarden / `fnox` (and Cloudflare Secrets on deploy).
-3. **Deploy:** `bun run deploy` and verify `/health` and `/.well-known/openid-configuration`.
-4. **Register first-party clients** via `POST /api/clients` (signed in as an `ADMIN_EMAILS` user):
-   - `remy-workforce` (`workforce.remy.ubuntusoftware.net`) — connect **first**.
-   - `remy-remotion` (`remy-remotion.gedw99.workers.dev`)
-   - `remy-social` (`social.remy.ubuntusoftware.net`)
-   - `remy-sport` (`remy.ubuntusoftware.net`) — connect **last**, mapping `sub` / verified `email` to its existing ReBAC user table.
+The first rollout (scaffold, Better Auth, D1 migration, screens, deploy, first client) is finished; the order in
+which the other Remy apps connect is in [apps-on-remy-id.md](apps-on-remy-id.md).

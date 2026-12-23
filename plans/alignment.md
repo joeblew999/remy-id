@@ -1,5 +1,7 @@
 # CLI ↔ Web ↔ MCP alignment audit
 
+Status: **done** — 2026-12-23. D1–D12 decided and built; the two open items moved to [scopes.md](scopes.md) (D9 `account.*` procedures, the rest of D10's smoke checks). Kept as the decision record the code cites.
+
 Goal: every admin capability is the **same capability with the same name, labels, status words and
 data** on all three surfaces, driven from one source of truth so they cannot drift. `setup` is
 already aligned (`src/lib/setup-checklist.ts` → CLI `bun run doctor`, Web `/admin/setup`, MCP
@@ -183,21 +185,22 @@ Behaviour
 
 ## 5. Status after this pass
 
-| Capability                 | Web                        | REST (unchanged contract) | oRPC                   | CLI                                      | MCP            |
-| -------------------------- | -------------------------- | ------------------------- | ---------------------- | ---------------------------------------- | -------------- |
-| Setup status               | `rpc.setup.status`         | —                         | `setup.status`         | `bun run doctor`                         | `setup_status` |
-| List clients               | `rpc.clients.list`         | `GET /api/clients`        | `clients.list`         | `bun run admin clients list`             | `clients_list` |
-| Register client            | `rpc.clients.register`     | `POST /api/clients`       | `clients.register`     | `bun run admin clients register`         | n/a            |
-| Update client fields       | (no UI yet)                | `PATCH /api/clients`      | `clients.update`       | `bun run admin clients update`           | n/a            |
-| Disable / Enable           | `rpc.clients.update`       | `PATCH`                   | `clients.update`       | `bun run admin clients disable\|enable`  | n/a            |
-| Staff only / Open to all   | `rpc.clients.update`       | `PATCH`                   | `clients.update`       | `bun run admin clients staff-only\|open` | n/a            |
-| Rotate secret              | `rpc.clients.update`       | `PATCH` / `POST rotate`   | `clients.update`       | `bun run admin clients rotate`           | n/a            |
-| List users                 | `rpc.users.list`           | `GET /api/users`          | `users.list`           | `bun run admin users list`               | `users_list`   |
-| Revoke sessions & tokens   | `rpc.users.revokeSessions` | `POST /api/users`         | `users.revokeSessions` | `bun run admin users revoke-sessions`    | n/a            |
-| List audit events          | `rpc.audit.list`           | `GET /api/audit`          | `audit.list`           | `bun run admin audit list`               | `audit_list`   |
-| Prune audit                | `rpc.audit.prune`          | `POST /api/audit`         | `audit.prune`          | `bun run admin audit prune`              | n/a            |
-| List keys                  | `rpc.keys.list`            | `GET /api/keys`           | `keys.list`            | `bun run admin keys list`                | `keys_list`    |
-| Retire key / Prune expired | `rpc.keys.retire\|prune`   | `POST /api/keys`          | `keys.retire\|prune`   | `bun run admin keys retire\|prune`       | n/a            |
+| Capability                  | Web                        | REST (unchanged contract) | oRPC                   | CLI                                       | MCP                            |
+| --------------------------- | -------------------------- | ------------------------- | ---------------------- | ----------------------------------------- | ------------------------------ |
+| Setup status                | `rpc.setup.status`         | —                         | `setup.status`         | `bun run doctor`                          | `setup_status`                 |
+| List clients                | `rpc.clients.list`         | `GET /api/clients`        | `clients.list`         | `bun run admin clients list`              | `clients_list`                 |
+| Register client             | `rpc.clients.register`     | `POST /api/clients`       | `clients.register`     | `bun run admin clients register`          | n/a                            |
+| Update client fields        | (no UI yet)                | `PATCH /api/clients`      | `clients.update`       | `bun run admin clients update`            | n/a                            |
+| Disable / Enable            | `rpc.clients.update`       | `PATCH`                   | `clients.update`       | `bun run admin clients disable\|enable`   | n/a                            |
+| Staff only / Open to all    | `rpc.clients.update`       | `PATCH`                   | `clients.update`       | `bun run admin clients staff-only\|open`  | n/a                            |
+| Rotate secret               | `rpc.clients.update`       | `PATCH` / `POST rotate`   | `clients.update`       | `bun run admin clients rotate`            | n/a                            |
+| Delete (disabled only, D12) | `rpc.clients.delete`       | —                         | `clients.delete`       | `bun run admin clients delete <id> --yes` | `clients_delete` (destructive) |
+| List users                  | `rpc.users.list`           | `GET /api/users`          | `users.list`           | `bun run admin users list`                | `users_list`                   |
+| Revoke sessions & tokens    | `rpc.users.revokeSessions` | `POST /api/users`         | `users.revokeSessions` | `bun run admin users revoke-sessions`     | n/a                            |
+| List audit events           | `rpc.audit.list`           | `GET /api/audit`          | `audit.list`           | `bun run admin audit list`                | `audit_list`                   |
+| Prune audit                 | `rpc.audit.prune`          | `POST /api/audit`         | `audit.prune`          | `bun run admin audit prune`               | n/a                            |
+| List keys                   | `rpc.keys.list`            | `GET /api/keys`           | `keys.list`            | `bun run admin keys list`                 | `keys_list`                    |
+| Retire key / Prune expired  | `rpc.keys.retire\|prune`   | `POST /api/keys`          | `keys.retire\|prune`   | `bun run admin keys retire\|prune`        | n/a                            |
 
 How it stays aligned:
 
@@ -294,3 +297,63 @@ in-memory SQLite database built from the D1 migrations.
 - **D10 Smoke after deploy.** `bun run deploy` now ends with `&& bun run smoke`, so a deploy that comes up
   broken fails the command. The anonymous `rpc.clients.list` → UNAUTHORIZED and `tools/list` assertions
   are not added: `cli/check-live.ts` belongs to another session.
+
+## 7. Decisions taken (third pass, 2026-12-23): client rows and Delete
+
+The owner chose both after the options were laid out; implemented as decided.
+
+- **D11 Client rows: "One line + host line".** Each row on `/admin/clients` keeps its one calm line
+  (`name` / `clientId · type · status · Staff only · First-party`) and gains ONE muted line saying
+  where the client sends people: web → its distinct redirect host(s), comma-separated
+  (`remy-workforce.gedw99.workers.dev`); native → its redirect URI(s)
+  (`net.ubuntusoftware.remy:/oauth/callback`); service → its scopes (`audit:read users:read`). It is
+  real text (Cmd+F finds it), cut with an ellipsis on narrow screens (full text in the DOM and the
+  `title`). Full redirect/logout URIs, scopes and the actions stay under **Manage**. The line is
+  computed once by `clientSummary()` in `src/lib/admin-catalog.ts`; `bun run admin clients list`
+  prints the same line under each client, and `--details` adds what the Web shows under Manage.
+- **D12 Delete, with safeguards.** New `clients.delete({ clientId })` (oRPC, same `sameOrigin` +
+  `adminOnly` as the other client mutations), Web **Delete**, CLI
+  `bun run admin clients delete <clientId> --yes`, MCP `clients_delete`. No REST route.
+  - What goes: `deleteClient()` in `src/lib/clients.ts` deletes the client's `oauthAccessToken`,
+    `oauthRefreshToken`, `oauthConsent`, `oauthClientResource`, `client_policy` and `oauthClient`
+    rows (every table with a `clientId` in `src/db/migrations`; the client row last) and audits
+    `client.deleted`. `setup.remove` for `mcp` (`deleteMcpClient`) now calls the same function, with
+    its audit detail unchanged. The audit log keeps its history of the client.
+  - Only a **disabled** client can be deleted: Disable is the reversible off switch, Delete is the
+    cleanup. An active client is refused everywhere with the same message
+    (`clientDeleteBlocker()`): "Disable <id> first — Disable is the reversible off switch; Delete is
+    the cleanup." The CLI adds the disable command. The Web shows Delete only for disabled clients,
+    under Manage next to Enable.
+  - `remy-id-mcp` is refused (even disabled) with a pointer to `bun run setup mcp -- --remove`, which
+    also clears its NodeWarden copy; the Web shows that sentence instead of a Delete button.
+  - What it does is written once (`CLIENT_DELETE_EFFECT`): deletes the client with its tokens and
+    consents, so everyone signed in to that app through Remy ID is signed out of it; it can't be
+    undone; to bring the app back it registers again (e.g. `bun run setup:client` in its repo) and
+    gets a new secret. The Web confirmation shows it and requires typing the client ID
+    (`ConfirmAction confirmText`); the CLI refuses without `--yes` and prints it; the MCP tool
+    description includes it.
+  - MCP: `clients_delete` is allow-listed in `MCP_WRITE_TOOL_RULES` with `destructiveHint: true`, so
+    MCP clients ask the person before every call. Its description says it only works on clients a
+    human has already disabled (Web or CLI); Disable/Enable (`clients.update`) stay off MCP. MCP is
+    therefore no longer strictly read-only: read-only tools plus `clients_delete`, `setup_remove` and
+    `setup_restore`.
+  - Not deleted: pending authorization codes in Better Auth's `verification` table (JSON values,
+    10-minute lifetime; exchanging one fails once the client is gone) and stateless JWT access
+    tokens already issued (valid until they expire). An app's own local session is the app's: it
+    ends when the app next needs Remy ID (refresh, userinfo, sign-in).
+  - Tests: `tests/admin-decisions.test.ts` (rows removed in every table and only for that client,
+    active/unknown/MCP refused through the lib, oRPC and CLI, `--yes` required, `setup.remove mcp`
+    unchanged) and `tests/admin-alignment.test.ts` (catalog ⇔ contract ⇔ MCP ⇔ CLI; `clients_delete`
+    published as destructive, `clients_update` never).
+
+## 8. Closed (2026-12-23)
+
+Every item in §4 is settled:
+
+- **D1** CLI auth in production: done another way — the CLI signs its requests with `BETTER_AUTH_SECRET`
+  (`src/lib/admin-signature.ts`), so `fnox exec -- bun run admin …` works in production without a browser.
+- **D3** `setup.status.mcp.tools` comes from `MCP_TOOL_NAMES` (`src/app/router.ts`): done.
+- **D8** the setup `mcp` row runs `bun run setup mcp`, which registers the staff-only MCP client: done.
+- **D9** self-service `account.*` procedures: moved to [scopes.md](scopes.md) (being built).
+- **D10** the remaining smoke checks (anonymous calls refused, `tools/list` matches the catalog): moved to
+  [scopes.md](scopes.md) ("Tests", smoke after deploy).

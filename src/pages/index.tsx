@@ -6,16 +6,16 @@ export default function HomePage() {
           <span className="auth-eyebrow-dot" />
           Single sign-on
         </span>
-        <h1 className="auth-h1">One email for every Remy app</h1>
+        <h1 className="auth-h1">One sign-in for every Remy app</h1>
         <p className="auth-lead">
-          Passwordless sign-in powered by one-time email codes. No passwords to remember, no separate
+          Use your Google account or a 6-digit email code. No passwords to remember, no separate
           accounts to manage.
         </p>
       </div>
 
       <div className="row-actions">
         <a href="/sign-in" className="btn primary lg">
-          Sign in with email
+          Sign in
         </a>
         <a href="/account" className="btn lg">
           View account
@@ -31,8 +31,8 @@ export default function HomePage() {
             </svg>
           </span>
           <div className="list-body">
-            <span className="list-title">6-digit email code</span>
-            <span className="list-desc">Enter your email, paste the code we send, and you are signed in.</span>
+            <span className="list-title">Google or 6-digit email code</span>
+            <span className="list-desc">Pick Continue with Google, or enter your email to get a one-time code.</span>
           </div>
         </div>
         <div className="list-row">

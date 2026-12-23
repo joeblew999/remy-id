@@ -94,8 +94,55 @@ function readLine(label: string, hidden = false): string {
   return done.stdout.toString().trim();
 }
 
+function copyToClipboard(text: string): boolean {
+  if (process.platform !== "darwin") {
+    return false;
+  }
+  const res = run(["pbcopy"], text);
+  return res.ok;
+}
+
+function openCredentialsConsole() {
+  const projectId = process.env.GCP_PROJECT_ID?.trim();
+  const base = "https://console.cloud.google.com/apis/credentials";
+  const url = projectId ? `${base}?project=${encodeURIComponent(projectId)}` : base;
+  if (process.platform === "darwin") {
+    const res = run(["open", url]);
+    if (res.ok) {
+      console.log(`ok   opened ${url}`);
+      return;
+    }
+  }
+  console.log(`open ${url}`);
+}
+
+function printOAuthUrls(copyPrimary: boolean, openBrowser: boolean) {
+  console.log("\nGoogle Cloud OAuth 2.0 Web client URLs:");
+  console.log("  Authorized JavaScript origins:");
+  for (const origin of ORIGINS) {
+    console.log(`    ${origin}`);
+  }
+  console.log("  Authorized redirect URIs:");
+  for (const uri of REDIRECT_URIS) {
+    console.log(`    ${uri}`);
+  }
+  if (copyPrimary && copyToClipboard(REDIRECT_URIS[0])) {
+    console.log(`\nok   copied primary redirect URI to clipboard: ${REDIRECT_URIS[0]}`);
+  }
+  if (openBrowser) {
+    openCredentialsConsole();
+  }
+  console.log("");
+}
+
 async function main() {
   const forceSync = process.argv.includes("--sync");
+  const openOnly = process.argv.includes("--open") || process.argv.includes("--uris");
+  if (openOnly) {
+    printOAuthUrls(true, process.argv.includes("--open"));
+    return;
+  }
+
   const onWorker = workerSecretNames();
 
   let clientId = process.env.GOOGLE_CLIENT_ID?.trim() || "";
@@ -105,20 +152,13 @@ async function main() {
 
   if (clientId && clientSecret && hasIdOnWorker && hasSecretOnWorker && !forceSync) {
     console.log("ok   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already in NodeWarden and on the Worker");
+    printOAuthUrls(true, false);
+    console.log("Tip: run `bun run setup:google:open` to open Google Cloud Console directly.");
     return;
   }
 
   if (!clientId || !clientSecret) {
-    console.log("\nCreate a Web application OAuth Client in Google Cloud Console:");
-    console.log("  Authorized JavaScript origins:");
-    for (const origin of ORIGINS) {
-      console.log(`    ${origin}`);
-    }
-    console.log("  Authorized redirect URIs:");
-    for (const uri of REDIRECT_URIS) {
-      console.log(`    ${uri}`);
-    }
-    console.log("");
+    printOAuthUrls(true, true);
 
     if (!clientId) {
       clientId = readLine("Google Client ID: ", false);
@@ -148,6 +188,7 @@ async function main() {
   }
 
   console.log("\nDone. Run `bun run smoke` to verify — /sign-in will now show Continue with Google.");
+  printOAuthUrls(true, false);
 }
 
 await main();

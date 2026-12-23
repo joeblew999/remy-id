@@ -14,6 +14,7 @@ interface TurnstileApi {
     options: {
       sitekey: string;
       theme?: "light" | "dark" | "auto";
+      size?: "normal" | "compact" | "flexible";
       callback?: (token: string) => void;
       "expired-callback"?: () => void;
       "error-callback"?: () => void;
@@ -118,6 +119,7 @@ export default function SignInPage() {
       turnstileWidgetIdRef.current = window.turnstile.render(turnstileBoxRef.current, {
         sitekey: turnstileSiteKey,
         theme: "light",
+        size: "flexible",
         callback: (tok) => setTurnstileToken(tok),
         "expired-callback": () => setTurnstileToken(""),
         "error-callback": () => setTurnstileToken(""),
@@ -274,7 +276,9 @@ export default function SignInPage() {
         <h1 className="auth-h1">{step === "email" ? "Sign in to Remy" : "Check your email"}</h1>
         <p className="auth-lead">
           {step === "email"
-            ? "Enter your email address and we will send a 6-digit code to sign you in."
+            ? googleEnabled
+              ? "Sign in with Google or get a 6-digit code by email."
+              : "Enter your email address and we will send a 6-digit code to sign you in."
             : (
               <>
                 We sent a 6-digit code to <strong>{email.trim()}</strong>.
@@ -284,26 +288,33 @@ export default function SignInPage() {
       </div>
 
       {step === "email" ? (
-        <section className="step" aria-label="Step 1: Email">
+        <section className="step" aria-label="Sign in options">
           {googleEnabled ? (
-            <div style={{ marginBottom: "16px" }}>
+            <div className="social-block">
               <button
                 type="button"
-                className="btn lg full"
+                className="btn btn-google lg full"
                 disabled={googleBusy}
                 onClick={() => void signInWithGoogle()}
               >
+                <svg className="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.84z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.9l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.28v3.11A12 12 0 0 0 12 24z" />
+                  <path fill="#FBBC05" d="M5.28 14.28a7.16 7.16 0 0 1 0-4.56V6.61H1.28a12 12 0 0 0 0 10.78l4-3.11z" />
+                  <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.61l4 3.11C6.23 6.87 8.88 4.76 12 4.76z" />
+                </svg>
                 {googleBusy ? "Redirecting to Google..." : "Continue with Google"}
               </button>
-              <p className="small muted" style={{ textAlign: "center", margin: "12px 0 0" }}>
-                or sign in with an email code
-              </p>
+              <div className="or-divider" role="separator">
+                <span>or</span>
+              </div>
             </div>
-          ) : null}
-          <div className="step-head">
-            <span className="step-n">01</span>
-            <span>Your email address</span>
-          </div>
+          ) : (
+            <div className="step-head">
+              <span className="step-n">01</span>
+              <span>Your email address</span>
+            </div>
+          )}
           <form onSubmit={sendCode} className="form">
             <div className="field">
               <label htmlFor="email" className="flabel">
@@ -314,14 +325,18 @@ export default function SignInPage() {
                 className="input"
                 type="email"
                 required
-                autoFocus
+                autoFocus={!googleEnabled}
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
               />
             </div>
-            {turnstileSiteKey ? <div ref={turnstileBoxRef} aria-label="Verification check" /> : null}
+            {turnstileSiteKey ? (
+              <div className="turnstile-wrap">
+                <div ref={turnstileBoxRef} aria-label="Verification check" />
+              </div>
+            ) : null}
             <button
               type="submit"
               disabled={busy || Boolean(turnstileSiteKey && !turnstileToken)}
@@ -379,7 +394,11 @@ export default function SignInPage() {
               {busy ? "Verifying..." : "Verify and sign in"}
             </button>
 
-            {turnstileSiteKey ? <div ref={turnstileBoxRef} aria-label="Verification check" /> : null}
+            {turnstileSiteKey ? (
+              <div className="turnstile-wrap">
+                <div ref={turnstileBoxRef} aria-label="Verification check" />
+              </div>
+            ) : null}
 
             <div className="code-footer-actions">
               <button

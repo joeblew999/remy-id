@@ -230,11 +230,71 @@ a {
   gap: 10px;
 }
 
+/* Social sign-in & divider */
+.social-block {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.btn-google {
+  gap: 10px;
+  font-weight: 500;
+  border-color: var(--line2);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.btn-google:hover {
+  background: var(--panel2);
+  border-color: var(--line3);
+}
+
+.google-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: block;
+}
+
+.or-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.or-divider::before,
+.or-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.turnstile-wrap {
+  width: 100%;
+  min-height: 65px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.turnstile-wrap > div {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
 /* Steps */
 .step {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   padding-top: 22px;
   border-top: 1px solid var(--line);
 }

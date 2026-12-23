@@ -41,8 +41,10 @@ describe("Apple setup facts", () => {
     expect(partial.missingKeys).toEqual(["APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"]);
     expect(APPLE_REQUIRED_NAMES).toHaveLength(4);
 
-    const { env } = await envFor({ APPLE_BUNDLE_IDS: `${BUNDLE_ID}, not-an-id` });
-    const facts = await appleSetupFacts(env);
+    // The bundle IDs come from the "add app" registry (registryAppleBundleIds), never the env.
+    const { env } = await envFor({ APPLE_BUNDLE_IDS: "net.example.ignored" });
+    expect((await appleSetupFacts(env)).bundleIds).toEqual([]);
+    const facts = await appleSetupFacts(env, [BUNDLE_ID]);
     expect(facts.state).toBe("enabled");
     expect(facts.bundleIds).toEqual([BUNDLE_ID]);
     expect(facts.problems).toEqual([]);
@@ -62,9 +64,9 @@ describe("Apple setup facts", () => {
 
 describe("Apple setup health", () => {
   it("accepted: detail names the key and apps; no warning", async () => {
-    const { fake, env } = await envFor({ APPLE_BUNDLE_IDS: BUNDLE_ID });
+    const { fake, env } = await envFor();
     fake.registerClient({ clientId: BUNDLE_ID, kind: "app" });
-    const facts = await appleSetupFacts(env);
+    const facts = await appleSetupFacts(env, [BUNDLE_ID]);
     const health = await appleSetupHealth(facts, {
       redirectUri: RETURN_URL,
       probe: true,
@@ -82,8 +84,8 @@ describe("Apple setup health", () => {
   });
 
   it("an app Apple doesn't know, a revoked key, a missing return URL: each warns", async () => {
-    const { fake, env } = await envFor({ APPLE_BUNDLE_IDS: BUNDLE_ID });
-    const facts = await appleSetupFacts(env);
+    const { fake, env } = await envFor();
+    const facts = await appleSetupFacts(env, [BUNDLE_ID]);
     const ask = () =>
       appleSetupHealth(facts, {
         redirectUri: RETURN_URL,

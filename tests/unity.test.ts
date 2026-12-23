@@ -291,9 +291,10 @@ describe("scope vocabulary", () => {
     }
   });
 
-  it("puts 8 scopes on tokens: 7 connector defaults (setup:remove included) + opt-in clients:delete", () => {
+  it("puts 10 scopes on tokens: 8 connector defaults (setup:remove included) + opt-in clients:delete and apps:remove", () => {
     expect([...DEFAULT_CONNECTOR_SCOPES].sort()).toEqual(
       [
+        "apps:read",
         "audit:read",
         "clients:read",
         "keys:read",
@@ -303,8 +304,8 @@ describe("scope vocabulary", () => {
         "users:read",
       ].sort(),
     );
-    expect([...OPT_IN_CONNECTOR_SCOPES]).toEqual(["clients:delete"]);
-    expect(BEARER_SCOPES).toHaveLength(8);
+    expect([...OPT_IN_CONNECTOR_SCOPES]).toEqual(["clients:delete", "apps:remove"]);
+    expect(BEARER_SCOPES).toHaveLength(10);
     for (const scope of SELF_SCOPES) {
       expect(SCOPES[scope].bearer, scope).toBe("never");
     }

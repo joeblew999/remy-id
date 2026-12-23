@@ -4,8 +4,10 @@
 //   bun run client:prove                  # builds the example app first (bun run client:example)
 //   bun run client:prove -- --skip-build  # reuses the last bundle
 //
-// 1. Registers a throwaway native client `remy-id-example` through the contract (`bun run admin
-//    clients register`, signed with BETTER_AUTH_SECRET from fnox).
+// 1. Adds the example as a Remy app through the contract (`bun run setup app add`, signed with
+//    BETTER_AUTH_SECRET from fnox): its native client `remy-id-example` with the bundle id's
+//    scheme, loopback and the token-exchange grant. Starts the fake Apple and Google
+//    (`bun run fake:providers`), which the local Remy ID uses instead of Apple.
 // 2. Installs the bundled app under ~/.local/share (macOS ignores URL schemes of apps in temp
 //    folders, and hands deep links only to bundled apps) and registers it with LaunchServices.
 // 3. Runs the app in proof mode, phase by phase. The app writes its authorize URL to a file
@@ -18,9 +20,12 @@
 //    - replayed  a fresh launch finds itself signed out, and the Keychain item is gone
 //    - loopback  the Apple button via 127.0.0.1 (desktop: Remy ID's page with idp_hint=apple);
 //                sign-out revokes; signed_out afterwards
-// 4. Always: quits the app, disables and deletes the client, removes the Keychain item and the
-//    installed app.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+//    - native-apple  the iPhone path: the app's Apple sheet (the script answers it with a code
+//                from the fake Apple, bound to the app's nonce), Remy ID's token exchange,
+//                refresh, sign-out
+// 4. Always: quits the app, deletes the Apple person, disables the client and removes the app
+//    (`bun run setup app remove`), stops the fakes, removes the Keychain item and the installed app.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -30,6 +35,10 @@ const REPO = join(EXAMPLE, "..", "..", "..");
 const APP_NAME = "Remy ID Example";
 const IDENTIFIER = "net.ubuntusoftware.remyid.example";
 const CLIENT_ID = "remy-id-example";
+const APP_ID = "remy-id-example";
+const APPLE_EMAIL = "proof@privaterelay.appleid.com";
+const FAKES_PORT = 5177;
+const FAKES = `http://127.0.0.1:${FAKES_PORT}`;
 const KEYCHAIN_ACCOUNT = `remy-id:${CLIENT_ID}`;
 const LSREGISTER =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -89,6 +98,52 @@ function admin(args: Array<string>) {
   return run(["bun", "cli/admin.ts", ...args], { REMY_ID_URL: origin });
 }
 
+function setupApp(args: Array<string>) {
+  return run(["bun", "cli/setup-app.ts", ...args, "--no-walk"], { REMY_ID_URL: origin });
+}
+
+/** The fake Apple and Google (`bun run fake:providers`), registered with the local Remy ID. */
+async function startFakes(): Promise<{ stop: () => Promise<void> } | null> {
+  const proc = Bun.spawn(
+    ["bun", "cli/fake-providers.ts", "--url", origin, "--port", String(FAKES_PORT)],
+    { cwd: REPO, env: process.env, stdout: "pipe", stderr: "pipe" },
+  );
+  const reader = proc.stdout.getReader();
+  const { value } = await reader.read();
+  if (!new TextDecoder().decode(value ?? new Uint8Array()).startsWith("ok")) {
+    proc.kill();
+    return null;
+  }
+  return {
+    async stop() {
+      proc.kill("SIGTERM");
+      await proc.exited;
+    },
+  };
+}
+
+const CodeSchema = z.object({ code: z.string() });
+
+/** The native-apple phase: answer the app's Apple sheet with a code bound to its nonce. */
+async function answerAppleSheet(out: string): Promise<void> {
+  const nonceFile = join(out, "apple-nonce.txt");
+  if (!check(await waitFor(nonceFile, 20), "the app opened its Apple sheet (nonce hash)")) {
+    return;
+  }
+  const res = await fetch(`${FAKES}/control/apple-code`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      bundleId: IDENTIFIER,
+      nonceHash: readFileSync(nonceFile, "utf8").trim(),
+      email: APPLE_EMAIL,
+    }),
+  });
+  const { code } = CodeSchema.parse(await res.json());
+  writeFileSync(join(out, "apple-code.txt"), code);
+  check(true, "the fake Apple answered with a code bound to the app's nonce");
+}
+
 /** Whether the app's Keychain item exists (attributes only: reading the secret would prompt). */
 function hasKeychainItem(): boolean {
   return run(["security", "find-generic-password", "-s", IDENTIFIER, "-a", KEYCHAIN_ACCOUNT]).ok;
@@ -115,7 +170,13 @@ function quitApp() {
 }
 
 /** One phase: launch in proof mode, play the browser if it signs in, collect the app's report. */
-async function phase(out: string, name: string, signsIn: boolean, idpHint?: string) {
+async function phase(
+  out: string,
+  name: string,
+  signsIn: boolean,
+  idpHint?: string,
+  answer?: (out: string) => Promise<void>,
+) {
   say(`\n${name}`);
   quitApp();
   await Bun.sleep(500);
@@ -123,6 +184,9 @@ async function phase(out: string, name: string, signsIn: boolean, idpHint?: stri
   const launched = run(["open", "-n", INSTALLED, "--args", "--proof", out, "--phase", name]);
   if (!check(launched.ok, "app launched", launched.err.trim())) {
     return;
+  }
+  if (answer) {
+    await answer(out);
   }
   if (signsIn) {
     const urlFile = join(out, "authorize-url.txt");
@@ -186,9 +250,22 @@ async function replayOldRefreshToken(token: string) {
 function cleanUp(out: string) {
   say("\ncleanup");
   quitApp();
+  // The person the native Apple phase created (deleting tells the fake Apple to revoke).
+  if (admin(["users", "disable", APPLE_EMAIL, "--yes"]).ok) {
+    const person = admin(["users", "delete", APPLE_EMAIL, "--yes"]);
+    check(
+      person.ok,
+      `the Apple person ${APPLE_EMAIL} deleted`,
+      person.out.trim().split("\n").at(-1),
+    );
+  }
   admin(["clients", "disable", CLIENT_ID]);
-  const deleted = admin(["clients", "delete", CLIENT_ID, "--yes"]);
-  check(deleted.ok, `client ${CLIENT_ID} deleted`, deleted.ok ? "" : deleted.err.trim());
+  const removed = setupApp(["remove", APP_ID, "--yes"]);
+  check(
+    removed.ok,
+    `app ${APP_ID} removed (its client ${CLIENT_ID} with it)`,
+    removed.ok ? "" : removed.err.trim(),
+  );
   run(["security", "delete-generic-password", "-s", IDENTIFIER, "-a", KEYCHAIN_ACCOUNT]);
   check(!hasKeychainItem(), "no Keychain item left");
   run([LSREGISTER, "-u", INSTALLED]);
@@ -213,25 +290,34 @@ async function main() {
   }
 
   say(`→ ${origin}`);
-  // A leftover from an interrupted run would make registration fail.
+  // A leftover from an interrupted run would make adding the app fail.
   admin(["clients", "disable", CLIENT_ID]);
+  setupApp(["remove", APP_ID, "--yes"]);
   admin(["clients", "delete", CLIENT_ID, "--yes"]);
   run(["security", "delete-generic-password", "-s", IDENTIFIER, "-a", KEYCHAIN_ACCOUNT]);
-  const registered = admin([
-    "clients",
-    "register",
+  const added = setupApp([
+    "add",
+    APP_ID,
     "--name",
     "Remy ID client example (proof)",
-    "--type",
-    "native",
+    "--ios",
+    IDENTIFIER,
+    "--desktop-loopback",
     "--client-id",
     CLIENT_ID,
-    "--redirect",
-    `${IDENTIFIER}:/oauth/callback`,
-    "--redirect",
-    "http://127.0.0.1/callback",
   ]);
-  if (!check(registered.ok, `native client ${CLIENT_ID} registered`, registered.err.trim())) {
+  if (
+    !check(
+      added.ok,
+      `app ${APP_ID} added: native client ${CLIENT_ID} with the token-exchange grant`,
+      added.err.trim(),
+    )
+  ) {
+    process.exit(1);
+  }
+  const fakes = await startFakes();
+  if (!check(fakes !== null, `fake Apple and Google at ${FAKES}, registered with ${origin}`)) {
+    setupApp(["remove", APP_ID, "--yes"]);
     process.exit(1);
   }
 
@@ -260,8 +346,11 @@ async function main() {
     check(!hasKeychainItem(), "signed out: the Keychain item was deleted");
     await phase(out, "loopback", true, "apple");
     check(!hasKeychainItem(), "signed out after the loopback sign-in: no Keychain item");
+    await phase(out, "native-apple", false, undefined, answerAppleSheet);
+    check(!hasKeychainItem(), "signed out after the native Apple sign-in: no Keychain item");
   } finally {
     cleanUp(out);
+    await fakes?.stop();
   }
   say(failures === 0 ? "\nALL PASS" : `\n${failures} FAILED`);
   process.exit(failures === 0 ? 0 : 1);

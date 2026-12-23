@@ -79,9 +79,6 @@ export function providerSecretNames(provider: SocialProviderId): Array<string> {
   return ["APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"];
 }
 
-/** The apps' bundle IDs for Sign in with Apple: configuration, set once an app's id is final. */
-export const APPLE_BUNDLE_IDS_NAME = "APPLE_BUNDLE_IDS";
-
 /** Extracts the public numeric GCP project prefix from a Google OAuth Client ID (never a secret). */
 export function parseGcpProjectNumber(clientId: string): string | null {
   const match = clientId.trim().match(/^(\d+)-/);

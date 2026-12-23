@@ -6,6 +6,7 @@
 import type { OAuthClient, UpdateClientInput } from "../../contract/admin";
 import { isLocalRemyId } from "../../lib/admin";
 import type { RedirectContext } from "../../lib/admin";
+import { forgetAppClient } from "../../lib/app-registry";
 import { deleteDisabledClient, listClients, registerClient, updateClient } from "../../lib/clients";
 import {
   deleteClientEventRows,
@@ -110,8 +111,10 @@ export const clientsRouter = {
     const admin = adminOf(context);
     return runAdminAsync(async () => {
       const result = await deleteDisabledClient(admin.db, input.clientId, admin.email, admin.meta);
-      // Its events URL, which people used it, and its notices go with it.
+      // Its events URL, which people used it, and its notices go with it; an app that used it
+      // shows the client as missing (apps.add registers it again).
       await deleteClientEventRows(admin.db, input.clientId);
+      await forgetAppClient(admin.db, input.clientId);
       return result;
     });
   }),

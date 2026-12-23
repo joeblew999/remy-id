@@ -42,6 +42,8 @@ procedure_).
 | `bun run setup:selftest`           | Remove and set up again every ready item, with a results table (`-- --production`, `--include-core-secrets`, `--json`) |
 | `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit`, `keys` (run through fnox to sign requests on production)     |
 | `bun run register:client`          | Register or re-sync an OAuth client for a downstream Remy app                                                          |
+| `bun run setup app <action>`       | A Remy app: `add`, `check`, `update`, `remove`, `list` (its clients, bundle ids, the token-exchange grant)             |
+| `bun run prove:exchange`           | Local proof of the token exchange (fake Apple via `bun run fake:providers`): sign-in, refusals, removal                |
 | `bun run email:status`             | Check Cloudflare Email Sending status                                                                                  |
 
 ## Setup

@@ -20,6 +20,7 @@ export function lifecycleDeps(
     db: scope.db,
     env: remyIdEnv(context.env),
     meta: scope.meta,
+    requestUrl: context.request?.url ?? null,
     signer: () => {
       if (!auth) {
         throw new ORPCError("INTERNAL_SERVER_ERROR", {

@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 
 describe("importing the org account's Apple values", () => {
-  it("produces the four settings (plus bundle IDs), Apple accepts them, and the key never shows", async () => {
+  it("produces the four settings (apps are added with add app, not here), Apple accepts them, and the key never shows", async () => {
     const fake = await createFakeApple({ returnUrls: [RETURN_URL] });
     const path = writeKey(`AuthKey_${fake.key.keyId}.p8`, fake.key.privateKeyPem);
 
@@ -44,7 +44,6 @@ describe("importing the org account's Apple values", () => {
         keyId: fake.key.keyId,
         p8Path: path,
         servicesId: " net.example.remy-id ",
-        bundleIds: "net.example.placeholder, net.example.placeholder net.example.other",
       },
       disk,
     );
@@ -58,11 +57,9 @@ describe("importing the org account's Apple values", () => {
       "APPLE_TEAM_ID",
       "APPLE_KEY_ID",
       "APPLE_PRIVATE_KEY",
-      "APPLE_BUNDLE_IDS",
     ]);
     const env = Object.fromEntries(result.values);
     expect(env.APPLE_TEAM_ID).toBe(fake.teamId);
-    expect(env.APPLE_BUNDLE_IDS).toBe("net.example.placeholder,net.example.other");
     expect(env.APPLE_PRIVATE_KEY).toMatch(/^[A-Za-z0-9+/]+=*$/); // one line, no PEM armour
     expect(result.thumbprint).toBe(await appleKeyThumbprint(fake.key.privateKeyPem));
     expect(result.warnings).toEqual([]);
@@ -107,7 +104,6 @@ describe("importing the org account's Apple values", () => {
         keyId: "ABCDEFGHIJ",
         p8Path: notAKey,
         servicesId: "remy id",
-        bundleIds: "ok.example.app bad",
       },
       disk,
     );
@@ -116,7 +112,6 @@ describe("importing the org account's Apple values", () => {
       expect(bad.problems.join(" ")).toMatch(/Team ID/);
       expect(bad.problems.join(" ")).toMatch(/Services ID/);
       expect(bad.problems.join(" ")).toMatch(/AuthKey_<KEY_ID>\.p8|Not a \.p8/);
-      expect(bad.problems.join(" ")).toMatch(/Not bundle IDs: bad/);
       expect(bad.problems.join(" ")).not.toContain("hello");
     }
   });

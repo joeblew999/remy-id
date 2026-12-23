@@ -19,6 +19,12 @@ import { adminContract } from "./admin";
 import { accountContract } from "./account";
 // What anyone may read (the sign-in page's config) — see src/contract/public.ts.
 import { publicContract } from "./public";
+// The "add app" item (Remy apps' phone and desktop sign-in) — see src/contract/apps.ts.
+import { appsContract } from "./apps";
+// Guide steps (setup.status, setup.remove, apps.*) — see src/contract/steps.ts.
+import { CopyFieldSchema, SetupStepSchema } from "./steps";
+
+export { CopyFieldSchema, SetupStepSchema };
 
 export const ProviderIdSchema = z.enum(["google", "apple"]);
 export const ProviderStateSchema = z.enum(["enabled", "partial", "not_configured", "planned"]);
@@ -30,11 +36,6 @@ export const SetupItemIdSchema = z.enum(SETUP_ITEM_IDS);
 export const SetupRemoveViaSchema = z.enum(SETUP_REMOVE_VIA);
 /** How a removed item is set up again: by the Worker (setup.restore) or from an admin's terminal. */
 export const SetupRestoreViaSchema = z.enum(SETUP_RESTORE_VIA);
-
-export const CopyFieldSchema = z.object({
-  label: z.string(),
-  value: z.string(),
-});
 
 export const ChecklistItemSchema = z.object({
   id: SetupItemIdSchema,
@@ -57,18 +58,6 @@ export const NextActionSchema = z.object({
   title: z.string(),
   reason: z.string(),
   command: z.string(),
-});
-
-export const SetupStepSchema = z.object({
-  id: z.string(),
-  number: z.string(),
-  title: z.string(),
-  description: z.string(),
-  actionLabel: z.string().nullable(),
-  actionUrl: z.string().nullable(),
-  fields: z.array(CopyFieldSchema),
-  /** Who does this step: a person (or agent) in a signed-in browser, or an admin's terminal. */
-  actor: z.enum(["browser", "terminal"]),
 });
 
 export const ProviderSetupSchema = z.object({
@@ -122,6 +111,20 @@ export const SetupStatusSchema = z.object({
   nextAction: NextActionSchema.nullable(),
   mcp: McpInfoSchema,
   providers: z.array(ProviderSetupSchema),
+  /**
+   * The "add app" item (src/contract/apps.ts), staff view only: how many Remy apps are set up and
+   * what is wrong with them on the Remy ID side. Each app is added and removed as a whole
+   * (apps.add / apps.remove); null for anonymous callers.
+   */
+  apps: z
+    .object({
+      count: z.number(),
+      problems: z.array(z.string()),
+      page: z.string(),
+      command: z.string(),
+    })
+    .nullable()
+    .default(null),
 });
 
 export const SetupRemoveResultSchema = z.object({
@@ -151,6 +154,7 @@ export type { MeResponse, MeUser } from "./account";
 
 export const contract = {
   ...adminContract,
+  apps: appsContract,
   account: accountContract,
   public: publicContract,
   setup: {

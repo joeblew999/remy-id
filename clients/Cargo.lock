@@ -3444,6 +3444,7 @@ dependencies = [
  "tauri-plugin-deep-link",
  "tauri-plugin-remy-id",
  "tauri-runtime-wry",
+ "tokio",
 ]
 
 [[package]]

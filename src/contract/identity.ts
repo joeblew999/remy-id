@@ -88,8 +88,29 @@ export const NoticeSchema = z.object({
   deliveredAt: z.number().nullable(),
 });
 
+/**
+ * An Apple revoke a deletion could not finish, retried by the 5-minute cron for 24 hours
+ * (src/lib/provider-revocations.ts). Never the token.
+ */
+export const ProviderRevocationSchema = z.object({
+  id: z.string(),
+  provider: z.string(),
+  providerLabel: z.string(),
+  /** The client the token was issued to (Apple: Services ID or an app's bundle id). */
+  clientId: z.string(),
+  userId: z.string(),
+  email: z.string().nullable(),
+  attempts: z.number(),
+  lastError: z.string().nullable(),
+  createdAt: z.number(),
+  lastAttemptAt: z.number().nullable(),
+  nextAttemptAt: z.number(),
+});
+
 export const NoticeListSchema = z.object({
   deliveries: z.array(NoticeSchema),
+  /** Provider revokes still being retried after a deletion (empty almost always). */
+  revocations: z.array(ProviderRevocationSchema).default([]),
   matched: z.number(),
   summary: z.object({
     pending: z.number(),
@@ -104,3 +125,4 @@ export type UserEnableResult = z.infer<typeof UserEnableResultSchema>;
 export type UserDeleteResult = z.infer<typeof UserDeleteResultSchema>;
 export type NoticeItem = z.infer<typeof NoticeSchema>;
 export type NoticeList = z.infer<typeof NoticeListSchema>;
+export type ProviderRevocationItem = z.infer<typeof ProviderRevocationSchema>;

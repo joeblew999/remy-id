@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { APPLE_AUTHORIZE_URL, resetAppleCachesForTests } from "../src/lib/apple";
+import { addApp } from "../src/lib/app-registry";
 import {
   deleteOwnIdentity,
   isUserDisabled,
@@ -62,8 +63,23 @@ async function appleWorld(options: { apple?: boolean } = {}) {
           APPLE_TEAM_ID: s.teamId,
           APPLE_KEY_ID: s.keyId,
           APPLE_PRIVATE_KEY: s.privateKeyPem,
-          APPLE_BUNDLE_IDS: BUNDLE_ID,
         },
+  );
+  // The bundle ID Apple may name as `aud` comes from the "add app" registry.
+  await addApp(
+    {
+      db: w.db,
+      env: w.env,
+      actorEmail: ADMIN,
+      meta: META,
+      origin: BASE,
+      redirects: { local: true },
+    },
+    {
+      id: "placeholder",
+      name: "Placeholder",
+      native: { ios: { bundleId: BUNDLE_ID, apple: true } },
+    },
   );
   return { fake, w, browser: new Browser(w, mail) };
 }

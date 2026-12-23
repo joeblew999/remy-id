@@ -127,8 +127,9 @@ and `unknown` for anything else. `isSignedOut(error)` is the "show the sign-in b
 - **iPhone**: `nativeApple: true` adds the `com.apple.developer.applesignin` entitlement at build
   time (and removes it again when it is turned off). The App ID needs the Sign in with Apple
   capability in the Apple Developer account. Native Apple also needs Remy ID's token-exchange grant
-  (see below). Until Remy ID offers it, the button opens Remy ID's page instead, so turning it on
-  early breaks nothing.
+  on the app's client, which `bun run setup app add <app> --ios <bundle id>` switches on. Where
+  discovery doesn't list the grant, the button opens Remy ID's page instead, so turning it on early
+  breaks nothing.
 - **Android**: the session key lives in the Keystore. A restored backup cannot decrypt it, so after
   a device move the person signs in again. The redirect scheme's intent filter comes from
   `plugins.deep-link.mobile`.
@@ -149,26 +150,23 @@ and `unknown` for anything else. `isSignedOut(error)` is the "show the sign-in b
 
 ## Scripts (from the repo root)
 
-| Script                         | What it does                                                                                                                                                                                                  |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run client:check`         | `cargo fmt --check`, clippy `-D warnings`, the TS typecheck, and `client:test`                                                                                                                                |
-| `bun run client:test`          | Rust tests (core and plugin, against a mock Remy ID) and the TS tests                                                                                                                                         |
-| `bun run client:check:mobile`  | clippy for `aarch64-apple-ios-sim` and `aarch64-linux-android` (Swift is compiled by the iOS build)                                                                                                           |
-| `bun run client:example`       | builds the example `.app` (macOS)                                                                                                                                                                             |
-| `bun run client:prove`         | desktop end to end against the local Remy ID (`bun run dev`): deep-link sign-in, refresh, restart restore, rotation replay refused, sign-out, loopback with `idp_hint`. Registers and deletes its own client. |
-| `bun run client:android`       | builds the example APK                                                                                                                                                                                        |
-| `bun run client:prove:android` | Android end to end on an emulator (`--avd <name>` boots one, `--skip-build`): Auth Tab sign-in, refresh, restore, sign-out, the Apple button, cancel                                                          |
-| `bun run client:ios`           | builds the example for the iOS simulator; `--run <device>` installs it and opens the sign-in sheet                                                                                                            |
-| `bun run client:pack`          | the TS tarball                                                                                                                                                                                                |
+| Script                         | What it does                                                                                                                                                                                                                                                |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run client:check`         | `cargo fmt --check`, clippy `-D warnings`, the TS typecheck, and `client:test`                                                                                                                                                                              |
+| `bun run client:test`          | Rust tests (core and plugin, against a mock Remy ID) and the TS tests                                                                                                                                                                                       |
+| `bun run client:check:mobile`  | clippy for `aarch64-apple-ios-sim` and `aarch64-linux-android` (Swift is compiled by the iOS build)                                                                                                                                                         |
+| `bun run client:example`       | builds the example `.app` (macOS)                                                                                                                                                                                                                           |
+| `bun run client:prove`         | desktop end to end against the local Remy ID (`bun run dev`): deep-link sign-in, refresh, restart restore, rotation replay refused, sign-out, loopback with `idp_hint`, native Apple through the token exchange (fake Apple). Adds and removes its own app. |
+| `bun run client:android`       | builds the example APK                                                                                                                                                                                                                                      |
+| `bun run client:prove:android` | Android end to end on an emulator (`--avd <name>` boots one, `--skip-build`): Auth Tab sign-in, refresh, restore, sign-out, the Apple button, cancel                                                                                                        |
+| `bun run client:ios`           | builds the example for the iOS simulator; `--run <device>` installs it and opens the sign-in sheet                                                                                                                                                          |
+| `bun run client:pack`          | the TS tarball                                                                                                                                                                                                                                              |
 
 `bun run check` covers the TS parts (lint and format, typecheck, `clients/js` tests). The Rust side
 stays in `client:check`, because it needs cargo and a full Tauri build.
 
 ## Not built yet
 
-- **Remy ID's side of native Apple**: the RFC 8693 token-exchange grant (`subject_token` = Apple
-  authorization code) in `plans/mobile-sign-in.md`. The client is ready and falls back to the page
-  until discovery lists the grant.
 - **Native Google** on phones (the seam is there).
 - **A native Apple run** on a device needs the paid Apple team.
 

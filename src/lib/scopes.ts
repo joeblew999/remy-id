@@ -87,6 +87,29 @@ export const SCOPES = {
         "Delete an app's client after a person has disabled it, which signs everyone out of that app.",
     },
   },
+  // The "add app" item (plans/mobile-sign-in.md): adding and changing an app is a person's
+  // decision in the Web admin or the CLI; listing and checking ride on the connector by default;
+  // removing (clients already disabled) only when granted.
+  "apps:read": {
+    kind: "read",
+    holder: "admin",
+    bearer: "default",
+    consent: {
+      title: "See Remy apps",
+      detail:
+        "List the Remy apps set up for phone and desktop sign-in, and check them with Apple. Never secrets.",
+    },
+  },
+  "apps:write": { kind: "write", holder: "admin", bearer: "never", consent: null },
+  "apps:remove": {
+    kind: "destructive",
+    holder: "admin",
+    bearer: "opt-in",
+    consent: {
+      title: "Remove Remy apps",
+      detail: "Remove an app whose clients a person has disabled, which signs everyone out of it.",
+    },
+  },
   "users:read": {
     kind: "read",
     holder: "admin",

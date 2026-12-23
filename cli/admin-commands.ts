@@ -6,6 +6,7 @@ import type { ContractRouterClient } from "@orpc/contract";
 import type { Contract } from "../src/contract";
 import type { AdminUser, OAuthClient } from "../src/contract/admin";
 import {
+  DELIVERY_RETRY_HOURS,
   DELIVERY_STATUSES,
   DELIVERY_STATUS_LABEL,
   SECURITY_EVENT_LABEL,
@@ -646,6 +647,19 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
             ? ` · last answer: HTTP ${notice.lastStatus}`
             : "";
         ctx.print(`      ${tries}${next}${last}`);
+      }
+      if (data.revocations.length > 0) {
+        ctx.print(
+          `\n  ${plural(data.revocations.length, "sign-in revoke")} still being retried after a deletion (for ${DELIVERY_RETRY_HOURS}h):`,
+        );
+        for (const r of data.revocations) {
+          ctx.print(
+            `  ${when(r.createdAt)} ${badge(r.providerLabel)} ${r.email ?? r.userId} (${r.clientId})`,
+          );
+          ctx.print(
+            `      ${plural(r.attempts, "attempt")} · next try ${when(r.nextAttemptAt)}${r.lastError ? ` · last error: ${r.lastError}` : ""}`,
+          );
+        }
       }
     },
   },

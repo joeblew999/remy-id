@@ -3,9 +3,7 @@
 // The Worker (setup.status, from its secrets) and the CLI (from NodeWarden through fnox) both call
 // this, so a row reads the same everywhere. Never returns the key, only its thumbprint.
 import {
-  APPLE_BUNDLE_IDS_ENV,
   APPLE_ENV,
-  appleBundleIds,
   appleKeyThumbprint,
   appleSettingsProblems,
   checkApplePrivateKey,
@@ -24,15 +22,13 @@ export const APPLE_REQUIRED_NAMES = [
   APPLE_ENV.privateKey,
 ] as const;
 
-/** Set by setup only once an app's bundle ID is final; removal takes it away with the rest. */
-export const APPLE_OPTIONAL_NAMES = [APPLE_BUNDLE_IDS_ENV] as const;
-
 export interface AppleSetupFacts {
   state: "enabled" | "partial" | "not_configured";
   configuredKeys: Array<string>;
   missingKeys: Array<string>;
   /** All four values, when present (holds the key: never send it anywhere but Apple). */
   settings: AppleSettings | null;
+  /** Bundle IDs with native Sign in with Apple on (the "add app" registry), checked with the key. */
   bundleIds: Array<string>;
   /** Format problems found without asking Apple (wrong-length IDs, a key that isn't P-256). */
   problems: Array<string>;
@@ -40,8 +36,14 @@ export interface AppleSetupFacts {
   thumbprint: string | null;
 }
 
-/** What is set, from a Worker env or process.env; no network. */
-export async function appleSetupFacts(env: unknown): Promise<AppleSetupFacts> {
+/**
+ * What is set, from a Worker env or process.env; no network. `bundleIds`: the registry's
+ * (src/lib/app-registry.ts registryAppleBundleIds on the Worker, apps.list from the CLI).
+ */
+export async function appleSetupFacts(
+  env: unknown,
+  bundleIds: ReadonlyArray<string> = [],
+): Promise<AppleSetupFacts> {
   const configuredKeys = APPLE_REQUIRED_NAMES.filter((name) => readStringProp(env, name));
   const missingKeys = APPLE_REQUIRED_NAMES.filter((name) => !readStringProp(env, name));
   const settings = readAppleSettings(env);
@@ -55,7 +57,7 @@ export async function appleSetupFacts(env: unknown): Promise<AppleSetupFacts> {
     configuredKeys,
     missingKeys,
     settings,
-    bundleIds: appleBundleIds(env),
+    bundleIds: [...bundleIds],
     problems,
     thumbprint: settings ? await appleKeyThumbprint(settings.privateKeyPem) : null,
   };

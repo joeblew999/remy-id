@@ -165,6 +165,7 @@ const tool = (meta: ReturnType<typeof requires>) => oc.meta(meta).input(z.object
 describe("MCP write tools", () => {
   it("are the tools whose scope a token may carry, with hints from the scope's kind", () => {
     expect(MCP_WRITE_TOOL_RULES).toEqual({
+      apps_remove: { destructive: true },
       clients_delete: { destructive: true },
       setup_remove: { destructive: true },
       setup_restore: { destructive: false },

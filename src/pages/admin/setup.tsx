@@ -14,29 +14,26 @@
 // "Turn back on" (setup.restore, rules: setup-checklist.ts restoreVia). Core secrets are removed
 // from the terminal like the other Worker secrets. Outcomes are shown under the row they belong to.
 import {
-  Check,
   ChevronRight,
   Circle,
   CircleAlert,
   CircleCheck,
-  Copy,
-  ExternalLink,
-  Globe,
   Power,
   PowerOff,
   SquareTerminal,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { AccessProblem, RefreshButton, SkeletonText } from "../../components/AdminKit";
 import type { AdminPageStatus } from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
 import { ConfirmAction } from "../../components/ConfirmAction";
+import { CommandChip, CopyField, StepList } from "../../components/SetupSteps";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Notice";
 import type { Feedback, NoticeTone } from "../../components/Notice";
-import { Button, buttonVariants } from "../../components/ui/button";
+import { Button } from "../../components/ui/button";
 import type { ProviderSetup, SetupStatus, SetupStep } from "../../contract";
 import { adminArea } from "../../lib/admin-catalog";
 import {
@@ -58,65 +55,6 @@ import { can, loadViewer } from "../../lib/viewer";
 const AREA = adminArea("setup");
 
 type ChecklistRow = SetupStatus["readiness"][number];
-
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-
-  async function copy(event: MouseEvent) {
-    // Rows live inside <summary>; copying must not also expand/collapse the row.
-    event.preventDefault();
-    event.stopPropagation();
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // Clipboard API may be unavailable outside HTTPS.
-    }
-  }
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-7 w-7 shrink-0 px-0 text-muted-foreground hover:text-foreground"
-      onClick={(event) => void copy(event)}
-      aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
-      title={copied ? "Copied" : `Copy ${label}`}
-    >
-      {copied ? (
-        <Check className="h-3.5 w-3.5 text-emerald-700" />
-      ) : (
-        <Copy className="h-3.5 w-3.5" />
-      )}
-    </Button>
-  );
-}
-
-/** A terminal command with a copy button, sized to sit inline in a row. */
-function CommandChip({ command }: { command: string }) {
-  return (
-    <span className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-input bg-background pl-2.5">
-      <code className="truncate font-mono text-xs text-foreground">{command}</code>
-      <CopyButton value={command} label={command} />
-    </span>
-  );
-}
-
-/** Label + copyable value (URLs, names) inside an expanded guide. */
-function CopyField({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="grid grid-cols-1 items-center gap-1 sm:grid-cols-[7rem_1fr]">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 items-center gap-0.5 rounded-md border border-input bg-background pl-2.5">
-        <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={value}>
-          {value}
-        </code>
-        <CopyButton value={value} label={label} />
-      </div>
-    </div>
-  );
-}
 
 const STATUS_STYLE: Record<SetupStatusWord, { icon: ReactNode; text: string }> = {
   ok: { icon: <CircleCheck className="h-4 w-4 text-emerald-600" />, text: "text-emerald-700" },
@@ -186,24 +124,6 @@ function KeyNames({ names }: { names: Array<string> }) {
 }
 
 /** Who does a step: someone signed in to the provider's console, or an admin's terminal. */
-function StepActor({ actor }: { actor: "browser" | "terminal" }) {
-  const terminal = actor === "terminal";
-  const Icon = terminal ? SquareTerminal : Globe;
-  return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
-      title={
-        terminal
-          ? "Run in an admin's terminal (NodeWarden must be unlocked)"
-          : "Do in the browser, signed in to the provider's console"
-      }
-    >
-      <Icon className="h-3 w-3" aria-hidden="true" />
-      {terminal ? "Terminal" : "Browser"}
-    </span>
-  );
-}
-
 type ResultHandler = (tone: NoticeTone, text: string) => void;
 
 /**
@@ -343,52 +263,6 @@ function ProviderGuide({ provider }: { provider: ProviderSetup }) {
 
       <StepList steps={provider.steps} />
     </div>
-  );
-}
-
-/** Numbered steps (setup or removal), each marked Browser or Terminal. */
-function StepList({ steps }: { steps: Array<SetupStep> }) {
-  return (
-    <ol className="space-y-4">
-      {steps.map((step) => (
-        <li key={step.id} className="grid grid-cols-[1.75rem_1fr] gap-x-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full border border-border font-mono text-[11px] text-muted-foreground">
-            {Number(step.number)}
-          </span>
-          <div className="min-w-0 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="text-sm font-medium text-foreground">{step.title}</span>
-                <StepActor actor={step.actor} />
-              </span>
-              {step.actionUrl && step.actionLabel ? (
-                <a
-                  href={step.actionUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={buttonVariants({ variant: "outline", size: "sm", className: "h-7" })}
-                >
-                  {step.actionLabel}
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              ) : null}
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">{step.description}</p>
-            {step.fields.length > 0 ? (
-              <div className="space-y-1.5">
-                {step.fields.map((field) => (
-                  <CopyField
-                    key={`${step.id}:${field.label}`}
-                    label={field.label}
-                    value={field.value}
-                  />
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </li>
-      ))}
-    </ol>
   );
 }
 
@@ -658,6 +532,32 @@ export default function AdminSetupPage() {
                   </section>
                 );
               })}
+
+              {setup.apps ? (
+                <section aria-label="Apps" className="space-y-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-foreground">Apps</h2>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {setup.apps.count} added
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1 border-y border-border py-2 text-xs text-muted-foreground">
+                    <span>
+                      Each Remy app is added and removed as a whole (its clients, iPhone bundle id
+                      with Sign in with Apple, Android package):{" "}
+                      <a className="font-medium text-foreground underline" href={setup.apps.page}>
+                        Manage apps
+                      </a>{" "}
+                      or <CommandChip command={setup.apps.command} />
+                    </span>
+                    {setup.apps.problems.map((problem) => (
+                      <span key={problem} className="text-amber-700">
+                        {problem}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
 
               <section
                 aria-label="Terminal"

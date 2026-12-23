@@ -15,7 +15,7 @@
 import { symmetricDecrypt } from "better-auth/crypto";
 import { z } from "zod";
 import type { D1DatabaseLike } from "./admin";
-import { APPLE_BUNDLE_IDS_NAME, readStringProp } from "./setup-spec";
+import { readStringProp } from "./setup-spec";
 
 export const APPLE_ISSUER = "https://appleid.apple.com";
 export const APPLE_AUTHORIZE_URL = `${APPLE_ISSUER}/auth/authorize`;
@@ -39,15 +39,6 @@ export const APPLE_ENV = {
   keyId: "APPLE_KEY_ID",
   privateKey: "APPLE_PRIVATE_KEY",
 } as const;
-
-/**
- * Bundle IDs of the Remy apps whose native Sign in with Apple Remy ID accepts (identity-token
- * audiences, notification audiences, client_ids for revokes), comma- or space-separated.
- * TODO(add app): read them from the per-app registry once the "add app" item exists
- * (plans/mobile-sign-in.md, `app_platform` rows with apple on); until then this optional setting.
- * Never hardcode one: no app id is final yet.
- */
-export const APPLE_BUNDLE_IDS_ENV = APPLE_BUNDLE_IDS_NAME;
 
 export type AppleFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -79,18 +70,10 @@ export function readAppleSettings(env: unknown): AppleSettings | null {
   return Object.values(settings).every(Boolean) ? settings : null;
 }
 
-/** The valid bundle IDs in APPLE_BUNDLE_IDS (see there), without duplicates. */
-export function appleBundleIds(env: unknown): Array<string> {
-  return [
-    ...new Set(
-      readStringProp(env, APPLE_BUNDLE_IDS_ENV)
-        .split(/[\s,]+/)
-        .filter((id) => isAppleIdentifier(id)),
-    ),
-  ];
-}
-
-/** Every client_id Apple may name as `aud`: the Services ID, then each app's bundle ID. */
+/**
+ * Every client_id Apple may name as `aud`: the Services ID, then each app's bundle ID (from the
+ * "add app" registry, src/lib/app-registry.ts registryAppleBundleIds; never hardcoded).
+ */
 export function appleAudiences(
   servicesId: string,
   bundleIds: ReadonlyArray<string>,
@@ -768,11 +751,24 @@ export interface AppleRevokeResult {
   skipped: number;
 }
 
+/** One token Apple did not revoke: what the retry queue (src/lib/provider-revocations.ts) keeps. */
+export interface AppleRevokeFailure {
+  clientId: string;
+  token: string;
+  tokenTypeHint: AppleTokenTypeHint;
+  error: string;
+}
+
 export interface AppleRevokeDeps {
   fetch?: AppleFetch;
   now?: number;
   /** Settings to use instead of the env's (tests). */
   settings?: AppleSettings;
+  /**
+   * Called for each token Apple did not revoke, before revokeAppleForUser throws: the delete path
+   * queues it for the cron's retries (the purge then deletes the rows the token came from).
+   */
+  onFailure?: (failure: AppleRevokeFailure) => Promise<void>;
 }
 
 interface AppleAccountRow {
@@ -808,6 +804,7 @@ export async function revokeAppleForUser(
   }
   const authSecret = readStringProp(env, "BETTER_AUTH_SECRET");
   // One revoke per token, with the client_id that obtained it.
+  // (A token Apple refuses or can't be reached for goes to deps.onFailure, then this throws.)
   const targets = new Map<string, { clientId: string | null; hint: AppleTokenTypeHint }>();
   let skipped = 0;
   for (const row of rows) {
@@ -854,7 +851,9 @@ export async function revokeAppleForUser(
       );
       revoked++;
     } catch (error) {
-      failures.push(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(message);
+      await deps.onFailure?.({ clientId, token, tokenTypeHint: target.hint, error: message });
     }
   }
   if (failures.length > 0) {
@@ -866,8 +865,8 @@ export async function revokeAppleForUser(
 /**
  * The per-client Apple refresh tokens plans/mobile-sign-in.md keeps in `apple_grant (userId,
  * appleClientId, refreshToken, updatedAt)`: Better Auth's account row holds only the latest sign-in's
- * tokens, and the web and every app share one row (Apple's user id is team-wide). Empty until the
- * token-exchange work creates that table.
+ * tokens, and the web and every app share one row (Apple's user id is team-wide). The
+ * token-exchange grant writes them (src/lib/token-exchange.ts); the purge deletes them.
  */
 async function appleGrantRows(
   db: D1DatabaseLike,

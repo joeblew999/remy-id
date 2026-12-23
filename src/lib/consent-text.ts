@@ -19,6 +19,8 @@ const CONSENT_WORDS = new Map<string, readonly [Words, Words]>([
   ["setup:remove", [m.scope_setup_remove_title, m.scope_setup_remove_desc]],
   ["clients:read", [m.scope_clients_read_title, m.scope_clients_read_desc]],
   ["clients:delete", [m.scope_clients_delete_title, m.scope_clients_delete_desc]],
+  ["apps:read", [m.scope_apps_read_title, m.scope_apps_read_desc]],
+  ["apps:remove", [m.scope_apps_remove_title, m.scope_apps_remove_desc]],
   ["users:read", [m.scope_users_read_title, m.scope_users_read_desc]],
   ["audit:read", [m.scope_audit_read_title, m.scope_audit_read_desc]],
   ["keys:read", [m.scope_keys_read_title, m.scope_keys_read_desc]],

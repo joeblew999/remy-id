@@ -11,17 +11,14 @@
 //   bun run setup apple -- --open          copy the domains and return URLs one by one
 //   bun run setup apple -- --probe         ask Apple whether it accepts NodeWarden's values
 //   bun run setup apple -- --calibrate     day 7, once: check this repo's probe against real Apple
-//   bun run setup apple -- --bundle-ids <id,…|none>
-//                                          the apps' bundle IDs (until the "add app" item exists)
+//
+// The apps (native Sign in with Apple on iPhone) are not Apple settings: `bun run setup app add`
+// registers each one, and `bun run setup app check <appId>` asks Apple about its bundle ID.
 //
 // The .p8 is read, never printed: only its thumbprint. No secrets as CLI args.
 import { existsSync, readFileSync } from "node:fs";
 import {
-  APPLE_BUNDLE_IDS_ENV,
-  appleBundleIds,
   appleKeyThumbprint,
-  isAppleIdentifier,
-  probeAppleBundleId,
   probeAppleClientSecret,
   probeAppleSetup,
   readAppleSettings,
@@ -39,13 +36,11 @@ import {
 } from "../src/lib/setup-spec";
 import {
   copyValue,
-  deleteSecret,
   openUrl,
   putSecret,
   readLine,
   say,
   stop,
-  vaultRemove,
   vaultSet,
   waitEnter,
   workerSecretNames,
@@ -61,7 +56,7 @@ const FILES = { exists: existsSync, read: (path: string) => readFileSync(path, "
 
 function vaultEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of [...REQUIRED, APPLE_BUNDLE_IDS_ENV]) {
+  for (const name of REQUIRED) {
     const value = process.env[name]?.trim();
     if (value) {
       env[name] = value;
@@ -140,8 +135,8 @@ function secretWords(result: string): string {
         : "Apple didn't answer";
 }
 
-/** Asks Apple about these values; true when sign-in should work. */
-async function probe(settings: AppleSettings, bundleIds: ReadonlyArray<string>): Promise<boolean> {
+/** Asks Apple about these values; true when web sign-in should work (apps: `setup app check`). */
+async function probe(settings: AppleSettings): Promise<boolean> {
   say(
     `...  asking Apple about ${settings.servicesId} (Team ${settings.teamId}, Key ${settings.keyId})`,
   );
@@ -155,21 +150,10 @@ async function probe(settings: AppleSettings, bundleIds: ReadonlyArray<string>):
       say(`ok   ${redirectUri}: sign-in ${result.authorize}, ${secretWords(result.secret)}`);
     }
   }
-  for (const bundleId of bundleIds) {
-    const result = await probeAppleBundleId(settings, bundleId);
-    if (result === "valid") {
-      say(`ok   app ${bundleId}: ${secretWords(result)}`);
-    } else {
-      ok = false;
-      say(
-        `warn app ${bundleId}: ${secretWords(result)}. Is Sign in with Apple on for its App ID, grouped with Remy ID's primary App ID?`,
-      );
-    }
-  }
   return ok;
 }
 
-/** The import: Team ID, Key ID, .p8, Services ID (and bundle IDs) → checked values; never the key. */
+/** The import: Team ID, Key ID, .p8, Services ID → checked values; never the key. */
 async function promptImport() {
   while (true) {
     const result = await prepareAppleImport(
@@ -178,10 +162,6 @@ async function promptImport() {
         keyId: promptRequired("     Key ID (10 characters, from AuthKey_<KEY_ID>.p8): "),
         p8Path: promptRequired("     Path to the downloaded AuthKey_<KEY_ID>.p8: "),
         servicesId: promptRequired("     Services ID identifier (not the App ID): "),
-        bundleIds: readLine(
-          "     Apps' bundle IDs, comma separated (Enter for none yet; only final app ids): ",
-          false,
-        ),
       },
       FILES,
     );
@@ -241,7 +221,7 @@ async function runWizard(onWorker: string) {
     say(`     ${step.description}`);
     if (step.kind === "save") {
       const imported = await promptImport();
-      const accepted = await probe(imported.settings, imported.bundleIds);
+      const accepted = await probe(imported.settings);
       if (
         !accepted &&
         readLine("     Store these values anyway? [y/N]: ", false).toLowerCase() !== "y"
@@ -250,41 +230,14 @@ async function runWizard(onWorker: string) {
       }
       await store(imported.values, onWorker, true);
       say("     The downloaded .p8 can go now: NodeWarden keeps it.");
+      say(
+        "     Apps (Sign in with Apple on iPhone): bun run setup app add <appId> --name <name> --ios <bundle id>",
+      );
       return;
     }
     walkBrowserStep(step);
   }
   stop("Apple guide has no save step.");
-}
-
-/** `--bundle-ids a,b` / `--bundle-ids none`: the apps' bundle IDs (configuration, not secrets). */
-async function setBundleIds(raw: string, onWorker: string) {
-  const settings = readAppleSettings(vaultEnv());
-  if (!settings) {
-    stop("Set Apple up first: bun run setup apple -- --wizard");
-  }
-  const ids =
-    raw.trim() === "none"
-      ? []
-      : [...new Set(raw.split(/[\s,]+/).filter(Boolean))].filter(
-          (id) => id !== settings.servicesId,
-        );
-  const bad = ids.filter((id) => !isAppleIdentifier(id));
-  if (bad.length > 0) {
-    stop(`Not bundle IDs: ${bad.join(", ")}`);
-  }
-  if (ids.length > 0 && !(await probe(settings, ids))) {
-    if (readLine("     Store them anyway? [y/N]: ", false).toLowerCase() !== "y") {
-      stop("Nothing stored.");
-    }
-  }
-  if (ids.length === 0) {
-    say(`...  clearing ${APPLE_BUNDLE_IDS_ENV}: only the Services ID (web sign-in) stays`);
-    deleteSecret(APPLE_BUNDLE_IDS_ENV);
-    await vaultRemove(APPLE_BUNDLE_IDS_ENV);
-    return;
-  }
-  await store([[APPLE_BUNDLE_IDS_ENV, ids.join(",")]], onWorker, true);
 }
 
 /**
@@ -343,18 +296,13 @@ async function calibrate(settings: AppleSettings) {
 }
 
 async function main() {
-  const argv = process.argv.slice(2);
-  const flag = (name: string) => argv.includes(name);
+  const argv = new Set(process.argv.slice(2));
+  const flag = (name: string) => argv.has(name);
   if (flag("--open") || flag("--uris")) {
     runCopyOnlyUrisWizard();
     return;
   }
   const onWorker = workerSecretNames();
-  const bundleAt = argv.indexOf("--bundle-ids");
-  if (bundleAt !== -1) {
-    await setBundleIds(argv[bundleAt + 1] ?? "", onWorker);
-    return;
-  }
   if (flag("--wizard")) {
     await runWizard(onWorker);
     await verifyLiveAppleEnabled();
@@ -372,7 +320,7 @@ async function main() {
     }
     if (flag("--calibrate")) {
       await calibrate(settings);
-    } else if (!(await probe(settings, appleBundleIds(env)))) {
+    } else if (!(await probe(settings))) {
       process.exitCode = 1;
     }
     return;
@@ -394,7 +342,7 @@ async function main() {
     await store(values, onWorker, flag("--sync"));
   }
   say(`ok   key thumbprint ${(await appleKeyThumbprint(settings.privateKeyPem)) ?? "?"}`);
-  await probe(settings, appleBundleIds(env));
+  await probe(settings);
   await verifyLiveAppleEnabled();
   say(
     "\nTip: `bun run setup apple -- --open` re-copies the URLs; `-- --wizard` imports a new key (rotation).",

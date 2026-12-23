@@ -51,6 +51,11 @@ const PLAN_RULES: Record<string, string> = {
   "keys.list": "keys:read",
   "keys.retire": "keys:write",
   "keys.prune": "keys:prune",
+  "apps.list": "apps:read",
+  "apps.check": "apps:read",
+  "apps.add": "apps:write",
+  "apps.update": "apps:write",
+  "apps.remove": "apps:remove",
 };
 
 function describeRule(rule: AccessRule | undefined): string {
@@ -94,6 +99,11 @@ const SAMPLE_INPUT: Record<string, Readonly<Record<string, string | ReadonlyArra
   "keys.list": {},
   "keys.retire": { keyId: "k" },
   "keys.prune": {},
+  "apps.list": {},
+  "apps.check": { id: "remy-sport" },
+  "apps.add": { id: "remy-sport", name: "Remy Sport" },
+  "apps.update": { id: "remy-sport" },
+  "apps.remove": { id: "remy-sport" },
 };
 
 type CallableProcedure = Parameters<typeof call>[0];

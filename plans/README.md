@@ -13,12 +13,12 @@ How plans work (rule in AGENTS.md; `tests/plans.test.ts` fails when this index a
 
 ## Active
 
-| Plan                                                 | State    | What's left / waits on                                                                                                                              |
-| ---------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [scopes.md](scopes.md)                               | parked   | Scopes on the oRPC contract, one access check, account procedures, REST face, MCP by scope. Step 12 (delete legacy REST) from 2027-01-06.           |
-| [apps-on-remy-id.md](apps-on-remy-id.md)             | building | Shared client built (desktop + Android proven), Remy ID honours `idp_hint`; left: "add app" item, token exchange. Social next, then Remotion.       |
-| [remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) | building | Remy ID side: gaps 1–6, N1 deployed; N2, N3 built (deploy pending). Audit: not ready — Remy Sport moves only when every gate is ticked and you say. |
-| [mobile-sign-in.md](mobile-sign-in.md)               | building | Phones: sheet everywhere + native Apple on iPhone; Apple server side built; building the token exchange, "add app", Apple revoke retry queue.       |
+| Plan                                                 | State    | What's left / waits on                                                                                                                               |
+| ---------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [scopes.md](scopes.md)                               | parked   | Scopes on the oRPC contract, one access check, account procedures, REST face, MCP by scope. Step 12 (delete legacy REST) from 2027-01-06.            |
+| [apps-on-remy-id.md](apps-on-remy-id.md)             | building | Shared client, `idp_hint`, "add app" and token exchange built; left: each app's real ids, phone runs. Social next, then Remotion.                    |
+| [remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) | building | Remy ID side: gaps 1–6, N1 deployed; N2, N3 built (deploy pending). Audit: not ready — Remy Sport moves only when every gate is ticked and you say.  |
+| [mobile-sign-in.md](mobile-sign-in.md)               | building | Phones: sheet everywhere + native Apple on iPhone; token exchange, "add app", Apple revoke retry built (fakes); left: day 7, phone runs, Remy Sport. |
 
 ## Done
 

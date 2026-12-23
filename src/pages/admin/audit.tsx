@@ -139,6 +139,33 @@ function NoticesToApps() {
           ))}
         </ListCard>
       )}
+      {data.revocations.length > 0 ? (
+        <>
+          <p className="pt-2 text-xs text-muted-foreground">
+            {`Sign-in revokes a deletion could not finish yet (retried for ${DELIVERY_RETRY_HOURS}h, then given up and audited):`}
+          </p>
+          <ListCard>
+            {data.revocations.map((r) => (
+              <li key={r.id} className="flex gap-3 px-4 py-3">
+                <OutcomeMark outcome="failure" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-xs font-medium text-foreground">
+                    {`${r.providerLabel} · ${r.email ?? r.userId} · ${r.clientId}`}
+                  </p>
+                  <p className="text-xs break-words text-muted-foreground">
+                    {metaLine([
+                      plural(r.attempts, "attempt"),
+                      r.lastError,
+                      `next try ${formatWhen(r.nextAttemptAt)}`,
+                      `deleted ${formatWhen(r.createdAt)}`,
+                    ])}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ListCard>
+        </>
+      ) : null}
     </section>
   );
 }

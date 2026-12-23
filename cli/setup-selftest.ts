@@ -13,6 +13,9 @@
 //       `-- --sync`). Core secrets only with --include-core-secrets (the Worker refuses every
 //       request for a few seconds). Never deletes anything at a provider.
 //   --only <ids>  limit to some items (e.g. --only email-otp,turnstile)
+// Locally (without --only) it also round-trips the "add app" item: `bun run prove:exchange` adds a
+// throwaway app, signs a fake-Apple person in through the token-exchange grant (refusals included),
+// deletes the person and removes the app (cli/prove-exchange.ts, fake providers on 127.0.0.1).
 //   --json        progress on stderr, one JSON result on stdout
 //
 // Items that aren't ready beforehand are left alone (locally, server items are set up first). Before
@@ -354,6 +357,27 @@ function printTable(results: ReadonlyArray<SelftestResult>) {
   }
 }
 
+/** `bun run prove:exchange` against the local server: passed when every check passed. */
+function appsRoundTrip(origin: string): { outcome: "passed" | "failed"; detail: string } {
+  say("\napps: adding a throwaway app, signing in through the token exchange, removing it…");
+  const done = Bun.spawnSync(["bun", "cli/prove-exchange.ts", "--url", origin], {
+    cwd: repoRoot,
+    env: process.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const lines = done.stdout.toString().trim().split("\n");
+  const checks = lines.filter((line) => /^(ok|FAIL) /.test(line));
+  const failedChecks = checks.filter((line) => line.startsWith("FAIL"));
+  return done.exitCode === 0
+    ? { outcome: "passed", detail: `${checks.length} checks passed` }
+    : {
+        outcome: "failed",
+        detail:
+          failedChecks.join("; ") || done.stderr.toString().trim().split("\n").at(-1) || "failed",
+      };
+}
+
 async function main() {
   const flags = parseSelftestArgs(process.argv.slice(2));
   if ("error" in flags) {
@@ -422,6 +446,9 @@ async function main() {
     );
   }
 
+  // The "add app" item, locally: add → token exchange → remove (each app is its own item).
+  const apps = !production && !flags.only ? appsRoundTrip(origin) : null;
+
   // Ends as it started: everything that was ready (or was set up first) reads ready now.
   const wantReady = new Set<string>([
     ...before.readiness.flatMap((row) => (row.status === "ok" ? [row.id] : [])),
@@ -439,7 +466,7 @@ async function main() {
   const passed = results.filter((r) => r.outcome === "passed").length;
   const failed = results.filter((r) => r.outcome === "failed").length;
   const skippedCount = results.filter((r) => r.outcome === "skipped").length;
-  const ok = failed === 0 && notReady.length === 0;
+  const ok = failed === 0 && notReady.length === 0 && apps?.outcome !== "failed";
 
   if (flags.json) {
     process.stdout.write(
@@ -453,6 +480,7 @@ async function main() {
           skipped: skippedCount,
           notReadyAfter: notReady,
           items: results,
+          apps,
         },
         null,
         2,
@@ -460,6 +488,11 @@ async function main() {
     );
   } else {
     printTable(results);
+    if (apps) {
+      say(
+        `\n${apps.outcome === "passed" ? "ok  " : "FAIL"} apps (add → token exchange → remove): ${apps.detail}`,
+      );
+    }
     say(
       `\n${ok ? "ok  " : "FAIL"} ${passed} passed, ${failed} failed, ${skippedCount} skipped · ${
         notReady.length === 0

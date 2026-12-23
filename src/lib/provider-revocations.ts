@@ -1,0 +1,258 @@
+// Provider revokes that failed when an identity was deleted, retried until the provider accepts
+// them (plans/mobile-sign-in.md, "Account deletion and Apple revoke").
+//
+// Deleting an identity asks Apple to revoke every token Remy ID holds for the person (Apple
+// requires it; src/lib/provider-revokers.ts). An Apple outage must neither block the deletion nor
+// lose the revoke, so a token Apple did not revoke is queued here, encrypted with
+// BETTER_AUTH_SECRET, BEFORE the purge deletes the `account` and `apple_grant` rows it came from.
+// The 5-minute cron (src/crons/security-events.ts) sends due rows with the notices' backoff
+// (RETRY_DELAYS_MS) and gives up after DELIVERY_RETRY_HOURS. A row is deleted when Apple accepts
+// the revoke (audited) or when Remy ID gives up (audited as a failure: the person can still
+// remove Remy under Apple Account → Sign in with Apple, TN3194's fallback). Staff see the rows in
+// `audit notices` (Web /admin/audit, CLI, MCP `audit_notices`); never the token.
+//
+// Not in security_event_delivery on purpose: that table's rows are listed beside the notices and
+// sent to apps' events URLs; these hold a provider token and are sent to Apple with a client
+// secret minted per client id.
+import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
+import type { D1DatabaseLike } from "./admin";
+import { AUDIT_ACTIONS } from "./admin-catalog";
+import { appleClientSecret, readAppleSettings, revokeAppleToken } from "./apple";
+import type { AppleFetch, AppleSettings, AppleTokenTypeHint } from "./apple";
+import { logAudit } from "./audit";
+import { DELIVERY_LEASE_MS, nextAttemptAt } from "./security-events";
+import { DELIVERY_RETRY_HOURS } from "./security-event-types";
+import { readStringProp } from "./setup-spec";
+
+/** Audit actions written here ("failed": counted as a failure). */
+export const PROVIDER_REVOCATION_ACTIONS = {
+  revoked: AUDIT_ACTIONS.providerRevoked,
+  failed: AUDIT_ACTIONS.providerRevokeFailed,
+} as const;
+
+/** Most rows one cron run sends. */
+export const PROVIDER_REVOCATION_BATCH = 25;
+
+/** Providers whose revokes can be queued (labels for audit details and staff views). */
+export const PROVIDER_LABEL: Record<string, string> = { apple: "Apple" };
+
+export interface QueuedRevocation {
+  provider: "apple";
+  clientId: string;
+  token: string;
+  tokenTypeHint: AppleTokenTypeHint;
+  userId: string;
+  email: string | null;
+  error: string;
+}
+
+function clip(value: string, max = 200): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+function authSecret(env: unknown): string {
+  const secret = readStringProp(env, "BETTER_AUTH_SECRET");
+  if (!secret) {
+    throw new Error("BETTER_AUTH_SECRET is not set, so the token can't be kept for a retry.");
+  }
+  return secret;
+}
+
+/**
+ * Keeps a token the provider did not revoke for the cron's retries (first retry after
+ * RETRY_DELAYS_MS[0]). Called by the delete path before the purge.
+ */
+export async function queueProviderRevocation(
+  db: D1DatabaseLike,
+  env: unknown,
+  input: QueuedRevocation,
+  now = Date.now(),
+): Promise<void> {
+  const token = await symmetricEncrypt({ key: authSecret(env), data: input.token });
+  await db
+    .prepare(
+      `INSERT INTO provider_revocation
+         (id, provider, clientId, token, tokenTypeHint, userId, email, attempts, lastError,
+          createdAt, lastAttemptAt, nextAttemptAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      input.provider,
+      input.clientId,
+      token,
+      input.tokenTypeHint,
+      input.userId,
+      input.email,
+      clip(input.error),
+      now,
+      now,
+      nextAttemptAt(now, 1, now) ?? now,
+    )
+    .run();
+}
+
+interface RevocationRow {
+  id: string;
+  provider: string;
+  clientId: string;
+  token: string;
+  tokenTypeHint: string;
+  userId: string;
+  email: string | null;
+  attempts: number;
+  createdAt: number;
+}
+
+export interface RevocationRun {
+  attempted: number;
+  revoked: number;
+  retrying: number;
+  failed: number;
+}
+
+export interface RetryRevocationsOptions {
+  now?: number;
+  fetch?: AppleFetch;
+  /** Apple settings instead of the env's (tests, and local dev with the fake Apple). */
+  appleSettings?: AppleSettings | null;
+  limit?: number;
+}
+
+/** Claims due rows (a lease, so two senders never send one twice), oldest first. */
+async function claimDue(db: D1DatabaseLike, now: number, limit: number) {
+  const res = await db
+    .prepare(
+      `UPDATE provider_revocation SET nextAttemptAt = ?
+       WHERE id IN (SELECT id FROM provider_revocation WHERE nextAttemptAt <= ?
+                    ORDER BY nextAttemptAt LIMIT ?)
+       RETURNING id, provider, clientId, token, tokenTypeHint, userId, email, attempts, createdAt`,
+    )
+    .bind(now + DELIVERY_LEASE_MS, now, limit)
+    .all<RevocationRow>();
+  return res.results ?? [];
+}
+
+async function sendOnce(
+  row: RevocationRow,
+  env: unknown,
+  options: RetryRevocationsOptions,
+  now: number,
+): Promise<string | null> {
+  if (row.provider !== "apple") {
+    return `No revoker for provider ${row.provider}`;
+  }
+  const settings =
+    options.appleSettings === undefined ? readAppleSettings(env) : options.appleSettings;
+  if (!settings) {
+    return "Sign in with Apple is not set up on this server";
+  }
+  try {
+    const token = await symmetricDecrypt({ key: authSecret(env), data: row.token });
+    await revokeAppleToken(
+      {
+        clientId: row.clientId,
+        clientSecret: await appleClientSecret(settings, row.clientId, now),
+        token,
+        tokenTypeHint: row.tokenTypeHint === "access_token" ? "access_token" : "refresh_token",
+      },
+      options.fetch,
+    );
+    return null;
+  } catch (error) {
+    return clip(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * Sends the due rows: deleted and audited when the provider accepts, retried later with the
+ * notices' backoff, or deleted and audited as failed once DELIVERY_RETRY_HOURS have passed since
+ * the deletion.
+ */
+export async function retryProviderRevocations(
+  db: D1DatabaseLike,
+  env: unknown,
+  options: RetryRevocationsOptions = {},
+): Promise<RevocationRun> {
+  const now = options.now ?? Date.now();
+  const run: RevocationRun = { attempted: 0, revoked: 0, retrying: 0, failed: 0 };
+  const claimed = await claimDue(db, now, options.limit ?? PROVIDER_REVOCATION_BATCH);
+  for (const row of claimed) {
+    run.attempted++;
+    const error = await sendOnce(row, env, options, now);
+    const attempts = row.attempts + 1;
+    const label = PROVIDER_LABEL[row.provider] ?? row.provider;
+    const who = row.email ?? row.userId;
+    if (error === null) {
+      run.revoked++;
+      await db.prepare("DELETE FROM provider_revocation WHERE id = ?").bind(row.id).run();
+      await logAudit(db, {
+        action: PROVIDER_REVOCATION_ACTIONS.revoked,
+        actorEmail: null,
+        target: row.clientId,
+        detail: `${label} revoked ${row.clientId} for deleted ${who} (id ${row.userId}) after ${attempts} attempts`,
+      });
+      continue;
+    }
+    const next = nextAttemptAt(row.createdAt, attempts, now);
+    if (next !== null) {
+      run.retrying++;
+      await db
+        .prepare(
+          "UPDATE provider_revocation SET attempts = ?, lastError = ?, lastAttemptAt = ?, nextAttemptAt = ? WHERE id = ?",
+        )
+        .bind(attempts, error, now, next, row.id)
+        .run();
+      continue;
+    }
+    run.failed++;
+    await db.prepare("DELETE FROM provider_revocation WHERE id = ?").bind(row.id).run();
+    await logAudit(db, {
+      action: PROVIDER_REVOCATION_ACTIONS.failed,
+      actorEmail: null,
+      target: row.clientId,
+      // Audit details hold 240 characters: the hint first, the error last.
+      detail: `Gave up asking ${label} to revoke ${row.clientId} for deleted ${who} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h (they can remove Remy in Apple Account → Sign in with Apple): ${error}`,
+    });
+  }
+  return run;
+}
+
+/** What staff see of a queued revoke (never the token). */
+export interface ProviderRevocationView {
+  id: string;
+  provider: string;
+  providerLabel: string;
+  clientId: string;
+  userId: string;
+  email: string | null;
+  attempts: number;
+  lastError: string | null;
+  createdAt: number;
+  lastAttemptAt: number | null;
+  nextAttemptAt: number;
+}
+
+/** Queued revokes, oldest first (for `audit notices`). */
+export async function listProviderRevocations(
+  db: D1DatabaseLike,
+  limit = 50,
+): Promise<Array<ProviderRevocationView>> {
+  try {
+    const res = await db
+      .prepare(
+        `SELECT id, provider, clientId, userId, email, attempts, lastError, createdAt,
+                lastAttemptAt, nextAttemptAt
+         FROM provider_revocation ORDER BY createdAt LIMIT ?`,
+      )
+      .bind(limit)
+      .all<Omit<ProviderRevocationView, "providerLabel">>();
+    return (res.results ?? []).map((row) => ({
+      ...row,
+      providerLabel: PROVIDER_LABEL[row.provider] ?? row.provider,
+    }));
+  } catch {
+    // Before the migration that adds the table.
+    return [];
+  }
+}

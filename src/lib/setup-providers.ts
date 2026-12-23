@@ -294,7 +294,7 @@ export function appleRemovalGuide(opts: { servicesId?: string | null } = {}): Ar
     },
     removeStep(
       "apple",
-      `The CLI walks the steps above, asks Apple until it refuses the Services ID, then removes the Services ID, Team ID, Key ID, key and any app bundle IDs from the Worker and NodeWarden (${REMY_ID_VAULT_FOLDER}).`,
+      `The CLI walks the steps above, asks Apple until it refuses the Services ID, then removes the Services ID, Team ID, Key ID and key from the Worker and NodeWarden (${REMY_ID_VAULT_FOLDER}). Apps added with Sign in with Apple stay registered (bun run setup app list) until removed.`,
     ),
   ];
 }

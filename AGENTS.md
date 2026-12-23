@@ -8,7 +8,7 @@ Minimal shared OpenID Connect / OAuth 2.1 identity provider for Remy apps, follo
 - **Every setup item round-trips.** Whatever the setup wizard creates (Worker secrets, NodeWarden items, the provider side in Google Cloud / Apple / Cloudflare, OAuth clients) has an equally complete remove, through `setup.remove` / `setup.restore`, the same from CLI, Web and MCP. `bun run setup:selftest` proves it.
 - **Plans always say what state they're in.** Each file in `plans/` starts with `Status: **proposed|agreed|building|parked|done**` and a line on what's left; `plans/README.md` lists every plan with the same state. Close a plan in the change that finishes it: every open item is done or moved to a named active plan, never left dangling. A replaced plan is deleted. `tests/plans.test.ts` fails on drift.
 - **Identity only.** Never put ReBAC, org hierarchies, team roles, or app-specific business logic in `remy-id`.
-- **Never copy the old `remy-auth` prototype.** Keep this repo single-purpose and small: the screens people see are `/sign-in`, `/consent` and `/account`; staff manage Remy ID at `/admin/*` (setup, clients, users, audit, keys).
+- **Never copy the old `remy-auth` prototype.** Keep this repo single-purpose and small: the screens people see are `/sign-in`, `/consent` and `/account`; staff manage Remy ID at `/admin/*` (setup, apps, clients, users, audit, keys).
 - **Every command is a `package.json` script.** Run everything via `bun run <script>`.
 - **Secrets come through `fnox exec --`** from NodeWarden (`Projects/remy-id` and `Shared`). Never commit `.env` or `.dev.vars`.
 - **Deploy straight to Cloudflare** (`bun run deploy` → `void deploy --platform cloudflare`).

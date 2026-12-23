@@ -197,6 +197,8 @@ export interface LifecycleDeps {
   now?: number;
   /** Sign-in providers to revoke on delete (default: PROVIDER_REVOKERS; tests pass their own). */
   providerRevokers?: ReadonlyArray<ProviderRevoker>;
+  /** The request's URL: a local Remy ID may stand in fake providers (src/lib/dev-providers.ts). */
+  requestUrl?: string | null;
 }
 
 interface UserRow {
@@ -424,6 +426,9 @@ async function purgeIdentity(db: D1DatabaseLike, user: UserRow): Promise<PurgedR
     .run();
   await db.prepare("DELETE FROM user_client_link WHERE userId = ?").bind(user.id).run();
   await db.prepare("DELETE FROM disabled_user WHERE userId = ?").bind(user.id).run();
+  // The per-app Apple refresh tokens (src/lib/token-exchange.ts): revoked (or queued for a retry,
+  // src/lib/provider-revocations.ts) before this runs.
+  await db.prepare("DELETE FROM apple_grant WHERE userId = ?").bind(user.id).run();
   await db.prepare("UPDATE oauthClient SET userId = NULL WHERE userId = ?").bind(user.id).run();
   await db.prepare("DELETE FROM user WHERE id = ?").bind(user.id).run();
   return { sessions, accounts, accessTokens, refreshTokens, consents };
@@ -450,7 +455,10 @@ async function deleteIdentity(
   reason?: string | null,
 ): Promise<DeleteUserResult> {
   const prepared = await planNotices(deps, user, "account-purged");
-  const providers = await revokeProviders(deps.db, user.id, deps.env, deps.providerRevokers);
+  const providers = await revokeProviders(deps.db, user.id, deps.env, deps.providerRevokers, {
+    email: user.email,
+    requestUrl: deps.requestUrl ?? null,
+  });
   const removed = await purgeIdentity(deps.db, user);
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);

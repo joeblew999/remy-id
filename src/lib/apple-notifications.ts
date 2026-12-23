@@ -152,8 +152,11 @@ export interface AppleNotificationsOptions {
   /** The Worker's D1 (src/auth.ts's `db`, or the one in the endpoint's env). */
   db: () => D1DatabaseLike | undefined;
   env: RemyIdEnv | undefined;
-  /** Services ID + bundle IDs, or null when Sign in with Apple isn't set up (the route then 404s). */
-  audiences: () => ReadonlyArray<string> | null;
+  /**
+   * Services ID + the bundle IDs of the "add app" registry (src/lib/app-registry.ts), or null when
+   * Sign in with Apple isn't set up (the route then 404s).
+   */
+  audiences: () => ReadonlyArray<string> | null | Promise<ReadonlyArray<string> | null>;
   /** waitUntil: runs the first delivery of app notices after the response. */
   defer: (work: Promise<unknown>) => void;
   jwks?: AppleJwks;
@@ -169,7 +172,7 @@ export function appleNotifications(options: AppleNotificationsOptions) {
         { method: "POST", metadata: { noStore: true } },
         async (ctx) => {
           const db = options.db();
-          const audiences = options.audiences();
+          const audiences = await options.audiences();
           if (!db || !audiences) {
             throw new APIError("NOT_FOUND", {
               message: "Sign in with Apple is not set up on this Remy ID.",

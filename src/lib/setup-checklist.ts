@@ -129,10 +129,9 @@ export const SETUP_ITEMS = [
     nextTitle: "Connect Sign in with Apple (optional)",
     removeVia: "terminal",
     removeKeys: ["APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"],
-    optionalKeys: ["APPLE_BUNDLE_IDS"],
     removeLabel: "Remove",
     removeNote:
-      "Removes the Services ID and revokes the Sign in with Apple key in Apple Developer (the terminal waits until Apple refuses the Services ID), then removes the Services ID, Team ID, Key ID, key and any app bundle IDs from the Worker and NodeWarden; the Apple button disappears.",
+      "Removes the Services ID and revokes the Sign in with Apple key in Apple Developer (the terminal waits until Apple refuses the Services ID), then removes the Services ID, Team ID, Key ID and key from the Worker and NodeWarden; the Apple button disappears (and so does Sign in with Apple in the apps: remove each app with bun run setup app remove).",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:

@@ -708,9 +708,6 @@ describe("revoking Apple tokens", () => {
     const phone = await signInAtApple(fake, BUNDLE_ID, "https://sport.example/cb");
     // The account row holds the latest sign-in (the phone's); apple_grant keeps one per client.
     addAppleAccount(sqlite, "u1", phone);
-    sqlite.exec(
-      "CREATE TABLE apple_grant (userId TEXT NOT NULL, appleClientId TEXT NOT NULL, refreshToken TEXT, updatedAt INTEGER NOT NULL, PRIMARY KEY (userId, appleClientId))",
-    );
     const insert = sqlite.prepare("INSERT INTO apple_grant VALUES (?, ?, ?, ?)");
     insert.run(
       "u1",

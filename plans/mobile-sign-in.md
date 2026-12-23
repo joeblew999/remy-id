@@ -1,6 +1,6 @@
 # Phones sign in with Apple and Google through Remy ID
 
-Status: **building** — the owner said yes 2026-12-23 to building the rest: the token-exchange grant and the "add app" item, with the default "system sign-in sheet everywhere plus native Apple on iPhone". Apple's server side is built and tested against a fake Apple (day-7 checklist below). Per-app registration with Apple waits for the final app ids. Also left: a retry queue for a failed Apple revoke (its own `provider_revocation` table, built with `apple_grant`; why not the notice queue: "Account deletion and Apple revoke").
+Status: **building** — the owner said yes 2026-12-23 to building the rest, with the default "system sign-in sheet everywhere plus native Apple on iPhone". Built and deployed 2026-12-23 (proven against fake Apple and Google, not yet real Apple): the token-exchange grant, the "add app" item (`apps.*`: CLI `bun run setup app`, `/admin/apps`, MCP), `apple_grant`, and the `provider_revocation` retry for a failed Apple revoke; `bun run prove:exchange` and `bun run client:prove` (native-apple phase) prove it locally. Left: the day-7 Apple checklist (real Apple's answers, the per-app App IDs once the owner picks the ids), the phone runs (G2/G3; native Google stays off for now), G4 (Google per app), Remy Sport.
 
 The phone part of [apps-on-remy-id.md](apps-on-remy-id.md). It builds on [native-apps.md](native-apps.md), where a
 public client with PKCE was proven with a real Tauri 3.0.0-alpha.6 app (custom-scheme deep link and loopback). Remy ID
@@ -189,6 +189,22 @@ store the refresh token in the keychain, keep the access token in memory.
 
 ## The token-exchange grant (Remy ID)
 
+**Built 2026-12-23** (`src/lib/token-exchange.ts`, tests in `tests/token-exchange.test.ts` on the real
+`src/auth.ts`, `bun run prove:exchange` over HTTP against a local Remy ID with `bun run fake:providers`). Where it
+differs from the design below:
+
+- **Check 1:** no `skipConsent` requirement. The first-party marker is the "add app" row plus the grant on the
+  client, which only `apps.add` / `apps.update` switch on (staff, `apps:write`). Requiring `skipConsent` as well
+  would have made every app client skip consent on the web too, for no extra proof.
+- **Check 7:** redemption rows are pruned when a new one is claimed (`claimRedemption`), and `apps.remove` /
+  `clients.delete` drop a client's rows; no cron.
+- **Check 12:** the `/oauth2/token` limit is Better Auth's global 30 a minute per address (there is no 20-a-minute
+  rule).
+- **Local dev:** `bun run fake:providers` (fake Apple and Google on 127.0.0.1, `cli/fake-providers.ts`) registers
+  itself in the local D1 (`runtime_setting` `dev.fake_providers`); the grant, deletion's Apple revoke and `apps.check`
+  use it only when the request is to localhost (`src/lib/dev-providers.ts`). `setup.status` reports the row as a
+  problem anywhere else.
+
 **Where it lives**
 
 - A grant on the existing `POST /api/auth/oauth2/token`, so it is a protocol endpoint outside the contract, like
@@ -302,6 +318,21 @@ store the refresh token in the keychain, keep the access token in memory.
 
 ## The "add app" item (contract, after the scopes build)
 
+**Built 2026-12-23** (`src/contract/apps.ts`, `src/lib/app-registry.ts`, `src/app/routers/apps.ts`; tests in
+`tests/apps.test.ts`). Where it differs from the design below:
+
+- **Web:** its own page, `/admin/apps` (list, Check, Add, Remove), linked from an "Apps" section on `/admin/setup`;
+  `setup.status` carries an `apps` summary (count, problems) and `bun run doctor` prints one line for it. Apps are
+  not rows of `SETUP_ITEMS`: each app is its own add ↔ remove round trip.
+- **CLI:** `bun run setup app list|check|add|update|remove` (`cli/setup-app.ts`, flags in `cli/app-args.ts`). It
+  has no web-client flags: a web app's client stays `bun run register:client`; the contract's `web` input is there
+  for the Web and later use.
+- **Selftest:** locally, `bun run setup:selftest` also runs `bun run prove:exchange` (add → token exchange with the
+  refusals → delete the person → remove). The identifier swap (`apps.update`) is covered by `tests/apps.test.ts`,
+  not the selftest.
+- **Removing an app** asks Apple to revoke the `apple_grant` tokens people got through it; a revoke that fails goes
+  to the `provider_revocation` retry like a deletion's.
+
 **One item per Remy app**, covering its Remy ID clients and its phone identities. It round-trips: what `apps.add`
 creates, `apps.remove` takes away, provider side included, the same from CLI, Web and MCP. Remy ID's own Apple key,
 Services ID and Google web client stay in the `apple` and `google` setup items. Names follow
@@ -359,16 +390,17 @@ ids are Remy-side names, independent of the bundle id and package.
 
 **Probes (`apps.check`):**
 
-- **Apple, per bundle id** (built: `probeAppleBundleId` in `src/lib/apple.ts`, run by `bun run doctor` and
-  `setup.status` for every id in `APPLE_BUNDLE_IDS`): `POST https://appleid.apple.com/auth/token` with `client_id` =
+- **Apple, per bundle id** (built: `probeAppleBundleId` in `src/lib/apple.ts`, run by `apps.check`, `bun run doctor`
+  and `setup.status` for every bundle id with Apple on in the "add app" registry): `POST https://appleid.apple.com/auth/token` with `client_id` =
   bundle id, a minted secret, no `redirect_uri`, and an **Apple-shaped** unknown code (a made-up `code=probe` gets
   `invalid_grant` from real Apple whatever the secret).
   - `invalid_grant` (reported as `valid`) means the team, key and grouping fit.
   - `invalid_client` means they don't: Sign in with Apple is off, the App ID is grouped elsewhere, or the key is wrong.
   - Shown against the fake Apple. Real Apple's answers get checked on day 7.
 - **Google:** an Android client's SHA-1 can't be probed, because only a signed app proves it. The client id's
-  existence is probed through Google's authorize error page (`deleted_client` / `invalid_client` vs. a sign-in page).
-  For Android-type clients this is **unverified**: check in step G2.
+  existence could be probed through Google's authorize error page (`deleted_client` / `invalid_client` vs. a sign-in
+  page), but for Android-type clients that is **unverified**: check in step G2. Built so far: `apps.check` says "not
+  probed" for Google client ids (native Google is off for now).
 - **Remy ID side:** the client exists, is enabled, has the grant, and its redirect URIs match the platforms.
 
 **Surfaces:**
@@ -412,8 +444,8 @@ ids are Remy-side names, independent of the bundle id and package.
   - There are no Sign in with Apple users today, so moving to the org team needs no `transfer_sub` migration.
 - **Keep the `.p8` itself, and no stored client secret** (built: `src/lib/apple.ts`).
   - Store `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` (one line of
-    base64) as Worker secrets and in NodeWarden. `APPLE_BUNDLE_IDS` lists the apps' bundle ids until the "add app"
-    registry exists.
+    base64) as Worker secrets and in NodeWarden. The apps' bundle ids come from the "add app" registry
+    (`bun run setup app add … --ios <bundle id>`); the interim `APPLE_BUNDLE_IDS` setting is gone.
   - Every client secret is minted in the Worker: ES256, 1 day long, kept in the isolate's memory and renewed after
     12 hours; one key signs for the Services ID and every bundle id. Better Auth accepts its provider config as an
     async function, so the web flow uses a minted secret too. There is no `APPLE_CLIENT_SECRET`, nothing expires
@@ -450,17 +482,22 @@ ids are Remy-side names, independent of the bundle id and package.
     refreshToken, updatedAt)`): Services ID for web sign-ins, bundle id for each app.
   - The account row keeps only the latest token, and Apple doesn't document whether revoking one client's token
     revokes the others (two forum questions in 2026, unanswered).
-- **Order:**
+- **Order (built 2026-12-23):**
   1. Sign the notices (as today).
-  2. Read and queue the revocations (`provider_revocation` rows, the `security_event_delivery` pattern).
-  3. Purge the identity.
-  4. Send in `waitUntil`, and retry from the 5-minute cron for 24 hours, then mark failed and audit.
-  - An Apple outage never blocks a deletion, and the revoke still happens.
-- **Built so far** (`revokeAppleForUser` in `src/lib/apple.ts`, registered in `src/lib/provider-revokers.ts`): the
-  delete revokes the account row's refresh token (or the access token) and every `apple_grant` row if that table
-  exists, each with a secret minted for the client id in its id_token's `aud`, before the rows go. It runs inline,
-  best effort, with the outcome in the audit entry. Not built yet: `apple_grant` itself (written by the token
-  exchange) and the `provider_revocation` retry queue below, so today a revoke that fails is audited, not retried.
+  2. Ask Apple inline, before the purge (`revokeAppleForUser` in `src/lib/apple.ts`, registered in
+     `src/lib/provider-revokers.ts`): the account row's refresh token (or access token) and every `apple_grant` row,
+     each with a secret minted for its client id.
+  3. Each token Apple doesn't take goes into `provider_revocation` (encrypted with `BETTER_AUTH_SECRET`, with the
+     person's email for the audit), still before the purge.
+  4. Purge the identity (its `apple_grant` rows with it).
+  5. The 5-minute cron (`src/crons/security-events.ts` → `retryProviderRevocations` in
+     `src/lib/provider-revocations.ts`) retries with the notices' backoff (`RETRY_DELAYS_MS`) for 24 hours. Success
+     deletes the row and audits `provider.revoked`; giving up deletes it and audits `provider.revoke_failed` (with
+     TN3194's hint). Staff see pending rows (never the token) in `audit notices` on the Web, CLI and MCP.
+  - The same as the design (queue first, send in `waitUntil`) for the person: an Apple outage never blocks a
+    deletion, and the revoke still happens. The difference is only that the first attempt is inline, so a working
+    Apple gives the deletion's audit entry its "revoked Apple sign-in" at once.
+  - Not queued: a deletion while Apple isn't set up on the server (nothing can be minted); the audit entry says so.
 - **Why the retry isn't simply the notice queue (checked 2026-12-23).** `security_event_delivery` and its cron
   (`src/crons/security-events.ts`, every 5 minutes, `RETRY_DELAYS_MS`, given up after `DELIVERY_RETRY_HOURS`) carry
   signed notices to apps' events URLs, and `audit notices` lists those rows on the Web, CLI and MCP. A revoke retry
@@ -468,9 +505,8 @@ ids are Remy-side names, independent of the bundle id and package.
   deleted the `account` row, and send it to Apple with a client secret minted per client id. Putting that secret in
   the notice table would show it beside the notices and mix two senders. So the retry is its own small table,
   `provider_revocation` (provider, Apple client id, encrypted token, attempts, next attempt, last error; deleted on
-  success or when given up), run by the same cron with the same backoff and the same 24-hour give-up audit. Its
-  rows come from `apple_grant`, which the token-exchange build is writing now, so it is built with that (step 5
-  "A" below), not on its own.
+  success or when given up), run by the same cron with the same backoff and the same 24-hour give-up audit. Built
+  with `apple_grant` (2026-12-23).
 - **Without a token** (a core-secrets reset, or a failed revoke): TN3194's fallback. Delete the data, tell the person
   to remove Remy under Apple Account → Sign in with Apple, and handle the `consent-revoked` notice.
 - **Notices from Apple:**
@@ -615,12 +651,15 @@ Until the owner picks the app ids, every step runs with a **placeholder app id**
    - Rerun G2 with real Credential Manager on the emulator, with a Google account added. Only now is it **Google
      native for real**.
 5. **A (now, against the fake Apple):**
-   - Code redemption in the grant, `apple_grant`, the revoke queue.
+   - Code redemption in the grant, `apple_grant`, the revoke queue. Done 2026-12-23 (`tests/token-exchange.test.ts`,
+     `bun run prove:exchange`, and `bun run client:prove`'s native-apple phase: the example app on macOS, its Apple
+     sheet answered by the fake Apple).
    - Done (2026-12-23, against the fake Apple, `tests/apple*.test.ts`): client-secret minting and its rotation rule,
      the setup and per-bundle-id probes, revoke on delete, the notifications endpoint, the wizard
      (`bun run setup apple`), doctor and `setup.status`, and remove/restore. The grant reuses the minting.
    - `appleSignIn` is compiled. Running it needs the entitlement (day 7).
-6. **Contract (after scopes):** `apps.*`, the CLI wizard, the Web section, MCP tools and the selftest.
+6. **Contract (after scopes):** `apps.*`, the CLI wizard, the Web section, MCP tools and the selftest. Done
+   2026-12-23 (see "The 'add app' item").
 7. **Day 7:** the checklist below. Team-level steps first; the per-app steps wait for the owner's app ids.
 8. **Remy Sport** (owner's go): the list above, on dev → staging → production.
 
@@ -645,8 +684,8 @@ and copies each value), and `/admin/setup` shows the same steps.
    `https://remy-id.gedw99.workers.dev/api/auth/callback/apple` (`bun run setup apple -- --open` copies each one).
 4. **Key** (Keys → +): name `Remy ID OAuth`, Sign in with Apple, primary App ID = step 2. **Download**
    `AuthKey_<KEY_ID>.p8` (Apple allows one download) and note the Key ID.
-5. `bun run setup apple -- --wizard`, save step: Team ID, Key ID, the `.p8` path, the Services ID; leave the
-   **bundle ids empty** (no app id is final). It checks everything locally, prints only the key's thumbprint,
+5. `bun run setup apple -- --wizard`, save step: Team ID, Key ID, the `.p8` path, the Services ID (apps' bundle
+   ids are not asked here: step 14). It checks everything locally, prints only the key's thumbprint,
    stores `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` in NodeWarden and on the Worker,
    and asks Apple. Expected: `sign-in accepted, Apple accepts the client secret` for both return URLs. Then delete
    the downloaded `.p8` (NodeWarden keeps it). There is no client secret to paste or rotate.
@@ -677,10 +716,11 @@ and copies each value), and `/admin/setup` shows the same steps.
 final; register the Apple App ID only after the owner has chosen it):
 
 13. App IDs → + → the app's bundle id → Sign in with Apple → _Group with an existing primary App ID_ = step 2.
-14. Tell Remy ID: through `bun run setup app add <app> --ios <bundle id> --apple …` once the "add app" item exists;
-    until then `bun run setup apple -- --bundle-ids <id>[,<id>…]` (sets `APPLE_BUNDLE_IDS`; `none` clears it). It
-    probes each id: `valid` means the key and grouping fit, `invalid_client` means Sign in with Apple is off on that
-    App ID or it is grouped elsewhere. `bun run doctor` keeps checking it.
+14. Tell Remy ID: `bun run setup app add <app> --name "<name>" --ios <bundle id>` (Apple is on by default), then
+    `bun run setup app check <app>`. It probes the bundle id: `valid` means the key and grouping fit,
+    `invalid_client` means Sign in with Apple is off on that App ID or it is grouped elsewhere. `bun run doctor`
+    keeps checking it. Also confirm here that the id_token Apple returns for a native code carries the nonce
+    hash (the grant refuses it otherwise; the fake Apple does).
 15. **Phone:** the app (or the throwaway app, under its real id) with `DEVELOPMENT_TEAM` and the entitlement, on a
     device or TestFlight. Native Apple → token exchange. It must be the same Remy ID user as step 9 (team-scoped
     `sub`).

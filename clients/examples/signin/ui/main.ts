@@ -137,6 +137,21 @@ async function runPhase(
     const after = await attempt(() => remyId.accessToken());
     check("after signOut accessToken rejects with signed_out", isSignedOut(after));
     check("after signOut currentUser is null", (await remyId.currentUser()) === null);
+  } else if (phase === "native-apple") {
+    // iPhone's path on a Mac: Apple's own sheet (played by the proof with the fake Apple), then
+    // Remy ID's token-exchange grant. Refresh and sign-out are the same as any session.
+    const user = await remyId.signIn({ provider: "apple" });
+    check(
+      "signIn with the native Apple sheet returns the person",
+      user.sub.length > 0,
+      describe(user),
+    );
+    const first = await remyId.accessToken();
+    const refreshed = await remyId.accessToken({ forceRefresh: true });
+    check("forceRefresh refreshes the exchanged session", refreshed !== first, short(refreshed));
+    const out = await remyId.signOut();
+    check("signOut revokes at Remy ID", out.revoked);
+    check("after signOut currentUser is null", (await remyId.currentUser()) === null);
   } else {
     check(`known phase ${phase}`, false);
   }

@@ -8,7 +8,8 @@ import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
 import { isAdminEmail, isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin";
-import { appleAudiences, appleBundleIds, appleClientSecret, readAppleSettings } from "./lib/apple";
+import { appleAudiences, appleClientSecret, readAppleSettings } from "./lib/apple";
+import { registryAppleBundleIds } from "./lib/app-registry";
 import { appleNotifications } from "./lib/apple-notifications";
 import type { D1DatabaseLike, RemyIdEnv } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
@@ -31,6 +32,7 @@ import {
   refuseDisabledSession,
 } from "./lib/identity-lifecycle";
 import { remyBearer } from "./lib/bearer-plugin";
+import { tokenExchange } from "./lib/token-exchange";
 import { refuseForeignMcpCallback } from "./lib/mcp-callback-gate";
 import { BEARER_SCOPES, OIDC_SCOPES } from "./lib/scopes";
 import { localeClaim, setUserLocaleIfUnset } from "./lib/user-locale";
@@ -131,11 +133,10 @@ export default defineAuth(({ defaults, env, request }) => {
   const googleClientId = readStringProp(env, "GOOGLE_CLIENT_ID");
   const googleClientSecret = readStringProp(env, "GOOGLE_CLIENT_SECRET");
   // Sign in with Apple keeps the key, not a client secret (src/lib/apple.ts): Services ID, Team ID,
-  // Key ID and the .p8, all four Worker secrets; APPLE_BUNDLE_IDS adds the apps' bundle IDs.
+  // Key ID and the .p8, all four Worker secrets. The apps' bundle IDs come from the "add app"
+  // registry (src/lib/app-registry.ts): the token-exchange grant pins each app's own, and Apple's
+  // notices may name any of them.
   const appleSettings = readAppleSettings(env);
-  const appleAudience = appleSettings
-    ? appleAudiences(appleSettings.servicesId, appleBundleIds(env))
-    : null;
   const hasGoogle = Boolean(googleClientId && googleClientSecret);
   const hasApple = appleSettings !== null;
   // `disableIdTokenSignIn`: Better Auth's POST /sign-in/social would otherwise accept a provider ID token
@@ -152,14 +153,15 @@ export default defineAuth(({ defaults, env, request }) => {
   if (appleSettings) {
     // Better Auth resolves this when it builds its context: the client secret is minted from the
     // key (ES256, a day long, kept in this isolate's memory and renewed after 12 hours), so nothing
-    // stored expires. The audience lists every client_id Apple may name (Services ID, bundle IDs).
+    // stored expires. Web sign-in's id_token names the Services ID; apps sign in through the
+    // token-exchange grant, which checks their bundle IDs itself.
     // A key that can't sign switches Apple off instead of failing every auth request.
     socialProviders.apple = async () => {
       try {
         return {
           clientId: appleSettings.servicesId,
           clientSecret: await appleClientSecret(appleSettings, appleSettings.servicesId),
-          audience: appleAudience ?? [appleSettings.servicesId],
+          audience: [appleSettings.servicesId],
           disableIdTokenSignIn: true,
         };
       } catch {
@@ -212,6 +214,10 @@ export default defineAuth(({ defaults, env, request }) => {
       ...(await staffClaimsFor(user.email, remyEnv)),
       ...localeClaim(user, scopes),
     }),
+    // RFC 8693 token exchange for Remy apps' native sign-in sheets (src/lib/token-exchange.ts):
+    // only native clients registered through "add app" with a provider on; discovery lists it in
+    // grant_types_supported, which the shared client checks before using the native sheet.
+    extensions: [tokenExchange({ db, env, defer: waitUntil })],
     advertisedMetadata: {
       scopes_supported: [...OIDC_SCOPES],
       claims_supported: [
@@ -522,7 +528,10 @@ export default defineAuth(({ defaults, env, request }) => {
       appleNotifications({
         db: () => db,
         env,
-        audiences: () => appleAudience,
+        audiences: async () =>
+          appleSettings
+            ? appleAudiences(appleSettings.servicesId, await registryAppleBundleIds(db))
+            : null,
         defer: waitUntil,
       }),
     ],

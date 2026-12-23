@@ -70,6 +70,12 @@ function normalizeClientType(
   return "web";
 }
 
+/**
+ * RFC 8693 token exchange (src/lib/token-exchange.ts): on a native client only, and only when its
+ * app was added through "add app" with a sign-in provider on (src/lib/app-registry.ts).
+ */
+export const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
+
 export function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) {
@@ -292,7 +298,17 @@ function resolveClientShape(
     postLogoutRedirectUris,
     scopes: pickList(input.scopes, storedScopes, REGISTER_CLIENT_DEFAULTS.scopes),
     clientCredentialsScopes: [],
-    grantTypes: ["authorization_code", "refresh_token"],
+    grantTypes: [
+      "authorization_code",
+      "refresh_token",
+      // A native app's token exchange is switched on by "add app" (src/lib/app-registry.ts),
+      // which sets it after registering: a re-sync through clients.register keeps it.
+      ...(applicationType === "native" &&
+      stored &&
+      safeParseStringArray(stored.row.grantTypes).includes(TOKEN_EXCHANGE_GRANT)
+        ? [TOKEN_EXCHANGE_GRANT]
+        : []),
+    ],
     responseTypes: ["code"],
     requirePKCE: 1,
     tokenEndpointAuthMethod: applicationType === "native" ? "none" : "client_secret_basic",

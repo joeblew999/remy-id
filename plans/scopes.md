@@ -249,6 +249,12 @@ Cloudflare rate rule on `/api/rpc/account/*`). U6 `account.me` for non-browser c
 scopes. U7 `/api/apps` becomes self-only. U9 unknown legacy consumers: deprecation headers, logged hits, 14 days.
 U10 closing Better Auth paths: the unity test pins the allowed `authClient` calls.
 
+## Known gap (2026-12-23)
+
+- `bun run setup mcp` keeps an existing connector's scopes, so a default scope added later (e.g. `apps:read`) is not
+  granted on re-sync; it needs `bun run setup mcp -- --grant <scope>`. Fix when it next matters: remember which scopes
+  the owner revoked, and add new defaults automatically.
+
 ## Phase 2 (deferred): service client_credentials tokens on `/api/rpc`
 
 `service-token` credential; resource `${origin}/api/rpc` with `enforcePerClientResources: true` and per-client links;

@@ -7,6 +7,8 @@
 //   bun run setup google    -> delegates to cli/setup-google.ts
 //   bun run setup apple     -> delegates to cli/setup-apple.ts
 //   bun run setup mcp       -> registers/repairs the staff-only MCP client, stores it in NodeWarden, prints connect steps
+//   bun run setup app …     -> delegates to cli/setup-app.ts: the "add app" item, one Remy app at a
+//                              time (list, check, add, update, remove; oRPC apps.*)
 //   bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]
 //                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp) so it
 //                              can be set up again. email-otp: the Worker turns codes off. secrets:
@@ -72,6 +74,7 @@ const SCRIPT_MAP: Record<string, string> = {
   turnstile: "cli/setup-turnstile.ts",
   google: "cli/setup-google.ts",
   apple: "cli/setup-apple.ts",
+  app: "cli/setup-app.ts",
   smoke: "cli/check-live.ts",
   selftest: "cli/setup-selftest.ts",
 };
@@ -518,6 +521,30 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
   }
 }
 
+/**
+ * The "add app" item: one line for all apps (each is added and removed on its own with
+ * `bun run setup app`). Signed with BETTER_AUTH_SECRET like the admin CLI; skipped without it.
+ */
+async function printAppsLine() {
+  const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  if (!secret) {
+    return;
+  }
+  try {
+    const { apps } = await createRpcClient(remyIdOrigin(), { signWith: secret }).apps.list({});
+    const problems = apps.flatMap((app) => app.problems.map((problem) => `${app.id}: ${problem}`));
+    say(
+      `Apps (${apps.length}): ${apps.map((app) => app.id).join(", ") || "none yet"}${problems.length ? "" : " — bun run setup app list"}`,
+    );
+    for (const problem of problems) {
+      say(`  ${badge("warn")} ${problem}`);
+    }
+    say("");
+  } catch (error) {
+    say(`Apps: could not list (${rpcErrorMessage(error)})\n`);
+  }
+}
+
 function printMcpGuide() {
   say("\n=== Remy ID — MCP Connector Setup ===");
   say(`MCP Server URL:       ${REMY_ID_MCP_URL}`);
@@ -594,6 +621,8 @@ async function main() {
     }
     say("");
   }
+
+  await printAppsLine();
 
   const p = live?.progress;
   if (p) {

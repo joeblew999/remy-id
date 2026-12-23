@@ -84,6 +84,11 @@ const SAMPLE_INPUT: Record<string, SampleInput> = {
   "keys.prune": {},
   "setup.remove": { id: "mcp" },
   "setup.restore": { id: "email-otp" },
+  "apps.list": {},
+  "apps.check": { id: "remy-sport" },
+  "apps.add": { id: "remy-sport", name: "Remy Sport" },
+  "apps.update": { id: "remy-sport" },
+  "apps.remove": { id: "remy-sport" },
 };
 
 type CallableProcedure = Parameters<typeof call>[0];
@@ -182,6 +187,9 @@ const ADMIN_MCP_TOOLS = [
   "audit_list",
   "audit_notices",
   "keys_list",
+  "apps_list",
+  "apps_check",
+  "apps_remove",
 ];
 
 describe("MCP exposes only read-only tools plus the allow-listed write tools, matching the catalog", () => {
@@ -205,6 +213,7 @@ describe("MCP exposes only read-only tools plus the allow-listed write tools, ma
       setup_remove: { destructive: true },
       setup_restore: { destructive: false },
       clients_delete: { destructive: true },
+      apps_remove: { destructive: true },
     });
   });
 

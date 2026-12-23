@@ -394,7 +394,7 @@ export const adminContract = {
           name: "audit_notices",
           title: "Remy ID notices to apps",
           description:
-            "List the notices Remy ID sent apps about people (account disabled, enabled, deleted) with their delivery status (pending, delivered, failed, superseded), attempts and last error, plus counts by status. Filter by status. Notices are retried for 24 hours.",
+            "List the notices Remy ID sent apps about people (account disabled, enabled, deleted) with their delivery status (pending, delivered, failed, superseded), attempts and last error, plus counts by status. Filter by status. Notices are retried for 24 hours. Also lists the Sign in with Apple revokes a deletion could not finish yet (retried for 24 hours; never the token).",
         }),
       )
       .input(NoticeListInputSchema)

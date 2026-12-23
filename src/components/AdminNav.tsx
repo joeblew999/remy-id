@@ -1,6 +1,6 @@
 // Admin console navigation. Labels, hrefs and order come from ADMIN_AREAS (the SSOT the CLI and
 // MCP also use), so the Web nav cannot drift from them; only the icons live here.
-import { KeyRound, ScrollText, ShieldCheck, Users, Wrench } from "lucide-react";
+import { KeyRound, ScrollText, ShieldCheck, Smartphone, Users, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ADMIN_AREAS } from "../lib/admin-catalog";
@@ -10,6 +10,7 @@ import { buttonVariants } from "./ui/button";
 
 const AREA_ICONS: Record<AdminAreaId, LucideIcon> = {
   setup: Wrench,
+  apps: Smartphone,
   clients: KeyRound,
   users: Users,
   audit: ScrollText,

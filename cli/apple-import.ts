@@ -1,18 +1,17 @@
 // Pure parts of the Apple setup wizard (no prompts, no subprocesses), so tests can run them against
 // the fake Apple: turn the org account's values (Team ID, Key ID, the AuthKey_<KEY_ID>.p8 file,
-// the Services ID, and the apps' bundle IDs) into the Worker secrets / NodeWarden items Remy ID
+// the Services ID) into the Worker secrets / NodeWarden items Remy ID
 // reads (src/lib/apple.ts readAppleSettings), checking everything that can be checked locally, and
 // never returning or printing the key itself, only its thumbprint. cli/setup-apple.ts asks the
-// questions, stores the values and runs the probe.
+// questions, stores the values and runs the probe. The apps' bundle IDs are not Apple settings: each
+// app is added with `bun run setup app add` (src/lib/app-registry.ts).
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import {
-  APPLE_BUNDLE_IDS_ENV,
   APPLE_ENV,
   appleKeyThumbprint,
   appleSettingsProblems,
   checkApplePrivateKey,
-  isAppleIdentifier,
   pemToDer,
 } from "../src/lib/apple";
 import type { AppleSettings } from "../src/lib/apple";
@@ -23,8 +22,6 @@ export interface AppleImportInput {
   /** Path to the downloaded AuthKey_<KEY_ID>.p8 (`~/` allowed). */
   p8Path: string;
   servicesId: string;
-  /** The apps' bundle IDs (comma or space separated); "" for none yet. */
-  bundleIds?: string;
 }
 
 export interface AppleImportFiles {
@@ -37,7 +34,6 @@ export type AppleImport =
       ok: true;
       /** For the probe. Holds the key: never printed. */
       settings: AppleSettings;
-      bundleIds: Array<string>;
       /** Name → value for NodeWarden and the Worker (the key as one line of base64). Never printed. */
       values: Array<[string, string]>;
       /** RFC 7638 thumbprint of the key's public half: printable, identifies the key. */
@@ -91,14 +87,6 @@ export async function prepareAppleImport(
   if (keyProblem) {
     problems.push(keyProblem);
   }
-  const rawBundleIds = (input.bundleIds ?? "").split(/[\s,]+/).filter(Boolean);
-  const badBundleIds = rawBundleIds.filter((id) => !isAppleIdentifier(id));
-  if (badBundleIds.length > 0) {
-    problems.push(
-      `Not bundle IDs: ${badBundleIds.join(", ")} (reverse-DNS, e.g. net.example.app).`,
-    );
-  }
-  const bundleIds = [...new Set(rawBundleIds)].filter((id) => id !== servicesId);
   const thumbprint = stored ? await appleKeyThumbprint(stored) : null;
   if (problems.length > 0 || !stored || !thumbprint) {
     return { ok: false, problems: [...new Set(problems)] };
@@ -117,8 +105,5 @@ export async function prepareAppleImport(
     [APPLE_ENV.keyId, keyId],
     [APPLE_ENV.privateKey, stored],
   ];
-  if (bundleIds.length > 0) {
-    values.push([APPLE_BUNDLE_IDS_ENV, bundleIds.join(",")]);
-  }
-  return { ok: true, settings, bundleIds, values, thumbprint, warnings };
+  return { ok: true, settings, values, thumbprint, warnings };
 }

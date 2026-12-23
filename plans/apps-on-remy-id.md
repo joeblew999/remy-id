@@ -1,6 +1,6 @@
 # Every Remy app signs in through Remy ID
 
-Status: **building** — agreed by the owner 2026-12-23. Shared client in `clients/` built (desktop and Android proven end to end; iOS builds and opens the sheet, full run waits for the simulator runtime). Left: the "add app" item (with each app's events URL), the token-exchange grant; see "Work in flight". Remy ID honours `idp_hint` (`google`, `apple`, `email`) and `login_hint` since 2026-12-23 ([remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) N3).
+Status: **building** — agreed by the owner 2026-12-23. Shared client in `clients/` built (desktop and Android proven end to end; iOS builds and opens the sheet, full run waits for the simulator runtime). The "add app" item (with each app's events URL) and the token-exchange grant built and deployed 2026-12-23 (no apps registered yet; [mobile-sign-in.md](mobile-sign-in.md)). Left: registering each app once the owner picks its ids, the phone runs, Remy Sport; see "Work in flight". Remy ID honours `idp_hint` (`google`, `apple`, `email`) and `login_hint` since 2026-12-23 ([remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) N3).
 
 ## The decision
 
@@ -216,7 +216,8 @@ portal outside these repos (not checked).
 
 - [scopes.md](scopes.md) — the authorization refactor every new procedure builds on.
 - [mobile-sign-in.md](mobile-sign-in.md) — the design for phones (system sheet and native buttons, token exchange,
-  provider consoles, the day-7 Apple checklist).
+  provider consoles, the day-7 Apple checklist). The token exchange and "add app" (`bun run setup app`,
+  `/admin/apps`) are built.
 - `clients/` — the shared app-side client.
 - Apple server side against a fake Apple (client-secret rotation, setup probe, revoke, account notices).
 - [native-apps.md](native-apps.md) — native sign-in proven with a real Tauri app.

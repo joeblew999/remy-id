@@ -32,6 +32,8 @@
     "admin": "bun cli/admin.ts",
     "smoke": "bun cli/check-live.ts",
     "prove:native": "fnox exec -- bun cli/prove-native.ts",
+    "prove:exchange": "fnox exec -- bun cli/prove-exchange.ts",
+    "fake:providers": "bun cli/fake-providers.ts",
     "setup:turnstile": "fnox exec -- bun cli/setup-turnstile.ts",
     "setup:google": "fnox exec -- bun cli/setup-google.ts",
     "setup:google:open": "fnox exec -- bun cli/setup-google.ts --open",

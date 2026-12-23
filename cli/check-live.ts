@@ -1,4 +1,5 @@
-// Live smoke test for remy-id: checks /health, OIDC discovery, config, pages, and setup progress.
+// Live smoke test for remy-id: checks /health, OIDC discovery, config, pages, and typed oRPC client.
+import { createRpcClient } from "../src/lib/rpc-client";
 import { REMY_ID_PRIMARY_HOST } from "../src/lib/setup-spec";
 import { say } from "./_lib";
 
@@ -53,48 +54,52 @@ for (const path of routes) {
   say(`OK ${path}: ${res.status}`);
 }
 
-const rpcRes = await fetch(`${base}/api/rpc/setup/status`, {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ json: {} }),
-});
-if (!rpcRes.ok) {
-  throw new Error(`/api/rpc/setup/status failed: ${rpcRes.status}`);
-}
-const rpcData = (await rpcRes.json()) as {
-  json?: {
-    progress?: {
-      requiredCompleted: number;
-      requiredTotal: number;
-      optionalCompleted: number;
-      optionalTotal: number;
-    };
-    nextAction?: { title: string; command: string } | null;
-    readiness?: Array<{ label: string; tier: string; done: boolean; detail: string }>;
-    providers?: Array<{ id: string; state: string; hint?: string | null; missingKeys?: Array<string> }>;
-  };
-};
-const providers = rpcData.json?.providers ?? [];
+// Exercise the real typed oRPC browser client (not raw fetch) so RPCLink mismatches fail smoke tests.
+const rpcClient = createRpcClient(base);
+const status = await rpcClient.setup.status({});
 say(
-  `OK /api/rpc/setup/status providers: ${providers
+  `OK oRPC rpc.setup.status providers: ${status.providers
     .map((p) => {
       const baseLabel =
-        p.missingKeys && p.missingKeys.length > 0 && p.state === "partial"
+        p.missingKeys.length > 0 && p.state === "partial"
           ? `${p.id}=${p.state}(missing:${p.missingKeys.join("+")})`
           : `${p.id}=${p.state}`;
       return p.hint ? `${baseLabel}[${p.hint}]` : baseLabel;
     })
     .join(", ")}`,
 );
-const p = rpcData.json?.progress;
-if (p) {
-  say(
-    `OK Progress: required ${p.requiredCompleted}/${p.requiredTotal} ready · optional social ${p.optionalCompleted}/${p.optionalTotal} enabled`,
-  );
-}
-for (const item of rpcData.json?.readiness ?? []) {
+say(
+  `OK Progress: required ${status.progress.requiredCompleted}/${status.progress.requiredTotal} ready · optional social ${status.progress.optionalCompleted}/${status.progress.optionalTotal} enabled`,
+);
+for (const item of status.readiness) {
   say(`   [${item.done ? "x" : " "}] (${item.tier}) ${item.label} — ${item.detail}`);
 }
-if (rpcData.json?.nextAction) {
-  say(`   Next: ${rpcData.json.nextAction.title} -> ${rpcData.json.nextAction.command}`);
+if (status.nextAction) {
+  say(`   Next: ${status.nextAction.title} -> ${status.nextAction.command}`);
 }
+
+// Verify live MCP endpoint (/api/mcp) exposes setup_status as a valid JSON-RPC tool.
+const mcpRes = await fetch(`${base}/api/mcp`, {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  },
+  body: JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+    params: {},
+  }),
+});
+if (!mcpRes.ok) {
+  throw new Error(`/api/mcp tools/list failed: ${mcpRes.status} ${await mcpRes.text()}`);
+}
+const mcpBody = (await mcpRes.json()) as {
+  result?: { tools?: Array<{ name: string }> };
+};
+const toolNames = (mcpBody.result?.tools ?? []).map((t) => t.name);
+if (!toolNames.includes("setup_status")) {
+  throw new Error(`/api/mcp missing setup_status tool (got: ${toolNames.join(", ")})`);
+}
+say(`OK /api/mcp tools: ${toolNames.join(", ")}`);

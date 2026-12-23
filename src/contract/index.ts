@@ -1,7 +1,8 @@
-// Single source of truth for remy-id's admin/setup API (oRPC contract).
-// Shared by the Admin Setup Guide UI (/admin/setup), smoke checks, and CLI tools.
+// Single source of truth for remy-id's admin/setup API (oRPC contract + MCP tool metadata).
+// Shared by the Admin Setup Guide UI (/admin/setup), MCP server (/api/mcp), smoke checks, and CLI tools.
 // Secret *values* never cross this contract — only booleans, key names, public hints, URLs, and specs.
 import { oc } from "@orpc/contract";
+import { mcp } from "@orpc/mcp";
 import { z } from "zod";
 
 export const ProviderIdSchema = z.enum(["google", "apple"]);
@@ -88,7 +89,22 @@ export const MeResponseSchema = z.object({
 
 export const contract = {
   setup: {
-    status: oc.input(z.object({})).output(SetupStatusSchema),
+    status: oc
+      .meta(
+        mcp.tool({
+          name: "setup_status",
+          title: "Remy ID setup status",
+          description:
+            "Return live read-only setup readiness for Remy ID (required vs optional progress, Google/Apple provider state, public GCP project prefix, Apple JWT expiry, and next recommended CLI command). Never exposes secret values.",
+          annotations: {
+            readOnlyHint: true,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+        }),
+      )
+      .input(z.object({}))
+      .output(SetupStatusSchema),
   },
 };
 

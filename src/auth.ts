@@ -7,7 +7,8 @@ import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
 import { isAdminEmail, type D1DatabaseLike } from "./lib/admin";
-import { logAudit } from "./lib/audit";
+import { extractRequestMeta, logAudit } from "./lib/audit";
+import { isClientStaffOnly } from "./lib/policy";
 
 export const CODE_MINUTES = 10;
 
@@ -16,10 +17,10 @@ async function staffClaimsFor(email: string | null | undefined): Promise<{ staff
   return { staff };
 }
 
-async function readTurnstileSecret(): Promise<string> {
+async function readSecret(key: "TURNSTILE_SECRET_KEY" | "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET"): Promise<string> {
   try {
     const { env: voidEnv } = await import("void/env");
-    return ((voidEnv as unknown as { TURNSTILE_SECRET_KEY?: string }).TURNSTILE_SECRET_KEY ?? "").trim();
+    return ((voidEnv as unknown as Record<string, string | undefined>)[key] ?? "").trim();
   } catch {
     return "";
   }
@@ -42,15 +43,33 @@ async function verifyTurnstileToken(token: string, secret: string, remoteIp: str
 }
 
 function getDbFromCtx(ctx: unknown): D1DatabaseLike | undefined {
-  const env = (ctx as { context?: { adapter?: unknown }; env?: { DB?: D1DatabaseLike } })?.env;
+  const env = (ctx as { env?: { DB?: D1DatabaseLike } })?.env;
   return env?.DB;
 }
 
 export default defineAuth(({ defaults, env }) => {
-  const db = (env as unknown as { DB?: D1DatabaseLike } | undefined)?.DB;
+  const runtimeEnv = env as unknown as {
+    DB?: D1DatabaseLike;
+    GOOGLE_CLIENT_ID?: string;
+    GOOGLE_CLIENT_SECRET?: string;
+  } | undefined;
+  const db = runtimeEnv?.DB;
+  const googleClientId = runtimeEnv?.GOOGLE_CLIENT_ID?.trim() ?? "";
+  const googleClientSecret = runtimeEnv?.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+
   return {
     ...defaults,
     emailAndPassword: { ...defaults.emailAndPassword, enabled: false },
+    ...(googleClientId && googleClientSecret
+      ? {
+          socialProviders: {
+            google: {
+              clientId: googleClientId,
+              clientSecret: googleClientSecret,
+            },
+          },
+        }
+      : {}),
     rateLimit: {
       enabled: true,
       window: 60,
@@ -62,10 +81,40 @@ export default defineAuth(({ defaults, env }) => {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        const targetDb = db ?? getDbFromCtx(ctx);
+        const meta = extractRequestMeta(ctx.headers ?? null);
+
+        // Enforce per-client staff-only access gate on OAuth authorize requests.
+        if (ctx.path === "/oauth2/authorize") {
+          const clientId =
+            (ctx.query as { client_id?: string } | undefined)?.client_id?.trim() ??
+            (ctx.body as { client_id?: string } | undefined)?.client_id?.trim() ??
+            "";
+          const sessionEmail =
+            (ctx.context as { session?: { user?: { email?: string } } } | undefined)?.session?.user?.email?.toLowerCase() ??
+            null;
+          if (clientId && sessionEmail && (await isClientStaffOnly(targetDb, clientId))) {
+            const allowed = await isAdminEmail(sessionEmail);
+            if (!allowed) {
+              await logAudit(targetDb, {
+                action: "auth.access_denied",
+                actorEmail: sessionEmail,
+                target: clientId,
+                detail: "Blocked non-staff access to staff-only OAuth client",
+                meta,
+              });
+              throw new APIError("FORBIDDEN", {
+                message: "This application is restricted to Remy staff accounts.",
+              });
+            }
+          }
+          return;
+        }
+
         if (ctx.path !== "/email-otp/send-verification-otp") {
           return;
         }
-        const secret = await readTurnstileSecret();
+        const secret = await readSecret("TURNSTILE_SECRET_KEY");
         if (!secret) {
           return;
         }
@@ -75,16 +124,13 @@ export default defineAuth(({ defaults, env }) => {
             message: "Please complete the verification check and try again.",
           });
         }
-        const remoteIp =
-          ctx.headers?.get("cf-connecting-ip") ??
-          ctx.headers?.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-          null;
-        const ok = await verifyTurnstileToken(token, secret, remoteIp);
+        const ok = await verifyTurnstileToken(token, secret, meta.ip);
         if (!ok) {
-          await logAudit(db ?? getDbFromCtx(ctx), {
+          await logAudit(targetDb, {
             action: "auth.turnstile_failed",
             target: (ctx.body as { email?: string } | undefined)?.email ?? null,
             detail: "Blocked OTP request with invalid Turnstile token",
+            meta,
           });
           throw new APIError("FORBIDDEN", {
             message: "Verification check failed. Please refresh and try again.",
@@ -93,6 +139,7 @@ export default defineAuth(({ defaults, env }) => {
       }),
       after: createAuthMiddleware(async (ctx) => {
         const targetDb = db ?? getDbFromCtx(ctx);
+        const meta = extractRequestMeta(ctx.headers ?? null);
         if (ctx.path === "/email-otp/send-verification-otp") {
           const email = (ctx.body as { email?: string } | undefined)?.email?.toLowerCase() ?? null;
           const returned = ctx.context.returned;
@@ -103,6 +150,7 @@ export default defineAuth(({ defaults, env }) => {
               actorEmail: email,
               target: "email-otp",
               detail: failed ? "Failed to send sign-in code" : "Sent 6-digit sign-in code",
+              meta,
             }),
           );
           return;
@@ -117,6 +165,7 @@ export default defineAuth(({ defaults, env }) => {
               actorEmail: email,
               target: "email-otp",
               detail: failed ? "Invalid or expired OTP code" : "Signed in with 6-digit email code",
+              meta,
             }),
           );
         }

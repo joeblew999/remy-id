@@ -135,6 +135,9 @@ export default function AdminKeysPage() {
               <a href="/admin/clients" className="btn sm">
                 OAuth clients
               </a>
+              <a href="/admin/users" className="btn sm">
+                Users
+              </a>
               <a href="/admin/audit" className="btn sm">
                 Audit log
               </a>

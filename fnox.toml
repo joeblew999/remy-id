@@ -23,6 +23,10 @@ CLOUDFLARE_ACCOUNT_ID = { provider = "shared", value = "CLOUDFLARE_ACCOUNT_ID" }
 BETTER_AUTH_SECRET = { provider = "project", value = "BETTER_AUTH_SECRET", if_missing = "warn" }
 ADMIN_EMAILS = { provider = "project", value = "ADMIN_EMAILS", if_missing = "warn" }
 
-# Optional Cloudflare Turnstile keys for /sign-in bot protection (managed by bun run setup:secrets).
+# Optional Cloudflare Turnstile keys for /sign-in bot protection (managed by bun run setup:turnstile).
 TURNSTILE_SITE_KEY = { provider = "project", value = "TURNSTILE_SITE_KEY", if_missing = "warn" }
 TURNSTILE_SECRET_KEY = { provider = "project", value = "TURNSTILE_SECRET_KEY", if_missing = "warn" }
+
+# Optional Google OAuth credentials for upstream "Sign in with Google".
+GOOGLE_CLIENT_ID = { provider = "project", value = "GOOGLE_CLIENT_ID", if_missing = "warn" }
+GOOGLE_CLIENT_SECRET = { provider = "project", value = "GOOGLE_CLIENT_SECRET", if_missing = "warn" }

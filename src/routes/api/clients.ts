@@ -4,8 +4,7 @@
 //   2. HMAC-SHA256 signed CLI request (`x-remy-admin-ts` + `x-remy-admin-sig` signed with BETTER_AUTH_SECRET)
 //      on POST for automated zero-copy-paste client registration (`bun run register:client`).
 // Supports web (confidential), native (public PKCE, RFC 8252 reverse-DNS redirects), and
-// service (narrow client_credentials M2M) clients.
-// All writes persist to D1 with the same SHA-256 base64url secret hashing used by @better-auth/oauth-provider.
+// service (narrow client_credentials M2M) clients, plus per-client staffOnly gating.
 import { defineHandler } from "void";
 import { getSession } from "void/auth";
 import { z } from "zod";
@@ -19,7 +18,8 @@ import {
   type D1DatabaseLike,
   type RemyIdEnv,
 } from "../../lib/admin";
-import { logAudit } from "../../lib/audit";
+import { extractRequestMeta, logAudit, type RequestMeta } from "../../lib/audit";
+import { getClientPolicyMap, isClientStaffOnly, setClientStaffOnly } from "../../lib/policy";
 
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const AppClientTypeSchema = z.enum(["web", "native", "service"]);
@@ -33,6 +33,7 @@ const CreateClientSchema = z.object({
   scopes: z.array(z.string()).default(["openid", "profile", "email", "offline_access"]),
   clientCredentialsScopes: z.array(z.string()).default([]),
   skipConsent: z.boolean().default(true),
+  staffOnly: z.boolean().default(false),
   rotate: z.boolean().default(false),
 });
 
@@ -41,6 +42,7 @@ const PatchClientSchema = z.object({
   name: z.string().min(1).optional(),
   disabled: z.boolean().optional(),
   skipConsent: z.boolean().optional(),
+  staffOnly: z.boolean().optional(),
   redirectUris: z.array(z.string().min(1)).optional(),
   postLogoutRedirectUris: z.array(z.string().min(1)).optional(),
   scopes: z.array(z.string()).min(1).optional(),
@@ -192,7 +194,7 @@ function defaultPostLogoutUris(redirectUris: string[]): string[] {
   return [...new Set(origins)];
 }
 
-function serializeClient(row: OAuthClientRow) {
+function serializeClient(row: OAuthClientRow, staffOnly: boolean) {
   const redirectUris = safeParseStringArray(row.redirectUris);
   const postLogoutRedirectUris = safeParseStringArray(row.postLogoutRedirectUris);
   const scopes = safeParseStringArray(row.scopes);
@@ -205,6 +207,7 @@ function serializeClient(row: OAuthClientRow) {
     applicationType,
     disabled: Boolean(row.disabled),
     skipConsent: Boolean(row.skipConsent),
+    staffOnly: applicationType === "service" ? false : staffOnly,
     redirectUris,
     postLogoutRedirectUris,
     scopes,
@@ -220,6 +223,7 @@ async function upsertClient(
   db: D1DatabaseLike,
   input: z.infer<typeof CreateClientSchema>,
   actorEmail: string | null,
+  meta: RequestMeta,
 ) {
   const {
     clientId: requestedId,
@@ -230,6 +234,7 @@ async function upsertClient(
     scopes: requestedScopes,
     clientCredentialsScopes: rawM2mScopes,
     skipConsent,
+    staffOnly,
     rotate,
   } = input;
 
@@ -285,7 +290,6 @@ async function upsertClient(
 
   const clientId = requestedId ?? randomToken(24);
   const now = Date.now();
-
   const existing = await db
     .prepare("SELECT id, clientId FROM oauthClient WHERE clientId = ?")
     .bind(clientId)
@@ -319,11 +323,15 @@ async function upsertClient(
         clientId,
       )
       .run();
+    if (applicationType !== "service") {
+      await setClientStaffOnly(db, clientId, staffOnly);
+    }
     await logAudit(db, {
       action: "client.updated",
       actorEmail,
       target: clientId,
       detail: `Synced ${applicationType} metadata for ${name}`,
+      meta,
     });
     return Response.json({
       client_id: clientId,
@@ -373,6 +381,7 @@ async function upsertClient(
       actorEmail,
       target: clientId,
       detail: `Rotated secret for ${name}`,
+      meta,
     });
     return Response.json({
       client_id: clientId,
@@ -410,11 +419,16 @@ async function upsertClient(
     )
     .run();
 
+  if (applicationType !== "service" && staffOnly) {
+    await setClientStaffOnly(db, clientId, true);
+  }
+
   await logAudit(db, {
     action: "client.created",
     actorEmail,
     target: clientId,
-    detail: `Registered ${applicationType} client ${name}`,
+    detail: `Registered ${applicationType} client ${name}${staffOnly && applicationType !== "service" ? " (staff only)" : ""}`,
+    meta,
   });
 
   return Response.json(
@@ -436,23 +450,30 @@ export const GET = defineHandler(async (c) => {
   if (!db) {
     return Response.json({ error: "Database binding unavailable" }, { status: 500 });
   }
-  const res = await db
-    .prepare(
-      `SELECT clientId, name, disabled, skipConsent, applicationType, grantTypes,
-              redirectUris, postLogoutRedirectUris, scopes, clientCredentialsScopes,
-              createdAt, updatedAt
-       FROM oauthClient
-       ORDER BY name ASC, createdAt DESC`,
-    )
-    .all<OAuthClientRow>();
-  return Response.json({
-    clients: (res.results ?? []).map(serializeClient),
-  });
+  const [res, policyMap] = await Promise.all([
+    db
+      .prepare(
+        `SELECT clientId, name, disabled, skipConsent, applicationType, grantTypes,
+                redirectUris, postLogoutRedirectUris, scopes, clientCredentialsScopes,
+                createdAt, updatedAt
+         FROM oauthClient
+         ORDER BY name ASC, createdAt DESC`,
+      )
+      .all<OAuthClientRow>(),
+    getClientPolicyMap(db),
+  ]);
+  return Response.json(
+    {
+      clients: (res.results ?? []).map((row) => serializeClient(row, policyMap.get(row.clientId) ?? false)),
+    },
+    { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } },
+  );
 });
 
 export const POST = defineHandler(async (c) => {
   const req = c.req.raw;
   const env = c.env as unknown as RemyIdEnv;
+  const meta = extractRequestMeta(req);
   const rawBody = await req.text();
   const db = env.DB;
 
@@ -491,12 +512,13 @@ export const POST = defineHandler(async (c) => {
     return Response.json({ error: "Database binding unavailable" }, { status: 500 });
   }
 
-  return upsertClient(db, parsed.data, actorEmail);
+  return upsertClient(db, parsed.data, actorEmail, meta);
 });
 
 export const PATCH = defineHandler(async (c) => {
   const req = c.req.raw;
   const env = c.env as unknown as RemyIdEnv;
+  const meta = extractRequestMeta(req);
   const auth = await requireBrowserAdmin(req, env, true);
   if (auth.error) {
     return auth.error;
@@ -522,6 +544,7 @@ export const PATCH = defineHandler(async (c) => {
     name,
     disabled,
     skipConsent,
+    staffOnly,
     redirectUris,
     postLogoutRedirectUris,
     scopes,
@@ -602,6 +625,8 @@ export const PATCH = defineHandler(async (c) => {
   const nextName = name ?? (existing.name?.trim() || existing.clientId);
   const nextDisabled = disabled !== undefined ? (disabled ? 1 : 0) : existing.disabled ? 1 : 0;
   const nextSkipConsent = skipConsent !== undefined ? (skipConsent ? 1 : 0) : existing.skipConsent ? 1 : 0;
+  const currentStaffOnly = await isClientStaffOnly(db, clientId);
+  const nextStaffOnly = applicationType === "service" ? false : (staffOnly ?? currentStaffOnly);
   const now = Date.now();
 
   let newSecret: string | null = null;
@@ -634,6 +659,7 @@ export const PATCH = defineHandler(async (c) => {
       actorEmail: auth.email,
       target: clientId,
       detail: `Rotated secret for ${nextName}`,
+      meta,
     });
   } else {
     await db
@@ -656,34 +682,49 @@ export const PATCH = defineHandler(async (c) => {
         clientId,
       )
       .run();
+    if (staffOnly !== undefined && applicationType !== "service") {
+      await setClientStaffOnly(db, clientId, nextStaffOnly);
+    }
     await logAudit(db, {
       action:
         disabled !== undefined
           ? nextDisabled
             ? "client.disabled"
             : "client.enabled"
-          : "client.updated",
+          : staffOnly !== undefined
+            ? "client.policy_updated"
+            : "client.updated",
       actorEmail: auth.email,
       target: clientId,
-      detail: `${nextName}`,
+      detail:
+        staffOnly !== undefined
+          ? `${nextName} set to ${nextStaffOnly ? "staff only" : "open to all"}`
+          : `${nextName}`,
+      meta,
     });
   }
 
-  return Response.json({
-    client: serializeClient({
-      clientId,
-      name: nextName,
-      disabled: nextDisabled,
-      skipConsent: nextSkipConsent,
-      applicationType: existing.applicationType,
-      grantTypes: existing.grantTypes,
-      redirectUris: JSON.stringify(nextRedirectUris),
-      postLogoutRedirectUris: JSON.stringify(nextLogoutUris),
-      scopes: JSON.stringify(nextScopes),
-      clientCredentialsScopes: JSON.stringify(nextM2mScopes),
-      createdAt: existing.createdAt,
-      updatedAt: now,
-    }),
-    client_secret: newSecret,
-  });
+  return Response.json(
+    {
+      client: serializeClient(
+        {
+          clientId,
+          name: nextName,
+          disabled: nextDisabled,
+          skipConsent: nextSkipConsent,
+          applicationType: existing.applicationType,
+          grantTypes: existing.grantTypes,
+          redirectUris: JSON.stringify(nextRedirectUris),
+          postLogoutRedirectUris: JSON.stringify(nextLogoutUris),
+          scopes: JSON.stringify(nextScopes),
+          clientCredentialsScopes: JSON.stringify(nextM2mScopes),
+          createdAt: existing.createdAt,
+          updatedAt: now,
+        },
+        nextStaffOnly,
+      ),
+      client_secret: newSecret,
+    },
+    { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } },
+  );
 });

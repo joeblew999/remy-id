@@ -11,6 +11,9 @@ interface AuditEvent {
   actorEmail: string | null;
   target: string | null;
   detail: string | null;
+  ip?: string | null;
+  country?: string | null;
+  userAgent?: string | null;
   createdAt: number;
 }
 
@@ -44,6 +47,8 @@ export default function AdminAuditPage() {
   const [outcome, setOutcome] = useState<OutcomeFilter>("all");
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [pruning, setPruning] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function load(nextCategory = category, nextOutcome = outcome, nextQuery = searchQuery) {
@@ -87,6 +92,25 @@ export default function AdminAuditPage() {
     void load(category, outcome, searchQuery);
   }, [category, outcome, searchQuery]);
 
+  async function pruneOld() {
+    setPruning(true);
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/audit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "prune", days: 90 }),
+    });
+    setPruning(false);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+    const data = (await res.json()) as { deleted: number };
+    setNotice(`Pruned ${data.deleted} audit events older than 90 days.`);
+    await load();
+  }
+
   function onSearchSubmit(e: FormEvent) {
     e.preventDefault();
     setSearchQuery(searchInput.trim());
@@ -119,6 +143,7 @@ export default function AdminAuditPage() {
         </p>
       ) : (
         <>
+          {notice && <p className="notice">{notice}</p>}
           {error && (
             <p className="err" role="alert">
               {error}
@@ -159,9 +184,20 @@ export default function AdminAuditPage() {
               <a href="/admin/clients" className="btn sm">
                 OAuth clients
               </a>
+              <a href="/admin/users" className="btn sm">
+                Users
+              </a>
               <a href="/admin/keys" className="btn sm">
                 Signing keys
               </a>
+              <button
+                type="button"
+                className="btn sm danger-outline"
+                disabled={pruning}
+                onClick={() => void pruneOld()}
+              >
+                {pruning ? "Pruning..." : "Prune >90d"}
+              </button>
               <button type="button" className="btn sm" onClick={() => void load()}>
                 Refresh
               </button>
@@ -208,7 +244,7 @@ export default function AdminAuditPage() {
                 style={{ width: "200px", padding: "6px 10px" }}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search actor, target, action..."
+                placeholder="Search actor, target, IP..."
               />
               <button type="submit" className="btn sm">
                 Filter
@@ -241,6 +277,11 @@ export default function AdminAuditPage() {
                         <span className="badge-ok">OK</span>
                       ) : null}
                       {ev.target ? <span className="mono small">{ev.target}</span> : null}
+                      {ev.ip || ev.country ? (
+                        <span className="badge-muted mono">
+                          {[ev.ip, ev.country].filter(Boolean).join(" · ")}
+                        </span>
+                      ) : null}
                     </div>
                     <span className="list-desc">
                       {ev.actorEmail ?? "cli/admin"}

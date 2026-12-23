@@ -10,4 +10,8 @@ export default defineEnv({
   TURNSTILE_SITE_KEY: string().optional(),
   /** Optional Cloudflare Turnstile secret key verified server-side on OTP send. */
   TURNSTILE_SECRET_KEY: string().optional(),
+  /** Optional Google OAuth client ID for upstream "Sign in with Google". */
+  GOOGLE_CLIENT_ID: string().optional(),
+  /** Optional Google OAuth client secret for upstream "Sign in with Google". */
+  GOOGLE_CLIENT_SECRET: string().optional(),
 });

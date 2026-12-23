@@ -69,12 +69,14 @@ export default function SignInPage() {
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [appName, setAppName] = useState<string | null>(null);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string>("");
   const codeInputRef = useRef<HTMLInputElement>(null);
   const turnstileBoxRef = useRef<HTMLDivElement>(null);
@@ -83,14 +85,21 @@ export default function SignInPage() {
   useEffect(() => {
     setAppName(readAppName());
     void fetch("/api/config")
-      .then((r) => (r.ok ? (r.json() as Promise<{ turnstileSiteKey?: string | null }>) : { turnstileSiteKey: null }))
+      .then((r) =>
+        r.ok
+          ? (r.json() as Promise<{ turnstileSiteKey?: string | null; googleEnabled?: boolean }>)
+          : { turnstileSiteKey: null, googleEnabled: false },
+      )
       .then((cfg) => {
         if (cfg.turnstileSiteKey) {
           setTurnstileSiteKey(cfg.turnstileSiteKey);
         }
+        if (cfg.googleEnabled) {
+          setGoogleEnabled(true);
+        }
       })
       .catch(() => {
-        // Turnstile is optional.
+        // Optional providers.
       });
   }, []);
 
@@ -143,6 +152,21 @@ export default function SignInPage() {
     setTurnstileToken("");
     if (turnstileWidgetIdRef.current && window.turnstile) {
       window.turnstile.reset(turnstileWidgetIdRef.current);
+    }
+  }
+
+  async function signInWithGoogle() {
+    setGoogleBusy(true);
+    setError(null);
+    setNotice(null);
+    const callbackURL = `${window.location.pathname}${window.location.search}` || "/account";
+    const res = await authClient.signIn.social({
+      provider: "google",
+      callbackURL: window.location.search.includes("sig=") ? callbackURL : "/account",
+    });
+    if (res?.error) {
+      setGoogleBusy(false);
+      setError(res.error.message ?? "Could not start Google sign-in.");
     }
   }
 
@@ -225,7 +249,6 @@ export default function SignInPage() {
       setError(res.error.message ?? "Invalid or expired code. Check the latest email and try again.");
       return;
     }
-    // If no OAuth authorization redirect was triggered by oauthProviderClient, go to /account.
     if (window.location.pathname === "/sign-in" && !window.location.search.includes("sig=")) {
       window.location.assign("/account");
     }
@@ -262,6 +285,21 @@ export default function SignInPage() {
 
       {step === "email" ? (
         <section className="step" aria-label="Step 1: Email">
+          {googleEnabled ? (
+            <div style={{ marginBottom: "16px" }}>
+              <button
+                type="button"
+                className="btn lg full"
+                disabled={googleBusy}
+                onClick={() => void signInWithGoogle()}
+              >
+                {googleBusy ? "Redirecting to Google..." : "Continue with Google"}
+              </button>
+              <p className="small muted" style={{ textAlign: "center", margin: "12px 0 0" }}>
+                or sign in with an email code
+              </p>
+            </div>
+          ) : null}
           <div className="step-head">
             <span className="step-n">01</span>
             <span>Your email address</span>

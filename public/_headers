@@ -1,0 +1,20 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/sign-in
+  X-Frame-Options: DENY
+  Cache-Control: no-store
+
+/consent
+  X-Frame-Options: DENY
+  Cache-Control: no-store
+
+/account
+  X-Frame-Options: DENY
+  Cache-Control: no-store
+
+/admin/*
+  X-Frame-Options: DENY
+  Cache-Control: no-store

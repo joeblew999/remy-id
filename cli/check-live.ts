@@ -29,6 +29,7 @@ const routes = [
   "/sign-in",
   "/account",
   "/admin/clients",
+  "/admin/users",
   "/admin/audit",
   "/admin/keys",
   "/brand/tokens.css",

@@ -2,3 +2,4 @@
 // Better Auth + @better-auth/oauth-provider tables are generated automatically by Void from src/auth.ts
 // when running `bun run db:generate`.
 export { auditLog } from "./schema/audit";
+export { clientPolicy } from "./schema/policy";

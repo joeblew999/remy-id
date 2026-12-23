@@ -8,6 +8,7 @@ interface OAuthClientItem {
   applicationType: AppClientType;
   disabled: boolean;
   skipConsent: boolean;
+  staffOnly: boolean;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   scopes: string[];
@@ -59,6 +60,7 @@ export default function AdminClientsPage() {
   const [newRedirectUris, setNewRedirectUris] = useState("");
   const [newLogoutUris, setNewLogoutUris] = useState("");
   const [newM2mScopes, setNewM2mScopes] = useState("");
+  const [newStaffOnly, setNewStaffOnly] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -105,6 +107,25 @@ export default function AdminClientsPage() {
     const data = (await res.json()) as { client: OAuthClientItem };
     setClients((prev) => prev.map((c) => (c.clientId === client.clientId ? data.client : c)));
     setNotice(`${data.client.name} is now ${data.client.disabled ? "disabled" : "active"}.`);
+  }
+
+  async function toggleStaffOnly(client: OAuthClientItem) {
+    setBusyId(`policy:${client.clientId}`);
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/clients", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clientId: client.clientId, staffOnly: !client.staffOnly }),
+    });
+    setBusyId(null);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+    const data = (await res.json()) as { client: OAuthClientItem };
+    setClients((prev) => prev.map((c) => (c.clientId === client.clientId ? data.client : c)));
+    setNotice(`${data.client.name} is now ${data.client.staffOnly ? "restricted to staff" : "open to all users"}.`);
   }
 
   async function rotateSecret(client: OAuthClientItem) {
@@ -173,6 +194,7 @@ export default function AdminClientsPage() {
           ? { clientCredentialsScopes }
           : {
               redirectUris,
+              staffOnly: newStaffOnly,
               ...(postLogoutRedirectUris.length > 0 ? { postLogoutRedirectUris } : {}),
             }),
       }),
@@ -193,6 +215,7 @@ export default function AdminClientsPage() {
     setNewRedirectUris("");
     setNewLogoutUris("");
     setNewM2mScopes("");
+    setNewStaffOnly(false);
     setShowCreate(false);
     setNotice(`Saved OAuth client ${data.client_id}.`);
     await loadClients();
@@ -274,6 +297,9 @@ export default function AdminClientsPage() {
             <div className="row-actions">
               <a href="/account" className="btn sm">
                 Account
+              </a>
+              <a href="/admin/users" className="btn sm">
+                Users
               </a>
               <a href="/admin/audit" className="btn sm">
                 Audit log
@@ -374,6 +400,14 @@ export default function AdminClientsPage() {
                       placeholder="Origin root URL ending with /"
                     />
                   </div>
+                  <label className="row-actions small" style={{ cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={newStaffOnly}
+                      onChange={(e) => setNewStaffOnly(e.target.checked)}
+                    />
+                    <span>Staff only (allow only emails in ADMIN_EMAILS)</span>
+                  </label>
                 </>
               )}
               <div className="row-actions">
@@ -400,11 +434,26 @@ export default function AdminClientsPage() {
                       ) : (
                         <span className="badge-ok">Active</span>
                       )}
+                      {client.staffOnly ? <span className="badge-danger">Staff only</span> : null}
                       {client.skipConsent && client.applicationType !== "service" ? (
                         <span className="badge-muted">First-party</span>
                       ) : null}
                     </div>
                     <div className="row-actions">
+                      {client.applicationType !== "service" ? (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busyId === `policy:${client.clientId}`}
+                          onClick={() => toggleStaffOnly(client)}
+                        >
+                          {busyId === `policy:${client.clientId}`
+                            ? "Saving..."
+                            : client.staffOnly
+                              ? "Open to all"
+                              : "Staff only"}
+                        </button>
+                      ) : null}
                       {client.applicationType === "web" ? (
                         <button
                           type="button"

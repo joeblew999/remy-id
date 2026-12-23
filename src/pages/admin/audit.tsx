@@ -129,7 +129,7 @@ export default function AdminAuditPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">Audit log</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Audit log</h1>
         <p className="text-sm text-foreground/80">
           Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants
           across Remy ID.

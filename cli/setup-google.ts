@@ -83,7 +83,9 @@ function promptClientId(): string {
   while (true) {
     const val = readLine("     Paste Google Client ID: ", false);
     if (!val) {
-      say("     Client ID cannot be empty. Copy it from the Google OAuth client popup and try again.");
+      say(
+        "     Client ID cannot be empty. Copy it from the Google OAuth client popup and try again.",
+      );
       continue;
     }
     if (!val.endsWith(".apps.googleusercontent.com")) {

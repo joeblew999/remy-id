@@ -83,7 +83,7 @@ export default function ConsentPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Authorize access
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-tight">{appName}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">{appName}</h1>
         <p className="text-sm text-foreground/80">
           {appName} is requesting permission to verify your identity with Remy ID.
         </p>

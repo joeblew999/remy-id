@@ -254,8 +254,10 @@ export default defineAuth(({ defaults, env }) => {
           revoke: { window: 60, max: 30 },
           register: { window: 60, max: 5 },
         },
-        customIdTokenClaims: async ({ user }) => staffClaimsFor(user.email, env as RemyIdEnv | undefined),
-        customUserInfoClaims: async ({ user }) => staffClaimsFor(user.email, env as RemyIdEnv | undefined),
+        customIdTokenClaims: async ({ user }) =>
+          staffClaimsFor(user.email, env as RemyIdEnv | undefined),
+        customUserInfoClaims: async ({ user }) =>
+          staffClaimsFor(user.email, env as RemyIdEnv | undefined),
         advertisedMetadata: {
           claims_supported: [
             "sub",

@@ -253,7 +253,7 @@ export default function AdminClientsPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">OAuth clients</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">OAuth clients</h1>
         <p className="text-sm text-foreground/80">
           Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients
           allowed on Remy ID.

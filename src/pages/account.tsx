@@ -207,7 +207,7 @@ export default function AccountPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Account hub
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">
+        <h1 className="text-3xl font-semibold tracking-tight">
           {loading ? "Loading account" : user ? "Your Remy ID" : "Not signed in"}
         </h1>
         <p className="text-sm text-foreground/80">
@@ -261,7 +261,7 @@ export default function AccountPage() {
 
           <section className="space-y-3 border-t border-border pt-5" aria-label="Profile">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-serif text-2xl font-normal">Profile</h2>
+              <h2 className="text-xl font-semibold tracking-tight">Profile</h2>
               <span className="text-xs text-muted-foreground">Shared across connected apps</span>
             </div>
             <form onSubmit={saveName} className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
@@ -287,7 +287,7 @@ export default function AccountPage() {
           {isAdmin ? (
             <section className="space-y-3 border-t border-border pt-5" aria-label="Admin console">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="font-serif text-2xl font-normal">Admin console</h2>
+                <h2 className="text-xl font-semibold tracking-tight">Admin console</h2>
                 <span className="text-xs text-muted-foreground">Staff only</span>
               </div>
               <AdminNav />
@@ -295,7 +295,7 @@ export default function AccountPage() {
           ) : null}
 
           <section className="space-y-3 border-t border-border pt-5" aria-label="Your Remy apps">
-            <h2 className="font-serif text-2xl font-normal">Remy apps</h2>
+            <h2 className="text-xl font-semibold tracking-tight">Remy apps</h2>
             {apps.length > 0 ? (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {apps.map((app) => (
@@ -326,7 +326,7 @@ export default function AccountPage() {
             aria-label="Connected app grants"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-serif text-2xl font-normal">Connected apps</h2>
+              <h2 className="text-xl font-semibold tracking-tight">Connected apps</h2>
               <span className="text-xs text-muted-foreground">Apps with active consent</span>
             </div>
             {grants.length > 0 ? (
@@ -367,7 +367,7 @@ export default function AccountPage() {
 
           <section className="space-y-3 border-t border-border pt-5" aria-label="Active sessions">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-serif text-2xl font-normal">Active sessions</h2>
+              <h2 className="text-xl font-semibold tracking-tight">Active sessions</h2>
               {otherSessionsCount > 0 ? (
                 <Button
                   variant="outline"

@@ -24,7 +24,9 @@ async function main() {
   const hasAuthOnWorker = /\bBETTER_AUTH_SECRET\b/.test(onWorker);
   const existingAuth = process.env.BETTER_AUTH_SECRET?.trim();
   if (existingAuth && hasAuthOnWorker && !forceSync) {
-    say(`ok   BETTER_AUTH_SECRET already in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker`);
+    say(
+      `ok   BETTER_AUTH_SECRET already in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker`,
+    );
   } else {
     const secret = existingAuth || randomSecret();
     if (!existingAuth) {

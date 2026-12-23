@@ -110,9 +110,7 @@ export default function AdminUsersPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">
-          Users & sessions
-        </h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Users & sessions</h1>
         <p className="text-sm text-foreground/80">
           Inspect Remy ID accounts, see active browser sessions, and revoke all sessions for a user
           in one click.
@@ -178,7 +176,10 @@ export default function AdminUsersPage() {
             </Button>
           </div>
 
-          <form onSubmit={onSearchSubmit} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <form
+            onSubmit={onSearchSubmit}
+            className="flex flex-col gap-2 sm:flex-row sm:items-center"
+          >
             <input
               type="search"
               className="h-9 w-full rounded-sm border border-input bg-card px-3 text-base sm:max-w-xs sm:text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"

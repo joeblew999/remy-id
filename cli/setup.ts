@@ -57,7 +57,10 @@ function pairRow(
   const anyWorker = workerHas.some(Boolean);
 
   if (allVault && allWorker) {
-    const meta = extraMeta?.(process.env[keys[0]]?.trim() ?? "", process.env[keys[1]]?.trim() ?? "");
+    const meta = extraMeta?.(
+      process.env[keys[0]]?.trim() ?? "",
+      process.env[keys[1]]?.trim() ?? "",
+    );
     if (meta?.warn) {
       return { label, tier, status: "warn", detail: meta.warn, command };
     }
@@ -207,7 +210,9 @@ function badge(status: ItemStatus): string {
 function runScript(target: string, extraArgs: Array<string>): number {
   const script = SCRIPT_MAP[target];
   if (!script) {
-    stop(`Unknown setup target: ${target}. Use: secrets, turnstile, google, apple, mcp, smoke, status`);
+    stop(
+      `Unknown setup target: ${target}. Use: secrets, turnstile, google, apple, mcp, smoke, status`,
+    );
   }
   const proc = Bun.spawnSync(["bun", script, ...extraArgs], {
     cwd: repoRoot,
@@ -239,7 +244,10 @@ async function checkMcpLive(): Promise<AuditRow> {
         command: "bun run deploy",
       };
     }
-    if (mcpRes.status === 401 && (mcpRes.headers.get("www-authenticate") ?? "").includes("resource_metadata=")) {
+    if (
+      mcpRes.status === 401 &&
+      (mcpRes.headers.get("www-authenticate") ?? "").includes("resource_metadata=")
+    ) {
       return {
         label: "MCP OAuth 2.1 endpoint",
         tier: "optional",

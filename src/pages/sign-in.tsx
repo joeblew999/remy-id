@@ -299,7 +299,7 @@ export default function SignInPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           {appName ? `Continuing to ${appName}` : "Passwordless sign-in"}
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-tight sm:text-5xl">
+        <h1 className="text-3xl font-semibold tracking-tight">
           {step === "email" ? "Sign in to Remy" : "Check your email"}
         </h1>
         <p className="text-sm text-foreground/80">

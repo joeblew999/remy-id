@@ -104,7 +104,7 @@ export default function AdminKeysPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-none sm:text-5xl">Signing keys</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Signing keys</h1>
         <p className="text-sm text-foreground/80">
           Inspect JWKS key status, retire old keys with a 25-hour grace period so in-flight tokens
           stay valid, and prune expired entries.

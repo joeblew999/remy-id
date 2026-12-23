@@ -131,7 +131,10 @@ function promptAppleSecret(servicesId: string): string {
   }
   const privateKeyPem = readFileSync(expanded, "utf8");
   const teamId = promptRequired("     Apple Team ID (10 characters): ", false).toUpperCase();
-  const keyId = promptRequired("     Apple Key ID (10 characters from AuthKey_<ID>.p8): ", false).toUpperCase();
+  const keyId = promptRequired(
+    "     Apple Key ID (10 characters from AuthKey_<ID>.p8): ",
+    false,
+  ).toUpperCase();
   const jwt = generateAppleClientSecretJwt({
     privateKeyPem,
     teamId,
@@ -144,7 +147,9 @@ function promptAppleSecret(servicesId: string): string {
     stop("Generated JWT failed sanity check (missing exp claim).");
   }
   const expDate = new Date(expMs).toISOString().slice(0, 10);
-  say(`ok   generated ${APPLE_JWT_MAX_DAYS}-day ES256 client secret JWT locally (expires ${expDate})`);
+  say(
+    `ok   generated ${APPLE_JWT_MAX_DAYS}-day ES256 client secret JWT locally (expires ${expDate})`,
+  );
   return jwt;
 }
 
@@ -180,7 +185,9 @@ function runGuidedBrowserWizard(): { clientId: string; clientSecret: string } {
   waitEnter("     Once the .p8 file is downloaded, press Enter... ");
 
   say(`\nStep 4 of 4 — Generate JWT & save ${ID_KEY} / ${SECRET_KEY}`);
-  say(`     Nothing sensitive is printed. Both go straight into NodeWarden (${REMY_ID_VAULT_FOLDER})`);
+  say(
+    `     Nothing sensitive is printed. Both go straight into NodeWarden (${REMY_ID_VAULT_FOLDER})`,
+  );
   say("     and your Cloudflare Worker.");
   const clientId = promptRequired(`     Paste Services ID (${ID_KEY}): `, false);
   const clientSecret = promptAppleSecret(clientId);

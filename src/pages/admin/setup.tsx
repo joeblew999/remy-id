@@ -7,7 +7,13 @@ import { useEffect, useState } from "react";
 import { AdminNav } from "../../components/AdminNav";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "../../components/ui/card";
 import { Progress } from "../../components/ui/progress";
 import type { MeResponse, ProviderSetup, SetupStatus } from "../../contract";
 import { rpc } from "../../lib/rpc-client";
@@ -176,9 +182,7 @@ export default function AdminSetupPage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Admin console
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-none tracking-tight sm:text-5xl">
-          Setup guide
-        </h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Setup guide</h1>
         <p className="text-sm leading-relaxed text-foreground/80">
           <strong>Web GUI</strong> shows live status, warnings, and copy-ready URLs.{" "}
           <strong>Terminal</strong> (<code className="font-mono text-xs">bun run setup</code>) saves
@@ -244,12 +248,14 @@ export default function AdminSetupPage() {
           ) : null}
 
           {setup ? (
-            <section className="flex flex-col gap-4 border-t border-border pt-5" aria-label="Readiness overview">
+            <section
+              className="flex flex-col gap-4 border-t border-border pt-5"
+              aria-label="Readiness overview"
+            >
               <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
-                <h2 className="font-serif text-2xl font-normal leading-tight">Readiness</h2>
+                <h2 className="text-xl font-semibold tracking-tight">Readiness</h2>
                 <span className="text-xs text-muted-foreground">
-                  To detect NodeWarden drift, run{" "}
-                  <code className="font-mono">bun run doctor</code>
+                  To detect NodeWarden drift, run <code className="font-mono">bun run doctor</code>
                 </span>
               </div>
 
@@ -347,9 +353,7 @@ export default function AdminSetupPage() {
                 <details open={shouldExpand} className="group">
                   <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-serif text-2xl font-normal leading-tight">
-                        {provider.name}
-                      </h2>
+                      <h2 className="text-xl font-semibold tracking-tight">{provider.name}</h2>
                       {stateBadge(provider.state)}
                       {provider.hint ? (
                         <Badge variant="secondary" className="font-mono font-normal">

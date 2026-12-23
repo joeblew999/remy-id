@@ -4,55 +4,46 @@ import type { ReactNode } from "react";
 
 export function BrandMark() {
   return (
-    <svg className="h-6 w-6 shrink-0" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="4" fill="#1f1b16" />
-      <text
-        x="15"
-        y="23"
-        textAnchor="middle"
-        fill="#faf8f4"
-        fontFamily="Georgia, 'Times New Roman', serif"
-        fontSize="22"
-      >
-        R
-      </text>
-      <circle cx="25" cy="23" r="3" fill="#c2410c" />
-    </svg>
+    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">
+      R
+    </div>
   );
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
-      <header className="flex h-16 items-center justify-between gap-4 border-b border-border px-4 sm:px-8">
+      <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b border-border bg-background/95 px-4 backdrop-blur sm:px-6">
         <a href="/" className="inline-flex items-center gap-2.5 text-foreground no-underline">
           <BrandMark />
-          <span className="font-serif text-2xl leading-none">Remy ID</span>
+          <span className="text-sm font-semibold tracking-tight">Remy ID</span>
         </a>
-        <nav className="flex items-center gap-4 text-xs" aria-label="Primary">
-          <a href="/account" className="font-medium text-muted-foreground hover:text-foreground">
-            Account
-          </a>
-          <span className="hidden font-mono text-muted-foreground sm:inline">Identity · OIDC</span>
-        </nav>
-      </header>
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
-        {children}
-      </main>
-      <footer className="flex flex-col gap-3 border-t border-border px-4 py-5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8">
-        <span>Shared sign-in for Remy apps</span>
-        <nav className="flex gap-4" aria-label="Footer">
-          <a href="/sign-in" className="hover:text-foreground hover:underline underline-offset-4">
-            Sign in
-          </a>
-          <a href="/account" className="hover:text-foreground hover:underline underline-offset-4">
+        <nav className="flex items-center gap-4 text-sm" aria-label="Primary">
+          <a
+            href="/account"
+            className="text-muted-foreground transition-colors hover:text-foreground"
+          >
             Account
           </a>
           <a
-            href="/brand/tokens.css"
-            className="hover:text-foreground hover:underline underline-offset-4"
+            href="/admin/setup"
+            className="hidden text-muted-foreground transition-colors hover:text-foreground sm:inline"
           >
-            Tokens
+            Admin
+          </a>
+        </nav>
+      </header>
+      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
+        {children}
+      </main>
+      <footer className="flex flex-col gap-2 border-t border-border px-4 py-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <span>Remy ID · Shared OIDC sign-in</span>
+        <nav className="flex gap-4" aria-label="Footer">
+          <a href="/sign-in" className="hover:text-foreground">
+            Sign in
+          </a>
+          <a href="/account" className="hover:text-foreground">
+            Account
           </a>
         </nav>
       </footer>

@@ -10,9 +10,7 @@ export default function HomePage() {
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
           Single sign-on
         </span>
-        <h1 className="font-serif text-4xl font-normal leading-tight sm:text-5xl">
-          One sign-in for every Remy app
-        </h1>
+        <h1 className="text-3xl font-semibold tracking-tight">One sign-in for every Remy app</h1>
         <p className="text-sm leading-relaxed text-foreground/80">
           Use your Google account or a 6-digit email code. No passwords to remember, no separate
           accounts to manage.

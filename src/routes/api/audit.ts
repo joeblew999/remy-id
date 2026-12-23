@@ -1,41 +1,29 @@
-// Admin-only audit log endpoint with 24h summary, filters, and 90-day retention pruning.
+// Admin-only audit log REST endpoint with 24h summary, filters, and 90-day retention pruning.
+// Logic lives in src/lib/audit.ts, shared with the oRPC `audit.*` procedures.
 import { defineHandler } from "void";
-import { getSession } from "void/auth";
-import { z } from "zod";
-import { isAdminEmail } from "../../lib/admin";
-import type { RemyIdEnv } from "../../lib/admin";
-import { extractRequestMeta, listAudit, logAudit, pruneAudit } from "../../lib/audit";
+import { AuditPruneRestSchema } from "../../contract/admin";
+import { extractRequestMeta, listAudit, pruneAuditLogged } from "../../lib/audit";
 import type { AuditCategory, AuditOutcome } from "../../lib/audit";
-
-const PruneSchema = z.object({
-  action: z.literal("prune"),
-  days: z.number().int().min(1).max(3650).default(90),
-});
-
-async function requireAdmin(env: RemyIdEnv) {
-  const session = getSession();
-  const email = session?.user?.email?.toLowerCase();
-  if (!email) {
-    return { error: Response.json({ error: "Sign in required" }, { status: 401 }), email: null };
-  }
-  if (!(await isAdminEmail(email, env))) {
-    return {
-      error: Response.json({ error: "Admin access required" }, { status: 403 }),
-      email: null,
-    };
-  }
-  return { error: null, email };
-}
+import {
+  NO_STORE_HEADERS,
+  dbUnavailableResponse,
+  invalidJsonResponse,
+  invalidPayloadResponse,
+  readJson,
+  remyIdEnv,
+  requireRestAdmin,
+} from "../../lib/rest-admin";
 
 export const GET = defineHandler(async (c) => {
-  const env = c.env as unknown as RemyIdEnv;
-  const auth = await requireAdmin(env);
+  const env = remyIdEnv(c.env);
+  const auth = await requireRestAdmin(c.req.raw, env, { checkOrigin: false });
   if (auth.error) {
     return auth.error;
   }
   if (!env.DB) {
     return Response.json({
       events: [],
+      matched: 0,
       summary24h: { total: 0, succeeded: 0, failed: 0, auth: 0, admin: 0 },
     });
   }
@@ -47,56 +35,39 @@ export const GET = defineHandler(async (c) => {
     rawCategory === "auth" || rawCategory === "admin" ? rawCategory : null;
   const outcome: AuditOutcome | null =
     rawOutcome === "success" || rawOutcome === "failure" ? rawOutcome : null;
-  const search = params.get("q") ?? null;
 
   const data = await listAudit(env.DB, {
     limit: Number.isFinite(limitParam) ? limitParam : 100,
     category,
     outcome,
-    search,
+    search: params.get("q") ?? null,
   });
-  return Response.json(data, {
-    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
-  });
+  return Response.json(data, { headers: NO_STORE_HEADERS });
 });
 
 export const POST = defineHandler(async (c) => {
   const req = c.req.raw;
-  const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(req.url).origin) {
-    return Response.json({ error: "Invalid origin" }, { status: 403 });
-  }
-  const env = c.env as unknown as RemyIdEnv;
-  const auth = await requireAdmin(env);
+  const env = remyIdEnv(c.env);
+  const auth = await requireRestAdmin(req, env, { checkOrigin: true });
   if (auth.error) {
     return auth.error;
   }
   if (!env.DB) {
-    return Response.json({ error: "Database binding unavailable" }, { status: 500 });
+    return dbUnavailableResponse();
   }
-  let json: unknown;
-  try {
-    json = await req.json();
-  } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  const body = await readJson(req);
+  if (!body.ok) {
+    return invalidJsonResponse();
   }
-  const parsed = PruneSchema.safeParse(json);
+  const parsed = AuditPruneRestSchema.safeParse(body.value);
   if (!parsed.success) {
-    return Response.json(
-      { error: "Invalid payload", issues: parsed.error.issues },
-      { status: 400 },
-    );
+    return invalidPayloadResponse(parsed.error.issues);
   }
-  const deleted = await pruneAudit(env.DB, parsed.data.days);
-  await logAudit(env.DB, {
-    action: "audit.pruned",
-    actorEmail: auth.email,
-    target: "audit_log",
-    detail: `Removed ${deleted} events older than ${parsed.data.days} days`,
-    meta: extractRequestMeta(req),
-  });
-  return Response.json(
-    { deleted, days: parsed.data.days },
-    { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } },
+  const result = await pruneAuditLogged(
+    env.DB,
+    parsed.data.days,
+    auth.email,
+    extractRequestMeta(req),
   );
+  return Response.json(result, { headers: NO_STORE_HEADERS });
 });

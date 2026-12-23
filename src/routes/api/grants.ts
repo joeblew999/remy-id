@@ -1,111 +1,63 @@
-// Manage connected OAuth app grants for the currently signed-in user.
+// Manage connected OAuth app grants for the currently signed-in user (logic in src/lib/grants.ts).
 import { defineHandler } from "void";
 import { getSession } from "void/auth";
 import { z } from "zod";
-import { safeParseStringArray } from "../../lib/admin";
-import type { RemyIdEnv } from "../../lib/admin";
-import { logAudit } from "../../lib/audit";
+import { ADMIN_MESSAGES } from "../../lib/admin";
+import { extractRequestMeta } from "../../lib/audit";
+import { listGrants, revokeGrant } from "../../lib/grants";
+import {
+  dbUnavailableResponse,
+  invalidJsonResponse,
+  isSameOrigin,
+  readJson,
+  remyIdEnv,
+} from "../../lib/rest-admin";
 
 const RevokeGrantSchema = z.object({
   clientId: z.string().min(1),
 });
 
-interface ConsentRow {
-  clientId: string;
-  name: string | null;
-  scopes: string | null;
-  updatedAt: number | string | null;
-}
-
 export const GET = defineHandler(async (c) => {
   const session = getSession();
   const userId = session?.user?.id;
   if (!userId) {
-    return Response.json({ error: "Sign in required" }, { status: 401 });
+    return Response.json({ error: ADMIN_MESSAGES.signInRequired }, { status: 401 });
   }
-  const env = c.env as unknown as RemyIdEnv;
-  const db = env.DB;
+  const db = remyIdEnv(c.env).DB;
   if (!db) {
     return Response.json({ grants: [] });
   }
-
-  const res = await db
-    .prepare(
-      `SELECT
-        oc.clientId AS clientId,
-        cl.name AS name,
-        oc.scopes AS scopes,
-        oc.updatedAt AS updatedAt
-      FROM oauthConsent oc
-      LEFT JOIN oauthClient cl ON cl.clientId = oc.clientId
-      WHERE oc.userId = ?
-      ORDER BY oc.updatedAt DESC`,
-    )
-    .bind(userId)
-    .all<ConsentRow>();
-
-  const grants = (res.results ?? []).map((row) => ({
-    clientId: row.clientId,
-    name: row.name?.trim() || row.clientId,
-    scopes: safeParseStringArray(row.scopes),
-    updatedAt: row.updatedAt ? Number(row.updatedAt) : null,
-  }));
-
-  return Response.json({ grants });
+  return Response.json({ grants: await listGrants(db, userId) });
 });
 
 export const DELETE = defineHandler(async (c) => {
   const req = c.req.raw;
-  const origin = req.headers.get("origin");
-  const url = new URL(req.url);
-  if (origin && origin !== url.origin) {
-    return Response.json({ error: "Invalid origin" }, { status: 403 });
+  if (!isSameOrigin(req)) {
+    return Response.json({ error: ADMIN_MESSAGES.invalidOrigin }, { status: 403 });
   }
 
   const session = getSession();
   const userId = session?.user?.id;
   const userEmail = session?.user?.email ?? null;
   if (!userId) {
-    return Response.json({ error: "Sign in required" }, { status: 401 });
+    return Response.json({ error: ADMIN_MESSAGES.signInRequired }, { status: 401 });
   }
 
-  let json: unknown;
-  try {
-    json = await req.json();
-  } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  const body = await readJson(req);
+  if (!body.ok) {
+    return invalidJsonResponse();
   }
-  const parsed = RevokeGrantSchema.safeParse(json);
+  const parsed = RevokeGrantSchema.safeParse(body.value);
   if (!parsed.success) {
-    return Response.json({ error: "Invalid payload" }, { status: 400 });
+    return Response.json({ error: ADMIN_MESSAGES.invalidPayload }, { status: 400 });
   }
 
-  const env = c.env as unknown as RemyIdEnv;
-  const db = env.DB;
+  const db = remyIdEnv(c.env).DB;
   if (!db) {
-    return Response.json({ error: "Database binding unavailable" }, { status: 500 });
+    return dbUnavailableResponse();
   }
 
-  const { clientId } = parsed.data;
-  await db
-    .prepare("DELETE FROM oauthAccessToken WHERE userId = ? AND clientId = ?")
-    .bind(userId, clientId)
-    .run();
-  await db
-    .prepare("DELETE FROM oauthRefreshToken WHERE userId = ? AND clientId = ?")
-    .bind(userId, clientId)
-    .run();
-  await db
-    .prepare("DELETE FROM oauthConsent WHERE userId = ? AND clientId = ?")
-    .bind(userId, clientId)
-    .run();
-
-  await logAudit(db, {
-    action: "grant.revoked",
-    actorEmail: userEmail,
-    target: clientId,
-    detail: "Revoked consent and active OAuth tokens",
-  });
-
-  return Response.json({ ok: true, clientId });
+  return Response.json(
+    await revokeGrant(db, userId, userEmail, parsed.data.clientId, extractRequestMeta(req)),
+  );
 });

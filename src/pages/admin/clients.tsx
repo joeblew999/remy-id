@@ -4,22 +4,27 @@ import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card, CardContent, CardHeader } from "../../components/ui/card";
+import type { OAuthClient } from "../../contract/admin";
+import {
+  CLIENT_ACCESS_LABEL,
+  CLIENT_SAVE_OUTCOME_LABEL,
+  CLIENT_STATUS_LABEL,
+  CLIENT_TYPES,
+  CLIENT_TYPE_HINT,
+  CLIENT_TYPE_LABEL,
+  DEFAULT_USER_SCOPES,
+  FIRST_PARTY_LABEL,
+  adminArea,
+  capability,
+  capabilityLabel,
+} from "../../lib/admin-catalog";
+import type { ClientType } from "../../lib/admin-catalog";
+import { rpc } from "../../lib/rpc-client";
+import { rpcAccessProblem, rpcErrorMessage } from "../../lib/rpc-errors";
 
-type AppClientType = "web" | "native" | "service";
-
-interface OAuthClientItem {
-  clientId: string;
-  name: string;
-  applicationType: AppClientType;
-  disabled: boolean;
-  skipConsent: boolean;
-  staffOnly: boolean;
-  redirectUris: Array<string>;
-  postLogoutRedirectUris: Array<string>;
-  scopes: Array<string>;
-  clientCredentialsScopes: Array<string>;
-  launchUrl: string | null;
-}
+type AppClientType = ClientType;
+type OAuthClientItem = OAuthClient;
+const AREA = adminArea("clients");
 
 function buildGenericOAuthSnippet(clientId: string, origin: string): string {
   const discovery = `${origin}/.well-known/openid-configuration`;
@@ -38,7 +43,7 @@ export default defineAuth(({ defaults, env }) => ({
           clientSecret: env.REMY_ID_CLIENT_SECRET ?? "",
           authentication: "basic",
           postLogoutRedirectURI: "/",
-          scopes: ["openid", "profile", "email", "offline_access"],
+          scopes: [${DEFAULT_USER_SCOPES.map((scope) => `"${scope}"`).join(", ")}],
           pkce: true,
         },
       ],
@@ -77,23 +82,19 @@ export default function AdminClientsPage() {
 
   async function loadClients() {
     setError(null);
-    const res = await fetch("/api/clients");
-    if (res.status === 401) {
-      setStatus("signed_out");
-      return;
-    }
-    if (res.status === 403) {
-      setStatus("forbidden");
-      return;
-    }
-    if (!res.ok) {
-      setError(`Could not load clients (${res.status}).`);
+    try {
+      const data = await rpc.clients.list({});
+      setClients(data.clients);
       setStatus("ready");
-      return;
+    } catch (error_) {
+      const problem = rpcAccessProblem(error_);
+      if (problem) {
+        setStatus(problem);
+        return;
+      }
+      setError(rpcErrorMessage(error_, "Could not load clients."));
+      setStatus("ready");
     }
-    const data = (await res.json()) as { clients?: Array<OAuthClientItem> };
-    setClients(data.clients ?? []);
-    setStatus("ready");
   }
 
   useEffect(() => {
@@ -104,39 +105,39 @@ export default function AdminClientsPage() {
     setBusyId(client.clientId);
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/clients", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ clientId: client.clientId, disabled: !client.disabled }),
-    });
+    const data = await rpc.clients
+      .update({ clientId: client.clientId, disabled: !client.disabled })
+      .catch((error_: unknown) => {
+        setError(rpcErrorMessage(error_));
+        return null;
+      });
     setBusyId(null);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!data) {
       return;
     }
-    const data = (await res.json()) as { client: OAuthClientItem };
     setClients((prev) => prev.map((c) => (c.clientId === client.clientId ? data.client : c)));
-    setNotice(`${data.client.name} is now ${data.client.disabled ? "disabled" : "active"}.`);
+    setNotice(
+      `${data.client.name} is now ${CLIENT_STATUS_LABEL[data.client.disabled ? "disabled" : "active"].toLowerCase()}.`,
+    );
   }
 
   async function toggleStaffOnly(client: OAuthClientItem) {
     setBusyId(`policy:${client.clientId}`);
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/clients", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ clientId: client.clientId, staffOnly: !client.staffOnly }),
-    });
+    const data = await rpc.clients
+      .update({ clientId: client.clientId, staffOnly: !client.staffOnly })
+      .catch((error_: unknown) => {
+        setError(rpcErrorMessage(error_));
+        return null;
+      });
     setBusyId(null);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!data) {
       return;
     }
-    const data = (await res.json()) as { client: OAuthClientItem };
     setClients((prev) => prev.map((c) => (c.clientId === client.clientId ? data.client : c)));
     setNotice(
-      `${data.client.name} is now ${data.client.staffOnly ? "restricted to staff" : "open to all users"}.`,
+      `${data.client.name} is now ${CLIENT_ACCESS_LABEL[data.client.staffOnly ? "staff" : "everyone"].toLowerCase()}.`,
     );
   }
 
@@ -145,19 +146,18 @@ export default function AdminClientsPage() {
     setError(null);
     setNotice(null);
     setCopied(false);
-    const res = await fetch("/api/clients", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ clientId: client.clientId, rotate: true }),
-    });
+    const data = await rpc.clients
+      .update({ clientId: client.clientId, rotate: true })
+      .catch((error_: unknown) => {
+        setError(rpcErrorMessage(error_));
+        return null;
+      });
     setBusyId(null);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!data) {
       return;
     }
-    const data = (await res.json()) as { client: OAuthClientItem; client_secret: string | null };
-    if (data.client_secret) {
-      setIssuedSecret({ clientId: client.clientId, secret: data.client_secret });
+    if (data.clientSecret) {
+      setIssuedSecret({ clientId: client.clientId, secret: data.clientSecret });
     }
     setNotice(`Rotated secret for ${client.name}. Copy it now — it will not be shown again.`);
   }
@@ -181,25 +181,23 @@ export default function AdminClientsPage() {
       setError("App name is required.");
       return;
     }
-    if (newAppType === "service") {
-      if (clientCredentialsScopes.length === 0) {
-        setError("Service clients require at least one narrow scope (e.g. workforce:sync).");
-        return;
-      }
-    } else if (redirectUris.length === 0) {
-      setError("At least one redirect URI is required.");
+    // Register creates; an existing client is changed with its row buttons (same rule as the CLI).
+    const wantedId = newClientId.trim();
+    if (wantedId && clients.some((c) => c.clientId === wantedId)) {
+      setError(
+        `Client ${wantedId} already exists. Change it with the buttons on its row or \`${capability("clients.update").cli} ${wantedId}\`.`,
+      );
       return;
     }
+    // Redirect/scope rules are enforced once, server-side (src/lib/clients.ts), for Web, CLI and REST.
 
     setCreating(true);
     setError(null);
     setNotice(null);
     setCopied(false);
-    const res = await fetch("/api/clients", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        ...(newClientId.trim() ? { clientId: newClientId.trim() } : {}),
+    const data = await rpc.clients
+      .register({
+        clientId: wantedId || undefined,
         name: newName.trim(),
         applicationType: newAppType,
         ...(newAppType === "service"
@@ -207,20 +205,22 @@ export default function AdminClientsPage() {
           : {
               redirectUris,
               staffOnly: newStaffOnly,
-              ...(postLogoutRedirectUris.length > 0 ? { postLogoutRedirectUris } : {}),
+              postLogoutRedirectUris:
+                postLogoutRedirectUris.length > 0 ? postLogoutRedirectUris : undefined,
             }),
-      }),
-    });
+      })
+      .catch((error_: unknown) => {
+        setError(rpcErrorMessage(error_));
+        return null;
+      });
     setCreating(false);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!data) {
       return;
     }
-    const data = (await res.json()) as { client_id: string; client_secret: string | null };
-    if (data.client_secret) {
-      setIssuedSecret({ clientId: data.client_id, secret: data.client_secret });
+    if (data.clientSecret) {
+      setIssuedSecret({ clientId: data.clientId, secret: data.clientSecret });
     }
-    setSnippetClientId(newAppType === "web" ? data.client_id : null);
+    setSnippetClientId(newAppType === "web" ? data.clientId : null);
     setNewAppType("web");
     setNewClientId("");
     setNewName("");
@@ -229,7 +229,7 @@ export default function AdminClientsPage() {
     setNewM2mScopes("");
     setNewStaffOnly(false);
     setShowCreate(false);
-    setNotice(`Saved OAuth client ${data.client_id}.`);
+    setNotice(`${CLIENT_SAVE_OUTCOME_LABEL[data.outcome]} OAuth client ${data.clientId}.`);
     await loadClients();
   }
 
@@ -248,13 +248,13 @@ export default function AdminClientsPage() {
 
   return (
     <AdminLayout
-      current="/admin/clients"
-      title="OAuth clients"
-      description="Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients."
+      current={AREA.page}
+      title={AREA.title}
+      description={AREA.description}
       actions={
         status === "ready" ? (
           <Button size="sm" onClick={() => setShowCreate((v) => !v)}>
-            {showCreate ? "Cancel" : "Register client"}
+            {showCreate ? "Cancel" : capabilityLabel("clients.register")}
           </Button>
         ) : undefined
       }
@@ -332,13 +332,11 @@ export default function AdminClientsPage() {
                       value={newAppType}
                       onChange={(e) => setNewAppType(e.target.value as AppClientType)}
                     >
-                      <option value="web">Web (confidential, https:// redirects)</option>
-                      <option value="native">
-                        Native mobile (public PKCE, reverse-DNS scheme:/path)
-                      </option>
-                      <option value="service">
-                        Service (M2M client_credentials, narrow scopes)
-                      </option>
+                      {CLIENT_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {CLIENT_TYPE_HINT[type]}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div className="space-y-1">
@@ -430,7 +428,7 @@ export default function AdminClientsPage() {
                           checked={newStaffOnly}
                           onChange={(e) => setNewStaffOnly(e.target.checked)}
                         />
-                        <span>Staff only (allow only emails in ADMIN_EMAILS)</span>
+                        <span>{CLIENT_ACCESS_LABEL.staff} (allow only emails in ADMIN_EMAILS)</span>
                       </label>
                     </>
                   )}
@@ -459,15 +457,19 @@ export default function AdminClientsPage() {
                         <span className="break-all font-mono text-xs text-muted-foreground">
                           {client.clientId}
                         </span>
-                        <Badge variant="secondary">{client.applicationType}</Badge>
+                        <Badge variant="secondary">
+                          {CLIENT_TYPE_LABEL[client.applicationType]}
+                        </Badge>
                         {client.disabled ? (
-                          <Badge variant="destructive">Disabled</Badge>
+                          <Badge variant="destructive">{CLIENT_STATUS_LABEL.disabled}</Badge>
                         ) : (
-                          <Badge variant="success">Active</Badge>
+                          <Badge variant="success">{CLIENT_STATUS_LABEL.active}</Badge>
                         )}
-                        {client.staffOnly ? <Badge variant="destructive">Staff only</Badge> : null}
+                        {client.staffOnly ? (
+                          <Badge variant="destructive">{CLIENT_ACCESS_LABEL.staff}</Badge>
+                        ) : null}
                         {client.skipConsent && client.applicationType !== "service" ? (
-                          <Badge variant="secondary">First-party</Badge>
+                          <Badge variant="secondary">{FIRST_PARTY_LABEL}</Badge>
                         ) : null}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -481,8 +483,8 @@ export default function AdminClientsPage() {
                             {busyId === `policy:${client.clientId}`
                               ? "Saving..."
                               : client.staffOnly
-                                ? "Open to all"
-                                : "Staff only"}
+                                ? capabilityLabel("clients.open")
+                                : capabilityLabel("clients.staff-only")}
                           </Button>
                         ) : null}
                         {client.applicationType === "web" ? (
@@ -506,7 +508,7 @@ export default function AdminClientsPage() {
                           >
                             {busyId === `rotate:${client.clientId}`
                               ? "Rotating..."
-                              : "Rotate secret"}
+                              : capabilityLabel("clients.rotate")}
                           </Button>
                         ) : null}
                         <Button
@@ -523,8 +525,8 @@ export default function AdminClientsPage() {
                           {busyId === client.clientId
                             ? "Saving..."
                             : client.disabled
-                              ? "Enable"
-                              : "Disable"}
+                              ? capabilityLabel("clients.enable")
+                              : capabilityLabel("clients.disable")}
                         </Button>
                       </div>
                     </div>

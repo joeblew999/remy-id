@@ -1,13 +1,24 @@
-// `bun run setup:google`: complete guided CLI wizard for dedicated Google OAuth setup.
+// `bun run setup google`: complete guided CLI wizard for dedicated Google OAuth setup.
+// Steps come from src/lib/setup-providers.ts (googleGuide) — the same steps /admin/setup shows.
 // No secrets are passed as CLI args or printed.
 // - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already exist in NodeWarden (Projects/remy-id),
 //   syncs them straight to the Worker (pass `--sync` to force overwrite, `--wizard` to re-run steps).
 // - Otherwise walks step-by-step through Google Cloud Console, opening each page and copying
 //   every value to the macOS clipboard (Cmd+V) one at a time, then saves both secrets to NodeWarden
 //   (Projects/remy-id), syncs them to the Worker via `void secret put`, and verifies live /api/config.
+import { existsSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import {
-  REMY_ID_APP_NAME,
-  REMY_ID_CLIENT_NAME,
+  GOOGLE_PROJECT_ID_DEFAULT,
+  googleGuide,
+  googleProbeWarning,
+  googleSecretWarning,
+  probeGoogleAuthorize,
+  probeGoogleClientSecret,
+} from "../src/lib/setup-providers";
+import type { GuideStep } from "../src/lib/setup-providers";
+import {
   REMY_ID_ORIGINS,
   REMY_ID_PRIMARY_HOST,
   REMY_ID_VAULT_FOLDER,
@@ -19,6 +30,7 @@ import {
   putSecret,
   readLine,
   say,
+  stop,
   vaultSet,
   waitEnter,
   workerSecretNames,
@@ -62,19 +74,18 @@ function printSummaryUrls() {
 
 function runCopyOnlyUrisWizard() {
   say("\n=== Remy ID — Google OAuth URLs ===");
+  const clientStep = googleGuide({}).find((step) => step.id === "google-client");
   const existing = existingClientUrl();
   openUrl(
-    existing ?? "https://console.cloud.google.com/auth/clients/create",
+    existing ?? clientStep?.actionUrl ?? "https://console.cloud.google.com/auth/clients",
     "Google Cloud Console",
   );
   printSummaryUrls();
-  for (const origin of ORIGINS) {
-    copyValue(origin, "Authorized JavaScript origin");
-    waitEnter("     Paste in Google Cloud Console, then press Enter... ");
-  }
-  for (const uri of REDIRECT_URIS) {
-    copyValue(uri, "Authorized redirect URI");
-    waitEnter("     Paste in Google Cloud Console, then press Enter... ");
+  for (const field of clientStep?.fields ?? []) {
+    if (field.label.startsWith("JS origin") || field.label.startsWith("Redirect URI")) {
+      copyValue(field.value, field.label);
+      waitEnter("     Paste in Google Cloud Console, then press Enter... ");
+    }
   }
   say("\nClick Save in Google Cloud Console (changes can take 1–5 minutes to apply).");
 }
@@ -112,74 +123,189 @@ function promptClientSecret(): string {
   }
 }
 
-function runGuidedBrowserWizard(): { clientId: string; clientSecret: string } {
-  const adminEmail = firstAdminEmail();
+// ── Google's "Download JSON" file ─────────────────────────────────────────────
+// The client secret is shown once, in the "OAuth client created" dialog. Importing the downloaded
+// JSON keeps it off the screen and the clipboard, and lets us reject the wrong client type.
 
-  say("\n=============================================================");
-  say("  Remy ID — Guided Google Sign-In Setup (6 short steps)");
-  say("  We will open each Google page and copy each value for you.");
-  say("  Just paste with Cmd+V and press Enter to move on.");
-  say("=============================================================");
+interface GoogleClientFile {
+  path: string;
+  clientId: string;
+  clientSecret: string;
+  projectId: string | null;
+}
 
-  say("\nStep 1 of 6 — Create or select a dedicated Google Cloud project");
-  say("     Keeping Remy ID in its own project keeps branding and secrets clean.");
-  say("     Note: Google may add digits to the Project ID (e.g. remy-id-123456).");
-  openUrl("https://console.cloud.google.com/projectcreate", "New GCP Project");
-  copyValue(REMY_ID_APP_NAME, "Project name");
-  const enteredProject = readLine(
-    "     Paste the exact Project ID from Google Cloud [remy-id]: ",
+function prop(obj: unknown, key: string): unknown {
+  if (typeof obj !== "object" || obj === null || !(key in obj)) {
+    return undefined;
+  }
+  return Object.entries(obj).find(([k]) => k === key)?.[1];
+}
+
+function strings(value: unknown): Array<string> {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+function latestDownloadedClientJson(): string | null {
+  const dir = join(homedir(), "Downloads");
+  try {
+    const files = readdirSync(dir)
+      .filter((name) => /^client_secret_.*\.json$/.test(name))
+      .map((name) => join(dir, name))
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    return files[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readClientJson(rawPath: string): GoogleClientFile {
+  const path = rawPath.startsWith("~/") ? join(homedir(), rawPath.slice(2)) : resolve(rawPath);
+  if (!existsSync(path)) {
+    stop(`File not found: ${path}`);
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    stop(`${path} is not valid JSON.`);
+  }
+  if (prop(data, "installed") !== undefined) {
+    stop(
+      "This JSON is for a Desktop app client. Remy ID needs a Web application client: create one with Application type 'Web application'.",
+    );
+  }
+  const web = prop(data, "web");
+  const clientId = prop(web, "client_id");
+  const clientSecret = prop(web, "client_secret");
+  if (typeof clientId !== "string" || typeof clientSecret !== "string" || !clientSecret) {
+    stop(`${path} has no web.client_id / web.client_secret — is it Google's OAuth client JSON?`);
+  }
+  const redirects = strings(prop(web, "redirect_uris"));
+  const origins = strings(prop(web, "javascript_origins"));
+  for (const uri of REDIRECT_URIS.filter((u) => !redirects.includes(u))) {
+    say(`warn client is missing redirect URI ${uri} (add it in Google Cloud)`);
+  }
+  for (const origin of ORIGINS.filter((o) => !origins.includes(o))) {
+    say(`warn client is missing JavaScript origin ${origin} (add it in Google Cloud)`);
+  }
+  const projectId = prop(web, "project_id");
+  return {
+    path,
+    clientId,
+    clientSecret,
+    projectId: typeof projectId === "string" ? projectId : null,
+  };
+}
+
+/** Moves the downloaded secret file to the Trash once it is safely in NodeWarden. */
+function trashClientJson(path: string) {
+  const target = join(homedir(), ".Trash", `${Date.now()}-${basename(path)}`);
+  try {
+    renameSync(path, target);
+    say(`ok   moved ${basename(path)} to the Trash (the secret now lives in NodeWarden)`);
+  } catch {
+    say(`warn could not move ${path} to the Trash — delete it yourself, it contains the secret`);
+  }
+}
+
+function promptCredentials(): { clientId: string; clientSecret: string; jsonPath: string | null } {
+  const latest = latestDownloadedClientJson();
+  const answer = readLine(
+    latest
+      ? `     Downloaded client JSON [${latest}] (or type "paste"): `
+      : "     Path to the downloaded client JSON (or press Enter to paste the ID and secret): ",
     false,
   ).trim();
-  const projectId = enteredProject || REMY_ID_CLIENT_NAME;
-  const projectQuery = `?project=${encodeURIComponent(projectId)}`;
-  say(`     Using GCP project: ${projectId}`);
-
-  say("\nStep 2 of 6 — Configure Google Auth Branding (Consent Screen)");
-  say("     Choose Audience: External (if asked).");
-  openUrl(`https://console.cloud.google.com/auth/branding${projectQuery}`, "OAuth Branding");
-  copyValue(REMY_ID_APP_NAME, "App name");
-  waitEnter("     Paste App name, then press Enter to copy your support email... ");
-  if (adminEmail) {
-    copyValue(adminEmail, "Support & contact email");
-    waitEnter("     Paste email in both email fields, click Save, then press Enter... ");
-  } else {
-    say("     Enter your support & contact email, click Save.");
-    waitEnter();
+  if (answer === "paste" || (!answer && !latest)) {
+    return { clientId: promptClientId(), clientSecret: promptClientSecret(), jsonPath: null };
   }
-
-  say("\nStep 3 of 6 — Create the Web OAuth Client");
-  say("     Set Application type to: Web application");
-  openUrl(
-    `https://console.cloud.google.com/auth/clients/create${projectQuery}`,
-    "Create OAuth Client",
-  );
-  copyValue(REMY_ID_CLIENT_NAME, "Client name");
-  waitEnter("     Select 'Web application', paste the name, then press Enter... ");
-
-  say("\nStep 4 of 6 — Add Authorized JavaScript origins (2 items)");
-  say("     Under 'Authorized JavaScript origins', click '+ Add URI' for each:");
-  for (let i = 0; i < ORIGINS.length; i++) {
-    copyValue(ORIGINS[i], `Origin ${i + 1}/${ORIGINS.length}`);
-    waitEnter("     Click '+ Add URI', paste, then press Enter... ");
-  }
-
-  say("\nStep 5 of 6 — Add Authorized redirect URIs (2 items)");
-  say("     Under 'Authorized redirect URIs', click '+ Add URI' for each:");
-  for (let i = 0; i < REDIRECT_URIS.length; i++) {
-    copyValue(REDIRECT_URIS[i], `Redirect URI ${i + 1}/${REDIRECT_URIS.length}`);
-    waitEnter("     Click '+ Add URI', paste, then press Enter... ");
-  }
-  say("     Now click 'Create' in Google Cloud Console.");
-  say("     Google will show a popup with your new Client ID and Client Secret.");
-
-  say("\nStep 6 of 6 — Paste the Client ID & Secret here");
+  const file = readClientJson(answer || (latest ?? ""));
   say(
-    `     Nothing will be printed back. Both go straight into NodeWarden (${REMY_ID_VAULT_FOLDER})`,
+    `ok   read Web client ${file.clientId.split("-")[0]}-…${file.projectId ? ` (project ${file.projectId})` : ""}`,
   );
-  say("     and your Cloudflare Worker.");
-  const clientId = promptClientId();
-  const clientSecret = promptClientSecret();
-  return { clientId, clientSecret };
+  return { clientId: file.clientId, clientSecret: file.clientSecret, jsonPath: file.path };
+}
+
+/** Walks one console step: open its page, then copy each field to the clipboard in turn. */
+function walkBrowserStep(step: GuideStep) {
+  if (step.actionUrl && step.actionLabel) {
+    openUrl(step.actionUrl, step.actionLabel);
+  }
+  if (step.fields.length === 0) {
+    waitEnter("     Done? Press Enter... ");
+    return;
+  }
+  for (const field of step.fields) {
+    copyValue(field.value, field.label);
+    waitEnter("     Paste it, then press Enter... ");
+  }
+}
+
+function runGuidedBrowserWizard(): {
+  clientId: string;
+  clientSecret: string;
+  jsonPath: string | null;
+} {
+  const contactEmail = firstAdminEmail() || null;
+  let steps = googleGuide({ contactEmail });
+
+  say("\n=============================================================");
+  say(`  Remy ID — Guided Google Sign-In Setup (${steps.length} steps)`);
+  say("  Same steps as /admin/setup. We open each Google page and copy");
+  say("  each value for you: paste with Cmd+V and press Enter to move on.");
+  say("=============================================================");
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    say(`\nStep ${i + 1} of ${steps.length} — ${step.title}`);
+    say(`     ${step.description}`);
+
+    if (step.kind === "save") {
+      return promptCredentials();
+    }
+
+    walkBrowserStep(step);
+
+    if (step.id === "google-project") {
+      const entered = readLine(
+        `     Exact Project ID from Google Cloud [${GOOGLE_PROJECT_ID_DEFAULT}]: `,
+        false,
+      ).trim();
+      const projectId = entered || GOOGLE_PROJECT_ID_DEFAULT;
+      say(`     Using GCP project: ${projectId}`);
+      // Later steps link into this project.
+      steps = googleGuide({ projectId, contactEmail });
+    }
+  }
+  stop("Google guide has no save step.");
+}
+
+/** Right after saving: does Google accept this client + our redirect URI? Retries while Google propagates. */
+async function verifyGoogleAccepts(clientId: string, clientSecret: string) {
+  const redirect = REDIRECT_URIS[0];
+  // The secret is checked once: Google knows it as soon as the client exists.
+  const secret = await probeGoogleClientSecret(clientId, clientSecret, redirect);
+  if (secret === "valid") {
+    say("ok   Google accepts the client secret (token endpoint)");
+  } else {
+    say(`warn ${googleSecretWarning(secret) ?? "could not check the client secret with Google"}`);
+  }
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    const result = await probeGoogleAuthorize(clientId, redirect);
+    if (result === "accepted") {
+      say(`ok   Google accepts the client and redirect URI ${redirect}`);
+      return;
+    }
+    if (attempt < 6) {
+      say(
+        `...  Google says ${result}; settings can take a few minutes to apply — retrying in 30s (${attempt}/5)`,
+      );
+      await Bun.sleep(30_000);
+    } else {
+      say(`warn ${googleProbeWarning(result) ?? result}`);
+      say("     Re-check the client in Google Cloud, then run `bun run doctor`.");
+    }
+  }
 }
 
 async function verifyLiveGoogleEnabled() {
@@ -212,6 +338,29 @@ async function main() {
     return;
   }
 
+  // Non-interactive import of Google's downloaded client JSON (path, or newest ~/Downloads/client_secret_*.json).
+  const jsonFlag = process.argv.indexOf("--from-json");
+  if (jsonFlag >= 0) {
+    const next = process.argv[jsonFlag + 1];
+    const path = next && !next.startsWith("--") ? next : latestDownloadedClientJson();
+    if (!path) {
+      stop("No client JSON given and none found in ~/Downloads (client_secret_*.json).");
+    }
+    const file = readClientJson(path);
+    say(`ok   read Web client ${file.clientId.split("-")[0]}-… from ${basename(file.path)}`);
+    await vaultSet("GOOGLE_CLIENT_ID", file.clientId);
+    await vaultSet("GOOGLE_CLIENT_SECRET", file.clientSecret);
+    say(
+      `ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in NodeWarden (${REMY_ID_VAULT_FOLDER})`,
+    );
+    putSecret("GOOGLE_CLIENT_ID", file.clientId);
+    putSecret("GOOGLE_CLIENT_SECRET", file.clientSecret);
+    trashClientJson(file.path);
+    await verifyGoogleAccepts(file.clientId, file.clientSecret);
+    await verifyLiveGoogleEnabled();
+    return;
+  }
+
   const onWorker = workerSecretNames();
   let clientId = forceWizard ? "" : process.env.GOOGLE_CLIENT_ID?.trim() || "";
   let clientSecret = forceWizard ? "" : process.env.GOOGLE_CLIENT_SECRET?.trim() || "";
@@ -231,15 +380,17 @@ async function main() {
     );
     await verifyLiveGoogleEnabled();
     say(
-      "\nTip: run `bun run setup:google:open` to update URLs or `bun run setup:google -- --wizard` to replace the client.",
+      "\nTip: run `bun run setup google -- --open` to update URLs or `bun run setup google -- --wizard` to replace the client.",
     );
     return;
   }
 
+  let jsonPath: string | null = null;
   if (!clientId || !clientSecret || forceWizard) {
     const creds = runGuidedBrowserWizard();
     clientId = creds.clientId;
     clientSecret = creds.clientSecret;
+    jsonPath = creds.jsonPath;
 
     await vaultSet("GOOGLE_CLIENT_ID", clientId);
     await vaultSet("GOOGLE_CLIENT_SECRET", clientSecret);
@@ -260,6 +411,10 @@ async function main() {
     say("ok   GOOGLE_CLIENT_SECRET already on the Worker");
   }
 
+  if (jsonPath) {
+    trashClientJson(jsonPath);
+  }
+  await verifyGoogleAccepts(clientId, clientSecret);
   await verifyLiveGoogleEnabled();
   say(
     `\nDone! Wait ~1 minute for Google to propagate, then test 'Continue with Google' at https://${REMY_ID_PRIMARY_HOST}/sign-in`,

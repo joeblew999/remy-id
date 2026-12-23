@@ -1,5 +1,8 @@
-// Public runtime config for auth screens (optional Turnstile site key and social sign-in flags).
+// Public runtime config for auth screens: optional Turnstile site key, whether 6-digit email codes
+// are on (an admin can turn them off: setup.remove "email-otp"), and social sign-in flags.
 import { defineHandler } from "void";
+import { remyIdEnv } from "../../lib/rest-admin";
+import { isEmailOtpEnabled } from "../../lib/settings";
 import { readStringProp } from "../../lib/setup-spec";
 
 export const GET = defineHandler(async (c) => {
@@ -11,6 +14,7 @@ export const GET = defineHandler(async (c) => {
   return Response.json(
     {
       turnstileSiteKey: siteKey || null,
+      emailOtpEnabled: await isEmailOtpEnabled(remyIdEnv(c.env).DB),
       googleEnabled: Boolean(googleId && googleSecret),
       appleEnabled: Boolean(appleId && appleSecret),
     },

@@ -1,11 +1,22 @@
 // Unified setup & drift-check hub for remy-id:
 //   bun run setup           -> shows full NodeWarden <-> Worker <-> live report + offers next fix
 //   bun run doctor          -> read-only drift & readiness report (exits 1 if required items missing)
-//   bun run setup secrets   -> delegates to cli/setup-secrets.ts
+//   bun run setup email-otp -> turns 6-digit email codes back on (oRPC setup.restore, signed CLI)
+//   bun run setup secrets   -> delegates to cli/setup-secrets.ts (-- --sync re-pushes NodeWarden's values)
 //   bun run setup turnstile -> delegates to cli/setup-turnstile.ts
 //   bun run setup google    -> delegates to cli/setup-google.ts
 //   bun run setup apple     -> delegates to cli/setup-apple.ts
-//   bun run setup mcp       -> prints MCP URL, OAuth discovery URL, and connector steps
+//   bun run setup mcp       -> registers/repairs the staff-only MCP client, stores it in NodeWarden, prints connect steps
+//   bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]
+//                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp) so it
+//                              can be set up again. email-otp: the Worker turns codes off. secrets:
+//                              typed host confirmation; the Worker refuses every request until
+//                              `bun run setup secrets -- --sync` (with --keep-vault) or
+//                              `bun run setup secrets`. The rest re-run their wizard
+//                              from a clean slate: also deletes the Google OAuth client (walked in the
+//                              console, then confirmed with Google), the Apple Services ID and key, or
+//                              the Turnstile widget. --keep-provider (--keep-google, --keep-apple) leaves
+//                              those alone; --yes skips only the typed confirmation.
 //   bun run setup smoke     -> delegates to cli/check-live.ts
 // Never prints secret values — only key names, booleans, public GCP project prefix, and JWT expiry.
 import {
@@ -16,18 +27,38 @@ import {
   REMY_ID_VAULT_FOLDER,
   decodeJwtExp,
   parseGcpProjectNumber,
+  providerRedirectUris,
 } from "../src/lib/setup-spec";
+import {
+  EMAIL_OTP_DETAIL,
+  SETUP_ITEMS,
+  SETUP_STATUS_LABEL,
+  SETUP_TIERS,
+  SETUP_TIER_TITLE,
+  orderChecks,
+  pickNextAction,
+  setupCheck,
+  setupItem,
+  tierCounts,
+} from "../src/lib/setup-checklist";
+import type { SetupCheck, SetupItemId, SetupStatusWord } from "../src/lib/setup-checklist";
+import {
+  classifyGoogleAuthorize,
+  fetchLiveGoogleAuthorizeUrl,
+  googleProbeWarning,
+  googleSecretWarning,
+  probeGoogleClientSecret,
+} from "../src/lib/setup-providers";
+import { MCP_CLIENT_DETAIL } from "../src/lib/setup-mcp";
+import type { GoogleProbeResult } from "../src/lib/setup-providers";
 import { readLine, repoRoot, say, stop, workerSecretNames } from "./_lib";
+import { CORE_SYNC_COMMAND } from "./core-secrets";
+import { setupEmailOtp } from "./setup-email-otp";
+import { removeItem, setupMcp } from "./setup-remove";
 
-type ItemStatus = "ok" | "drifted" | "missing" | "warn";
-
-interface AuditRow {
-  label: string;
-  tier: "required" | "optional";
-  status: ItemStatus;
-  detail: string;
-  command: string | null;
-}
+// Rows, order, labels, status words and commands come from src/lib/setup-checklist.ts — the same
+// module the Worker uses for /admin/setup and the setup_status MCP tool. This file only supplies
+// what the CLI can observe: NodeWarden values, Worker secret names, and live HTTP probes.
 
 const SCRIPT_MAP: Record<string, string> = {
   secrets: "cli/setup-secrets.ts",
@@ -42,13 +73,12 @@ function hasWorkerKey(onWorker: string, key: string): boolean {
 }
 
 function pairRow(
-  label: string,
-  tier: "required" | "optional",
+  id: SetupItemId,
   keys: [string, string],
   onWorker: string,
-  command: string,
   extraMeta?: (idVal: string, secretVal: string) => { detail?: string; warn?: string },
-): AuditRow {
+): SetupCheck {
+  const command = setupItem(id).command ?? "";
   const vaultHas = keys.map((k) => Boolean(process.env[k]?.trim()));
   const workerHas = keys.map((k) => hasWorkerKey(onWorker, k));
   const allVault = vaultHas.every(Boolean);
@@ -62,76 +92,84 @@ function pairRow(
       process.env[keys[1]]?.trim() ?? "",
     );
     if (meta?.warn) {
-      return { label, tier, status: "warn", detail: meta.warn, command };
+      return setupCheck(id, "warn", meta.warn, `${command} -- --wizard`);
     }
-    return {
-      label,
-      tier,
-      status: "ok",
-      detail: meta?.detail
-        ? `NodeWarden & Worker in sync · ${meta.detail}`
-        : "NodeWarden & Worker in sync",
-      command: null,
-    };
+    return setupCheck(
+      id,
+      "ok",
+      meta?.detail ? `NodeWarden & Worker in sync · ${meta.detail}` : "NodeWarden & Worker in sync",
+    );
   }
 
   if (allWorker && !allVault) {
     const missingVault = keys.filter((_, i) => !vaultHas[i]);
-    return {
-      label,
-      tier,
-      status: "drifted",
-      detail: `On Worker, missing in NodeWarden (${REMY_ID_VAULT_FOLDER}): ${missingVault.join(", ")}`,
-      command: `${command} -- --wizard`,
-    };
+    return setupCheck(
+      id,
+      "drifted",
+      `On Worker, missing in NodeWarden (${REMY_ID_VAULT_FOLDER}): ${missingVault.join(", ")}`,
+      `${command} -- --wizard`,
+    );
   }
 
   if (anyVault && !allWorker) {
     const missingWorker = keys.filter((_, i) => !workerHas[i]);
-    return {
-      label,
-      tier,
-      status: "drifted",
-      detail: `In NodeWarden, missing on Worker: ${missingWorker.join(", ")}`,
-      command: `${command} -- --sync`,
-    };
+    return setupCheck(
+      id,
+      "drifted",
+      `In NodeWarden, missing on Worker: ${missingWorker.join(", ")}`,
+      `${command} -- --sync`,
+    );
   }
 
   if (anyVault || anyWorker) {
     const missing = keys.filter((_, i) => !vaultHas[i] || !workerHas[i]);
-    return {
-      label,
-      tier,
-      status: "drifted",
-      detail: `Incomplete pair: ${missing.join(", ")}`,
-      command,
-    };
+    return setupCheck(id, "drifted", `Incomplete pair: ${missing.join(", ")}`);
   }
 
-  return {
-    label,
-    tier,
-    status: "missing",
-    detail: "Not configured yet",
-    command,
-  };
+  return setupCheck(id, "missing", "Not configured yet");
 }
 
-function buildRows(onWorker: string): Array<AuditRow> {
-  const coreSecrets: AuditRow = (() => {
+/** Without BETTER_AUTH_SECRET the live Worker refuses every request (Void fails closed). */
+const WORKER_DOWN = "the live Worker refuses every request until core secrets are restored";
+
+/** Email codes: a D1 switch only the live Worker knows (setup.status), not a Worker secret. */
+function emailOtpRow(live: LiveStatus | null, workerDown: boolean): SetupCheck {
+  if (live?.emailOtpEnabled === undefined) {
+    // Unknown: say why, but leave the next action to whatever broke the live Worker.
+    return setupCheck(
+      "email-otp",
+      "warn",
+      workerDown ? `Unknown: ${WORKER_DOWN}` : "Unknown: could not read the live Worker",
+      null,
+    );
+  }
+  return live.emailOtpEnabled
+    ? setupCheck("email-otp", "ok", EMAIL_OTP_DETAIL.on)
+    : setupCheck("email-otp", "missing", EMAIL_OTP_DETAIL.off);
+}
+
+function buildRows(onWorker: string, live: LiveStatus | null): Array<SetupCheck> {
+  const authWorker = hasWorkerKey(onWorker, "BETTER_AUTH_SECRET");
+  const coreSecrets: SetupCheck = (() => {
     const authVault = Boolean(process.env.BETTER_AUTH_SECRET?.trim());
-    const authWorker = hasWorkerKey(onWorker, "BETTER_AUTH_SECRET");
     const adminVault = Boolean(process.env.ADMIN_EMAILS?.trim());
     const adminWorker = hasWorkerKey(onWorker, "ADMIN_EMAILS");
 
     if (authVault && authWorker && adminVault && adminWorker) {
-      return {
-        label: "Core secrets (auth + admins)",
-        tier: "required",
-        status: "ok",
-        detail: "NodeWarden & Worker in sync",
-        command: null,
-      };
+      return setupCheck("core-secrets", "ok", "NodeWarden & Worker in sync");
+    }
+    // In NodeWarden but not on the Worker (e.g. after `-- --remove --keep-vault`): sync them back.
+    const vaultOnly = [
+      authVault && !authWorker ? "BETTER_AUTH_SECRET" : null,
+      adminVault && !adminWorker ? "ADMIN_EMAILS" : null,
+    ].filter((name): name is string => name !== null);
+    if (vaultOnly.length > 0 && (authVault || authWorker) && (adminVault || adminWorker)) {
+      return setupCheck(
+        "core-secrets",
+        authWorker || adminWorker ? "drifted" : "missing",
+        `In NodeWarden, missing on Worker: ${vaultOnly.join(", ")}${authWorker ? "" : ` (${WORKER_DOWN})`}`,
+        CORE_SYNC_COMMAND,
+      );
     }
     const missing: Array<string> = [];
     if (!authVault || !authWorker) {
@@ -140,29 +178,19 @@ function buildRows(onWorker: string): Array<AuditRow> {
     if (!adminVault || !adminWorker) {
       missing.push("ADMIN_EMAILS");
     }
-    return {
-      label: "Core secrets (auth + admins)",
-      tier: "required",
-      status: authWorker || adminWorker ? "drifted" : "missing",
-      detail: `Needs sync: ${missing.join(", ")}`,
-      command: "bun run setup secrets",
-    };
+    return setupCheck(
+      "core-secrets",
+      authWorker || adminWorker ? "drifted" : "missing",
+      `Needs sync: ${missing.join(", ")}${authWorker ? "" : ` (${WORKER_DOWN})`}`,
+    );
   })();
 
-  const turnstile = pairRow(
-    "Turnstile bot check",
-    "required",
-    ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"],
-    onWorker,
-    "bun run setup turnstile",
-  );
+  const turnstile = pairRow("turnstile", ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"], onWorker);
 
   const google = pairRow(
-    "Google Sign-In",
-    "optional",
+    "google",
     ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
     onWorker,
-    "bun run setup google",
     (idVal) => {
       const project = parseGcpProjectNumber(idVal);
       return project ? { detail: `GCP project ${project}` } : {};
@@ -170,11 +198,9 @@ function buildRows(onWorker: string): Array<AuditRow> {
   );
 
   const apple = pairRow(
-    "Sign in with Apple",
-    "optional",
+    "apple",
     ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
     onWorker,
-    "bun run setup apple",
     (_idVal, secretVal) => {
       const expMs = decodeJwtExp(secretVal);
       if (expMs === null) {
@@ -191,27 +217,18 @@ function buildRows(onWorker: string): Array<AuditRow> {
     },
   );
 
-  return [coreSecrets, turnstile, google, apple];
+  return [emailOtpRow(live, !authWorker), coreSecrets, turnstile, google, apple];
 }
 
-function badge(status: ItemStatus): string {
-  if (status === "ok") {
-    return "[ok]     ";
-  }
-  if (status === "drifted") {
-    return "[drifted]";
-  }
-  if (status === "warn") {
-    return "[warn]   ";
-  }
-  return "[missing]";
+function badge(status: SetupStatusWord): string {
+  return `[${SETUP_STATUS_LABEL[status].toLowerCase()}]`.padEnd(9);
 }
 
 function runScript(target: string, extraArgs: Array<string>): number {
   const script = SCRIPT_MAP[target];
   if (!script) {
     stop(
-      `Unknown setup target: ${target}. Use: secrets, turnstile, google, apple, mcp, smoke, status`,
+      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, smoke, status`,
     );
   }
   const proc = Bun.spawnSync(["bun", script, ...extraArgs], {
@@ -224,7 +241,142 @@ function runScript(target: string, extraArgs: Array<string>): number {
   return proc.exitCode ?? 1;
 }
 
-async function checkMcpLive(): Promise<AuditRow> {
+interface LiveStatus {
+  progress?: {
+    requiredCompleted: number;
+    requiredTotal: number;
+    optionalCompleted: number;
+    optionalTotal: number;
+  };
+  mcp?: { clientRegistered?: boolean; clientState?: string };
+  /** Whether 6-digit email codes are on (an admin can turn them off). */
+  emailOtpEnabled?: boolean;
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" ? value : 0;
+}
+
+/** Narrows the oRPC wire payload (`{ json: SetupStatus }`) to the two parts the CLI reads. */
+function parseLiveStatus(data: unknown): LiveStatus | null {
+  const json = typeof data === "object" && data !== null && "json" in data ? data.json : null;
+  if (typeof json !== "object" || json === null) {
+    return null;
+  }
+  const progress = "progress" in json ? json.progress : null;
+  const mcp = "mcp" in json ? json.mcp : null;
+  const emailOtp = "emailOtpEnabled" in json ? json.emailOtpEnabled : null;
+  return {
+    emailOtpEnabled: typeof emailOtp === "boolean" ? emailOtp : undefined,
+    progress:
+      typeof progress === "object" && progress !== null
+        ? {
+            requiredCompleted: num(
+              "requiredCompleted" in progress ? progress.requiredCompleted : 0,
+            ),
+            requiredTotal: num("requiredTotal" in progress ? progress.requiredTotal : 0),
+            optionalCompleted: num(
+              "optionalCompleted" in progress ? progress.optionalCompleted : 0,
+            ),
+            optionalTotal: num("optionalTotal" in progress ? progress.optionalTotal : 0),
+          }
+        : undefined,
+    mcp:
+      typeof mcp === "object" && mcp !== null && "clientRegistered" in mcp
+        ? {
+            clientRegistered: mcp.clientRegistered === true,
+            clientState:
+              "clientState" in mcp && typeof mcp.clientState === "string"
+                ? mcp.clientState
+                : undefined,
+          }
+        : undefined,
+  };
+}
+
+const LIVE_STATUS_URL = `https://${REMY_ID_PRIMARY_HOST}/api/rpc/setup/status`;
+
+/** The deployed Worker's own view (same oRPC handler as /admin/setup). Null if unreachable. */
+async function fetchLiveStatus(): Promise<LiveStatus | null> {
+  try {
+    const res = await fetch(LIVE_STATUS_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ json: {} }),
+    });
+    if (!res.ok) {
+      say(`\nwarn live status check returned HTTP ${res.status} (${LIVE_STATUS_URL})`);
+      return null;
+    }
+    const data: unknown = await res.json();
+    return parseLiveStatus(data);
+  } catch {
+    say(`\nwarn could not reach ${LIVE_STATUS_URL}`);
+    return null;
+  }
+}
+
+/**
+ * Asks the LIVE Worker for the Google authorize URL it really sends users to, then asks Google
+ * whether it accepts it (same classifier the Worker uses for /admin/setup). Null if not checkable.
+ */
+async function probeLiveGoogle(): Promise<GoogleProbeResult | null> {
+  const url = await fetchLiveGoogleAuthorizeUrl(`https://${REMY_ID_PRIMARY_HOST}`);
+  if (!url) {
+    return null;
+  }
+  try {
+    const page = await fetch(url, { redirect: "follow" });
+    return classifyGoogleAuthorize(await page.text());
+  } catch {
+    return null;
+  }
+}
+
+/** Folds the live Google probe into the Google row: keys present but rejected by Google → warn. */
+async function withGoogleProbe(rows: Array<SetupCheck>): Promise<Array<SetupCheck>> {
+  const row = rows.find((r) => r.id === "google");
+  if (!row || row.status === "missing") {
+    return rows;
+  }
+  const result = await probeLiveGoogle();
+  // NodeWarden's copy of the secret (fnox): wrong secret = sign-in dies after the account chooser.
+  const vaultId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const vaultSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const secret =
+    vaultId && vaultSecret
+      ? await probeGoogleClientSecret(vaultId, vaultSecret, providerRedirectUris("google")[0])
+      : null;
+  const warning =
+    (result ? googleProbeWarning(result) : null) ?? (secret ? googleSecretWarning(secret) : null);
+  if (!warning) {
+    const accepted = [
+      result === "accepted" ? "Google accepts redirect" : null,
+      secret === "valid" ? "secret" : null,
+    ].filter(Boolean);
+    return accepted.length > 0 && row.status === "ok"
+      ? rows.map((r) => (r === row ? { ...r, detail: `${r.detail} · ${accepted.join(" + ")}` } : r))
+      : rows;
+  }
+  const extra = row.status === "ok" ? "" : ` Also: ${row.detail}`;
+  return rows.map((r) =>
+    r === row
+      ? setupCheck(
+          "google",
+          "warn",
+          `Live: ${warning}${extra}`,
+          `${setupItem("google").command} -- --wizard`,
+        )
+      : r,
+  );
+}
+
+/** MCP row: endpoint lock-down (probed here) + staff-only client (from the live Worker's D1). */
+async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promise<SetupCheck> {
+  if (workerDown) {
+    // Never suggest `bun run deploy` here: Void's deploy would create a random BETTER_AUTH_SECRET.
+    return setupCheck("mcp", "warn", `Unknown: ${WORKER_DOWN}`, null);
+  }
   try {
     const prmRes = await fetch(REMY_ID_MCP_METADATA_URL);
     const mcpRes = await fetch(REMY_ID_MCP_URL, {
@@ -236,41 +388,42 @@ async function checkMcpLive(): Promise<AuditRow> {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     });
     if (!prmRes.ok) {
-      return {
-        label: "MCP OAuth 2.1 endpoint",
-        tier: "optional",
-        status: "warn",
-        detail: `Protected resource metadata returned HTTP ${prmRes.status} (deploy latest commit)`,
-        command: "bun run deploy",
-      };
+      return setupCheck(
+        "mcp",
+        "warn",
+        `Protected resource metadata returned HTTP ${prmRes.status} (deploy latest commit)`,
+        "bun run deploy",
+      );
     }
-    if (
+    const lockedDown =
       mcpRes.status === 401 &&
-      (mcpRes.headers.get("www-authenticate") ?? "").includes("resource_metadata=")
-    ) {
-      return {
-        label: "MCP OAuth 2.1 endpoint",
-        tier: "optional",
-        status: "ok",
-        detail: `Locked down (401 + RFC 9728 metadata) · ${REMY_ID_MCP_URL}`,
-        command: null,
-      };
+      (mcpRes.headers.get("www-authenticate") ?? "").includes("resource_metadata=");
+    if (!lockedDown) {
+      return setupCheck(
+        "mcp",
+        "warn",
+        `Expected 401 OAuth challenge, got HTTP ${mcpRes.status} (deploy OAuth lock-down)`,
+        "bun run deploy",
+      );
     }
-    return {
-      label: "MCP OAuth 2.1 endpoint",
-      tier: "optional",
-      status: "warn",
-      detail: `Expected 401 OAuth challenge, got HTTP ${mcpRes.status} (deploy OAuth lock-down)`,
-      command: "bun run deploy",
-    };
+    // The canonical MCP client, as the live Worker sees it (older deploys only report a boolean).
+    const state = live?.mcp?.clientState;
+    if (state === "missing" || (!state && live?.mcp?.clientRegistered === false)) {
+      return setupCheck("mcp", "missing", `Endpoint locked down · ${MCP_CLIENT_DETAIL.missing}`);
+    }
+    if (state === "open" || state === "disabled") {
+      return setupCheck("mcp", "warn", MCP_CLIENT_DETAIL[state], "bun run setup mcp");
+    }
+    return setupCheck(
+      "mcp",
+      state === "ok" ? "ok" : "warn",
+      state === "ok"
+        ? `Locked down (401 + RFC 9728) · ${MCP_CLIENT_DETAIL.ok} · ${REMY_ID_MCP_URL}`
+        : "Live Worker predates the MCP client check: deploy, then re-run doctor",
+      "bun run deploy",
+    );
   } catch {
-    return {
-      label: "MCP OAuth 2.1 endpoint",
-      tier: "optional",
-      status: "warn",
-      detail: `Could not reach ${REMY_ID_MCP_URL}`,
-      command: "bun run smoke",
-    };
+    return setupCheck("mcp", "warn", `Could not reach ${REMY_ID_MCP_URL}`, "bun run smoke");
   }
 }
 
@@ -279,57 +432,41 @@ function printMcpGuide() {
   say(`MCP Server URL:       ${REMY_ID_MCP_URL}`);
   say(`OAuth Discovery URL:  ${REMY_ID_MCP_METADATA_URL}`);
   say(`Auth mode:            OAuth 2.1 (ADMIN_EMAILS only)`);
-  say("");
-  say("Steps:");
-  say(`  1. Open https://${REMY_ID_PRIMARY_HOST}/admin/clients`);
-  say("  2. Click 'Register client', check 'Staff only', and copy Client ID & Secret.");
-  say("  3. In Gemini / Claude / Cursor, add a Streamable HTTP MCP connector:");
-  say(`     URL: ${REMY_ID_MCP_URL}`);
-  say("  4. Complete OAuth sign-in with an email in ADMIN_EMAILS.");
-  say("");
-}
-
-async function checkLiveSummary() {
-  const url = `https://${REMY_ID_PRIMARY_HOST}/api/rpc/setup/status`;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ json: {} }),
-    });
-    if (!res.ok) {
-      say(`\nwarn live status check returned HTTP ${res.status} (${url})`);
-      return;
-    }
-    const data = (await res.json()) as {
-      json?: {
-        progress?: {
-          requiredCompleted: number;
-          requiredTotal: number;
-          optionalCompleted: number;
-          optionalTotal: number;
-        };
-      };
-    };
-    const p = data.json?.progress;
-    if (p) {
-      say(
-        `\nLive (${REMY_ID_PRIMARY_HOST}): required ${p.requiredCompleted}/${p.requiredTotal} ready · optional social ${p.optionalCompleted}/${p.optionalTotal} enabled`,
-      );
-    }
-  } catch {
-    say(`\nwarn could not reach ${url}`);
-  }
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const sub = args[0]?.toLowerCase();
 
+  // `bun run setup <item> -- --remove`: undo one item (rules in src/lib/setup-checklist.ts).
+  if (args.includes("--remove")) {
+    const id = sub === "secrets" ? "core-secrets" : sub;
+    const item = SETUP_ITEMS.find((candidate) => candidate.id === id);
+    if (!item) {
+      stop(
+        `Usage: bun run setup <${SETUP_ITEMS.filter((i) => setupItem(i.id).removeVia !== "none")
+          .map((i) => (i.id === "core-secrets" ? "secrets" : i.id))
+          .join("|")}> -- --remove [--yes] [--keep-vault] [--keep-provider]`,
+      );
+    }
+    await removeItem(item.id, {
+      yes: args.includes("--yes"),
+      keepVault: args.includes("--keep-vault"),
+      keepProvider: ["--keep-provider", "--keep-google", "--keep-apple"].some((flag) =>
+        args.includes(flag),
+      ),
+    });
+    return;
+  }
+
   if (sub === "mcp") {
     printMcpGuide();
-    const mcpRow = await checkMcpLive();
-    say(`Status: ${badge(mcpRow.status)} ${mcpRow.detail}`);
+    await setupMcp();
+    return;
+  }
+
+  if (sub === "email-otp") {
+    await setupEmailOtp();
     return;
   }
 
@@ -340,51 +477,63 @@ async function main() {
 
   const readOnly = sub === "status" || sub === "doctor" || sub === "check";
   const onWorker = workerSecretNames();
-  const rows = buildRows(onWorker);
-  const mcpRow = await checkMcpLive();
-  rows.push(mcpRow);
-  const required = rows.filter((r) => r.tier === "required");
-  const optional = rows.filter((r) => r.tier === "optional");
+  const workerDown = !hasWorkerKey(onWorker, "BETTER_AUTH_SECRET");
+  const live = await fetchLiveStatus();
+  if (!live && workerDown) {
+    say(`warn BETTER_AUTH_SECRET is not on the Worker: ${WORKER_DOWN}`);
+  }
+  const rows = orderChecks(
+    await withGoogleProbe([...buildRows(onWorker, live), await checkMcpLive(live, workerDown)]),
+  );
 
   say("\n=== Remy ID Setup & Drift Report ===");
   say(`Vault folder: ${REMY_ID_VAULT_FOLDER}`);
   say(`Web GUI:      https://${REMY_ID_PRIMARY_HOST}/admin/setup\n`);
 
-  say("Required:");
-  for (const row of required) {
-    say(`  ${badge(row.status)} ${row.label} — ${row.detail}`);
-  }
-  say("\nOptional providers & integrations:");
-  for (const row of optional) {
-    say(`  ${badge(row.status)} ${row.label} — ${row.detail}`);
+  for (const tier of SETUP_TIERS) {
+    const { ready, total } = tierCounts(rows, tier);
+    say(`${SETUP_TIER_TITLE[tier]} (${ready}/${total} ready):`);
+    for (const row of rows.filter((r) => r.tier === tier)) {
+      say(`  ${badge(row.status)} ${row.label} — ${row.detail}`);
+    }
+    say("");
   }
 
-  await checkLiveSummary();
+  const p = live?.progress;
+  if (p) {
+    say(
+      `Live (${REMY_ID_PRIMARY_HOST}): required ${p.requiredCompleted}/${p.requiredTotal} ready · optional social ${p.optionalCompleted}/${p.optionalTotal} enabled`,
+    );
+  }
 
   const actionable = rows.filter((r) => r.command !== null);
-  const requiredBroken = required.some((r) => r.status !== "ok");
+  const requiredBroken = rows.some((r) => r.tier === "required" && r.status !== "ok");
+  const next = pickNextAction(rows);
 
-  if (actionable.length === 0) {
+  if (!next) {
     say("\nAll checks clean — NodeWarden, Worker, and MCP are in sync.");
     return;
   }
 
-  say("\nSuggested commands:");
-  for (const row of actionable) {
-    say(`  ${row.command}   (${row.label}: ${row.status})`);
+  say(`\nNext action: ${next.title} — ${next.reason}`);
+  say(`  ${next.command}`);
+  if (actionable.length > 1) {
+    say("\nAll suggested commands:");
+    for (const row of actionable) {
+      say(`  ${row.command}   (${row.label}: ${SETUP_STATUS_LABEL[row.status].toLowerCase()})`);
+    }
   }
 
   if (readOnly) {
     process.exit(requiredBroken ? 1 : 0);
   }
 
-  const first = actionable[0];
   const answer = readLine(
-    `\nRun first suggested fix now? (${first.command}) [y/N]: `,
+    `\nRun the next action now? (${next.command}) [y/N]: `,
     false,
   ).toLowerCase();
   if (answer === "y") {
-    const parts = first.command!.replace(/^bun run\s+/, "").split(/\s+/);
+    const parts = next.command.replace(/^bun run\s+/, "").split(/\s+/);
     if (parts[0] === "deploy") {
       const proc = Bun.spawnSync(["bun", "run", "deploy"], {
         cwd: repoRoot,
@@ -397,7 +546,17 @@ async function main() {
     }
     const target = parts[1];
     const extra = parts.slice(2).filter((p) => p !== "--");
-    const code = runScript(target, extra);
+    // email-otp and mcp are handled here, not by a script of their own.
+    const code =
+      target in SCRIPT_MAP
+        ? runScript(target, extra)
+        : (Bun.spawnSync(["bun", "cli/setup.ts", target, ...extra], {
+            cwd: repoRoot,
+            env: process.env,
+            stdin: "inherit",
+            stdout: "inherit",
+            stderr: "inherit",
+          }).exitCode ?? 1);
     if (code === 0) {
       runScript("smoke", []);
     }

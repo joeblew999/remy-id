@@ -181,3 +181,55 @@ export function validateClientCredentialsScopes(
   }
   return { ok: true, scopes: unique };
 }
+
+/** Error messages shared by REST routes, oRPC procedures and the MCP door. */
+export const ADMIN_MESSAGES = {
+  signInRequired: "Sign in required",
+  adminRequired: "Admin access required",
+  invalidOrigin: "Invalid origin",
+  invalidJson: "Invalid JSON",
+  invalidPayload: "Invalid payload",
+  dbUnavailable: "Database binding unavailable",
+} as const;
+
+export type AdminErrorStatus = 400 | 401 | 403 | 404 | 500;
+
+/**
+ * Domain error thrown by src/lib/{clients,users,keys,grants}.ts. REST routes turn it into
+ * `Response.json({ error }, { status })`; oRPC procedures turn it into the matching ORPCError.
+ */
+export class AdminError extends Error {
+  readonly adminStatus: AdminErrorStatus;
+
+  constructor(adminStatus: AdminErrorStatus, message: string) {
+    super(message);
+    this.name = "AdminError";
+    this.adminStatus = adminStatus;
+  }
+}
+
+export function isAdminError(error: unknown): error is AdminError {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "adminStatus" in error &&
+    typeof error.adminStatus === "number"
+  );
+}
+
+/** REST helper: AdminError → `{ error }` JSON with its status; anything else is rethrown. */
+export function adminErrorResponse(error: unknown): Response {
+  if (isAdminError(error)) {
+    return Response.json({ error: error.message }, { status: error.adminStatus });
+  }
+  throw error;
+}
+
+/** Throws the shared 500 when the D1 binding is missing; returns the binding otherwise. */
+export function requireDb(env: { DB?: D1DatabaseLike } | undefined): D1DatabaseLike {
+  const db = env?.DB;
+  if (!db) {
+    throw new AdminError(500, ADMIN_MESSAGES.dbUnavailable);
+  }
+  return db;
+}

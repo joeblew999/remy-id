@@ -9,7 +9,9 @@ import { defineAuth } from "void/auth";
 import { isAdminEmail } from "./lib/admin";
 import type { D1DatabaseLike, RemyIdEnv } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
+import { assertAuthSecret } from "./lib/auth-secret";
 import { isClientStaffOnly } from "./lib/policy";
+import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
 import { APPLE_TRUSTED_ORIGIN, readStringProp } from "./lib/setup-spec";
 
 export const CODE_MINUTES = 10;
@@ -47,7 +49,19 @@ function getDbFromCtx(ctx: unknown): D1DatabaseLike | undefined {
   return env?.DB;
 }
 
-export default defineAuth(({ defaults, env }) => {
+/** The `email` field of an auth request body, if it has one. */
+function requestEmail(body: unknown): string | null {
+  return typeof body === "object" &&
+    body !== null &&
+    "email" in body &&
+    typeof body.email === "string"
+    ? body.email
+    : null;
+}
+
+export default defineAuth(({ defaults, env, request }) => {
+  // Typed as always present; widened in case a tool loads this config without a request.
+  assertAuthSecret(env, (request as Request | undefined)?.url);
   const db = (env as { DB?: D1DatabaseLike } | undefined)?.DB;
   const googleClientId = readStringProp(env, "GOOGLE_CLIENT_ID");
   const googleClientSecret = readStringProp(env, "GOOGLE_CLIENT_SECRET");
@@ -68,6 +82,9 @@ export default defineAuth(({ defaults, env }) => {
     emailAndPassword: { ...defaults.emailAndPassword, enabled: false },
     ...(hasApple ? { trustedOrigins: [APPLE_TRUSTED_ORIGIN] } : {}),
     ...(hasGoogle || hasApple ? { socialProviders } : {}),
+    // Errors on browser-facing auth routes (e.g. a cancelled Google/Apple consent) go back to
+    // /sign-in?error=<code> with a plain message, not Better Auth's generic error page.
+    onAPIError: { errorURL: "/sign-in" },
     rateLimit: {
       enabled: true,
       window: 60,
@@ -108,6 +125,20 @@ export default defineAuth(({ defaults, env }) => {
             }
           }
           return;
+        }
+
+        // Email codes turned off by an admin (setup.remove "email-otp"): refuse every email-OTP
+        // endpoint, so neither sending nor redeeming a code works until setup.restore.
+        if (isEmailOtpPath(ctx.path) && !(await isEmailOtpEnabled(targetDb))) {
+          if (ctx.path === "/email-otp/send-verification-otp") {
+            await logAudit(targetDb, {
+              action: "auth.otp_blocked",
+              target: requestEmail(ctx.body),
+              detail: "Blocked OTP request: email codes are turned off",
+              meta,
+            });
+          }
+          throw new APIError("FORBIDDEN", { message: EMAIL_OTP_OFF_MESSAGE });
         }
 
         if (ctx.path !== "/email-otp/send-verification-otp") {

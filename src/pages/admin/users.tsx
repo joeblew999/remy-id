@@ -5,23 +5,20 @@ import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card, CardContent, CardHeader } from "../../components/ui/card";
+import type { AdminUser, UserList } from "../../contract/admin";
+import {
+  LIST_DEFAULT_LIMIT,
+  USER_REVOKE_EFFECT,
+  USER_ROLE_LABEL,
+  adminArea,
+  capabilityLabel,
+} from "../../lib/admin-catalog";
+import { rpc } from "../../lib/rpc-client";
+import { rpcAccessProblem, rpcErrorMessage } from "../../lib/rpc-errors";
 
-interface AdminUserItem {
-  id: string;
-  name: string;
-  email: string;
-  emailVerified: boolean;
-  isAdmin: boolean;
-  activeSessions: number;
-  lastSessionAt: number | null;
-  createdAt: number;
-}
-
-interface UsersSummary {
-  totalUsers: number;
-  adminUsers: number;
-  activeSessions: number;
-}
+type AdminUserItem = AdminUser;
+type UsersSummary = UserList["summary"];
+const AREA = adminArea("users");
 
 function formatWhen(ms: number | null): string {
   if (!ms) {
@@ -34,9 +31,14 @@ function formatWhen(ms: number | null): string {
   return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
 export default function AdminUsersPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
   const [users, setUsers] = useState<Array<AdminUserItem>>([]);
+  const [matched, setMatched] = useState(0);
   const [summary, setSummary] = useState<UsersSummary>({
     totalUsers: 0,
     adminUsers: 0,
@@ -50,30 +52,24 @@ export default function AdminUsersPage() {
 
   async function loadUsers(q = searchQuery) {
     setError(null);
-    const params = new URLSearchParams({ limit: "100" });
-    if (q.trim()) {
-      params.set("q", q.trim());
-    }
-    const res = await fetch(`/api/users?${params.toString()}`);
-    if (res.status === 401) {
-      setStatus("signed_out");
-      return;
-    }
-    if (res.status === 403) {
-      setStatus("forbidden");
-      return;
-    }
-    if (!res.ok) {
-      setError(`Could not load users (${res.status}).`);
-      setStatus("ready");
-      return;
-    }
-    const data = (await res.json()) as { users?: Array<AdminUserItem>; summary?: UsersSummary };
-    setUsers(data.users ?? []);
-    if (data.summary) {
+    try {
+      const data = await rpc.users.list({
+        search: q.trim() || undefined,
+        limit: LIST_DEFAULT_LIMIT,
+      });
+      setUsers(data.users);
+      setMatched(data.matched);
       setSummary(data.summary);
+      setStatus("ready");
+    } catch (error_) {
+      const problem = rpcAccessProblem(error_);
+      if (problem) {
+        setStatus(problem);
+        return;
+      }
+      setError(rpcErrorMessage(error_, "Could not load users."));
+      setStatus("ready");
     }
-    setStatus("ready");
   }
 
   useEffect(() => {
@@ -81,20 +77,27 @@ export default function AdminUsersPage() {
   }, [searchQuery]);
 
   async function revokeSessions(user: AdminUserItem) {
+    if (
+      !window.confirm(
+        `${capabilityLabel("users.revoke-sessions")} for ${user.email}?\n\n${USER_REVOKE_EFFECT}`,
+      )
+    ) {
+      return;
+    }
     setBusyId(user.id);
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/users", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "revoke_sessions", userId: user.id }),
+    const done = await rpc.users.revokeSessions({ userId: user.id }).catch((error_: unknown) => {
+      setError(rpcErrorMessage(error_));
+      return null;
     });
     setBusyId(null);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!done) {
       return;
     }
-    setNotice(`Revoked all active sessions for ${user.email}.`);
+    setNotice(
+      `Signed ${user.email} out everywhere: removed ${plural(done.sessions, "session")}, ${plural(done.accessTokens, "access token")} and ${plural(done.refreshTokens, "refresh token")}. App consents are kept.`,
+    );
     await loadUsers(searchQuery);
   }
 
@@ -105,9 +108,9 @@ export default function AdminUsersPage() {
 
   return (
     <AdminLayout
-      current="/admin/users"
-      title="Users & sessions"
-      description="Inspect Remy ID accounts, see active browser sessions, and revoke all sessions in one click."
+      current={AREA.page}
+      title={AREA.title}
+      description={AREA.description}
       actions={
         status === "ready" ? (
           <Button variant="outline" size="sm" onClick={() => void loadUsers()}>
@@ -154,7 +157,7 @@ export default function AdminUsersPage() {
               <div className="mt-1 text-2xl font-semibold">{summary.totalUsers}</div>
             </Card>
             <Card className="p-3 sm:p-4">
-              <span className="text-xs text-muted-foreground">Staff</span>
+              <span className="text-xs text-muted-foreground">{USER_ROLE_LABEL.staff}</span>
               <div className="mt-1 text-2xl font-semibold">{summary.adminUsers}</div>
             </Card>
             <Card className="p-3 sm:p-4">
@@ -193,7 +196,9 @@ export default function AdminUsersPage() {
               ) : null}
             </div>
             <span className="text-xs text-muted-foreground sm:ml-auto">
-              {users.length} {users.length === 1 ? "user" : "users"} shown
+              {users.length < matched
+                ? `${users.length} of ${matched} users shown`
+                : `${users.length} ${users.length === 1 ? "user" : "users"} shown`}
             </span>
           </form>
 
@@ -205,19 +210,23 @@ export default function AdminUsersPage() {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <span className="break-all text-sm font-semibold">{u.email}</span>
-                        {u.isAdmin ? <Badge variant="success">Staff</Badge> : null}
-                        <Badge variant="secondary">
-                          {u.activeSessions} {u.activeSessions === 1 ? "session" : "sessions"}
-                        </Badge>
+                        {u.isAdmin ? (
+                          <Badge variant="success">{USER_ROLE_LABEL.staff}</Badge>
+                        ) : null}
+                        <Badge variant="secondary">{plural(u.activeSessions, "session")}</Badge>
+                        {u.appTokens > 0 ? (
+                          <Badge variant="secondary">{plural(u.appTokens, "app token")}</Badge>
+                        ) : null}
                       </div>
                       <Button
                         variant="outline"
                         size="sm"
                         className="self-start border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800 sm:self-auto"
-                        disabled={busyId === u.id || u.activeSessions === 0}
+                        disabled={busyId === u.id || (u.activeSessions === 0 && u.appTokens === 0)}
+                        title={USER_REVOKE_EFFECT}
                         onClick={() => void revokeSessions(u)}
                       >
-                        {busyId === u.id ? "Revoking..." : "Revoke sessions"}
+                        {busyId === u.id ? "Revoking..." : capabilityLabel("users.revoke-sessions")}
                       </Button>
                     </div>
                   </CardHeader>

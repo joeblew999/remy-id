@@ -27,10 +27,13 @@ if (!configRes.ok) {
 }
 const cfg = (await configRes.json()) as {
   turnstileSiteKey?: string | null;
+  emailOtpEnabled?: boolean;
   googleEnabled?: boolean;
   appleEnabled?: boolean;
 };
 say(`OK /api/config turnstile: ${cfg.turnstileSiteKey ? "enabled" : "disabled"}`);
+// Older deploys don't report it; they always had email codes on.
+say(`OK /api/config email codes: ${cfg.emailOtpEnabled === false ? "turned off" : "enabled"}`);
 say(`OK /api/config google: ${cfg.googleEnabled ? "enabled" : "disabled"}`);
 say(`OK /api/config apple: ${cfg.appleEnabled ? "enabled" : "disabled"}`);
 

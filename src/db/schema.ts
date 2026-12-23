@@ -3,3 +3,4 @@
 // when running `bun run db:generate`.
 export { auditLog } from "./schema/audit";
 export { clientPolicy } from "./schema/policy";
+export { runtimeSetting } from "./schema/settings";

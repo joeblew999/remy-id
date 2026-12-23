@@ -34,3 +34,6 @@ GOOGLE_CLIENT_SECRET = { provider = "project", value = "GOOGLE_CLIENT_SECRET", i
 # Optional Apple Sign-In credentials (managed by bun run setup:apple).
 APPLE_CLIENT_ID = { provider = "project", value = "APPLE_CLIENT_ID", if_missing = "warn" }
 APPLE_CLIENT_SECRET = { provider = "project", value = "APPLE_CLIENT_SECRET", if_missing = "warn" }
+# The MCP connector client (bun run setup mcp); Claude Code reads MCP_CLIENT_SECRET from the environment.
+MCP_CLIENT_ID = { provider = "project", value = "MCP_CLIENT_ID", if_missing = "warn" }
+MCP_CLIENT_SECRET = { provider = "project", value = "MCP_CLIENT_SECRET", if_missing = "warn" }

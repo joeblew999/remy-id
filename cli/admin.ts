@@ -1,0 +1,276 @@
+// `bun run admin <area> <action> [args]` — the admin CLI, aligned with the Web admin (/admin/*) and MCP.
+// Every command calls the same typed oRPC procedure as the Web page (cli/admin-commands.ts) with the
+// same ADMIN_EMAILS check; capabilities, labels and status words come from src/lib/admin-catalog.ts.
+//
+//   bun run admin                                   # help, generated from the capability table
+//   bun run admin login --email you@example.com     # email OTP → session cookie (same auth as the Web)
+//   bun run admin clients list [--json]
+//   bun run admin audit list --outcome failure --url http://localhost:5174
+//
+// Target: --url, else REMY_ID_URL, else production. Session cookies are stored per origin in
+// REMY_ID_SESSION_FILE (default ~/.config/remy-id/cli-sessions.json, mode 600). REMY_ID_SESSION_COOKIE
+// overrides the stored cookie (e.g. pasted from a signed-in browser when Turnstile blocks CLI OTP).
+// With no session but BETTER_AUTH_SECRET in the environment (`fnox exec -- bun run admin …`), requests
+// are signed with it instead (src/lib/admin-signature.ts) and run as the first ADMIN_EMAILS entry:
+// no browser login needed, even where Turnstile blocks email codes.
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
+import { createRpcClient } from "../src/lib/rpc-client";
+import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
+import { REMY_ID_PRIMARY_HOST } from "../src/lib/setup-spec";
+import { readLine, say, stop } from "./_lib";
+import { ADMIN_CLI_ACTIONS, isUsageError } from "./admin-commands";
+
+const LOGIN_COMMAND = "bun run admin login --email <you@example.com>";
+
+function parseArgv(argv: Array<string>) {
+  const positionals: Array<string> = [];
+  const flags = new Map<string, Array<string>>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
+    }
+    const [rawName, inline] = arg.slice(2).split(/=(.*)/s, 2);
+    const next = argv[i + 1];
+    let value = inline;
+    if (value === undefined) {
+      value = next !== undefined && !next.startsWith("--") ? next : "true";
+      if (value === next) {
+        i++;
+      }
+    }
+    flags.set(rawName, [...(flags.get(rawName) ?? []), value]);
+  }
+  return { positionals, flags };
+}
+
+const { positionals, flags } = parseArgv(process.argv.slice(2));
+const baseUrl = (
+  flags.get("url")?.at(-1) ??
+  process.env.REMY_ID_URL ??
+  `https://${REMY_ID_PRIMARY_HOST}`
+).replace(/\/$/, "");
+const origin = new URL(baseUrl).origin;
+const sessionFile =
+  process.env.REMY_ID_SESSION_FILE ?? join(homedir(), ".config", "remy-id", "cli-sessions.json");
+
+interface StoredSession {
+  cookie: string;
+  email: string;
+  savedAt: number;
+}
+
+function readSessions(): Record<string, StoredSession> {
+  if (!existsSync(sessionFile)) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(sessionFile, "utf8"));
+    if (typeof parsed !== "object" || parsed === null) {
+      return {};
+    }
+    const out: Record<string, StoredSession> = {};
+    const entries: Array<[string, unknown]> = Object.entries(parsed);
+    for (const [key, value] of entries) {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        "cookie" in value &&
+        typeof value.cookie === "string" &&
+        "email" in value &&
+        typeof value.email === "string"
+      ) {
+        out[key] = {
+          cookie: value.cookie,
+          email: value.email,
+          savedAt: "savedAt" in value ? Number(value.savedAt) : 0,
+        };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeSessions(sessions: Record<string, StoredSession>) {
+  mkdirSync(dirname(sessionFile), { recursive: true });
+  writeFileSync(sessionFile, `${JSON.stringify(sessions, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(sessionFile, 0o600);
+}
+
+function sessionCookie(): string | null {
+  return process.env.REMY_ID_SESSION_COOKIE?.trim() || readSessions()[origin]?.cookie || null;
+}
+
+function printHelp() {
+  say("Remy ID admin CLI — same capabilities, labels and data as the Web admin and MCP.");
+  say(`Target: ${origin}  (override with --url or REMY_ID_URL)\n`);
+  say("Session:");
+  say(`  ${LOGIN_COMMAND}`);
+  say("      Sign in with a 6-digit email code (same session + ADMIN_EMAILS check as the Web)");
+  say("  bun run admin whoami");
+  say("      Show the signed-in account");
+  say("  bun run admin logout");
+  say("      Forget the stored session\n");
+  for (const area of ADMIN_AREAS) {
+    say(`${area.label} — ${area.description}`);
+    for (const cap of ADMIN_CAPABILITIES.filter((c) => c.area === area.id)) {
+      const mcp = cap.mcp ? `  [MCP: ${cap.mcp}]` : "";
+      say(`  ${cap.cli}${cap.args ? ` ${cap.args}` : ""}`);
+      say(`      ${cap.label}${mcp}`);
+    }
+    say("");
+  }
+  say("Add --json to any command for the raw procedure output (same JSON as the MCP tools).");
+}
+
+async function postJson(path: string, body: unknown, cookie?: string): Promise<Response> {
+  return fetch(`${origin}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(cookie ? { cookie } : null) },
+    body: JSON.stringify(body),
+  });
+}
+
+async function errorText(res: Response): Promise<string> {
+  const text = await res.text();
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "object" && parsed !== null && "message" in parsed) {
+      return String(parsed.message);
+    }
+  } catch {
+    // not JSON
+  }
+  return text || `HTTP ${res.status}`;
+}
+
+async function login() {
+  process.stderr.write(`→ ${origin}\n`);
+  const email = (flags.get("email")?.at(-1) ?? readLine("Email: ")).trim().toLowerCase();
+  if (!email.includes("@")) {
+    stop(`Usage: ${LOGIN_COMMAND} [--otp <code>] [--url <origin>]`);
+  }
+  let otp = flags.get("otp")?.at(-1)?.trim();
+  if (!otp) {
+    const sent = await postJson("/api/auth/email-otp/send-verification-otp", {
+      email,
+      type: "sign-in",
+    });
+    if (!sent.ok) {
+      stop(
+        `Could not send a sign-in code (${sent.status}): ${await errorText(sent)}\n` +
+          "If Turnstile protects this deployment, sign in on the web and set REMY_ID_SESSION_COOKIE " +
+          "(see plans/alignment.md D1).",
+      );
+    }
+    say(`...  sent a 6-digit sign-in code to ${email}`);
+    if (flags.has("send-only")) {
+      say(`     finish with: bun run admin login --email ${email} --otp <code>`);
+      return;
+    }
+    otp = readLine("6-digit code: ").trim();
+  }
+  const res = await postJson("/api/auth/sign-in/email-otp", { email, otp });
+  if (!res.ok) {
+    stop(`Sign-in failed (${res.status}): ${await errorText(res)}`);
+  }
+  const cookie = res.headers
+    .getSetCookie()
+    .map((line) => line.split(";")[0]?.trim() ?? "")
+    .filter(Boolean)
+    .join("; ");
+  if (!cookie) {
+    stop("Sign-in succeeded but no session cookie was returned.");
+  }
+  writeSessions({ ...readSessions(), [origin]: { cookie, email, savedAt: Date.now() } });
+  say(`ok   signed in to ${origin} as ${email} (session saved to ${sessionFile})`);
+  await whoami();
+}
+
+async function whoami() {
+  const cookie = sessionCookie();
+  const res = await fetch(`${origin}/api/me`, { headers: cookie ? { cookie } : {} });
+  const me: unknown = await res.json();
+  if (
+    typeof me !== "object" ||
+    me === null ||
+    !("signedIn" in me) ||
+    me.signedIn !== true ||
+    !("user" in me) ||
+    typeof me.user !== "object" ||
+    me.user === null ||
+    !("email" in me.user)
+  ) {
+    stop(`Not signed in to ${origin}. Run: ${LOGIN_COMMAND}`);
+  }
+  const isAdmin = "isAdmin" in me && me.isAdmin === true;
+  say(
+    `${String(me.user.email)} on ${origin} — ${isAdmin ? "[Staff] in ADMIN_EMAILS" : "not in ADMIN_EMAILS"}`,
+  );
+}
+
+async function logout() {
+  const cookie = readSessions()[origin]?.cookie;
+  if (cookie) {
+    await postJson("/api/auth/sign-out", {}, cookie).catch(() => null);
+  }
+  const sessions = readSessions();
+  delete sessions[origin];
+  writeSessions(sessions);
+  say(`ok   signed out of ${origin}`);
+}
+
+async function main() {
+  const [area, action, ...args] = positionals;
+  if (!area || area === "help" || flags.has("help")) {
+    printHelp();
+    return;
+  }
+  if (area === "login") {
+    await login();
+    return;
+  }
+  if (area === "logout") {
+    await logout();
+    return;
+  }
+  if (area === "whoami") {
+    await whoami();
+    return;
+  }
+  const command = ADMIN_CLI_ACTIONS[`${area} ${action ?? ""}`];
+  if (!command) {
+    printHelp();
+    stop(`Unknown command: ${[area, action].filter(Boolean).join(" ")}`);
+  }
+  // Always say which deployment is being changed (stderr, so --json output stays clean).
+  process.stderr.write(`→ ${origin}\n`);
+  const cookie = sessionCookie();
+  const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  const rpc = createRpcClient(
+    origin,
+    cookie ? { headers: { cookie } } : secret ? { signWith: secret } : {},
+  );
+  try {
+    await command.run({ rpc, args, flags, json: flags.has("json"), print: say });
+  } catch (error) {
+    if (isUsageError(error)) {
+      stop(error.message);
+    }
+    const problem = rpcAccessProblem(error);
+    if (problem === "signed_out") {
+      stop(
+        `Not signed in to ${origin}. Run: ${LOGIN_COMMAND}, or run through fnox (fnox exec -- bun run admin …) to sign requests with BETTER_AUTH_SECRET.`,
+      );
+    }
+    stop(rpcErrorMessage(error));
+  }
+}
+
+await main();

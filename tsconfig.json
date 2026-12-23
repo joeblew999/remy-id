@@ -9,7 +9,6 @@
     "skipLibCheck": true,
     "types": ["void/env", "bun"],
     "jsx": "react-jsx",
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]
     }

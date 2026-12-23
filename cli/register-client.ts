@@ -2,6 +2,11 @@
 // without any copy-paste. Signs the request with BETTER_AUTH_SECRET (from fnox/NodeWarden),
 // stores REMY_ID_CLIENT_ID and REMY_ID_CLIENT_SECRET into the target app's NodeWarden folder,
 // and pipes both straight into `void secret put` on the target Worker. Never prints the secret.
+// For day-to-day client admin (list/update/disable/staff-only/rotate) use `bun run admin clients …`,
+// which goes through the same src/lib/clients.ts logic as this endpoint (plans/alignment.md).
+// Scopes, skipConsent and the staff-only policy are deliberately NOT sent: a new client gets the
+// server defaults (REGISTER_CLIENT_DEFAULTS in src/contract/admin.ts) and an existing one keeps what an
+// admin set (plans/alignment.md D2), so re-running this never re-opens a staff-only client.
 import { resolve } from "node:path";
 
 const DEFAULT_ISSUER_HOST = "remy-id.ubuntusoftware.net";
@@ -129,8 +134,6 @@ async function main() {
       ...(clientId ? { clientId } : {}),
       name,
       redirectUris,
-      scopes: ["openid", "profile", "email", "offline_access"],
-      skipConsent: true,
       rotate: forceRotate,
     });
     const ts = String(Date.now());
@@ -172,7 +175,9 @@ async function main() {
       return;
     }
   } else if (result.already_exists && !result.client_secret) {
-    console.log(`ok   ${result.client_id} updated (pass --rotate to issue a new client secret)`);
+    console.log(
+      `ok   ${result.client_id} redirect URIs re-synced; scopes, consent and staff-only policy kept (pass --rotate to issue a new client secret)`,
+    );
     return;
   }
 

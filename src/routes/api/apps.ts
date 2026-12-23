@@ -1,40 +1,21 @@
 // Returns public, non-secret metadata for enabled Remy apps (used by the /account app launcher).
+// Staff-only apps are included only when the signed-in user is staff (ADMIN_EMAILS), so the answer
+// depends on the session and must never be cached by a shared cache.
 import { defineHandler } from "void";
-import { deriveLaunchUrl, safeParseStringArray } from "../../lib/admin";
-import type { RemyIdEnv } from "../../lib/admin";
-
-interface OAuthClientAppRow {
-  clientId: string;
-  name: string | null;
-  redirectUris: string | null;
-  postLogoutRedirectUris: string | null;
-  disabled: number | boolean | null;
-}
+import { getSession } from "void/auth";
+import { isAdminEmail } from "../../lib/admin";
+import { listLauncherApps } from "../../lib/apps";
+import { NO_STORE_HEADERS, remyIdEnv } from "../../lib/rest-admin";
 
 export const GET = defineHandler(async (c) => {
-  const env = c.env as unknown as RemyIdEnv;
+  const env = remyIdEnv(c.env);
   const db = env.DB;
   if (!db) {
-    return Response.json({ apps: [] });
+    return Response.json({ apps: [] }, { headers: NO_STORE_HEADERS });
   }
-  const res = await db
-    .prepare(
-      "SELECT clientId, name, redirectUris, postLogoutRedirectUris, disabled FROM oauthClient WHERE disabled = 0 OR disabled IS NULL ORDER BY name ASC",
-    )
-    .all<OAuthClientAppRow>();
-
-  const rows = res.results ?? [];
-  const apps = rows
-    .map((row) => {
-      const redirectUris = safeParseStringArray(row.redirectUris);
-      const postLogoutRedirectUris = safeParseStringArray(row.postLogoutRedirectUris);
-      return {
-        clientId: row.clientId,
-        name: row.name?.trim() || row.clientId,
-        launchUrl: deriveLaunchUrl(postLogoutRedirectUris, redirectUris),
-      };
-    })
-    .filter((app) => Boolean(app.launchUrl));
-
-  return Response.json({ apps });
+  const isStaff = await isAdminEmail(getSession()?.user?.email, env);
+  return Response.json(
+    { apps: await listLauncherApps(db, { isStaff }) },
+    { headers: NO_STORE_HEADERS },
+  );
 });

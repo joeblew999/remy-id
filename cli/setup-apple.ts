@@ -1,4 +1,5 @@
 // `bun run setup apple`: idempotent guided CLI wizard for Sign in with Apple setup.
+// Steps come from src/lib/setup-providers.ts (appleGuide) — the same steps /admin/setup shows.
 // Generates the ES256 client secret JWT locally from your Apple `.p8` key file (no manual jwt tool needed).
 // No private keys or secrets are passed as CLI args or printed.
 import { createSign } from "node:crypto";
@@ -7,7 +8,6 @@ import { resolve } from "node:path";
 import {
   APPLE_JWT_MAX_DAYS,
   APPLE_TRUSTED_ORIGIN,
-  REMY_ID_APP_NAME,
   REMY_ID_PRIMARY_HOST,
   REMY_ID_VAULT_FOLDER,
   decodeJwtExp,
@@ -15,6 +15,8 @@ import {
   providerRedirectUris,
   providerSecretNames,
 } from "../src/lib/setup-spec";
+import { appleGuide } from "../src/lib/setup-providers";
+import type { GuideStep } from "../src/lib/setup-providers";
 import {
   copyValue,
   openUrl,
@@ -153,45 +155,41 @@ function promptAppleSecret(servicesId: string): string {
   return jwt;
 }
 
+/** Walks one console step: open its page, then copy each field to the clipboard in turn. */
+function walkBrowserStep(step: GuideStep) {
+  if (step.actionUrl && step.actionLabel) {
+    openUrl(step.actionUrl, step.actionLabel);
+  }
+  if (step.fields.length === 0) {
+    waitEnter("     Done? Press Enter... ");
+    return;
+  }
+  for (const field of step.fields) {
+    copyValue(field.value, field.label);
+    waitEnter("     Paste it, then press Enter... ");
+  }
+}
+
 function runGuidedBrowserWizard(): { clientId: string; clientSecret: string } {
+  const steps = appleGuide();
   say("\n=============================================================");
-  say("  Remy ID — Guided Sign in with Apple Setup (4 short steps)");
-  say("  Generates the 180-day ES256 JWT locally from your .p8 key.");
+  say(`  Remy ID — Guided Sign in with Apple Setup (${steps.length} steps)`);
+  say("  Same steps as /admin/setup. Generates the 180-day ES256 JWT");
+  say("  locally from your .p8 key.");
   say("=============================================================");
 
-  say("\nStep 1 of 4 — Register a Services ID");
-  say("     Create a Services ID, enable Sign in with Apple, and note its identifier.");
-  openUrl(
-    "https://developer.apple.com/account/resources/identifiers/list/serviceId",
-    "Apple Developer Services IDs",
-  );
-  copyValue(REMY_ID_APP_NAME, "Description");
-  waitEnter("     Create/select your Services ID, then press Enter... ");
-
-  say("\nStep 2 of 4 — Add Domains & Return URLs");
-  for (let i = 0; i < DOMAINS.length; i++) {
-    copyValue(DOMAINS[i], `Domain ${i + 1}/${DOMAINS.length}`);
-    waitEnter("     Paste in Apple Developer, then press Enter... ");
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    say(`\nStep ${i + 1} of ${steps.length} — ${step.title}`);
+    say(`     ${step.description}`);
+    if (step.kind === "save") {
+      const clientId = promptRequired(`     Paste Services ID (${ID_KEY}): `, false);
+      const clientSecret = promptAppleSecret(clientId);
+      return { clientId, clientSecret };
+    }
+    walkBrowserStep(step);
   }
-  for (let i = 0; i < REDIRECT_URIS.length; i++) {
-    copyValue(REDIRECT_URIS[i], `Return URL ${i + 1}/${REDIRECT_URIS.length}`);
-    waitEnter("     Paste in Apple Developer, then press Enter... ");
-  }
-
-  say("\nStep 3 of 4 — Download a Sign in with Apple Key (.p8)");
-  say("     Enable Sign in with Apple on the key and download AuthKey_<KEY_ID>.p8.");
-  openUrl("https://developer.apple.com/account/resources/authkeys/list", "Apple Developer Keys");
-  copyValue(`${REMY_ID_APP_NAME} OAuth`, "Key name");
-  waitEnter("     Once the .p8 file is downloaded, press Enter... ");
-
-  say(`\nStep 4 of 4 — Generate JWT & save ${ID_KEY} / ${SECRET_KEY}`);
-  say(
-    `     Nothing sensitive is printed. Both go straight into NodeWarden (${REMY_ID_VAULT_FOLDER})`,
-  );
-  say("     and your Cloudflare Worker.");
-  const clientId = promptRequired(`     Paste Services ID (${ID_KEY}): `, false);
-  const clientSecret = promptAppleSecret(clientId);
-  return { clientId, clientSecret };
+  stop("Apple guide has no save step.");
 }
 
 async function verifyLiveAppleEnabled() {

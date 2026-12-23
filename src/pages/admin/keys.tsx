@@ -4,15 +4,20 @@ import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card, CardContent, CardHeader } from "../../components/ui/card";
+import type { SigningKey } from "../../contract/admin";
+import {
+  KEY_RETIRE_GRACE_HOURS,
+  KEY_SIGNING_HINT,
+  KEY_SIGNING_LABEL,
+  KEY_STATUS_LABEL,
+  adminArea,
+  capabilityLabel,
+} from "../../lib/admin-catalog";
+import { rpc } from "../../lib/rpc-client";
+import { rpcAccessProblem, rpcErrorMessage } from "../../lib/rpc-errors";
 
-interface JwksKeyItem {
-  id: string;
-  alg: string;
-  crv: string | null;
-  createdAt: number;
-  expiresAt: number | null;
-  status: "active" | "retiring" | "expired";
-}
+type JwksKeyItem = SigningKey;
+const AREA = adminArea("keys");
 
 function formatWhen(ms: number | null): string {
   if (!ms) {
@@ -34,23 +39,19 @@ export default function AdminKeysPage() {
 
   async function loadKeys() {
     setError(null);
-    const res = await fetch("/api/keys");
-    if (res.status === 401) {
-      setStatus("signed_out");
-      return;
-    }
-    if (res.status === 403) {
-      setStatus("forbidden");
-      return;
-    }
-    if (!res.ok) {
-      setError(`Could not load signing keys (${res.status}).`);
+    try {
+      const data = await rpc.keys.list({});
+      setKeys(data.keys);
       setStatus("ready");
-      return;
+    } catch (error_) {
+      const problem = rpcAccessProblem(error_);
+      if (problem) {
+        setStatus(problem);
+        return;
+      }
+      setError(rpcErrorMessage(error_, "Could not load signing keys."));
+      setStatus("ready");
     }
-    const data = (await res.json()) as { keys?: Array<JwksKeyItem> };
-    setKeys(data.keys ?? []);
-    setStatus("ready");
   }
 
   useEffect(() => {
@@ -61,47 +62,46 @@ export default function AdminKeysPage() {
     setBusyId(`retire:${keyId}`);
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/keys", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "retire", keyId }),
+    const data = await rpc.keys.retire({ keyId }).catch((error_: unknown) => {
+      setError(rpcErrorMessage(error_));
+      return null;
     });
     setBusyId(null);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!data) {
       return;
     }
-    const data = (await res.json()) as { keys?: Array<JwksKeyItem> };
-    setKeys(data.keys ?? []);
-    setNotice(`Scheduled 25h grace-period retirement for key ${keyId}.`);
+    setKeys(data.keys);
+    const stillSigning = data.keys.some((k) => k.id === keyId && k.signing);
+    setNotice(
+      `Scheduled ${KEY_RETIRE_GRACE_HOURS}h grace-period retirement for key ${keyId}.${stillSigning ? ` ${KEY_SIGNING_HINT}` : ""}`,
+    );
   }
 
   async function pruneExpired() {
     setBusyId("prune");
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/keys", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "prune" }),
+    const data = await rpc.keys.prune({}).catch((error_: unknown) => {
+      setError(rpcErrorMessage(error_));
+      return null;
     });
     setBusyId(null);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!data) {
       return;
     }
-    const data = (await res.json()) as { keys?: Array<JwksKeyItem> };
-    setKeys(data.keys ?? []);
-    setNotice("Pruned expired signing keys from JWKS.");
+    setKeys(data.keys);
+    setNotice(
+      `Pruned ${data.pruned} expired signing ${data.pruned === 1 ? "key" : "keys"} from JWKS.`,
+    );
   }
 
   const expiredCount = keys.filter((k) => k.status === "expired").length;
 
   return (
     <AdminLayout
-      current="/admin/keys"
-      title="Signing keys"
-      description="Inspect JWKS key status, retire old keys with a 25-hour grace period, and prune expired entries."
+      current={AREA.page}
+      title={AREA.title}
+      description={AREA.description}
       actions={
         status === "ready" ? (
           <>
@@ -112,7 +112,9 @@ export default function AdminKeysPage() {
               disabled={busyId === "prune" || expiredCount === 0}
               onClick={() => void pruneExpired()}
             >
-              {busyId === "prune" ? "Pruning..." : `Prune expired (${expiredCount})`}
+              {busyId === "prune"
+                ? "Pruning..."
+                : `${capabilityLabel("keys.prune")} (${expiredCount})`}
             </Button>
             <Button variant="outline" size="sm" onClick={() => void loadKeys()}>
               <RefreshCw className="h-3.5 w-3.5" />
@@ -169,13 +171,22 @@ export default function AdminKeysPage() {
                           {key.alg}
                           {key.crv ? ` (${key.crv})` : ""}
                         </Badge>
-                        {key.status === "active" ? (
-                          <Badge variant="success">Active</Badge>
-                        ) : key.status === "retiring" ? (
-                          <Badge variant="warning">Retiring</Badge>
-                        ) : (
-                          <Badge variant="destructive">Expired</Badge>
-                        )}
+                        <Badge
+                          variant={
+                            key.status === "active"
+                              ? "success"
+                              : key.status === "retiring"
+                                ? "warning"
+                                : "destructive"
+                          }
+                        >
+                          {KEY_STATUS_LABEL[key.status]}
+                        </Badge>
+                        {key.signing ? (
+                          <Badge variant="secondary" title={KEY_SIGNING_HINT}>
+                            {KEY_SIGNING_LABEL}
+                          </Badge>
+                        ) : null}
                       </div>
                       {key.status === "active" ? (
                         <Button
@@ -185,7 +196,9 @@ export default function AdminKeysPage() {
                           disabled={busyId === `retire:${key.id}`}
                           onClick={() => void retireKey(key.id)}
                         >
-                          {busyId === `retire:${key.id}` ? "Retiring..." : "Retire (25h grace)"}
+                          {busyId === `retire:${key.id}`
+                            ? "Retiring..."
+                            : capabilityLabel("keys.retire")}
                         </Button>
                       ) : null}
                     </div>

@@ -7,3 +7,8 @@ fnox = "latest"
 bitwarden = "latest"
 cloudflared = "latest"
 jq = "latest"
+
+[env]
+# Browser the setup wizard (`bun run setup …`) opens console links in: an app name, "none" to only
+# print links (agents use their own browser), or remove the line for the system default.
+REMY_ID_BROWSER = "Google Chrome"

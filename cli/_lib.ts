@@ -2,7 +2,8 @@
 // Single source of truth so setup-google.ts, setup-secrets.ts, setup-turnstile.ts, and
 // register-client.ts don't duplicate subprocess, vault, or prompt code.
 import { resolve } from "node:path";
-import { REMY_ID_VAULT_FOLDER } from "../src/lib/setup-spec";
+import { createRpcClient } from "../src/lib/rpc-client";
+import { REMY_ID_ORIGINS, REMY_ID_VAULT_FOLDER } from "../src/lib/setup-spec";
 
 export const repoRoot = resolve(import.meta.dir, "..");
 
@@ -66,13 +67,118 @@ export async function vaultSet(name: string, value: string, folder = REMY_ID_VAU
   const code = await proc.exited;
   clearTimeout(timer);
   if (timedOut) {
-    stop(
-      `mise run vault:set ${name} timed out after 60s. Check NodeWarden is unlocked with: mise run vault:unlock`,
-    );
+    stop(`mise run vault:set ${name} timed out after 60s. ${await vaultDiagnosis()}`);
   }
   if (code !== 0) {
     stop(`mise run vault:set ${name} failed (exit ${code}).`);
   }
+}
+
+/**
+ * Why a vault call hung: NodeWarden locked on this Mac, or its server not answering (its API once
+ * wedged while /alive still said 200). Names no secrets.
+ */
+export async function vaultDiagnosis(): Promise<string> {
+  const status = run(["mise", "run", "vault:status"]);
+  const text = `${status.out}\n${status.err}`;
+  if (/state:\s*locked/i.test(text)) {
+    return "NodeWarden is locked on this Mac: mise run vault:unlock";
+  }
+  const server = text.match(/server:\s*(https?:\/\/\S+)/)?.[1];
+  if (!server) {
+    return "Check NodeWarden with: mise run vault:status";
+  }
+  try {
+    const res = await fetch(`${server.replace(/\/$/, "")}/api/config`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    return res.ok
+      ? `NodeWarden (${server}) answers and is unlocked; try again, or run: mise run vault:status`
+      : `NodeWarden's API (${server}/api/config) answers HTTP ${res.status}: check the server (mise run verify in the nodewarden repo).`;
+  } catch {
+    return `NodeWarden's API (${server}/api/config) is not answering: check the server (mise run verify in the nodewarden repo).`;
+  }
+}
+
+/**
+ * Moves one item to NodeWarden's Trash (restorable) with the vault's own `vault:remove` task.
+ * "absent" when it isn't there; "unavailable" when this Mac's vault tooling has no remove task yet.
+ */
+export async function vaultRemove(
+  name: string,
+  folder = REMY_ID_VAULT_FOLDER,
+): Promise<"removed" | "absent" | "unavailable"> {
+  say(`...  removing ${name} from NodeWarden (${folder})`);
+  const proc = Bun.spawn(["mise", "run", "vault:remove", name, "--folder", folder], {
+    cwd: repoRoot,
+    env: { ...process.env, FNOX_NON_INTERACTIVE: "1" },
+    stdin: "ignore",
+    stdout: "inherit",
+    stderr: "pipe",
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killTree(proc.pid);
+  }, 60_000);
+  const err = new Response(proc.stderr).text();
+  const code = await proc.exited;
+  clearTimeout(timer);
+  if (timedOut) {
+    stop(`mise run vault:remove ${name} timed out after 60s. ${await vaultDiagnosis()}`);
+  }
+  if (code === 3) {
+    return "absent";
+  }
+  const errText = (await err).trim();
+  if (code !== 0 && /no task|not found.*vault:remove|vault:remove.*not found/i.test(errText)) {
+    return "unavailable";
+  }
+  if (code !== 0) {
+    stop(`mise run vault:remove ${name} failed (exit ${code}):\n${errText}`);
+  }
+  return "removed";
+}
+
+/** Deletes one Worker secret; false when it wasn't set. */
+export function deleteSecret(name: string, cwd = repoRoot): boolean {
+  const done = run(["bunx", "void", "secret", "delete", name], { cwd });
+  if (done.ok) {
+    say(`ok   ${name} deleted from the Worker`);
+    return true;
+  }
+  if (/not found|does not exist|no such/i.test(`${done.err}${done.out}`)) {
+    say(`--   ${name} was not on the Worker`);
+    return false;
+  }
+  stop(`void secret delete ${name} failed:\n${done.err.trim()}${done.out.trim()}`);
+}
+
+/** Remy ID origin the CLI talks to: REMY_ID_URL, else production. */
+export function remyIdOrigin(): string {
+  return (process.env.REMY_ID_URL?.trim() || REMY_ID_ORIGINS[0]).replace(/\/$/, "");
+}
+
+/**
+ * True when the CLI targets the deployed Remy ID. Worker secrets (`void secret`) and NodeWarden
+ * always belong to production, so commands aimed at a local dev server must leave them alone.
+ */
+export function isProductionTarget(origin = remyIdOrigin()): boolean {
+  return (REMY_ID_ORIGINS as ReadonlyArray<string>).includes(origin);
+}
+
+/**
+ * Typed admin oRPC client for CLI commands run through fnox: requests are signed with
+ * BETTER_AUTH_SECRET (src/lib/admin-signature.ts), the same procedures the Web and MCP call.
+ */
+export function adminRpc(origin = remyIdOrigin()) {
+  const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  if (!secret) {
+    stop(
+      "BETTER_AUTH_SECRET is not in the environment: run this through its package.json script (fnox).",
+    );
+  }
+  return createRpcClient(origin, { signWith: secret });
 }
 
 export function putSecret(name: string, value: string, cwd = repoRoot) {
@@ -106,10 +212,19 @@ export function copyValue(value: string, label: string) {
   say(`     [COPY]   ${label}: ${value}`);
 }
 
+/**
+ * Opens a wizard link. REMY_ID_BROWSER picks the browser: an app name such as "Google Chrome"
+ * (where the Google Cloud / Apple Developer sign-ins live), "none" to only print the link (agents
+ * driving the CLI use their own browser), or unset for the system default.
+ */
 export function openUrl(url: string, label: string) {
-  if (process.platform === "darwin" && run(["open", url]).ok) {
-    say(`     [OPENED] ${label}: ${url}`);
-    return;
+  const browser = process.env.REMY_ID_BROWSER?.trim();
+  if (process.platform === "darwin" && browser?.toLowerCase() !== "none") {
+    const command = browser ? ["open", "-a", browser, url] : ["open", url];
+    if (run(command).ok) {
+      say(`     [OPENED] ${label}: ${url}${browser ? ` (in ${browser})` : ""}`);
+      return;
+    }
   }
   say(`     [OPEN]   ${label}: ${url}`);
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { Button } from "../components/ui/button";
 import { authClient } from "../lib/auth-client";
@@ -33,6 +33,25 @@ declare global {
   }
 }
 
+interface PublicConfig {
+  turnstileSiteKey?: string | null;
+  /** False when an admin turned 6-digit email codes off (setup.remove "email-otp"). */
+  emailOtpEnabled?: boolean;
+  googleEnabled?: boolean;
+  appleEnabled?: boolean;
+}
+
+async function loadPublicConfig(): Promise<PublicConfig> {
+  const res = await fetch("/api/config");
+  if (!res.ok) {
+    return {};
+  }
+  const cfg: PublicConfig = await res.json();
+  return cfg;
+}
+
+const noopSubscribe = () => () => {};
+
 function readAppName(): string | null {
   if (typeof window === "undefined") {
     return null;
@@ -64,8 +83,19 @@ function loadTurnstileScript(): Promise<void> {
     script.defer = true;
     script.dataset.remyTurnstile = "1";
     script.onload = () => resolve();
-    document.head.appendChild(script);
+    document.head.insertAdjacentElement("beforeend", script);
   });
+}
+
+/** Plain words for the error codes social sign-in can come back with. */
+function socialErrorMessage(code: string): string {
+  if (code === "access_denied") {
+    return "Sign-in was cancelled. Try again, or use a 6-digit email code.";
+  }
+  if (code === "state_mismatch" || code === "please_restart_the_process") {
+    return "That sign-in took too long or was opened in another tab. Please start again.";
+  }
+  return `Sign-in didn't complete (${code.replaceAll("_", " ")}). Try again, or use a 6-digit email code.`;
 }
 
 export default function SignInPage() {
@@ -78,10 +108,13 @@ export default function SignInPage() {
   const [cooldown, setCooldown] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [appName, setAppName] = useState<string | null>(null);
+  // The OAuth request's client_id (from the URL); null during server render.
+  const appName = useSyncExternalStore(noopSubscribe, readAppName, () => null);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [appleEnabled, setAppleEnabled] = useState(false);
+  // On until /api/config says otherwise, so the usual form never flickers away.
+  const [emailOtpEnabled, setEmailOtpEnabled] = useState(true);
   const [turnstileToken, setTurnstileToken] = useState<string>("");
   const codeInputRef = useRef<HTMLInputElement>(null);
   const turnstileBoxRef = useRef<HTMLDivElement>(null);
@@ -89,18 +122,16 @@ export default function SignInPage() {
 
   const hasSocial = googleEnabled || appleEnabled;
 
+  // Coming back from Google/Apple (or Better Auth) with ?error=<code>: say what happened plainly.
   useEffect(() => {
-    setAppName(readAppName());
-    void fetch("/api/config")
-      .then((r) =>
-        r.ok
-          ? (r.json() as Promise<{
-              turnstileSiteKey?: string | null;
-              googleEnabled?: boolean;
-              appleEnabled?: boolean;
-            }>)
-          : { turnstileSiteKey: null, googleEnabled: false, appleEnabled: false },
-      )
+    const code = new URLSearchParams(window.location.search).get("error");
+    if (code) {
+      setError(socialErrorMessage(code));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPublicConfig()
       .then((cfg) => {
         if (cfg.turnstileSiteKey) {
           setTurnstileSiteKey(cfg.turnstileSiteKey);
@@ -110,6 +141,9 @@ export default function SignInPage() {
         }
         if (cfg.appleEnabled) {
           setAppleEnabled(true);
+        }
+        if (cfg.emailOtpEnabled === false) {
+          setEmailOtpEnabled(false);
         }
       })
       .catch(() => {
@@ -175,9 +209,14 @@ export default function SignInPage() {
     setError(null);
     setNotice(null);
     const callbackURL = `${window.location.pathname}${window.location.search}` || "/account";
+    // Errors (e.g. consent cancelled at Google) come back here with ?error=..., keeping any
+    // OAuth request parameters, so the person can pick another way to sign in.
+    const errorUrl = new URL(window.location.href);
+    errorUrl.searchParams.delete("error");
     const res = await authClient.signIn.social({
       provider,
       callbackURL: window.location.search.includes("sig=") ? callbackURL : "/account",
+      errorCallbackURL: `${errorUrl.pathname}${errorUrl.search}`,
     });
     if (res?.error) {
       setSocialBusy(null);
@@ -283,40 +322,84 @@ export default function SignInPage() {
   }
 
   const activeIndex = Math.min(otp.length, 5);
-  const socialLead =
-    googleEnabled && appleEnabled
-      ? "Sign in with Google, Apple, or get a 6-digit code by email."
-      : googleEnabled
-        ? "Sign in with Google or get a 6-digit code by email."
-        : appleEnabled
-          ? "Sign in with Apple or get a 6-digit code by email."
-          : "Enter your email address and we will send a 6-digit code to sign you in.";
+  const inputClass =
+    "h-10 w-full rounded-md border border-input bg-background px-3 text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 sm:text-sm";
+  const textButtonClass =
+    "inline-flex h-8 cursor-pointer items-center rounded-sm text-sm text-muted-foreground underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:no-underline";
+  const turnstileBox = turnstileSiteKey ? (
+    <div className="flex min-h-16 w-full items-center justify-center">
+      <div
+        ref={turnstileBoxRef}
+        className="flex w-full justify-center"
+        aria-label="Verification check"
+      />
+    </div>
+  ) : null;
+
+  function otpBox(idx: number) {
+    return (
+      <div
+        key={idx}
+        className={cn(
+          "flex h-12 items-center justify-center rounded-md border bg-background font-mono text-xl font-medium shadow-xs sm:h-14 sm:text-2xl",
+          otp[idx] ? "border-foreground/40" : "border-input",
+          activeIndex === idx && "border-ring ring-[3px] ring-ring/30",
+        )}
+      >
+        {otp[idx] ?? ""}
+      </div>
+    );
+  }
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          {appName ? `Continuing to ${appName}` : "Passwordless sign-in"}
-        </span>
-        <h1 className="text-3xl font-semibold tracking-tight">
+    <div className="mx-auto flex w-full max-w-md flex-col gap-6 sm:mt-4 sm:rounded-xl sm:border sm:border-border sm:bg-card sm:p-8 sm:shadow-xs">
+      <header className="flex flex-col gap-1.5">
+        <h1 className="text-2xl font-semibold tracking-tight">
           {step === "email" ? "Sign in to Remy" : "Check your email"}
         </h1>
-        <p className="text-sm text-foreground/80">
-          {step === "email" ? (
-            socialLead
-          ) : (
-            <>
-              We sent a 6-digit code to <strong>{email.trim()}</strong>.
-            </>
-          )}
-        </p>
+        {step === "code" ? (
+          <p className="text-sm text-muted-foreground">
+            We sent a 6-digit code to{" "}
+            <span className="font-medium break-all text-foreground">{email.trim()}</span>.
+          </p>
+        ) : appName ? (
+          <p className="text-sm text-muted-foreground">
+            to continue to <span className="font-medium text-foreground">{appName}</span>
+          </p>
+        ) : null}
       </header>
 
-      {step === "email" ? (
-        <section className="space-y-4 border-t border-border pt-5" aria-label="Sign in options">
+      {notice ? (
+        <p
+          role="status"
+          className="rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800"
+        >
+          {notice}
+        </p>
+      ) : null}
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      {step === "email" && !emailOtpEnabled && !hasSocial ? (
+        <section
+          role="status"
+          className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 px-3.5 py-3 text-sm"
+        >
+          <p className="font-medium text-foreground">Sign-in is temporarily unavailable</p>
+          <p className="text-muted-foreground">
+            Please try again later, or contact the Remy team if you need access now.
+          </p>
+        </section>
+      ) : step === "email" ? (
+        <section className="flex flex-col gap-4" aria-label="Sign in options">
           {hasSocial ? (
-            <div className="space-y-3">
+            <>
               {googleEnabled ? (
                 <Button
                   variant="outline"
@@ -363,99 +446,65 @@ export default function SignInPage() {
                   {socialBusy === "apple" ? "Redirecting to Apple..." : "Continue with Apple"}
                 </Button>
               ) : null}
-              <div
-                className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-                role="separator"
-              >
-                <span className="h-px flex-1 bg-border" />
-                <span>or</span>
-                <span className="h-px flex-1 bg-border" />
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-baseline gap-2.5 text-sm font-semibold">
-              <span className="font-mono text-xs font-medium text-primary">01</span>
-              <span>Your email address</span>
-            </div>
-          )}
-          <form onSubmit={sendCode} className="space-y-3.5">
-            <div className="space-y-1.5">
-              <label htmlFor="email" className="text-xs font-medium text-foreground/80">
-                Email
-              </label>
-              <input
-                id="email"
-                type="email"
-                required
-                autoFocus={!hasSocial}
-                autoComplete="email"
-                className="h-10 w-full rounded-sm border border-input bg-card px-3 text-base sm:text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-              />
-            </div>
-            {turnstileSiteKey ? (
-              <div className="flex min-h-16 w-full items-center justify-center">
+              {emailOtpEnabled ? (
                 <div
-                  ref={turnstileBoxRef}
-                  className="flex w-full justify-center"
-                  aria-label="Verification check"
+                  className="flex items-center gap-3 text-xs text-muted-foreground"
+                  role="separator"
+                >
+                  <span className="h-px flex-1 bg-border" />
+                  <span>or</span>
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+              ) : null}
+            </>
+          ) : null}
+          {emailOtpEnabled ? (
+            <form onSubmit={(e) => void sendCode(e)} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="email" className="text-sm font-medium">
+                  Email
+                </label>
+                <input
+                  id="email"
+                  type="email"
+                  required
+                  autoFocus={!hasSocial}
+                  autoComplete="email"
+                  aria-describedby="email-hint"
+                  className={inputClass}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
                 />
+                <p id="email-hint" className="text-xs text-muted-foreground">
+                  {"We'll email you a 6-digit code. No password needed."}
+                </p>
               </div>
-            ) : null}
-            <Button
-              type="submit"
-              size="lg"
-              className="w-full"
-              disabled={busy || Boolean(turnstileSiteKey && !turnstileToken)}
-            >
-              {busy ? "Sending code..." : "Send sign-in code"}
-            </Button>
-          </form>
+              {turnstileBox}
+              <Button
+                type="submit"
+                size="lg"
+                className="w-full"
+                disabled={busy || Boolean(turnstileSiteKey && !turnstileToken)}
+              >
+                {busy ? "Sending code..." : "Send sign-in code"}
+              </Button>
+            </form>
+          ) : null}
         </section>
       ) : (
-        <section
-          className="space-y-4 border-t border-border pt-5"
-          aria-label="Step 2: Verification code"
-        >
-          <div className="flex items-baseline gap-2.5 text-sm font-semibold">
-            <span className="font-mono text-xs font-medium text-primary">02</span>
-            <span>Enter 6-digit code</span>
-          </div>
-          <form onSubmit={verifyCode} className="space-y-4">
-            <label htmlFor="otp" className="block text-xs font-medium text-foreground/80">
-              One-time code
+        <section className="flex flex-col gap-4" aria-label="Verification code">
+          <form onSubmit={(e) => void verifyCode(e)} className="flex flex-col gap-4">
+            <label htmlFor="otp" className="sr-only">
+              6-digit sign-in code
             </label>
             <div
               className="relative grid grid-cols-[repeat(3,minmax(0,1fr))_10px_repeat(3,minmax(0,1fr))] gap-1.5 sm:gap-2"
               onClick={() => codeInputRef.current?.focus()}
             >
-              {[0, 1, 2].map((idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    "flex h-12 sm:h-14 items-center justify-center rounded-sm border bg-card font-mono text-xl sm:text-2xl font-medium",
-                    otp[idx] ? "border-foreground/40" : "border-input",
-                    activeIndex === idx && "border-primary ring-2 ring-ring/20",
-                  )}
-                >
-                  {otp[idx] ?? ""}
-                </div>
-              ))}
+              {[0, 1, 2].map((idx) => otpBox(idx))}
               <div aria-hidden="true" />
-              {[3, 4, 5].map((idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    "flex h-12 sm:h-14 items-center justify-center rounded-sm border bg-card font-mono text-xl sm:text-2xl font-medium",
-                    otp[idx] ? "border-foreground/40" : "border-input",
-                    activeIndex === idx && "border-primary ring-2 ring-ring/20",
-                  )}
-                >
-                  {otp[idx] ?? ""}
-                </div>
-              ))}
+              {[3, 4, 5].map((idx) => otpBox(idx))}
               <input
                 ref={codeInputRef}
                 id="otp"
@@ -465,10 +514,9 @@ export default function SignInPage() {
                 maxLength={6}
                 required
                 autoComplete="one-time-code"
-                className="absolute inset-0 h-full w-full cursor-text opacity-0 text-base"
+                className="absolute inset-0 h-full w-full cursor-text text-base opacity-0"
                 value={otp}
                 onChange={(e) => handleOtpChange(e.target.value)}
-                aria-label="6-digit sign-in code"
               />
             </div>
 
@@ -476,20 +524,10 @@ export default function SignInPage() {
               {busy ? "Verifying..." : "Verify and sign in"}
             </Button>
 
-            {turnstileSiteKey ? (
-              <div className="flex min-h-16 w-full items-center justify-center">
-                <div
-                  ref={turnstileBoxRef}
-                  className="flex w-full justify-center"
-                  aria-label="Verification check"
-                />
-              </div>
-            ) : null}
-
-            <div className="flex items-center justify-between gap-3 pt-1">
+            <div className="flex items-center justify-between gap-3">
               <button
                 type="button"
-                className="text-xs text-primary underline underline-offset-4 cursor-pointer"
+                className={textButtonClass}
                 onClick={() => {
                   resetTurnstile();
                   setStep("email");
@@ -501,30 +539,18 @@ export default function SignInPage() {
               </button>
               <button
                 type="button"
-                className="text-xs text-primary underline underline-offset-4 disabled:text-muted-foreground disabled:no-underline cursor-pointer disabled:cursor-default"
+                className={textButtonClass}
                 disabled={cooldown > 0 || resending}
                 onClick={() => void resendCode()}
               >
                 {resending ? "Sending..." : cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
               </button>
             </div>
+
+            {turnstileBox}
           </form>
         </section>
       )}
-
-      {notice ? (
-        <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
-          {notice}
-        </p>
-      ) : null}
-      {error ? (
-        <p
-          role="alert"
-          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-        >
-          {error}
-        </p>
-      ) : null}
     </div>
   );
 }

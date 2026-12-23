@@ -5,31 +5,27 @@ import { AdminLayout } from "../../components/AdminLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button, buttonVariants } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
+import type { AuditEventItem, AuditSummary } from "../../contract/admin";
+import {
+  AUDIT_CATEGORIES,
+  AUDIT_CATEGORY_LABEL,
+  AUDIT_NO_ACTOR_LABEL,
+  AUDIT_OUTCOMES,
+  AUDIT_OUTCOME_LABEL,
+  AUDIT_RETENTION_DAYS,
+  LIST_DEFAULT_LIMIT,
+  adminArea,
+  capabilityLabel,
+} from "../../lib/admin-catalog";
+import type { AuditCategoryWord, AuditOutcomeWord } from "../../lib/admin-catalog";
+import { rpc } from "../../lib/rpc-client";
+import { rpcAccessProblem, rpcErrorMessage } from "../../lib/rpc-errors";
 
-type CategoryFilter = "all" | "auth" | "admin";
-type OutcomeFilter = "all" | "success" | "failure";
-
-interface AuditEvent {
-  id: string;
-  action: string;
-  category?: "auth" | "admin";
-  outcome?: "success" | "failure";
-  actorEmail: string | null;
-  target: string | null;
-  detail: string | null;
-  ip?: string | null;
-  country?: string | null;
-  userAgent?: string | null;
-  createdAt: number;
-}
-
-interface AuditSummary24h {
-  total: number;
-  succeeded: number;
-  failed: number;
-  auth: number;
-  admin: number;
-}
+type CategoryFilter = "all" | AuditCategoryWord;
+type OutcomeFilter = "all" | AuditOutcomeWord;
+type AuditEvent = AuditEventItem;
+type AuditSummary24h = AuditSummary;
+const AREA = adminArea("audit");
 
 function formatWhen(ms: number): string {
   const date = new Date(ms);
@@ -42,6 +38,7 @@ function formatWhen(ms: number): string {
 export default function AdminAuditPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
   const [events, setEvents] = useState<Array<AuditEvent>>([]);
+  const [matched, setMatched] = useState(0);
   const [summary, setSummary] = useState<AuditSummary24h>({
     total: 0,
     succeeded: 0,
@@ -59,39 +56,26 @@ export default function AdminAuditPage() {
 
   async function load(nextCategory = category, nextOutcome = outcome, nextQuery = searchQuery) {
     setError(null);
-    const params = new URLSearchParams({ limit: "100" });
-    if (nextCategory !== "all") {
-      params.set("category", nextCategory);
-    }
-    if (nextOutcome !== "all") {
-      params.set("outcome", nextOutcome);
-    }
-    if (nextQuery.trim()) {
-      params.set("q", nextQuery.trim());
-    }
-    const res = await fetch(`/api/audit?${params.toString()}`);
-    if (res.status === 401) {
-      setStatus("signed_out");
-      return;
-    }
-    if (res.status === 403) {
-      setStatus("forbidden");
-      return;
-    }
-    if (!res.ok) {
-      setError(`Could not load audit log (${res.status}).`);
-      setStatus("ready");
-      return;
-    }
-    const data = (await res.json()) as {
-      events?: Array<AuditEvent>;
-      summary24h?: AuditSummary24h;
-    };
-    setEvents(data.events ?? []);
-    if (data.summary24h) {
+    try {
+      const data = await rpc.audit.list({
+        limit: LIST_DEFAULT_LIMIT,
+        category: nextCategory === "all" ? undefined : nextCategory,
+        outcome: nextOutcome === "all" ? undefined : nextOutcome,
+        search: nextQuery.trim() || undefined,
+      });
+      setEvents(data.events);
+      setMatched(data.matched);
       setSummary(data.summary24h);
+      setStatus("ready");
+    } catch (error_) {
+      const problem = rpcAccessProblem(error_);
+      if (problem) {
+        setStatus(problem);
+        return;
+      }
+      setError(rpcErrorMessage(error_, "Could not load audit log."));
+      setStatus("ready");
     }
-    setStatus("ready");
   }
 
   useEffect(() => {
@@ -102,18 +86,15 @@ export default function AdminAuditPage() {
     setPruning(true);
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/audit", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "prune", days: 90 }),
+    const data = await rpc.audit.prune({ days: AUDIT_RETENTION_DAYS }).catch((error_: unknown) => {
+      setError(rpcErrorMessage(error_));
+      return null;
     });
     setPruning(false);
-    if (!res.ok) {
-      setError(await res.text());
+    if (!data) {
       return;
     }
-    const data = (await res.json()) as { deleted: number };
-    setNotice(`Pruned ${data.deleted} audit events older than 90 days.`);
+    setNotice(`Pruned ${data.deleted} audit events older than ${data.days} days.`);
     await load();
   }
 
@@ -124,9 +105,9 @@ export default function AdminAuditPage() {
 
   return (
     <AdminLayout
-      current="/admin/audit"
-      title="Audit log"
-      description="Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants."
+      current={AREA.page}
+      title={AREA.title}
+      description={AREA.description}
       actions={
         status === "ready" ? (
           <>
@@ -137,7 +118,9 @@ export default function AdminAuditPage() {
               disabled={pruning}
               onClick={() => void pruneOld()}
             >
-              {pruning ? "Pruning..." : "Prune >90d"}
+              {pruning
+                ? "Pruning..."
+                : `${capabilityLabel("audit.prune")} >${AUDIT_RETENTION_DAYS}d`}
             </Button>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               <RefreshCw className="h-3.5 w-3.5" />
@@ -184,41 +167,41 @@ export default function AdminAuditPage() {
               <div className="mt-1 text-2xl font-semibold">{summary.total}</div>
             </Card>
             <Card className="p-3 sm:p-4">
-              <span className="text-xs text-muted-foreground">Succeeded</span>
+              <span className="text-xs text-muted-foreground">{AUDIT_OUTCOME_LABEL.success}</span>
               <div className="mt-1 text-2xl font-semibold">{summary.succeeded}</div>
             </Card>
             <Card className="p-3 sm:p-4">
-              <span className="text-xs text-muted-foreground">Failed</span>
+              <span className="text-xs text-muted-foreground">{AUDIT_OUTCOME_LABEL.failure}</span>
               <div className="mt-1 text-2xl font-semibold">{summary.failed}</div>
             </Card>
             <Card className="p-3 sm:p-4">
-              <span className="text-xs text-muted-foreground">Admin</span>
+              <span className="text-xs text-muted-foreground">{AUDIT_CATEGORY_LABEL.admin}</span>
               <div className="mt-1 text-2xl font-semibold">{summary.admin}</div>
             </Card>
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <div className="flex flex-wrap gap-1.5">
-              {(["all", "auth", "admin"] as const).map((item) => (
+              {(["all", ...AUDIT_CATEGORIES] as const).map((item) => (
                 <Button
                   key={item}
                   variant={category === item ? "default" : "outline"}
                   size="sm"
                   onClick={() => setCategory(item)}
                 >
-                  {item === "all" ? "All" : item === "auth" ? "Auth" : "Admin"}
+                  {item === "all" ? "All" : AUDIT_CATEGORY_LABEL[item]}
                 </Button>
               ))}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {(["all", "success", "failure"] as const).map((item) => (
+              {(["all", ...AUDIT_OUTCOMES] as const).map((item) => (
                 <Button
                   key={item}
                   variant={outcome === item ? "default" : "outline"}
                   size="sm"
                   onClick={() => setOutcome(item)}
                 >
-                  {item === "all" ? "All outcomes" : item === "success" ? "Success" : "Failure"}
+                  {item === "all" ? "All outcomes" : AUDIT_OUTCOME_LABEL[item]}
                 </Button>
               ))}
             </div>
@@ -250,7 +233,9 @@ export default function AdminAuditPage() {
           </div>
 
           <p className="text-xs text-muted-foreground">
-            {events.length} {events.length === 1 ? "event" : "events"} shown
+            {events.length < matched
+              ? `${events.length} of ${matched} events shown`
+              : `${events.length} ${events.length === 1 ? "event" : "events"} shown`}
           </p>
 
           {events.length > 0 ? (
@@ -265,11 +250,9 @@ export default function AdminAuditPage() {
                       <Badge variant="secondary" className="font-mono font-normal">
                         {ev.action}
                       </Badge>
-                      {ev.outcome === "failure" ? (
-                        <Badge variant="destructive">Failed</Badge>
-                      ) : ev.outcome === "success" ? (
-                        <Badge variant="success">OK</Badge>
-                      ) : null}
+                      <Badge variant={ev.outcome === "failure" ? "destructive" : "success"}>
+                        {AUDIT_OUTCOME_LABEL[ev.outcome]}
+                      </Badge>
                       {ev.target ? (
                         <span className="break-all font-mono text-xs">{ev.target}</span>
                       ) : null}
@@ -280,7 +263,7 @@ export default function AdminAuditPage() {
                       ) : null}
                     </div>
                     <p className="break-words text-xs text-muted-foreground">
-                      {ev.actorEmail ?? "cli/admin"}
+                      {ev.actorEmail ?? AUDIT_NO_ACTOR_LABEL}
                       {ev.detail ? ` · ${ev.detail}` : ""}
                     </p>
                   </div>

@@ -4,10 +4,27 @@
 import { oc } from "@orpc/contract";
 import { mcp } from "@orpc/mcp";
 import { z } from "zod";
+import {
+  SETUP_ITEM_IDS,
+  SETUP_REMOVE_VIA,
+  SETUP_RESTORE_VIA,
+  SETUP_STATUSES,
+  SETUP_TIERS,
+} from "../lib/setup-checklist";
+import { MCP_CLIENT_STATES } from "../lib/setup-spec";
+// Admin capabilities (clients, users, audit, keys) — see src/contract/admin.ts.
+import { adminContract } from "./admin";
 
 export const ProviderIdSchema = z.enum(["google", "apple"]);
 export const ProviderStateSchema = z.enum(["enabled", "partial", "not_configured", "planned"]);
-export const ReadinessTierSchema = z.enum(["required", "optional"]);
+export const ReadinessTierSchema = z.enum(SETUP_TIERS);
+/** Shared CLI/Web status words (see src/lib/setup-checklist.ts). */
+export const ReadinessStatusSchema = z.enum(SETUP_STATUSES);
+export const SetupItemIdSchema = z.enum(SETUP_ITEM_IDS);
+/** Where an item can be removed: by the Worker, from an admin's terminal, or not at all. */
+export const SetupRemoveViaSchema = z.enum(SETUP_REMOVE_VIA);
+/** How a removed item is set up again: by the Worker (setup.restore) or from an admin's terminal. */
+export const SetupRestoreViaSchema = z.enum(SETUP_RESTORE_VIA);
 
 export const CopyFieldSchema = z.object({
   label: z.string(),
@@ -15,15 +32,23 @@ export const CopyFieldSchema = z.object({
 });
 
 export const ChecklistItemSchema = z.object({
-  id: z.string(),
+  id: SetupItemIdSchema,
   label: z.string(),
   tier: ReadinessTierSchema,
+  status: ReadinessStatusSchema,
   done: z.boolean(),
   detail: z.string(),
   command: z.string().nullable(),
+  removeVia: SetupRemoveViaSchema,
+  /** `bun run setup <item> -- --remove`, or null when not removable. */
+  removeCommand: z.string().nullable(),
+  /** "server": setup.restore brings it back · "terminal": run `command` (the item's wizard). */
+  restoreVia: SetupRestoreViaSchema,
 });
 
 export const NextActionSchema = z.object({
+  /** Checklist item this action fixes. */
+  id: SetupItemIdSchema,
   title: z.string(),
   reason: z.string(),
   command: z.string(),
@@ -37,6 +62,8 @@ export const SetupStepSchema = z.object({
   actionLabel: z.string().nullable(),
   actionUrl: z.string().nullable(),
   fields: z.array(CopyFieldSchema),
+  /** Who does this step: a person (or agent) in a signed-in browser, or an admin's terminal. */
+  actor: z.enum(["browser", "terminal"]),
 });
 
 export const ProviderSetupSchema = z.object({
@@ -54,6 +81,8 @@ export const ProviderSetupSchema = z.object({
   setupCommand: z.string().nullable(),
   openCommand: z.string().nullable(),
   steps: z.array(SetupStepSchema),
+  /** Undoing setup: console steps (delete the OAuth client / Services ID and key), then the terminal. */
+  removeSteps: z.array(SetupStepSchema),
 });
 
 export const McpInfoSchema = z.object({
@@ -61,7 +90,14 @@ export const McpInfoSchema = z.object({
   metadataUrl: z.string(),
   authMode: z.literal("oauth2_admin"),
   tools: z.array(z.string()),
+  /** The MCP connector client exists (whatever its state). */
   clientRegistered: z.boolean(),
+  clientId: z.string(),
+  clientState: z.enum(MCP_CLIENT_STATES),
+  /** Redirect URIs the MCP client is registered with (Claude, Claude Code). */
+  redirectUris: z.array(z.string()),
+  /** How Claude Code connects with the stored client ID and secret. */
+  claudeCodeCommand: z.string(),
 });
 
 export const SetupStatusSchema = z.object({
@@ -83,6 +119,27 @@ export const SetupStatusSchema = z.object({
   providers: z.array(ProviderSetupSchema),
 });
 
+export const SetupRemoveResultSchema = z.object({
+  id: SetupItemIdSchema,
+  /** removed: done by the Worker · absent: nothing to remove · terminal: run `command` · refused: not removable. */
+  outcome: z.enum(["removed", "absent", "terminal", "refused"]),
+  message: z.string(),
+  command: z.string().nullable(),
+  /**
+   * For google and apple: what to undo in the provider's console (browser steps, for a person or an
+   * agent signed in there), then the terminal step that runs `command`. Empty otherwise.
+   */
+  steps: z.array(SetupStepSchema),
+});
+
+export const SetupRestoreResultSchema = z.object({
+  id: SetupItemIdSchema,
+  /** restored: done by the Worker · already: nothing to do · terminal: run `command`. */
+  outcome: z.enum(["restored", "already", "terminal"]),
+  message: z.string(),
+  command: z.string().nullable(),
+});
+
 export const MeUserSchema = z.object({
   id: z.string(),
   email: z.string(),
@@ -97,6 +154,7 @@ export const MeResponseSchema = z.object({
 });
 
 export const contract = {
+  ...adminContract,
   setup: {
     status: oc
       .meta(
@@ -104,7 +162,7 @@ export const contract = {
           name: "setup_status",
           title: "Remy ID setup status",
           description:
-            "Return live read-only setup readiness for Remy ID (required vs optional progress, Google/Apple provider state, public GCP project prefix, Apple JWT expiry, and next recommended CLI command). Never exposes secret values.",
+            "Return live read-only setup readiness for Remy ID (required vs optional progress, Google/Apple provider state, public GCP project prefix, Apple JWT expiry, and next recommended CLI command). Each readiness row says how to tear it down and set it up again: `removeVia` (server: call setup_remove · terminal: run `removeCommand`) and `restoreVia` (server: call setup_restore · terminal: run `command`). Never exposes secret values.",
           annotations: {
             readOnlyHint: true,
             idempotentHint: true,
@@ -114,13 +172,50 @@ export const contract = {
       )
       .input(z.object({}))
       .output(SetupStatusSchema),
+    remove: oc
+      .meta(
+        mcp.tool({
+          name: "setup_remove",
+          title: "Remove one Remy ID setup item",
+          description:
+            "Undo one setup item so it can be set up again from a clean slate (admins only, audited). The MCP connector client is removed by the server itself. Items stored as Worker secrets and in NodeWarden (turnstile, google, apple) can only be removed from an admin's terminal: the result's `command` says what to run, or what to ask a person to run. For google and apple, `steps` also lists what to undo in the provider's console (delete the Google OAuth client; remove the Apple Services ID and revoke its key): an agent with a signed-in browser can do the browser steps, then the terminal command confirms with Google that the client is gone before removing the secrets. `email-otp` is turned off by the server (setup_restore turns it back on; the web admin is unreachable meanwhile unless Google/Apple sign-in works for an admin). `core-secrets` only returns its terminal command: running it takes the whole Worker down (everyone signed out, MCP included) until `bun run setup secrets -- --sync`. Check setup_status first; removing `mcp` signs out connected MCP clients, this one included.",
+          annotations: {
+            readOnlyHint: false,
+            destructiveHint: true,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+        }),
+      )
+      .input(z.object({ id: SetupItemIdSchema }))
+      .output(SetupRemoveResultSchema),
+    restore: oc
+      .meta(
+        mcp.tool({
+          name: "setup_restore",
+          title: "Set one Remy ID setup item up again",
+          description:
+            "Undo setup_remove (admins only, audited). Items with restoreVia server are restored by the server itself: email-otp turns 6-digit email sign-in codes back on. Items that need secrets saved in NodeWarden (core-secrets, turnstile, google, apple, mcp) return `outcome: terminal` and the `command` to run in an admin's terminal (or to ask a person to run). Safe to call again: email-otp answers `already` when codes are already on.",
+          annotations: {
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+        }),
+      )
+      .input(z.object({ id: SetupItemIdSchema }))
+      .output(SetupRestoreResultSchema),
   },
 };
 
 export type Contract = typeof contract;
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
+export type SetupStep = z.infer<typeof SetupStepSchema>;
 export type NextAction = z.infer<typeof NextActionSchema>;
 export type ProviderSetup = z.infer<typeof ProviderSetupSchema>;
 export type SetupStatus = z.infer<typeof SetupStatusSchema>;
+export type SetupRemoveResult = z.infer<typeof SetupRemoveResultSchema>;
+export type SetupRestoreResult = z.infer<typeof SetupRestoreResultSchema>;
 export type MeUser = z.infer<typeof MeUserSchema>;
 export type MeResponse = z.infer<typeof MeResponseSchema>;

@@ -2,7 +2,8 @@
 // Locked down to ADMIN_EMAILS only via either:
 //   1. Browser admin session (`getSession()`).
 //   2. OAuth 2.1 Bearer access token issued by Remy ID (`/api/auth/oauth2/userinfo`).
-// Exposes read-only typed procedures from src/app/router.ts — never secret values.
+// Exposes read-only typed procedures from src/app/router.ts plus the allow-listed write tool
+// `setup_remove` (see src/lib/mcp-tools.ts) — never secret values.
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import { McpRegistrar } from "@orpc/mcp";
 import { defineHandler } from "void";
@@ -10,9 +11,12 @@ import { getAuth, getSession } from "void/auth";
 import { router } from "../../app/router";
 import { isAdminEmail } from "../../lib/admin";
 import type { RemyIdEnv } from "../../lib/admin";
+import { isExposedMcpTool } from "../../lib/mcp-tools";
 import { REMY_ID_MCP_METADATA_URL } from "../../lib/setup-spec";
 
-const registrar = new McpRegistrar(router);
+// Only read-only tools plus MCP_WRITE_TOOLS (setup_remove) are registered. Without this filter
+// @orpc/mcp would expose every procedure (mutations included).
+const registrar = new McpRegistrar(router, { filter: (procedure) => isExposedMcpTool(procedure) });
 const PROTECTED_RESOURCE_METADATA = REMY_ID_MCP_METADATA_URL;
 
 function unauthorizedResponse(): Response {

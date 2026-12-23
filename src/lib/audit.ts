@@ -1,6 +1,7 @@
 // Lightweight append-only audit log for auth & OAuth client events in remy-id.
 // Uses CREATE TABLE IF NOT EXISTS plus safe column ensure so logging works across deployments.
 import type { D1DatabaseLike } from "./admin";
+import { AUDIT_ACTIONS } from "./admin-catalog";
 
 export type AuditCategory = "auth" | "admin";
 export type AuditOutcome = "success" | "failure";
@@ -115,18 +116,24 @@ async function ensureTable(db: D1DatabaseLike): Promise<void> {
   ensured = true;
 }
 
+/** Actions starting with this prefix are category "auth"; everything else is "admin". */
+const AUTH_ACTION_PREFIX = "auth.";
+/** An action containing any of these words is a "failure"; everything else is a "success". */
+const FAILURE_MARKERS = ["failed", "denied", "blocked", "error"] as const;
+
 export function classifyAuditEvent(action: string): {
   category: AuditCategory;
   outcome: AuditOutcome;
 } {
-  const category: AuditCategory = action.startsWith("auth.") ? "auth" : "admin";
-  const failed =
-    action.includes("failed") ||
-    action.includes("denied") ||
-    action.includes("blocked") ||
-    action.includes("error");
+  const category: AuditCategory = action.startsWith(AUTH_ACTION_PREFIX) ? "auth" : "admin";
+  const failed = FAILURE_MARKERS.some((marker) => action.includes(marker));
   return { category, outcome: failed ? "failure" : "success" };
 }
+
+// The same rules as classifyAuditEvent, as SQL, so filters and counts run over the whole table.
+// instr()/substr() are case-sensitive like String#includes/startsWith (LIKE would not be).
+const SQL_IS_AUTH = `substr(action, 1, ${AUTH_ACTION_PREFIX.length}) = '${AUTH_ACTION_PREFIX}'`;
+const SQL_IS_FAILURE = `(${FAILURE_MARKERS.map((m) => `instr(action, '${m}') > 0`).join(" OR ")})`;
 
 function hydrate(row: AuditRow): AuditEvent {
   const { category, outcome } = classifyAuditEvent(row.action);
@@ -205,55 +212,86 @@ export interface ListAuditOptions {
   search?: string | null;
 }
 
+/**
+ * Newest events matching the filters, the exact number of matches, and the exact 24h summary.
+ * Filtering, search and counting run in SQL over the whole audit_log (plans/alignment.md D7);
+ * only the returned page is limited (1..250).
+ */
 export async function listAudit(
   db: D1DatabaseLike,
   opts: ListAuditOptions = {},
-): Promise<{ events: Array<AuditEvent>; summary24h: AuditSummary24h }> {
+): Promise<{ events: Array<AuditEvent>; matched: number; summary24h: AuditSummary24h }> {
   await ensureTable(db);
   const safeLimit = Math.min(Math.max(1, Math.floor(opts.limit ?? 100)), 250);
-  const res = await db
-    .prepare(
-      "SELECT id, action, actorEmail, target, detail, ip, country, userAgent, createdAt FROM audit_log ORDER BY createdAt DESC LIMIT ?",
-    )
-    .bind(250)
-    .all<AuditRow>();
 
-  const all = (res.results ?? []).map(hydrate);
-  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-  const summary24h: AuditSummary24h = { total: 0, succeeded: 0, failed: 0, auth: 0, admin: 0 };
-  for (const ev of all) {
-    if (ev.createdAt >= cutoff) {
-      summary24h.total += 1;
-      if (ev.outcome === "failure") {
-        summary24h.failed += 1;
-      } else {
-        summary24h.succeeded += 1;
-      }
-      if (ev.category === "auth") {
-        summary24h.auth += 1;
-      } else {
-        summary24h.admin += 1;
-      }
-    }
+  const conditions: Array<string> = [];
+  const values: Array<unknown> = [];
+  if (opts.category) {
+    conditions.push(opts.category === "auth" ? SQL_IS_AUTH : `NOT (${SQL_IS_AUTH})`);
   }
-
+  if (opts.outcome) {
+    conditions.push(opts.outcome === "failure" ? SQL_IS_FAILURE : `NOT ${SQL_IS_FAILURE}`);
+  }
   const q = opts.search?.trim().toLowerCase() ?? "";
-  const filtered = all
-    .filter((ev) => !opts.category || ev.category === opts.category)
-    .filter((ev) => !opts.outcome || ev.outcome === opts.outcome)
-    .filter((ev) => {
-      if (!q) {
-        return true;
-      }
-      return (
-        ev.action.toLowerCase().includes(q) ||
-        (ev.actorEmail?.toLowerCase().includes(q) ?? false) ||
-        (ev.target?.toLowerCase().includes(q) ?? false) ||
-        (ev.detail?.toLowerCase().includes(q) ?? false) ||
-        (ev.ip?.toLowerCase().includes(q) ?? false)
-      );
-    })
-    .slice(0, safeLimit);
+  if (q) {
+    values.push(q);
+    const p = `?${values.length}`;
+    conditions.push(
+      `(${["action", "actorEmail", "target", "detail", "ip"]
+        .map((col) => `instr(lower(coalesce(${col}, '')), ${p}) > 0`)
+        .join(" OR ")})`,
+    );
+  }
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
 
-  return { events: filtered, summary24h };
+  const [res, matchedRow, summaryRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, action, actorEmail, target, detail, ip, country, userAgent, createdAt
+         FROM audit_log ${where} ORDER BY createdAt DESC LIMIT ?${values.length + 1}`,
+      )
+      .bind(...values, safeLimit)
+      .all<AuditRow>(),
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM audit_log ${where}`)
+      .bind(...values)
+      .first<{ n: number | null }>(),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN ${SQL_IS_FAILURE} THEN 1 ELSE 0 END) AS failed,
+                SUM(CASE WHEN ${SQL_IS_AUTH} THEN 1 ELSE 0 END) AS auth
+         FROM audit_log WHERE createdAt >= ?`,
+      )
+      .bind(cutoff)
+      .first<{ total: number | null; failed: number | null; auth: number | null }>(),
+  ]);
+
+  const total = Number(summaryRow?.total ?? 0);
+  const failed = Number(summaryRow?.failed ?? 0);
+  const auth = Number(summaryRow?.auth ?? 0);
+  return {
+    events: (res.results ?? []).map(hydrate),
+    matched: Number(matchedRow?.n ?? 0),
+    summary24h: { total, succeeded: total - failed, failed, auth, admin: total - auth },
+  };
+}
+
+/** POST /api/audit and `audit.prune`: delete events older than `days` and record who did it. */
+export async function pruneAuditLogged(
+  db: D1DatabaseLike,
+  days: number,
+  actorEmail: string | null,
+  meta?: RequestMeta,
+): Promise<{ deleted: number; days: number }> {
+  const deleted = await pruneAudit(db, days);
+  await logAudit(db, {
+    action: AUDIT_ACTIONS.auditPruned,
+    actorEmail,
+    target: "audit_log",
+    detail: `Removed ${deleted} events older than ${days} days`,
+    meta,
+  });
+  return { deleted, days };
 }

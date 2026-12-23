@@ -11,8 +11,31 @@ export const REMY_ID_ORIGINS = [
   `https://${REMY_ID_WORKERS_HOST}`,
 ] as const;
 export const REMY_ID_ISSUER = `${REMY_ID_ORIGINS[0]}/api/auth`;
+/** Public pages Google's consent screen links to (Branding). */
+export const REMY_ID_HOME_URL = REMY_ID_ORIGINS[0];
+export const REMY_ID_PRIVACY_URL = "https://ubuntusoftware.net/privacy-policy";
 export const REMY_ID_MCP_URL = `${REMY_ID_ORIGINS[0]}/api/mcp`;
 export const REMY_ID_MCP_METADATA_URL = `${REMY_ID_ORIGINS[0]}/.well-known/oauth-protected-resource`;
+/**
+ * The one OAuth client MCP connectors sign in with (Remy ID has no dynamic client registration).
+ * Staff-only: only ADMIN_EMAILS can finish its sign-in. `bun run setup mcp` registers it and keeps
+ * its ID and secret in NodeWarden as MCP_CLIENT_ID / MCP_CLIENT_SECRET (the env var Claude Code reads).
+ */
+export const REMY_ID_MCP_CLIENT_ID = "remy-id-mcp";
+export const REMY_ID_MCP_CLIENT_NAME = "Remy ID MCP";
+/** Fixed loopback port for Claude Code: `claude mcp add --callback-port`. */
+export const REMY_ID_MCP_CALLBACK_PORT = 33_418;
+export const REMY_ID_MCP_REDIRECT_URIS = [
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+  `http://localhost:${REMY_ID_MCP_CALLBACK_PORT}/callback`,
+] as const;
+/** missing: not registered · ok: registered, enabled, staff-only · open: any user can finish its sign-in · disabled. */
+export const MCP_CLIENT_STATES = ["missing", "ok", "open", "disabled"] as const;
+export type McpClientState = (typeof MCP_CLIENT_STATES)[number];
+export const REMY_ID_MCP_SECRET_NAMES = ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"] as const;
+/** How Claude Code connects (reads MCP_CLIENT_SECRET from the environment fnox provides). */
+export const REMY_ID_MCP_CLAUDE_CODE_COMMAND = `fnox exec -- claude mcp add --transport http --client-id ${REMY_ID_MCP_CLIENT_ID} --client-secret --callback-port ${REMY_ID_MCP_CALLBACK_PORT} remy-id ${REMY_ID_ORIGINS[0]}/api/mcp`;
 export const APPLE_TRUSTED_ORIGIN = "https://appleid.apple.com";
 export const APPLE_JWT_MAX_DAYS = 180;
 export const APPLE_JWT_WARN_DAYS = 30;
@@ -22,6 +45,11 @@ export type SocialProviderId = (typeof SOCIAL_PROVIDER_IDS)[number];
 
 export function providerDomains(): Array<string> {
   return REMY_ID_ORIGINS.map((origin) => new URL(origin).host);
+}
+
+/** Google "Authorised domains": the registrable parent of each origin host (drop the first label). */
+export function authorizedDomains(): Array<string> {
+  return [...new Set(providerDomains().map((host) => host.split(".").slice(1).join(".")))];
 }
 
 export function providerRedirectUris(provider: SocialProviderId): Array<string> {

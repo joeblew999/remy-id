@@ -1,13 +1,16 @@
-// `bun run setup:apple`: idempotent guided CLI wizard for Sign in with Apple setup.
-// No secrets are passed as CLI args or printed.
-// - If APPLE_CLIENT_ID and APPLE_CLIENT_SECRET already exist in NodeWarden (Projects/remy-id)
-//   and on the Worker, prints status and exits cleanly (pass `--sync` to force overwrite, `--wizard` to replace).
-// - Otherwise walks step-by-step through Apple Developer Console, copying domains and return URLs
-//   to the macOS clipboard (Cmd+V), then saves both secrets to NodeWarden and syncs to the Worker.
+// `bun run setup apple`: idempotent guided CLI wizard for Sign in with Apple setup.
+// Generates the ES256 client secret JWT locally from your Apple `.p8` key file (no manual jwt tool needed).
+// No private keys or secrets are passed as CLI args or printed.
+import { createSign } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
+  APPLE_JWT_MAX_DAYS,
+  APPLE_TRUSTED_ORIGIN,
   REMY_ID_APP_NAME,
   REMY_ID_PRIMARY_HOST,
   REMY_ID_VAULT_FOLDER,
+  decodeJwtExp,
   providerDomains,
   providerRedirectUris,
   providerSecretNames,
@@ -18,6 +21,7 @@ import {
   putSecret,
   readLine,
   say,
+  stop,
   vaultSet,
   waitEnter,
   workerSecretNames,
@@ -27,6 +31,41 @@ const LIVE_CONFIG_URL = `https://${REMY_ID_PRIMARY_HOST}/api/config`;
 const DOMAINS = providerDomains();
 const REDIRECT_URIS = providerRedirectUris("apple");
 const [ID_KEY, SECRET_KEY] = providerSecretNames("apple");
+
+function base64url(input: Buffer | string): string {
+  return Buffer.from(input).toString("base64url");
+}
+
+function generateAppleClientSecretJwt(params: {
+  privateKeyPem: string;
+  teamId: string;
+  keyId: string;
+  servicesId: string;
+  daysValid?: number;
+}): string {
+  const days = Math.min(Math.max(params.daysValid ?? APPLE_JWT_MAX_DAYS, 1), APPLE_JWT_MAX_DAYS);
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + days * 86_400;
+  const header = base64url(JSON.stringify({ alg: "ES256", kid: params.keyId }));
+  const payload = base64url(
+    JSON.stringify({
+      iss: params.teamId,
+      iat: now,
+      exp,
+      aud: APPLE_TRUSTED_ORIGIN,
+      sub: params.servicesId,
+    }),
+  );
+  const signingInput = `${header}.${payload}`;
+  const signer = createSign("SHA256");
+  signer.update(signingInput);
+  signer.end();
+  const signature = signer.sign({
+    key: params.privateKeyPem,
+    dsaEncoding: "ieee-p1363",
+  });
+  return `${signingInput}.${base64url(signature)}`;
+}
 
 function printSummaryUrls() {
   say("\nSign in with Apple Services ID settings:");
@@ -59,7 +98,7 @@ function runCopyOnlyUrisWizard() {
   say("\nClick Save & Continue in Apple Developer.");
 }
 
-function promptRequired(label: string, hidden: boolean): string {
+function promptRequired(label: string, hidden = false): string {
   while (true) {
     const val = readLine(label, hidden);
     if (!val) {
@@ -70,15 +109,53 @@ function promptRequired(label: string, hidden: boolean): string {
   }
 }
 
+function promptAppleSecret(servicesId: string): string {
+  const mode = readLine(
+    "     Generate ES256 JWT locally from your .p8 file? [Y/n]: ",
+    false,
+  ).toLowerCase();
+  if (mode === "n") {
+    const manual = promptRequired(`     Paste client secret JWT (${SECRET_KEY}, hidden): `, true);
+    if (decodeJwtExp(manual) === null) {
+      say("     warn value does not look like a signed JWT with an exp claim.");
+    }
+    return manual;
+  }
+
+  const rawPath = promptRequired("     Path to downloaded AuthKey_*.p8 file: ", false);
+  const expanded = rawPath.startsWith("~/")
+    ? resolve(process.env.HOME ?? "", rawPath.slice(2))
+    : resolve(rawPath);
+  if (!existsSync(expanded)) {
+    stop(`File not found: ${expanded}`);
+  }
+  const privateKeyPem = readFileSync(expanded, "utf8");
+  const teamId = promptRequired("     Apple Team ID (10 characters): ", false).toUpperCase();
+  const keyId = promptRequired("     Apple Key ID (10 characters from AuthKey_<ID>.p8): ", false).toUpperCase();
+  const jwt = generateAppleClientSecretJwt({
+    privateKeyPem,
+    teamId,
+    keyId,
+    servicesId,
+    daysValid: APPLE_JWT_MAX_DAYS,
+  });
+  const expMs = decodeJwtExp(jwt);
+  if (expMs === null) {
+    stop("Generated JWT failed sanity check (missing exp claim).");
+  }
+  const expDate = new Date(expMs).toISOString().slice(0, 10);
+  say(`ok   generated ${APPLE_JWT_MAX_DAYS}-day ES256 client secret JWT locally (expires ${expDate})`);
+  return jwt;
+}
+
 function runGuidedBrowserWizard(): { clientId: string; clientSecret: string } {
   say("\n=============================================================");
   say("  Remy ID — Guided Sign in with Apple Setup (4 short steps)");
-  say("  We will open each Apple page and copy each value for you.");
-  say("  Just paste with Cmd+V and press Enter to move on.");
+  say("  Generates the 180-day ES256 JWT locally from your .p8 key.");
   say("=============================================================");
 
   say("\nStep 1 of 4 — Register a Services ID");
-  say("     Create a Services ID, enable Sign in with Apple, and note the identifier.");
+  say("     Create a Services ID, enable Sign in with Apple, and note its identifier.");
   openUrl(
     "https://developer.apple.com/account/resources/identifiers/list/serviceId",
     "Apple Developer Services IDs",
@@ -96,17 +173,17 @@ function runGuidedBrowserWizard(): { clientId: string; clientSecret: string } {
     waitEnter("     Paste in Apple Developer, then press Enter... ");
   }
 
-  say("\nStep 3 of 4 — Create a Sign in with Apple Key (.p8)");
-  say("     Enable Sign in with Apple on the key, download the .p8, and generate a client secret JWT.");
+  say("\nStep 3 of 4 — Download a Sign in with Apple Key (.p8)");
+  say("     Enable Sign in with Apple on the key and download AuthKey_<KEY_ID>.p8.");
   openUrl("https://developer.apple.com/account/resources/authkeys/list", "Apple Developer Keys");
   copyValue(`${REMY_ID_APP_NAME} OAuth`, "Key name");
-  waitEnter("     When you have your Services ID and JWT client secret ready, press Enter... ");
+  waitEnter("     Once the .p8 file is downloaded, press Enter... ");
 
-  say(`\nStep 4 of 4 — Save ${ID_KEY} & ${SECRET_KEY}`);
-  say(`     Nothing will be printed back. Both go straight into NodeWarden (${REMY_ID_VAULT_FOLDER})`);
+  say(`\nStep 4 of 4 — Generate JWT & save ${ID_KEY} / ${SECRET_KEY}`);
+  say(`     Nothing sensitive is printed. Both go straight into NodeWarden (${REMY_ID_VAULT_FOLDER})`);
   say("     and your Cloudflare Worker.");
   const clientId = promptRequired(`     Paste Services ID (${ID_KEY}): `, false);
-  const clientSecret = promptRequired(`     Paste client secret JWT (${SECRET_KEY}, hidden): `, true);
+  const clientSecret = promptAppleSecret(clientId);
   return { clientId, clientSecret };
 }
 
@@ -154,12 +231,15 @@ async function main() {
     !forceSync &&
     !forceWizard
   ) {
+    const expMs = decodeJwtExp(clientSecret);
+    const daysMsg =
+      expMs !== null ? ` (JWT expires in ${Math.floor((expMs - Date.now()) / 86_400_000)}d)` : "";
     say(
-      `ok   ${ID_KEY} and ${SECRET_KEY} already in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker`,
+      `ok   ${ID_KEY} and ${SECRET_KEY} already in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker${daysMsg}`,
     );
     await verifyLiveAppleEnabled();
     say(
-      "\nTip: run `bun run setup:apple:open` to update URLs or `bun run setup:apple -- --wizard` to replace the key.",
+      "\nTip: run `bun run setup apple -- --open` to update URLs or `bun run setup apple -- --wizard` to rotate the JWT.",
     );
     return;
   }

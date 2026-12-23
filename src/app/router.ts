@@ -1,20 +1,23 @@
 // oRPC router implementation for remy-id.
-// Returns live readiness flags + canonical URLs/steps for Google and Apple setup.
-// Never returns secret values over HTTP — only key names and booleans.
+// Returns live readiness flags + canonical URLs/steps + safe public metadata for Google and Apple.
+// Never returns secret values over HTTP — only key names, booleans, public GCP project prefix, and JWT expiry.
 import { implement } from "@orpc/server";
 import { contract } from "../contract";
-import type { ChecklistItem, ProviderSetup } from "../contract";
+import type { ChecklistItem, NextAction, ProviderSetup } from "../contract";
 import { isAdminEmail } from "../lib/admin";
 import {
+  APPLE_JWT_WARN_DAYS,
   REMY_ID_APP_NAME,
   REMY_ID_CLIENT_NAME,
   REMY_ID_ISSUER,
   REMY_ID_ORIGINS,
   REMY_ID_VAULT_FOLDER,
-  hasNonEmptyStringProp,
+  decodeJwtExp,
+  parseGcpProjectNumber,
   providerDomains,
   providerRedirectUris,
   providerSecretNames,
+  readStringProp,
 } from "../lib/setup-spec";
 
 const ORIGINS = [...REMY_ID_ORIGINS];
@@ -25,15 +28,16 @@ export interface RpcContext {
   env: unknown;
 }
 
-async function readEnvFlag(env: unknown, key: string): Promise<boolean> {
-  if (hasNonEmptyStringProp(env, key)) {
-    return true;
+async function readEnvValue(env: unknown, key: string): Promise<string> {
+  const direct = readStringProp(env, key);
+  if (direct) {
+    return direct;
   }
   try {
     const { env: voidEnv } = await import("void/env");
-    return hasNonEmptyStringProp(voidEnv, key);
+    return readStringProp(voidEnv, key);
   } catch {
-    return false;
+    return "";
   }
 }
 
@@ -60,28 +64,39 @@ function resolveProviderState(
 }
 
 function buildGoogleProvider(
-  hasId: boolean,
+  clientId: string,
   hasSecret: boolean,
   adminEmail: string | null,
 ): ProviderSetup {
   const secretNames = providerSecretNames("google");
   const redirectUris = providerRedirectUris("google");
+  const hasId = clientId.length > 0;
   const { state, configuredKeys, missingKeys } = resolveProviderState(
     hasId,
     hasSecret,
     secretNames,
   );
+  const projectNumber = hasId ? parseGcpProjectNumber(clientId) : null;
+  const hint = projectNumber ? `GCP project ${projectNumber}` : null;
+  const warning =
+    state === "enabled" && hasId && !clientId.endsWith(".apps.googleusercontent.com")
+      ? "GOOGLE_CLIENT_ID does not end with .apps.googleusercontent.com — double-check the value."
+      : null;
+
   return {
     id: "google",
     name: "Google Sign-In",
+    required: false,
     state,
     vaultFolder: REMY_ID_VAULT_FOLDER,
     secretNames,
     configuredKeys,
     missingKeys,
+    hint,
+    warning,
     callbackUrl: redirectUris[0],
-    setupCommand: "bun run setup:google -- --sync",
-    openCommand: "bun run setup:google:open",
+    setupCommand: "bun run setup google",
+    openCommand: "bun run setup google -- --open",
     steps: [
       {
         id: "google-project",
@@ -136,41 +151,63 @@ function buildGoogleProvider(
         actionLabel: null,
         actionUrl: null,
         fields: [
-          { label: "Guided CLI", value: "bun run setup:google -- --sync" },
-          { label: "Update URLs", value: "bun run setup:google:open" },
-          { label: "Verify live", value: "bun run smoke" },
+          { label: "Run setup", value: "bun run setup google" },
+          { label: "Check drift", value: "bun run doctor" },
         ],
       },
     ],
   };
 }
 
-function buildAppleProvider(hasId: boolean, hasSecret: boolean): ProviderSetup {
+function buildAppleProvider(hasId: boolean, clientSecret: string): ProviderSetup {
   const secretNames = providerSecretNames("apple");
   const redirectUris = providerRedirectUris("apple");
+  const hasSecret = clientSecret.length > 0;
   const { state, configuredKeys, missingKeys } = resolveProviderState(
     hasId,
     hasSecret,
     secretNames,
   );
+
+  const expMs = hasSecret ? decodeJwtExp(clientSecret) : null;
+  let hint: string | null = null;
+  let warning: string | null = null;
+  if (expMs !== null) {
+    const daysLeft = Math.floor((expMs - Date.now()) / 86_400_000);
+    if (daysLeft < 0) {
+      hint = `JWT expired ${Math.abs(daysLeft)}d ago`;
+      warning = "APPLE_CLIENT_SECRET JWT has expired — run `bun run setup apple -- --wizard` to rotate it.";
+    } else {
+      hint = `JWT expires in ${daysLeft}d`;
+      if (daysLeft <= APPLE_JWT_WARN_DAYS) {
+        warning = `APPLE_CLIENT_SECRET JWT expires in ${daysLeft} days — rotate it soon with \`bun run setup apple -- --wizard\`.`;
+      }
+    }
+  } else if (state === "enabled") {
+    warning = "APPLE_CLIENT_SECRET does not look like a signed JWT (expected ES256 client secret).";
+  }
+
   return {
     id: "apple",
     name: "Sign in with Apple",
+    required: false,
     state,
     vaultFolder: REMY_ID_VAULT_FOLDER,
     secretNames,
     configuredKeys,
     missingKeys,
+    hint,
+    warning,
     callbackUrl: redirectUris[0],
-    setupCommand: "bun run setup:apple -- --sync",
-    openCommand: "bun run setup:apple:open",
+    setupCommand: "bun run setup apple",
+    openCommand: "bun run setup apple -- --open",
     steps: [
       {
         id: "apple-service-id",
         number: "01",
         title: "Register a Services ID in Apple Developer",
         description:
-          "Create a Services ID for Remy ID, enable Sign in with Apple, and use the identifier value as APPLE_CLIENT_ID.",
+          "Create a Services ID for Remy ID, enable Sign in with Apple, and note its identifier as APPLE_CLIENT_ID.",
         actionLabel: "Apple Developer",
         actionUrl: "https://developer.apple.com/account/resources/identifiers/list/serviceId",
         fields: [{ label: "Description", value: REMY_ID_APP_NAME }],
@@ -191,9 +228,9 @@ function buildAppleProvider(hasId: boolean, hasSecret: boolean): ProviderSetup {
       {
         id: "apple-key",
         number: "03",
-        title: "Create a Sign in with Apple key & JWT secret",
+        title: "Download a Sign in with Apple key (.p8)",
         description:
-          "Create a private key (.p8) with Sign in with Apple enabled, then generate the client secret JWT for APPLE_CLIENT_SECRET (Apple caps lifetime at 6 months).",
+          "Create a private key with Sign in with Apple enabled and download the .p8 file. Note your Team ID and Key ID — the CLI generates the ES256 JWT locally.",
         actionLabel: "Apple Keys",
         actionUrl: "https://developer.apple.com/account/resources/authkeys/list",
         fields: [{ label: "Key name", value: `${REMY_ID_APP_NAME} OAuth` }],
@@ -201,18 +238,67 @@ function buildAppleProvider(hasId: boolean, hasSecret: boolean): ProviderSetup {
       {
         id: "apple-cli",
         number: "04",
-        title: "Save secrets via CLI (NodeWarden + Worker)",
-        description: `Stores ${secretNames.join(" and ")} in NodeWarden (${REMY_ID_VAULT_FOLDER}) and syncs them to Cloudflare. Never paste secrets into the browser.`,
+        title: "Generate JWT & save secrets via CLI",
+        description: `Builds the 180-day ES256 JWT locally from your .p8 file, stores ${secretNames.join(" and ")} in NodeWarden (${REMY_ID_VAULT_FOLDER}), and syncs to Cloudflare.`,
         actionLabel: null,
         actionUrl: null,
         fields: [
-          { label: "Guided CLI", value: "bun run setup:apple -- --sync" },
-          { label: "Update URLs", value: "bun run setup:apple:open" },
-          { label: "Verify live", value: "bun run smoke" },
+          { label: "Run setup", value: "bun run setup apple" },
+          { label: "Check drift", value: "bun run doctor" },
         ],
       },
     ],
   };
+}
+
+function computeNextAction(
+  turnstileEnabled: boolean,
+  google: ProviderSetup,
+  apple: ProviderSetup,
+): NextAction | null {
+  if (!turnstileEnabled) {
+    return {
+      title: "Enable Turnstile bot protection",
+      reason: "Required to protect passwordless email code requests on /sign-in.",
+      command: "bun run setup turnstile",
+    };
+  }
+  if (apple.warning && apple.state === "enabled") {
+    return {
+      title: "Rotate Apple Sign-In secret",
+      reason: apple.warning,
+      command: "bun run setup apple -- --wizard",
+    };
+  }
+  if (google.state === "partial") {
+    return {
+      title: "Finish Google Sign-In setup",
+      reason: `Missing ${google.missingKeys.join(", ")}.`,
+      command: "bun run setup google",
+    };
+  }
+  if (apple.state === "partial") {
+    return {
+      title: "Finish Sign in with Apple setup",
+      reason: `Missing ${apple.missingKeys.join(", ")}.`,
+      command: "bun run setup apple",
+    };
+  }
+  if (google.state === "not_configured") {
+    return {
+      title: "Connect Google Sign-In (optional)",
+      reason: "Adds one-tap Google login alongside email codes.",
+      command: "bun run setup google",
+    };
+  }
+  if (apple.state === "not_configured") {
+    return {
+      title: "Connect Sign in with Apple (optional)",
+      reason: "Adds Sign in with Apple with local .p8 → ES256 JWT generation.",
+      command: "bun run setup apple",
+    };
+  }
+  return null;
 }
 
 const os = implement(contract).$context<RpcContext>();
@@ -220,55 +306,71 @@ const os = implement(contract).$context<RpcContext>();
 export const router = os.router({
   setup: {
     status: os.setup.status.handler(async ({ context }) => {
-      const [turnstileEnabled, googleId, googleSecret, appleId, appleSecret, staff] =
+      const [turnstileSiteKey, googleId, googleSecret, appleId, appleSecret, staff] =
         await Promise.all([
-          readEnvFlag(context.env, "TURNSTILE_SITE_KEY"),
-          readEnvFlag(context.env, "GOOGLE_CLIENT_ID"),
-          readEnvFlag(context.env, "GOOGLE_CLIENT_SECRET"),
-          readEnvFlag(context.env, "APPLE_CLIENT_ID"),
-          readEnvFlag(context.env, "APPLE_CLIENT_SECRET"),
+          readEnvValue(context.env, "TURNSTILE_SITE_KEY"),
+          readEnvValue(context.env, "GOOGLE_CLIENT_ID"),
+          readEnvValue(context.env, "GOOGLE_CLIENT_SECRET"),
+          readEnvValue(context.env, "APPLE_CLIENT_ID"),
+          readEnvValue(context.env, "APPLE_CLIENT_SECRET"),
           context.userEmail ? isAdminEmail(context.userEmail) : Promise.resolve(false),
         ]);
+      const turnstileEnabled = turnstileSiteKey.length > 0;
       const adminEmail = staff ? context.userEmail : null;
-      const google = buildGoogleProvider(googleId, googleSecret, adminEmail);
-      const apple = buildAppleProvider(appleId, appleSecret);
+      const google = buildGoogleProvider(googleId, googleSecret.length > 0, adminEmail);
+      const apple = buildAppleProvider(appleId.length > 0, appleSecret);
 
       const readiness: Array<ChecklistItem> = [
         {
           id: "email-otp",
           label: "Email OTP",
+          tier: "required",
           done: true,
           detail: "Always enabled (6-digit passwordless sign-in)",
+          command: null,
         },
         {
           id: "turnstile",
           label: "Turnstile bot check",
+          tier: "required",
           done: turnstileEnabled,
-          detail: turnstileEnabled ? "Enabled on /sign-in" : "Run: bun run setup:turnstile",
+          detail: turnstileEnabled ? "Enabled on /sign-in" : "Not configured yet",
+          command: turnstileEnabled ? null : "bun run setup turnstile",
         },
         {
           id: "google",
           label: "Google Sign-In",
+          tier: "optional",
           done: google.state === "enabled",
           detail:
             google.state === "enabled"
-              ? "Enabled"
+              ? google.hint
+                ? `Enabled · ${google.hint}`
+                : "Enabled"
               : google.state === "partial"
                 ? `Partial — missing ${google.missingKeys.join(", ")}`
-                : "Not configured — run: bun run setup:google -- --sync",
+                : "Not configured",
+          command: google.state === "enabled" ? null : "bun run setup google",
         },
         {
           id: "apple",
           label: "Sign in with Apple",
+          tier: "optional",
           done: apple.state === "enabled",
           detail:
             apple.state === "enabled"
-              ? "Enabled"
+              ? apple.hint
+                ? `Enabled · ${apple.hint}`
+                : "Enabled"
               : apple.state === "partial"
                 ? `Partial — missing ${apple.missingKeys.join(", ")}`
-                : "Optional — run: bun run setup:apple -- --sync",
+                : "Not configured",
+          command: apple.state === "enabled" ? null : "bun run setup apple",
         },
       ];
+
+      const requiredItems = readiness.filter((item) => item.tier === "required");
+      const optionalItems = readiness.filter((item) => item.tier === "optional");
 
       return {
         issuer: REMY_ID_ISSUER,
@@ -279,9 +381,12 @@ export const router = os.router({
         adminEmail,
         readiness,
         progress: {
-          completed: readiness.filter((item) => item.done).length,
-          total: readiness.length,
+          requiredCompleted: requiredItems.filter((item) => item.done).length,
+          requiredTotal: requiredItems.length,
+          optionalCompleted: optionalItems.filter((item) => item.done).length,
+          optionalTotal: optionalItems.length,
         },
+        nextAction: computeNextAction(turnstileEnabled, google, apple),
         providers: [google, apple],
       };
     }),

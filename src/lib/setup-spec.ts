@@ -12,6 +12,8 @@ export const REMY_ID_ORIGINS = [
 ] as const;
 export const REMY_ID_ISSUER = `${REMY_ID_ORIGINS[0]}/api/auth`;
 export const APPLE_TRUSTED_ORIGIN = "https://appleid.apple.com";
+export const APPLE_JWT_MAX_DAYS = 180;
+export const APPLE_JWT_WARN_DAYS = 30;
 
 export const SOCIAL_PROVIDER_IDS = ["google", "apple"] as const;
 export type SocialProviderId = (typeof SOCIAL_PROVIDER_IDS)[number];
@@ -29,6 +31,33 @@ export function providerSecretNames(provider: SocialProviderId): [string, string
     return ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"];
   }
   return ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"];
+}
+
+/** Extracts the public numeric GCP project prefix from a Google OAuth Client ID (never a secret). */
+export function parseGcpProjectNumber(clientId: string): string | null {
+  const match = clientId.trim().match(/^(\d+)-/);
+  return match ? match[1] : null;
+}
+
+/** Reads the `exp` claim (epoch ms) from a JWT payload without returning or exposing the token. */
+export function decodeJwtExp(token: string): number | null {
+  const parts = token.trim().split(".");
+  if (parts.length !== 3) {
+    return null;
+  }
+  try {
+    const b64 = parts[1].replaceAll("-", "+").replaceAll("_", "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const json = atob(padded);
+    const parsed: unknown = JSON.parse(json);
+    if (typeof parsed !== "object" || parsed === null || !("exp" in parsed)) {
+      return null;
+    }
+    const exp = Reflect.get(parsed, "exp");
+    return typeof exp === "number" && Number.isFinite(exp) ? exp * 1000 : null;
+  } catch {
+    return null;
+  }
 }
 
 export function readStringProp(obj: unknown, key: string): string {

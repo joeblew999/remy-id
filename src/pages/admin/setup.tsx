@@ -1,13 +1,11 @@
 // Integrated Admin Setup Guide powered by oRPC (`rpc.setup.status`).
-// Shows live idempotent readiness progress (X / Y configured) from nothing to ready
-// for Email OTP, Turnstile, Google Sign-In, and Sign in with Apple.
-// Secret *values* never cross the browser — only key names, booleans, and URLs.
+// Single rule: Web GUI = live status, warnings, and copy-ready URLs.
+// Terminal (`bun run setup`) = save secrets to NodeWarden, sync to Cloudflare, and check drift.
+// Secret *values* never cross the browser — only key names, booleans, public hints, and URLs.
 import { useEffect, useState } from "react";
 import { AdminNav } from "../../components/AdminNav";
 import type { MeResponse, ProviderSetup, SetupStatus } from "../../contract";
 import { rpc } from "../../lib/rpc-client";
-
-const STORAGE_KEY = "remy_id_setup_steps_v2";
 
 function CopyRow({ label, value }: { label?: string; value: string }) {
   const [copied, setCopied] = useState(false);
@@ -33,31 +31,6 @@ function CopyRow({ label, value }: { label?: string; value: string }) {
   );
 }
 
-function loadSavedSteps(): Record<string, boolean> {
-  if (typeof window === "undefined") {
-    return {};
-  }
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return {};
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return {};
-    }
-    const out: Record<string, boolean> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === "boolean") {
-        out[k] = v;
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
 function stateBadge(state: ProviderSetup["state"]) {
   if (state === "enabled") {
     return <span className="badge-ok">Enabled</span>;
@@ -71,10 +44,54 @@ function stateBadge(state: ProviderSetup["state"]) {
   return <span className="badge-accent">Not configured</span>;
 }
 
+function ProgressBar({
+  label,
+  completed,
+  total,
+}: {
+  label: string;
+  completed: number;
+  total: number;
+}) {
+  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+  return (
+    <div style={{ marginBottom: "12px" }}>
+      <div className="hub-section-head" style={{ marginBottom: "6px" }}>
+        <span className="small">{label}</span>
+        <span className="small muted mono">
+          {completed}/{total} ({pct}%)
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={completed}
+        style={{
+          width: "100%",
+          height: "8px",
+          background: "var(--surface-2, #ebe5dc)",
+          borderRadius: "999px",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            width: `${pct}%`,
+            height: "100%",
+            background: completed === total ? "var(--accent, #1f5c4d)" : "var(--ink, #1f1b16)",
+            transition: "width 180ms ease",
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 export default function AdminSetupPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
   const [setup, setSetup] = useState<SetupStatus | null>(null);
-  const [done, setDone] = useState<Record<string, boolean>>(loadSavedSteps);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
@@ -145,32 +162,6 @@ export default function AdminSetupPage() {
     };
   }, []);
 
-  function toggle(stepId: string) {
-    setDone((prev) => {
-      const next = { ...prev, [stepId]: !prev[stepId] };
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors.
-      }
-      return next;
-    });
-  }
-
-  function resetChecklist() {
-    setDone({});
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors.
-    }
-  }
-
-  const readinessPct =
-    setup && setup.progress.total > 0
-      ? Math.round((setup.progress.completed / setup.progress.total) * 100)
-      : 0;
-
   return (
     <div className="hub-page">
       <div className="auth-header-block">
@@ -180,8 +171,9 @@ export default function AdminSetupPage() {
         </span>
         <h1 className="auth-h1">Setup guide</h1>
         <p className="auth-lead">
-          Live provider readiness driven by the shared oRPC contract. Secrets stay in NodeWarden and
-          are synced only through the CLI — never pasted into the browser.
+          <strong>Web GUI</strong> shows live status, warnings, and copy-ready URLs.{" "}
+          <strong>Terminal</strong> (<code>bun run setup</code>) saves secrets to NodeWarden, checks
+          drift, and syncs to Cloudflare.
         </p>
       </div>
 
@@ -207,61 +199,60 @@ export default function AdminSetupPage() {
 
           <div className="hub-section-head">
             <AdminNav current="/admin/setup" />
-            <div className="row-actions">
-              {Object.values(done).some(Boolean) ? (
-                <button type="button" className="link-btn small" onClick={resetChecklist}>
-                  Reset checkboxes
-                </button>
-              ) : null}
-              <button type="button" className="btn sm" onClick={() => void load()}>
-                Refresh status
-              </button>
-            </div>
+            <button type="button" className="btn sm" onClick={() => void load()}>
+              Refresh status
+            </button>
           </div>
 
+          {setup?.nextAction ? (
+            <section className="hub-section" aria-label="Next recommended action">
+              <div className="client-create-card">
+                <div className="hub-section-head">
+                  <div className="client-title-group">
+                    <span className="badge-accent">Next action</span>
+                    <span className="client-name">{setup.nextAction.title}</span>
+                  </div>
+                </div>
+                <p className="small muted">{setup.nextAction.reason}</p>
+                <CopyRow label="Run in terminal" value={setup.nextAction.command} />
+              </div>
+            </section>
+          ) : null}
+
           {setup ? (
-            <section className="hub-section" aria-label="Overall setup readiness">
+            <section className="hub-section" aria-label="Readiness overview">
               <div className="hub-section-head">
-                <h2 className="hub-section-title">Overall progress</h2>
-                <span className="small muted mono">
-                  {setup.progress.completed}/{setup.progress.total} ready ({readinessPct}%)
-                </span>
+                <h2 className="hub-section-title">Readiness</h2>
+                <span className="small muted">To detect NodeWarden drift, run bun run doctor</span>
               </div>
-              <div
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={setup.progress.total}
-                aria-valuenow={setup.progress.completed}
-                style={{
-                  width: "100%",
-                  height: "8px",
-                  background: "var(--surface-2, #ebe5dc)",
-                  borderRadius: "999px",
-                  overflow: "hidden",
-                  marginBottom: "14px",
-                }}
-              >
-                <div
-                  style={{
-                    width: `${readinessPct}%`,
-                    height: "100%",
-                    background: "var(--accent, #1f5c4d)",
-                    transition: "width 180ms ease",
-                  }}
-                />
-              </div>
-              <div className="session-list">
+
+              <ProgressBar
+                label="Required to run in production"
+                completed={setup.progress.requiredCompleted}
+                total={setup.progress.requiredTotal}
+              />
+              <ProgressBar
+                label="Optional social providers"
+                completed={setup.progress.optionalCompleted}
+                total={setup.progress.optionalTotal}
+              />
+
+              <div className="session-list" style={{ marginTop: "14px" }}>
                 {setup.readiness.map((item) => (
                   <div key={item.id} className="session-row">
                     <div className="list-body">
                       <div className="row-actions">
                         <span className="list-title">{item.label}</span>
-                        <span className={item.done ? "badge-ok" : "badge-muted"}>
+                        <span className={item.tier === "required" ? "badge-muted" : "badge-muted"}>
+                          {item.tier}
+                        </span>
+                        <span className={item.done ? "badge-ok" : "badge-accent"}>
                           {item.done ? "Ready" : "Pending"}
                         </span>
                       </div>
                       <span className="list-desc">{item.detail}</span>
                     </div>
+                    {item.command ? <code className="small mono muted">{item.command}</code> : null}
                   </div>
                 ))}
               </div>
@@ -269,93 +260,95 @@ export default function AdminSetupPage() {
           ) : null}
 
           {setup?.providers.map((provider) => {
-            const completed = provider.steps.filter((s) => Boolean(done[s.id])).length;
+            const shouldExpand = provider.state !== "enabled" || Boolean(provider.warning);
             return (
               <section
                 key={provider.id}
                 className="hub-section"
                 aria-label={`${provider.name} setup`}
               >
-                <div className="hub-section-head">
-                  <div className="client-title-group">
-                    <h2 className="hub-section-title">{provider.name}</h2>
-                    {stateBadge(provider.state)}
-                  </div>
-                  <span className="small muted mono">
-                    {provider.state === "enabled"
-                      ? "All keys set"
-                      : `${completed}/${provider.steps.length} steps checked`}
-                  </span>
-                </div>
+                <details open={shouldExpand}>
+                  <summary
+                    className="hub-section-head"
+                    style={{ cursor: "pointer", listStyle: "none" }}
+                  >
+                    <div className="client-title-group">
+                      <h2 className="hub-section-title">{provider.name}</h2>
+                      {stateBadge(provider.state)}
+                      {provider.hint ? (
+                        <span className="badge-muted mono">{provider.hint}</span>
+                      ) : null}
+                    </div>
+                    <span className="small muted">
+                      {shouldExpand ? "Details" : "Show URLs & commands"}
+                    </span>
+                  </summary>
 
-                <p className="small muted">
-                  NodeWarden folder: <code>{provider.vaultFolder}</code> · Configured:{" "}
-                  {provider.configuredKeys.length > 0 ? (
-                    provider.configuredKeys.map((name, i) => (
-                      <span key={name}>
-                        {i > 0 ? ", " : ""}
-                        <code>{name}</code>
-                      </span>
-                    ))
-                  ) : (
-                    <span>none</span>
-                  )}
-                  {provider.missingKeys.length > 0 ? (
-                    <>
-                      {" "}
-                      · Missing:{" "}
-                      {provider.missingKeys.map((name, i) => (
-                        <span key={name}>
-                          {i > 0 ? ", " : ""}
-                          <code>{name}</code>
-                        </span>
-                      ))}
-                    </>
-                  ) : null}
-                </p>
+                  <div style={{ marginTop: "12px" }}>
+                    {provider.warning ? (
+                      <p className="err" role="alert">
+                        {provider.warning}
+                      </p>
+                    ) : null}
 
-                <div className="setup-list">
-                  {provider.steps.map((step) => {
-                    const checked = provider.state === "enabled" || Boolean(done[step.id]);
-                    return (
-                      <article
-                        key={step.id}
-                        className={`setup-step${checked ? " setup-step-done" : ""}`}
-                      >
-                        <div className="setup-step-head">
-                          <label className="setup-check">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={provider.state === "enabled"}
-                              onChange={() => toggle(step.id)}
+                    <p className="small muted">
+                      NodeWarden folder: <code>{provider.vaultFolder}</code> · Configured:{" "}
+                      {provider.configuredKeys.length > 0 ? (
+                        provider.configuredKeys.map((name, i) => (
+                          <span key={name}>
+                            {i > 0 ? ", " : ""}
+                            <code>{name}</code>
+                          </span>
+                        ))
+                      ) : (
+                        <span>none</span>
+                      )}
+                      {provider.missingKeys.length > 0 ? (
+                        <>
+                          {" "}
+                          · Missing:{" "}
+                          {provider.missingKeys.map((name, i) => (
+                            <span key={name}>
+                              {i > 0 ? ", " : ""}
+                              <code>{name}</code>
+                            </span>
+                          ))}
+                        </>
+                      ) : null}
+                    </p>
+
+                    <div className="setup-list" style={{ marginTop: "10px" }}>
+                      {provider.steps.map((step) => (
+                        <article key={step.id} className="setup-step">
+                          <div className="setup-step-head">
+                            <div className="row-actions">
+                              <span className="step-n">{step.number}</span>
+                              <span className="client-name">{step.title}</span>
+                            </div>
+                            {step.actionUrl && step.actionLabel ? (
+                              <a
+                                href={step.actionUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn sm"
+                              >
+                                {step.actionLabel}
+                              </a>
+                            ) : null}
+                          </div>
+                          <p className="small muted">{step.description}</p>
+                          {step.fields.map((field) => (
+                            <CopyRow
+                              key={`${step.id}:${field.label}`}
+                              label={field.label}
+                              value={field.value}
                             />
-                            <span className="step-n">{step.number}</span>
-                            <span className="client-name">{step.title}</span>
-                          </label>
-                          {step.actionUrl && step.actionLabel ? (
-                            <a
-                              href={step.actionUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn sm"
-                            >
-                              {step.actionLabel}
-                            </a>
-                          ) : null}
-                        </div>
-                        <p className="small muted">{step.description}</p>
-                        {step.fields.map((field) => (
-                          <CopyRow
-                            key={`${step.id}:${field.label}`}
-                            label={field.label}
-                            value={field.value}
-                          />
-                        ))}
-                      </article>
-                    );
-                  })}
-                </div>
+                          ))}
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                </details>
               </section>
             );
           })}

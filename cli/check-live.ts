@@ -63,24 +63,38 @@ if (!rpcRes.ok) {
 }
 const rpcData = (await rpcRes.json()) as {
   json?: {
-    progress?: { completed: number; total: number };
-    readiness?: Array<{ label: string; done: boolean; detail: string }>;
-    providers?: Array<{ id: string; state: string; missingKeys?: Array<string> }>;
+    progress?: {
+      requiredCompleted: number;
+      requiredTotal: number;
+      optionalCompleted: number;
+      optionalTotal: number;
+    };
+    nextAction?: { title: string; command: string } | null;
+    readiness?: Array<{ label: string; tier: string; done: boolean; detail: string }>;
+    providers?: Array<{ id: string; state: string; hint?: string | null; missingKeys?: Array<string> }>;
   };
 };
 const providers = rpcData.json?.providers ?? [];
 say(
   `OK /api/rpc/setup/status providers: ${providers
-    .map((p) =>
-      p.missingKeys && p.missingKeys.length > 0 && p.state === "partial"
-        ? `${p.id}=${p.state}(missing:${p.missingKeys.join("+")})`
-        : `${p.id}=${p.state}`,
-    )
+    .map((p) => {
+      const baseLabel =
+        p.missingKeys && p.missingKeys.length > 0 && p.state === "partial"
+          ? `${p.id}=${p.state}(missing:${p.missingKeys.join("+")})`
+          : `${p.id}=${p.state}`;
+      return p.hint ? `${baseLabel}[${p.hint}]` : baseLabel;
+    })
     .join(", ")}`,
 );
-if (rpcData.json?.progress) {
-  say(`OK Setup progress: ${rpcData.json.progress.completed}/${rpcData.json.progress.total} ready`);
+const p = rpcData.json?.progress;
+if (p) {
+  say(
+    `OK Progress: required ${p.requiredCompleted}/${p.requiredTotal} ready · optional social ${p.optionalCompleted}/${p.optionalTotal} enabled`,
+  );
 }
 for (const item of rpcData.json?.readiness ?? []) {
-  say(`   [${item.done ? "x" : " "}] ${item.label} — ${item.detail}`);
+  say(`   [${item.done ? "x" : " "}] (${item.tier}) ${item.label} — ${item.detail}`);
+}
+if (rpcData.json?.nextAction) {
+  say(`   Next: ${rpcData.json.nextAction.title} -> ${rpcData.json.nextAction.command}`);
 }

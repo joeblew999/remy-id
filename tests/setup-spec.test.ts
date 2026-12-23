@@ -4,7 +4,9 @@ import {
   REMY_ID_ISSUER,
   REMY_ID_ORIGINS,
   REMY_ID_VAULT_FOLDER,
+  decodeJwtExp,
   hasNonEmptyStringProp,
+  parseGcpProjectNumber,
   providerDomains,
   providerRedirectUris,
   providerSecretNames,
@@ -21,6 +23,17 @@ describe("setup-spec SSOT", () => {
     expect(providerSecretNames("apple")).toEqual(["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"]);
   });
 
+  it("extracts public GCP project number and decodes JWT exp safely", () => {
+    expect(parseGcpProjectNumber("123456789012-example-client")).toBe("123456789012");
+    expect(parseGcpProjectNumber("not-a-google-id")).toBeNull();
+
+    const expSeconds = 2_000_000_000;
+    const fakeHeader = Buffer.from(JSON.stringify({ alg: "ES256" })).toString("base64url");
+    const fakePayload = Buffer.from(JSON.stringify({ exp: expSeconds })).toString("base64url");
+    expect(decodeJwtExp(`${fakeHeader}.${fakePayload}.sig`)).toBe(expSeconds * 1000);
+    expect(decodeJwtExp("not-a-jwt")).toBeNull();
+  });
+
   it("narrows non-empty string properties safely", () => {
     expect(hasNonEmptyStringProp({ key: "value" }, "key")).toBe(true);
     expect(hasNonEmptyStringProp({ key: "   " }, "key")).toBe(false);
@@ -28,7 +41,7 @@ describe("setup-spec SSOT", () => {
     expect(hasNonEmptyStringProp(null, "key")).toBe(false);
   });
 
-  it("validates SetupStatusSchema payload shape with readiness and partial state", () => {
+  it("validates SetupStatusSchema payload shape with required/optional progress and nextAction", () => {
     const parsed = SetupStatusSchema.safeParse({
       issuer: REMY_ID_ISSUER,
       origins: [...REMY_ID_ORIGINS],
@@ -37,35 +50,65 @@ describe("setup-spec SSOT", () => {
       turnstileEnabled: true,
       adminEmail: null,
       readiness: [
-        { id: "email-otp", label: "Email OTP", done: true, detail: "Ready" },
-        { id: "google", label: "Google Sign-In", done: false, detail: "Partial" },
+        {
+          id: "email-otp",
+          label: "Email OTP",
+          tier: "required",
+          done: true,
+          detail: "Ready",
+          command: null,
+        },
+        {
+          id: "google",
+          label: "Google Sign-In",
+          tier: "optional",
+          done: false,
+          detail: "Partial",
+          command: "bun run setup google",
+        },
       ],
-      progress: { completed: 1, total: 2 },
+      progress: {
+        requiredCompleted: 1,
+        requiredTotal: 1,
+        optionalCompleted: 0,
+        optionalTotal: 1,
+      },
+      nextAction: {
+        title: "Finish Google Sign-In setup",
+        reason: "Missing GOOGLE_CLIENT_SECRET.",
+        command: "bun run setup google",
+      },
       providers: [
         {
           id: "google",
           name: "Google Sign-In",
+          required: false,
           state: "partial",
           vaultFolder: REMY_ID_VAULT_FOLDER,
           secretNames: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
           configuredKeys: ["GOOGLE_CLIENT_ID"],
           missingKeys: ["GOOGLE_CLIENT_SECRET"],
+          hint: "GCP project 123456789012",
+          warning: null,
           callbackUrl: providerRedirectUris("google")[0],
-          setupCommand: "bun run setup:google -- --sync",
-          openCommand: "bun run setup:google:open",
+          setupCommand: "bun run setup google",
+          openCommand: "bun run setup google -- --open",
           steps: [],
         },
         {
           id: "apple",
           name: "Sign in with Apple",
+          required: false,
           state: "not_configured",
           vaultFolder: REMY_ID_VAULT_FOLDER,
           secretNames: ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
           configuredKeys: [],
           missingKeys: ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
+          hint: null,
+          warning: null,
           callbackUrl: providerRedirectUris("apple")[0],
-          setupCommand: "bun run setup:apple -- --sync",
-          openCommand: "bun run setup:apple:open",
+          setupCommand: "bun run setup apple",
+          openCommand: "bun run setup apple -- --open",
           steps: [],
         },
       ],

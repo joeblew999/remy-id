@@ -1,11 +1,12 @@
 // Single source of truth for remy-id's admin/setup API (oRPC contract).
 // Shared by the Admin Setup Guide UI (/admin/setup), smoke checks, and CLI tools.
-// Secret *values* never cross this contract — only booleans, key names, URLs, and setup specs.
+// Secret *values* never cross this contract — only booleans, key names, public hints, URLs, and specs.
 import { oc } from "@orpc/contract";
 import { z } from "zod";
 
 export const ProviderIdSchema = z.enum(["google", "apple"]);
 export const ProviderStateSchema = z.enum(["enabled", "partial", "not_configured", "planned"]);
+export const ReadinessTierSchema = z.enum(["required", "optional"]);
 
 export const CopyFieldSchema = z.object({
   label: z.string(),
@@ -15,8 +16,16 @@ export const CopyFieldSchema = z.object({
 export const ChecklistItemSchema = z.object({
   id: z.string(),
   label: z.string(),
+  tier: ReadinessTierSchema,
   done: z.boolean(),
   detail: z.string(),
+  command: z.string().nullable(),
+});
+
+export const NextActionSchema = z.object({
+  title: z.string(),
+  reason: z.string(),
+  command: z.string(),
 });
 
 export const SetupStepSchema = z.object({
@@ -32,11 +41,14 @@ export const SetupStepSchema = z.object({
 export const ProviderSetupSchema = z.object({
   id: ProviderIdSchema,
   name: z.string(),
+  required: z.boolean(),
   state: ProviderStateSchema,
   vaultFolder: z.string(),
   secretNames: z.array(z.string()),
   configuredKeys: z.array(z.string()),
   missingKeys: z.array(z.string()),
+  hint: z.string().nullable(),
+  warning: z.string().nullable(),
   callbackUrl: z.string(),
   setupCommand: z.string().nullable(),
   openCommand: z.string().nullable(),
@@ -52,9 +64,12 @@ export const SetupStatusSchema = z.object({
   adminEmail: z.string().nullable(),
   readiness: z.array(ChecklistItemSchema),
   progress: z.object({
-    completed: z.number(),
-    total: z.number(),
+    requiredCompleted: z.number(),
+    requiredTotal: z.number(),
+    optionalCompleted: z.number(),
+    optionalTotal: z.number(),
   }),
+  nextAction: NextActionSchema.nullable(),
   providers: z.array(ProviderSetupSchema),
 });
 
@@ -79,6 +94,7 @@ export const contract = {
 
 export type Contract = typeof contract;
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
+export type NextAction = z.infer<typeof NextActionSchema>;
 export type ProviderSetup = z.infer<typeof ProviderSetupSchema>;
 export type SetupStatus = z.infer<typeof SetupStatusSchema>;
 export type MeUser = z.infer<typeof MeUserSchema>;

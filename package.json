@@ -20,6 +20,8 @@
     "email:setup": "fnox exec -- void email setup --platform cloudflare",
     "secret:auth": "fnox exec -- void secret put BETTER_AUTH_SECRET",
     "secret:admins": "fnox exec -- void secret put ADMIN_EMAILS",
+    "setup": "fnox exec -- bun cli/setup.ts",
+    "doctor": "fnox exec -- bun cli/setup.ts status",
     "setup:secrets": "fnox exec -- bun cli/setup-secrets.ts",
     "register:client": "fnox exec -- bun cli/register-client.ts",
     "smoke": "bun cli/check-live.ts",

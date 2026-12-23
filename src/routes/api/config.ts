@@ -1,31 +1,25 @@
 // Public runtime config for auth screens (optional Turnstile site key and Google sign-in flag).
 import { defineHandler } from "void";
+import { readStringProp } from "../../lib/setup-spec";
 
-interface AuthConfigEnv {
-  TURNSTILE_SITE_KEY?: string;
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
-}
-
-async function readSecret(env: AuthConfigEnv, key: keyof AuthConfigEnv): Promise<string> {
-  const direct = env[key]?.trim();
+async function readSecret(env: unknown, key: string): Promise<string> {
+  const direct = readStringProp(env, key);
   if (direct) {
     return direct;
   }
   try {
     const { env: voidEnv } = await import("void/env");
-    return ((voidEnv as unknown as AuthConfigEnv)[key] ?? "").trim();
+    return readStringProp(voidEnv, key);
   } catch {
     return "";
   }
 }
 
 export const GET = defineHandler(async (c) => {
-  const env = c.env as unknown as AuthConfigEnv;
   const [siteKey, googleId, googleSecret] = await Promise.all([
-    readSecret(env, "TURNSTILE_SITE_KEY"),
-    readSecret(env, "GOOGLE_CLIENT_ID"),
-    readSecret(env, "GOOGLE_CLIENT_SECRET"),
+    readSecret(c.env, "TURNSTILE_SITE_KEY"),
+    readSecret(c.env, "GOOGLE_CLIENT_ID"),
+    readSecret(c.env, "GOOGLE_CLIENT_SECRET"),
   ]);
   return Response.json(
     {

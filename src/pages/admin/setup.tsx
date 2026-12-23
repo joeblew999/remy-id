@@ -37,7 +37,20 @@ function loadSavedSteps(): Record<string, boolean> {
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    if (!raw) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "boolean") {
+        out[k] = v;
+      }
+    }
+    return out;
   } catch {
     return {};
   }
@@ -82,7 +95,41 @@ export default function AdminSetupPage() {
   }
 
   useEffect(() => {
-    void load();
+    let active = true;
+    const fetchInitial = async () => {
+      const meRes = await fetch("/api/me");
+      if (!active) {
+        return;
+      }
+      if (meRes.status === 401) {
+        setStatus("signed_out");
+        return;
+      }
+      const me = meRes.ok ? ((await meRes.json()) as { staff?: boolean }) : null;
+      if (!active) {
+        return;
+      }
+      if (!me?.staff) {
+        setStatus("forbidden");
+        return;
+      }
+      try {
+        const data = await rpc.setup.status({});
+        if (active) {
+          setSetup(data);
+          setStatus("ready");
+        }
+      } catch (error_) {
+        if (active) {
+          setError(error_ instanceof Error ? error_.message : "Could not load setup status.");
+          setStatus("ready");
+        }
+      }
+    };
+    void fetchInitial();
+    return () => {
+      active = false;
+    };
   }, []);
 
   function toggle(stepId: string) {

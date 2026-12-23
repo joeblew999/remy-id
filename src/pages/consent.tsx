@@ -31,7 +31,7 @@ export default function ConsentPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [appName, setAppName] = useState("This Remy app");
-  const [scopes, setScopes] = useState<string[]>(["openid", "profile", "email"]);
+  const [scopes, setScopes] = useState<Array<string>>(["openid", "profile", "email"]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -60,8 +60,16 @@ export default function ConsentPage() {
       setError(res.error.message ?? "Could not record your choice.");
       return;
     }
-    if (res.data?.redirect && res.data.uri) {
-      window.location.assign(res.data.uri);
+    if (res.data?.redirect) {
+      const target =
+        "uri" in res.data && typeof res.data.uri === "string"
+          ? res.data.uri
+          : "url" in res.data && typeof res.data.url === "string"
+            ? res.data.url
+            : null;
+      if (target) {
+        window.location.assign(target);
+      }
     }
   }
 
@@ -87,7 +95,14 @@ export default function ConsentPage() {
           return (
             <div key={scope} className="list-row">
               <span className="list-icon" aria-hidden="true">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                >
                   <path d="m5 12 5 5L20 7" />
                 </svg>
               </span>
@@ -101,7 +116,12 @@ export default function ConsentPage() {
       </div>
 
       <div className="row-actions">
-        <button type="button" disabled={busy} onClick={() => decide(true)} className="btn primary lg">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => decide(true)}
+          className="btn primary lg"
+        >
           {busy ? "Continuing..." : "Allow access"}
         </button>
         <button type="button" disabled={busy} onClick={() => decide(false)} className="btn lg">

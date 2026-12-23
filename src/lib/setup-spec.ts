@@ -16,10 +16,14 @@ export function providerRedirectUris(provider: "google" | "apple"): Array<string
   return REMY_ID_ORIGINS.map((origin) => `${origin}/api/auth/callback/${provider}`);
 }
 
-export function hasNonEmptyStringProp(obj: unknown, key: string): boolean {
+export function readStringProp(obj: unknown, key: string): string {
   if (typeof obj !== "object" || obj === null || !(key in obj)) {
-    return false;
+    return "";
   }
   const value = Reflect.get(obj, key);
-  return typeof value === "string" && value.trim().length > 0;
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function hasNonEmptyStringProp(obj: unknown, key: string): boolean {
+  return readStringProp(obj, key).length > 0;
 }

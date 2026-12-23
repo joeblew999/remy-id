@@ -7,7 +7,7 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "types": ["void/env"],
+    "types": ["void/env", "bun"],
     "jsx": "react-jsx"
   },
   "include": ["src"]

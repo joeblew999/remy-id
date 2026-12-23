@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The example's one window: Tauri's defaults, deep links, and Remy ID sign-in.",
+  "windows": ["main"],
+  "permissions": ["core:default", "deep-link:default", "remy-id:default"]
+}

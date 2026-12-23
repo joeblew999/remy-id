@@ -1,0 +1,15 @@
+{
+  // The page-side package: no DOM, no Tauri import (the app passes `invoke` in). Type-checked by
+  // `bun run typecheck`; built (without the tests) by tsconfig.build.json.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["bun"]
+  },
+  "include": ["src"]
+}

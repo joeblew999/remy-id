@@ -1,0 +1,23 @@
+{
+  "name": "tauri-plugin-remy-id-api",
+  "version": "0.1.0",
+  "description": "Typed page-side bindings for tauri-plugin-remy-id: sign in through Remy ID from a Tauri app",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joeblew999/remy-id.git",
+    "directory": "clients/js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

@@ -28,17 +28,8 @@ export interface RpcContext {
   env: unknown;
 }
 
-async function readEnvValue(env: unknown, key: string): Promise<string> {
-  const direct = readStringProp(env, key);
-  if (direct) {
-    return direct;
-  }
-  try {
-    const { env: voidEnv } = await import("void/env");
-    return readStringProp(voidEnv, key);
-  } catch {
-    return "";
-  }
+function readEnvValue(env: unknown, key: string): string {
+  return readStringProp(env, key);
 }
 
 function resolveProviderState(
@@ -306,15 +297,14 @@ const os = implement(contract).$context<RpcContext>();
 export const router = os.router({
   setup: {
     status: os.setup.status.handler(async ({ context }) => {
-      const [turnstileSiteKey, googleId, googleSecret, appleId, appleSecret, staff] =
-        await Promise.all([
-          readEnvValue(context.env, "TURNSTILE_SITE_KEY"),
-          readEnvValue(context.env, "GOOGLE_CLIENT_ID"),
-          readEnvValue(context.env, "GOOGLE_CLIENT_SECRET"),
-          readEnvValue(context.env, "APPLE_CLIENT_ID"),
-          readEnvValue(context.env, "APPLE_CLIENT_SECRET"),
-          context.userEmail ? isAdminEmail(context.userEmail) : Promise.resolve(false),
-        ]);
+      const turnstileSiteKey = readEnvValue(context.env, "TURNSTILE_SITE_KEY");
+      const googleId = readEnvValue(context.env, "GOOGLE_CLIENT_ID");
+      const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");
+      const appleId = readEnvValue(context.env, "APPLE_CLIENT_ID");
+      const appleSecret = readEnvValue(context.env, "APPLE_CLIENT_SECRET");
+      const staff = context.userEmail
+        ? await isAdminEmail(context.userEmail, context.env as { ADMIN_EMAILS?: string } | undefined)
+        : false;
       const turnstileEnabled = turnstileSiteKey.length > 0;
       const adminEmail = staff ? context.userEmail : null;
       const google = buildGoogleProvider(googleId, googleSecret.length > 0, adminEmail);

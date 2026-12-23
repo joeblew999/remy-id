@@ -7,27 +7,19 @@ import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
 import { isAdminEmail } from "./lib/admin";
-import type { D1DatabaseLike } from "./lib/admin";
+import type { D1DatabaseLike, RemyIdEnv } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
 import { isClientStaffOnly } from "./lib/policy";
 import { APPLE_TRUSTED_ORIGIN, readStringProp } from "./lib/setup-spec";
 
 export const CODE_MINUTES = 10;
 
-async function staffClaimsFor(email: string | null | undefined): Promise<{ staff: boolean }> {
-  const staff = await isAdminEmail(email);
+async function staffClaimsFor(
+  email: string | null | undefined,
+  env: RemyIdEnv | undefined,
+): Promise<{ staff: boolean }> {
+  const staff = await isAdminEmail(email, env);
   return { staff };
-}
-
-async function readSecret(
-  key: "TURNSTILE_SECRET_KEY" | "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET",
-): Promise<string> {
-  try {
-    const { env: voidEnv } = await import("void/env");
-    return ((voidEnv as unknown as Record<string, string | undefined>)[key] ?? "").trim();
-  } catch {
-    return "";
-  }
 }
 
 async function verifyTurnstileToken(
@@ -101,7 +93,7 @@ export default defineAuth(({ defaults, env }) => {
               ctx.context as { session?: { user?: { email?: string } } } | undefined
             )?.session?.user?.email?.toLowerCase() ?? null;
           if (clientId && sessionEmail && (await isClientStaffOnly(targetDb, clientId))) {
-            const allowed = await isAdminEmail(sessionEmail);
+            const allowed = await isAdminEmail(sessionEmail, env as RemyIdEnv | undefined);
             if (!allowed) {
               await logAudit(targetDb, {
                 action: "auth.access_denied",
@@ -121,7 +113,7 @@ export default defineAuth(({ defaults, env }) => {
         if (ctx.path !== "/email-otp/send-verification-otp") {
           return;
         }
-        const secret = await readSecret("TURNSTILE_SECRET_KEY");
+        const secret = readStringProp(env, "TURNSTILE_SECRET_KEY");
         if (!secret) {
           return;
         }
@@ -262,8 +254,8 @@ export default defineAuth(({ defaults, env }) => {
           revoke: { window: 60, max: 30 },
           register: { window: 60, max: 5 },
         },
-        customIdTokenClaims: async ({ user }) => staffClaimsFor(user.email),
-        customUserInfoClaims: async ({ user }) => staffClaimsFor(user.email),
+        customIdTokenClaims: async ({ user }) => staffClaimsFor(user.email, env as RemyIdEnv | undefined),
+        customUserInfoClaims: async ({ user }) => staffClaimsFor(user.email, env as RemyIdEnv | undefined),
         advertisedMetadata: {
           claims_supported: [
             "sub",

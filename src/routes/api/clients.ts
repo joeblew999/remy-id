@@ -14,11 +14,10 @@ import {
   safeParseStringArray,
   validateClientCredentialsScopes,
   validateRedirectUri,
-  type AppClientType,
-  type D1DatabaseLike,
-  type RemyIdEnv,
 } from "../../lib/admin";
-import { extractRequestMeta, logAudit, type RequestMeta } from "../../lib/audit";
+import type { AppClientType, D1DatabaseLike, RemyIdEnv } from "../../lib/admin";
+import { extractRequestMeta, logAudit } from "../../lib/audit";
+import type { RequestMeta } from "../../lib/audit";
 import { getClientPolicyMap, isClientStaffOnly, setClientStaffOnly } from "../../lib/policy";
 
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
@@ -65,7 +64,10 @@ interface OAuthClientRow {
   updatedAt: number | string | null;
 }
 
-function normalizeClientType(raw: string | null | undefined, grantTypes: string[]): AppClientType {
+function normalizeClientType(
+  raw: string | null | undefined,
+  grantTypes: Array<string>,
+): AppClientType {
   if (raw === "native") {
     return "native";
   }
@@ -80,12 +82,15 @@ function toBase64Url(bytes: Uint8Array): string {
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
 function fromBase64Url(value: string): Uint8Array | null {
   try {
-    const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+    const padded = value
+      .replaceAll("-", "+")
+      .replaceAll("_", "/")
+      .padEnd(Math.ceil(value.length / 4) * 4, "=");
     const binary = atob(padded);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
@@ -159,16 +164,19 @@ async function requireBrowserAdmin(
     return { error: Response.json({ error: "Sign in required" }, { status: 401 }), email: null };
   }
   if (!(await isAdminEmail(email, env))) {
-    return { error: Response.json({ error: "Admin access required" }, { status: 403 }), email: null };
+    return {
+      error: Response.json({ error: "Admin access required" }, { status: 403 }),
+      email: null,
+    };
   }
   return { error: null, email };
 }
 
 function validateUriList(
-  uris: string[],
+  uris: Array<string>,
   applicationType: AppClientType,
-): { ok: true; uris: string[] } | { ok: false; reason: string } {
-  const validated: string[] = [];
+): { ok: true; uris: Array<string> } | { ok: false; reason: string } {
+  const validated: Array<string> = [];
   for (const raw of uris) {
     const check = validateRedirectUri(raw, applicationType);
     if (!check.ok) {
@@ -179,8 +187,8 @@ function validateUriList(
   return { ok: true, uris: [...new Set(validated)] };
 }
 
-function defaultPostLogoutUris(redirectUris: string[]): string[] {
-  const origins: string[] = [];
+function defaultPostLogoutUris(redirectUris: Array<string>): Array<string> {
+  const origins: Array<string> = [];
   for (const uri of redirectUris) {
     try {
       const parsed = new URL(uri);
@@ -213,7 +221,8 @@ function serializeClient(row: OAuthClientRow, staffOnly: boolean) {
     scopes,
     clientCredentialsScopes,
     grantTypes,
-    launchUrl: applicationType === "service" ? null : deriveLaunchUrl(postLogoutRedirectUris, redirectUris),
+    launchUrl:
+      applicationType === "service" ? null : deriveLaunchUrl(postLogoutRedirectUris, redirectUris),
     createdAt: row.createdAt ? Number(row.createdAt) : null,
     updatedAt: row.updatedAt ? Number(row.updatedAt) : null,
   };
@@ -238,12 +247,12 @@ async function upsertClient(
     rotate,
   } = input;
 
-  let redirectUris: string[] = [];
-  let postLogoutRedirectUris: string[] = [];
-  let scopes: string[] = [];
-  let clientCredentialsScopes: string[] = [];
-  let grantTypes: string[];
-  let responseTypes: string[];
+  let redirectUris: Array<string> = [];
+  let postLogoutRedirectUris: Array<string> = [];
+  let scopes: Array<string> = [];
+  let clientCredentialsScopes: Array<string> = [];
+  let grantTypes: Array<string>;
+  let responseTypes: Array<string>;
   let requirePKCE: number;
   let tokenEndpointAuthMethod: string;
   let dbApplicationType: string;
@@ -280,7 +289,10 @@ async function upsertClient(
       postLogoutRedirectUris = defaultPostLogoutUris(redirectUris);
     }
 
-    scopes = requestedScopes.length > 0 ? requestedScopes : ["openid", "profile", "email", "offline_access"];
+    scopes =
+      requestedScopes.length > 0
+        ? requestedScopes
+        : ["openid", "profile", "email", "offline_access"];
     grantTypes = ["authorization_code", "refresh_token"];
     responseTypes = ["code"];
     requirePKCE = 1;
@@ -464,7 +476,9 @@ export const GET = defineHandler(async (c) => {
   ]);
   return Response.json(
     {
-      clients: (res.results ?? []).map((row) => serializeClient(row, policyMap.get(row.clientId) ?? false)),
+      clients: (res.results ?? []).map((row) =>
+        serializeClient(row, policyMap.get(row.clientId) ?? false),
+      ),
     },
     { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } },
   );
@@ -480,15 +494,13 @@ export const POST = defineHandler(async (c) => {
   let actorEmail: string | null = "cli/hmac";
   const hasHmacHeaders = req.headers.has("x-remy-admin-ts") || req.headers.has("x-remy-admin-sig");
   if (hasHmacHeaders) {
-    const { env: voidEnv } = await import("void/env");
-    const secret = (
-      (voidEnv as unknown as { BETTER_AUTH_SECRET?: string }).BETTER_AUTH_SECRET ??
-      env.BETTER_AUTH_SECRET ??
-      ""
-    ).trim();
+    const secret = (env.BETTER_AUTH_SECRET ?? "").trim();
     const check = await verifyAdminSignature(req, rawBody, secret);
     if (!check.ok) {
-      return Response.json({ error: "Invalid admin signature", reason: check.reason }, { status: 401 });
+      return Response.json(
+        { error: "Invalid admin signature", reason: check.reason },
+        { status: 401 },
+      );
     }
   } else {
     const auth = await requireBrowserAdmin(req, env, true);
@@ -506,7 +518,10 @@ export const POST = defineHandler(async (c) => {
   }
   const parsed = CreateClientSchema.safeParse(json);
   if (!parsed.success) {
-    return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
+    return Response.json(
+      { error: "Invalid payload", issues: parsed.error.issues },
+      { status: 400 },
+    );
   }
   if (!db) {
     return Response.json({ error: "Database binding unavailable" }, { status: 500 });
@@ -536,7 +551,10 @@ export const PATCH = defineHandler(async (c) => {
   }
   const parsed = PatchClientSchema.safeParse(json);
   if (!parsed.success) {
-    return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
+    return Response.json(
+      { error: "Invalid payload", issues: parsed.error.issues },
+      { status: 400 },
+    );
   }
 
   const {
@@ -624,7 +642,8 @@ export const PATCH = defineHandler(async (c) => {
 
   const nextName = name ?? (existing.name?.trim() || existing.clientId);
   const nextDisabled = disabled !== undefined ? (disabled ? 1 : 0) : existing.disabled ? 1 : 0;
-  const nextSkipConsent = skipConsent !== undefined ? (skipConsent ? 1 : 0) : existing.skipConsent ? 1 : 0;
+  const nextSkipConsent =
+    skipConsent !== undefined ? (skipConsent ? 1 : 0) : existing.skipConsent ? 1 : 0;
   const currentStaffOnly = await isClientStaffOnly(db, clientId);
   const nextStaffOnly = applicationType === "service" ? false : (staffOnly ?? currentStaffOnly);
   const now = Date.now();

@@ -1,10 +1,10 @@
 export interface D1PreparedResult<T = Record<string, unknown>> {
-  results?: T[];
+  results?: Array<T>;
 }
 
 export interface D1DatabaseLike {
   prepare(query: string): {
-    bind(...values: unknown[]): {
+    bind(...values: Array<unknown>): {
       first<T = Record<string, unknown>>(): Promise<T | null>;
       all<T = Record<string, unknown>>(): Promise<D1PreparedResult<T>>;
       run(): Promise<unknown>;
@@ -19,24 +19,18 @@ export interface RemyIdEnv {
   DB?: D1DatabaseLike;
 }
 
-export async function readAdminEmails(fallbackEnv?: RemyIdEnv): Promise<string[]> {
-  let raw = fallbackEnv?.ADMIN_EMAILS ?? "";
-  try {
-    const { env: voidEnv } = await import("void/env");
-    const fromVoid = (voidEnv as unknown as { ADMIN_EMAILS?: string }).ADMIN_EMAILS;
-    if (fromVoid && fromVoid.trim().length > 0) {
-      raw = fromVoid;
-    }
-  } catch {
-    // Fallback to route env when void/env is unavailable.
-  }
+export async function readAdminEmails(fallbackEnv?: RemyIdEnv): Promise<Array<string>> {
+  const raw = fallbackEnv?.ADMIN_EMAILS ?? "";
   return raw
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 }
 
-export async function isAdminEmail(email: string | null | undefined, fallbackEnv?: RemyIdEnv): Promise<boolean> {
+export async function isAdminEmail(
+  email: string | null | undefined,
+  fallbackEnv?: RemyIdEnv,
+): Promise<boolean> {
   if (!email) {
     return false;
   }
@@ -44,7 +38,7 @@ export async function isAdminEmail(email: string | null | undefined, fallbackEnv
   return allowlist.includes(email.trim().toLowerCase());
 }
 
-export function safeParseStringArray(raw: unknown): string[] {
+export function safeParseStringArray(raw: unknown): Array<string> {
   if (Array.isArray(raw)) {
     return raw.filter((v): v is string => typeof v === "string");
   }
@@ -59,7 +53,10 @@ export function safeParseStringArray(raw: unknown): string[] {
   }
 }
 
-export function deriveLaunchUrl(postLogoutRedirectUris: string[], redirectUris: string[]): string | null {
+export function deriveLaunchUrl(
+  postLogoutRedirectUris: Array<string>,
+  redirectUris: Array<string>,
+): string | null {
   const first = postLogoutRedirectUris[0] ?? redirectUris[0];
   if (!first) {
     return null;
@@ -125,7 +122,10 @@ export function validateRedirectUri(
     if (LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
       return { ok: true, uri };
     }
-    return { ok: false, reason: `http:// redirect URIs are only allowed for localhost/127.0.0.1: ${uri}` };
+    return {
+      ok: false,
+      reason: `http:// redirect URIs are only allowed for localhost/127.0.0.1: ${uri}`,
+    };
   }
 
   // Private-use reverse-DNS scheme (RFC 8252 section 7.1): public/native PKCE clients only.
@@ -159,15 +159,18 @@ export function validateRedirectUri(
  * lowercase alphanumeric/colon/dash/underscore, no wildcards, no user OIDC scopes.
  */
 export function validateClientCredentialsScopes(
-  scopes: string[],
-): { ok: true; scopes: string[] } | { ok: false; reason: string } {
+  scopes: Array<string>,
+): { ok: true; scopes: Array<string> } | { ok: false; reason: string } {
   const unique = [...new Set(scopes.map((s) => s.trim()).filter(Boolean))];
   if (unique.length === 0) {
     return { ok: false, reason: "Service clients must declare at least one narrow scope." };
   }
   for (const scope of unique) {
     if (USER_ONLY_SCOPES.has(scope)) {
-      return { ok: false, reason: `User OIDC scope "${scope}" is not allowed on client_credentials clients.` };
+      return {
+        ok: false,
+        reason: `User OIDC scope "${scope}" is not allowed on client_credentials clients.`,
+      };
     }
     if (!M2M_SCOPE_RE.test(scope)) {
       return {

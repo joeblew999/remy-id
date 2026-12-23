@@ -44,6 +44,12 @@ import {
   removalGuide,
   toNumberedSteps,
 } from "../src/lib/setup-providers";
+import { asSession } from "./_callers";
+
+/** The remove note a setup item shows next to its Remove button ("" when it has none). */
+function removeNoteOf(id: string): string {
+  return SETUP_ITEMS.find((i) => i.id === id)?.removeNote ?? "";
+}
 
 describe("setup-spec SSOT", () => {
   it("builds Google and Apple callback URLs and domains from canonical origins", () => {
@@ -53,7 +59,13 @@ describe("setup-spec SSOT", () => {
     expect(apple).toEqual(REMY_ID_ORIGINS.map((o) => `${o}/api/auth/callback/apple`));
     expect(providerDomains()).toEqual(REMY_ID_ORIGINS.map((o) => new URL(o).host));
     expect(providerSecretNames("google")).toEqual(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]);
-    expect(providerSecretNames("apple")).toEqual(["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"]);
+    // Apple keeps the key, not a client secret (src/lib/apple.ts mints those).
+    expect(providerSecretNames("apple")).toEqual([
+      "APPLE_CLIENT_ID",
+      "APPLE_TEAM_ID",
+      "APPLE_KEY_ID",
+      "APPLE_PRIVATE_KEY",
+    ]);
   });
 
   it("extracts public GCP project number and decodes JWT exp safely", () => {
@@ -370,7 +382,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       expect(item.restoreNote.length, item.id).toBeGreaterThan(0);
       expect(item.command, item.id).toMatch(/^bun run setup /);
       if (item.removeVia === "terminal") {
-        expect(item.removeKeys.length, item.id).toBe(2);
+        expect(item.removeKeys.length, item.id).toBe(item.id === "apple" ? 4 : 2);
       }
     }
   });
@@ -421,9 +433,9 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
     expect(googleClientsUrl()).toContain("project=remy-id");
   });
 
-  it("removes the Services ID and revokes the key the Apple guide created", () => {
-    const guide = appleRemovalGuide({ servicesId: "net.ubuntusoftware.remy-id" });
-    expect(guide.map((s) => s.kind)).toEqual(["browser", "browser", "remove"]);
+  it("removes the Services ID, revokes the key and turns off the primary App ID the Apple guide set up", () => {
+    const guide = appleRemovalGuide({ servicesId: "net.example.remy-id" });
+    expect(guide.map((s) => s.kind)).toEqual(["browser", "browser", "browser", "remove"]);
     const setup = appleGuide();
     const serviceStep = setup.find((s) => s.id === "apple-service-id");
     const keyStep = setup.find((s) => s.id === "apple-key");
@@ -431,12 +443,20 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
     expect(guide[0].fields).toContainEqual(serviceStep?.fields[0]);
     expect(guide[0].fields).toContainEqual({
       label: "Identifier",
-      value: "net.ubuntusoftware.remy-id",
+      value: "net.example.remy-id",
     });
     expect(guide[1].actionUrl).toBe(keyStep?.actionUrl);
     expect(guide[1].fields).toEqual([{ label: "Key name", value: APPLE_KEY_NAME }]);
     expect(keyStep?.fields).toContainEqual({ label: "Key name", value: APPLE_KEY_NAME });
-    expect(guide[2].fields).toContainEqual({ label: "Run", value: removeCommand("apple") });
+    // Everything the setup guide switched on comes off: the primary App ID (with its notification
+    // endpoint) is the first thing the setup guide creates.
+    const appIdStep = setup.find((s) => s.id === "apple-app-id");
+    expect(guide[2].actionUrl).toBe(appIdStep?.actionUrl);
+    expect(appIdStep?.fields).toContainEqual({
+      label: "Server-to-Server Notification Endpoint",
+      value: "https://remy-id.ubuntusoftware.net/api/auth/apple/notifications",
+    });
+    expect(guide[3].fields).toContainEqual({ label: "Run", value: removeCommand("apple") });
   });
 
   it("has console steps only for google and apple, numbered with browser steps before the terminal", () => {
@@ -457,11 +477,10 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
   });
 
   it("says in every terminal item's note that the provider side goes too", () => {
-    const note = (id: string) => SETUP_ITEMS.find((i) => i.id === id)?.removeNote ?? "";
-    expect(note("google")).toContain("Deletes the OAuth client in Google Cloud");
-    expect(note("google")).not.toContain("stays in Google Cloud");
-    expect(note("apple")).toContain("revokes the Sign in with Apple key");
-    expect(note("turnstile")).toContain("Turnstile widget");
+    expect(removeNoteOf("google")).toContain("Deletes the OAuth client in Google Cloud");
+    expect(removeNoteOf("google")).not.toContain("stays in Google Cloud");
+    expect(removeNoteOf("apple")).toContain("revokes the Sign in with Apple key");
+    expect(removeNoteOf("turnstile")).toContain("Turnstile widget");
   });
 
   it("carries the steps in setup.remove's result", () => {
@@ -536,7 +555,7 @@ describe("setup.remove hands the console steps to Web and MCP", () => {
     const result = await call(
       router.setup.remove,
       { id: "google" },
-      { context: { userEmail: ADMIN, env } },
+      { context: asSession(ADMIN, env) },
     );
     expect(result.outcome).toBe("terminal");
     expect(result.command).toBe(removeCommand("google"));
@@ -550,11 +569,7 @@ describe("setup.remove hands the console steps to Web and MCP", () => {
 
   it("has no console steps for items without a provider side done by hand", async () => {
     for (const id of ["turnstile", "core-secrets"] as const) {
-      const result = await call(
-        router.setup.remove,
-        { id },
-        { context: { userEmail: ADMIN, env } },
-      );
+      const result = await call(router.setup.remove, { id }, { context: asSession(ADMIN, env) });
       expect(result.steps, id).toEqual([]);
     }
   });

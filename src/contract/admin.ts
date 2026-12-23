@@ -1,10 +1,10 @@
 // oRPC contract for remy-id admin capabilities (clients, users, audit, keys).
 // The SAME zod schemas validate the legacy REST routes (src/routes/api/*.ts) and the oRPC procedures
-// (src/app/routers/*.ts), so Web, CLI and MCP see one shape. Read-only procedures carry `mcp.tool`
-// meta with readOnlyHint and are the only ones /api/mcp exposes (src/lib/mcp-tools.ts).
+// (src/app/routers/*.ts), so Web, CLI and MCP see one shape. Every procedure declares who may call it
+// with `requires(scope)` (src/contract/access.ts, scopes in src/lib/scopes.ts); procedures whose scope
+// may ride on an MCP token also name their tool there, and the tool's hints come from the scope.
 // Names and labels come from src/lib/admin-catalog.ts.
 import { oc } from "@orpc/contract";
-import { mcp } from "@orpc/mcp";
 import { z } from "zod";
 import {
   AUDIT_CATEGORIES,
@@ -12,14 +12,24 @@ import {
   AUDIT_RETENTION_DAYS,
   AUDIT_RETENTION_MAX_DAYS,
   AUDIT_RETENTION_MIN_DAYS,
+  CLIENT_DELETE_EFFECT,
   CLIENT_SAVE_OUTCOMES,
   CLIENT_TYPES,
   DEFAULT_USER_SCOPES,
   KEY_STATUSES,
   LIST_MAX_LIMIT,
+  MCP_CONNECTOR_CLIENT_ID,
 } from "../lib/admin-catalog";
-
-const READ_ONLY = { readOnlyHint: true, idempotentHint: true, openWorldHint: false } as const;
+import { requires } from "./access";
+import {
+  NoticeListInputSchema,
+  NoticeListSchema,
+  UserDeleteResultSchema,
+  UserDisableInputSchema,
+  UserDisableResultSchema,
+  UserEnableResultSchema,
+  UserRefInputSchema,
+} from "./identity";
 
 // ---------------------------------------------------------------------------------------------
 // OAuth clients
@@ -47,15 +57,34 @@ export const RegisterClientInputSchema = z.object({
   clientCredentialsScopes: z.array(z.string()).optional(),
   skipConsent: z.boolean().optional(),
   staffOnly: z.boolean().optional(),
+  /**
+   * Test sign-in (plans/remy-sport-on-remy-id.md N2): test identities (`.test`, never staff) may
+   * sign in to this app with the published test code on a production Remy ID. Omitted: off on
+   * create, unchanged on re-sync. Never on unless an admin sets it.
+   */
+  testSignIn: z.boolean().optional(),
   rotate: z.boolean().default(false),
+  /**
+   * Where Remy ID pushes notices about people who used the app (account disabled, enabled,
+   * deleted; plans/identity-lifecycle.md): https, or http on localhost. Omitted: unchanged; "": none.
+   */
+  eventsUri: z.string().max(2000).optional(),
 });
 
 /** What `clients.register` stores for omitted policy fields when it CREATES a client. */
 export const REGISTER_CLIENT_DEFAULTS = {
   applicationType: "web",
   scopes: DEFAULT_USER_SCOPES,
+  /** Web and service clients: first party, no consent screen. */
   skipConsent: true,
+  /**
+   * Native (public) clients show the consent screen (once per set of scopes): another app can
+   * claim the same custom scheme and would otherwise get a code silently (RFC 8252 §8.6,
+   * plans/native-apps.md "Consent"). Existing native clients keep what they have.
+   */
+  nativeSkipConsent: false,
   staffOnly: false,
+  testSignIn: false,
 } as const;
 
 /** PATCH /api/clients body and `clients.update` input. */
@@ -65,11 +94,15 @@ export const UpdateClientInputSchema = z.object({
   disabled: z.boolean().optional(),
   skipConsent: z.boolean().optional(),
   staffOnly: z.boolean().optional(),
+  /** Test sign-in on or off (see RegisterClientInputSchema). */
+  testSignIn: z.boolean().optional(),
   redirectUris: z.array(z.string().min(1)).optional(),
   postLogoutRedirectUris: z.array(z.string().min(1)).optional(),
   scopes: z.array(z.string()).min(1).optional(),
   clientCredentialsScopes: z.array(z.string()).optional(),
   rotate: z.boolean().optional(),
+  /** The app's events URL (see RegisterClientInputSchema); "" removes it. */
+  eventsUri: z.string().max(2000).optional(),
 });
 
 export const ClientSchema = z.object({
@@ -79,6 +112,8 @@ export const ClientSchema = z.object({
   disabled: z.boolean(),
   skipConsent: z.boolean(),
   staffOnly: z.boolean(),
+  /** Test identities may sign in to it on a production Remy ID (N2; false for service clients). */
+  testSignIn: z.boolean(),
   redirectUris: z.array(z.string()),
   postLogoutRedirectUris: z.array(z.string()),
   scopes: z.array(z.string()),
@@ -87,6 +122,8 @@ export const ClientSchema = z.object({
   launchUrl: z.string().nullable(),
   createdAt: z.number().nullable(),
   updatedAt: z.number().nullable(),
+  /** Where Remy ID pushes notices about the app's people (null: none); set by clients.list/update. */
+  eventsUri: z.string().nullable().optional(),
 });
 
 export const ClientListSchema = z.object({ clients: z.array(ClientSchema) });
@@ -105,6 +142,19 @@ export const UpdateClientResultSchema = z.object({
   client: ClientSchema,
   /** Plain secret after `rotate: true`, shown exactly once; otherwise null. */
   clientSecret: z.string().nullable(),
+});
+
+/** `clients.delete` input: a client that is already disabled (plans/alignment.md D12). */
+export const DeleteClientInputSchema = z.object({ clientId: z.string().min(1) });
+
+export const DeleteClientResultSchema = z.object({
+  ok: z.literal(true),
+  clientId: z.string(),
+  name: z.string(),
+  /** Rows removed with the client (its staff-only policy and resource links go too). */
+  accessTokens: z.number(),
+  refreshTokens: z.number(),
+  consents: z.number(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -129,7 +179,17 @@ export const AdminUserSchema = z.object({
   /** Unexpired OAuth access + refresh tokens held by apps for this user (revoked with sessions). */
   appTokens: z.number(),
   lastSessionAt: z.number().nullable(),
+  /** Where the most recently active session started, e.g. "Bangkok, Thailand · AIS Fibre" (src/lib/place.ts). */
+  lastSessionPlace: z.string().nullable(),
   createdAt: z.number(),
+  /**
+   * A test identity: a `.test` address that isn't staff, which signs in with the published test code
+   * on a production Remy ID, only to apps with test sign-in on (N2); set by users.list.
+   */
+  testIdentity: z.boolean().optional(),
+  /** Disabled everywhere (users.disable; plans/identity-lifecycle.md); set by users.list. */
+  disabled: z.boolean().optional(),
+  disabledAt: z.number().nullable().optional(),
 });
 
 export const UserListSchema = z.object({
@@ -141,6 +201,8 @@ export const UserListSchema = z.object({
     totalUsers: z.number(),
     adminUsers: z.number(),
     activeSessions: z.number(),
+    /** Disabled identities (set by users.list). */
+    disabledUsers: z.number().optional(),
   }),
 });
 
@@ -250,64 +312,108 @@ export const adminContract = {
   clients: {
     list: oc
       .meta(
-        mcp.tool({
+        requires("clients:read", {
           name: "clients_list",
           title: "Remy ID OAuth clients",
           description:
             "List registered OAuth clients (web, native, service) with status, staff-only policy, redirect URIs and scopes. Never returns client secrets.",
-          annotations: READ_ONLY,
         }),
       )
       .input(z.object({}))
       .output(ClientListSchema),
-    register: oc.input(RegisterClientInputSchema).output(RegisterClientResultSchema),
-    update: oc.input(UpdateClientInputSchema).output(UpdateClientResultSchema),
+    register: oc
+      .meta(requires("clients:write"))
+      .input(RegisterClientInputSchema)
+      .output(RegisterClientResultSchema),
+    update: oc
+      .meta(requires("clients:write"))
+      .input(UpdateClientInputSchema)
+      .output(UpdateClientResultSchema),
+    delete: oc
+      .meta(
+        requires("clients:delete", {
+          name: "clients_delete",
+          title: "Delete a disabled Remy ID OAuth client",
+          description: `Delete one OAuth client that an admin has ALREADY DISABLED (admins only, audited). ${CLIENT_DELETE_EFFECT} Only works on disabled clients; an active client is refused. Disabling is done by a human, in the Web admin (/admin/clients → Manage → Disable) or with \`bun run admin clients disable <clientId>\`: this tool cannot disable or enable a client, so ask the person to disable it first. Check clients_list first (the client must show disabled: true). ${MCP_CONNECTOR_CLIENT_ID}, this MCP connector's own client, is refused: setup_remove (or \`bun run setup mcp -- --remove\`) removes it.`,
+        }),
+      )
+      .input(DeleteClientInputSchema)
+      .output(DeleteClientResultSchema),
   },
   users: {
     list: oc
       .meta(
-        mcp.tool({
+        requires("users:read", {
           name: "users_list",
           title: "Remy ID users & sessions",
           description:
             "List Remy ID accounts with staff flag (ADMIN_EMAILS), active session and app token counts and last activity, plus exact totals. Optional search by email, name or id.",
-          annotations: READ_ONLY,
         }),
       )
       .input(UserListInputSchema)
       .output(UserListSchema),
-    revokeSessions: oc.input(RevokeSessionsInputSchema).output(RevokeSessionsResultSchema),
+    revokeSessions: oc
+      .meta(requires("users:revoke"))
+      .input(RevokeSessionsInputSchema)
+      .output(RevokeSessionsResultSchema),
+    /** No sign-in anywhere, sessions and app tokens revoked, apps told; never ADMIN_EMAILS. */
+    disable: oc
+      .meta(requires("users:disable"))
+      .input(UserDisableInputSchema)
+      .output(UserDisableResultSchema),
+    /** Lets a disabled identity sign in again; apps told. */
+    enable: oc
+      .meta(requires("users:disable"))
+      .input(UserRefInputSchema)
+      .output(UserEnableResultSchema),
+    /** Deletes a disabled identity (never ADMIN_EMAILS); audit kept, apps told. */
+    delete: oc
+      .meta(requires("users:delete"))
+      .input(UserRefInputSchema)
+      .output(UserDeleteResultSchema),
   },
   audit: {
     list: oc
       .meta(
-        mcp.tool({
+        requires("audit:read", {
           name: "audit_list",
           title: "Remy ID audit log",
           description:
             "List recent audit events (sign-ins, OAuth client changes, key lifecycle, revoked grants) with a 24h summary. Filter by category (auth|admin), outcome (success|failure) or search text.",
-          annotations: READ_ONLY,
         }),
       )
       .input(AuditListInputSchema)
       .output(AuditListSchema),
-    prune: oc.input(AuditPruneInputSchema).output(AuditPruneResultSchema),
+    prune: oc
+      .meta(requires("audit:prune"))
+      .input(AuditPruneInputSchema)
+      .output(AuditPruneResultSchema),
+    notices: oc
+      .meta(
+        requires("audit:read", {
+          name: "audit_notices",
+          title: "Remy ID notices to apps",
+          description:
+            "List the notices Remy ID sent apps about people (account disabled, enabled, deleted) with their delivery status (pending, delivered, failed, superseded), attempts and last error, plus counts by status. Filter by status. Notices are retried for 24 hours.",
+        }),
+      )
+      .input(NoticeListInputSchema)
+      .output(NoticeListSchema),
   },
   keys: {
     list: oc
       .meta(
-        mcp.tool({
+        requires("keys:read", {
           name: "keys_list",
           title: "Remy ID signing keys",
           description:
             "List JWKS signing key metadata (id, algorithm, created/expires, active|retiring|expired, and which key currently signs). Never returns private keys.",
-          annotations: READ_ONLY,
         }),
       )
       .input(z.object({}))
       .output(KeyListSchema),
-    retire: oc.input(RetireKeyInputSchema).output(KeyListSchema),
-    prune: oc.input(z.object({})).output(KeyPruneResultSchema),
+    retire: oc.meta(requires("keys:write")).input(RetireKeyInputSchema).output(KeyListSchema),
+    prune: oc.meta(requires("keys:prune")).input(z.object({})).output(KeyPruneResultSchema),
   },
 };
 
@@ -316,6 +422,7 @@ export type RegisterClientInput = z.infer<typeof RegisterClientInputSchema>;
 export type UpdateClientInput = z.infer<typeof UpdateClientInputSchema>;
 export type RegisterClientResult = z.infer<typeof RegisterClientResultSchema>;
 export type UpdateClientResult = z.infer<typeof UpdateClientResultSchema>;
+export type DeleteClientResult = z.infer<typeof DeleteClientResultSchema>;
 export type AdminUser = z.infer<typeof AdminUserSchema>;
 export type UserList = z.infer<typeof UserListSchema>;
 export type UserListInput = z.infer<typeof UserListInputSchema>;

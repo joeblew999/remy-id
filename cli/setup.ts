@@ -18,16 +18,20 @@
 //                              the Turnstile widget. --keep-provider (--keep-google, --keep-apple) leaves
 //                              those alone; --yes skips only the typed confirmation.
 //   bun run setup smoke     -> delegates to cli/check-live.ts
-// Never prints secret values — only key names, booleans, public GCP project prefix, and JWT expiry.
+//   bun run setup selftest  -> delegates to cli/setup-selftest.ts (= bun run setup:selftest): removes
+//                              each item, sees it missing, sets it up again, sees it ready
+// Never prints secret values — only key names, booleans, the public GCP project prefix and the Apple
+// key's public thumbprint.
+import { z } from "zod";
+import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../src/lib/apple-setup";
 import {
-  APPLE_JWT_WARN_DAYS,
   REMY_ID_MCP_METADATA_URL,
   REMY_ID_MCP_URL,
   REMY_ID_PRIMARY_HOST,
   REMY_ID_VAULT_FOLDER,
-  decodeJwtExp,
   parseGcpProjectNumber,
   providerRedirectUris,
+  providerSecretNames,
 } from "../src/lib/setup-spec";
 import {
   EMAIL_OTP_DETAIL,
@@ -51,10 +55,13 @@ import {
 } from "../src/lib/setup-providers";
 import { MCP_CLIENT_DETAIL } from "../src/lib/setup-mcp";
 import type { GoogleProbeResult } from "../src/lib/setup-providers";
-import { readLine, repoRoot, say, stop, workerSecretNames } from "./_lib";
+import { createRpcClient } from "../src/lib/rpc-client";
+import { rpcErrorMessage } from "../src/lib/rpc-errors";
+import { readLine, remyIdOrigin, repoRoot, say, stop, workerSecretNames } from "./_lib";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
 import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
+import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./turnstile";
 
 // Rows, order, labels, status words and commands come from src/lib/setup-checklist.ts — the same
 // module the Worker uses for /admin/setup and the setup_status MCP tool. This file only supplies
@@ -66,6 +73,7 @@ const SCRIPT_MAP: Record<string, string> = {
   google: "cli/setup-google.ts",
   apple: "cli/setup-apple.ts",
   smoke: "cli/check-live.ts",
+  selftest: "cli/setup-selftest.ts",
 };
 
 function hasWorkerKey(onWorker: string, key: string): boolean {
@@ -74,9 +82,9 @@ function hasWorkerKey(onWorker: string, key: string): boolean {
 
 function pairRow(
   id: SetupItemId,
-  keys: [string, string],
+  keys: ReadonlyArray<string>,
   onWorker: string,
-  extraMeta?: (idVal: string, secretVal: string) => { detail?: string; warn?: string },
+  extraMeta?: (values: ReadonlyArray<string>) => { detail?: string; warn?: string },
 ): SetupCheck {
   const command = setupItem(id).command ?? "";
   const vaultHas = keys.map((k) => Boolean(process.env[k]?.trim()));
@@ -87,10 +95,7 @@ function pairRow(
   const anyWorker = workerHas.some(Boolean);
 
   if (allVault && allWorker) {
-    const meta = extraMeta?.(
-      process.env[keys[0]]?.trim() ?? "",
-      process.env[keys[1]]?.trim() ?? "",
-    );
+    const meta = extraMeta?.(keys.map((key) => process.env[key]?.trim() ?? ""));
     if (meta?.warn) {
       return setupCheck(id, "warn", meta.warn, `${command} -- --wizard`);
     }
@@ -191,31 +196,14 @@ function buildRows(onWorker: string, live: LiveStatus | null): Array<SetupCheck>
     "google",
     ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
     onWorker,
-    (idVal) => {
+    ([idVal = ""]) => {
       const project = parseGcpProjectNumber(idVal);
       return project ? { detail: `GCP project ${project}` } : {};
     },
   );
 
-  const apple = pairRow(
-    "apple",
-    ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
-    onWorker,
-    (_idVal, secretVal) => {
-      const expMs = decodeJwtExp(secretVal);
-      if (expMs === null) {
-        return { warn: "APPLE_CLIENT_SECRET is not a valid JWT — regenerate with --wizard" };
-      }
-      const daysLeft = Math.floor((expMs - Date.now()) / 86_400_000);
-      if (daysLeft < 0) {
-        return { warn: `JWT expired ${Math.abs(daysLeft)}d ago — rotate now` };
-      }
-      if (daysLeft <= APPLE_JWT_WARN_DAYS) {
-        return { warn: `JWT expires in ${daysLeft}d — rotate soon` };
-      }
-      return { detail: `JWT expires in ${daysLeft}d` };
-    },
-  );
+  // Services ID, Team ID, Key ID and key; the probe and key comparison come in withAppleProbe.
+  const apple = pairRow("apple", providerSecretNames("apple"), onWorker);
 
   return [emailOtpRow(live, !authWorker), coreSecrets, turnstile, google, apple];
 }
@@ -228,7 +216,7 @@ function runScript(target: string, extraArgs: Array<string>): number {
   const script = SCRIPT_MAP[target];
   if (!script) {
     stop(
-      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, smoke, status`,
+      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, smoke, selftest, status`,
     );
   }
   const proc = Bun.spawnSync(["bun", script, ...extraArgs], {
@@ -251,15 +239,28 @@ interface LiveStatus {
   mcp?: { clientRegistered?: boolean; clientState?: string };
   /** Whether 6-digit email codes are on (an admin can turn them off). */
   emailOtpEnabled?: boolean;
+  /** The Apple card's hint ("key a1B2c3D4e5F6… · 1 app"): which key the live Worker holds. */
+  appleHint?: string;
+}
+
+const LiveProvidersSchema = z.object({
+  providers: z.array(z.object({ id: z.string(), hint: z.string().nullable().optional() })),
+});
+
+/** The Apple card's hint in a setup.status answer, if any. */
+function appleHintOf(json: unknown): string | undefined {
+  const parsed = LiveProvidersSchema.safeParse(json);
+  return parsed.success
+    ? (parsed.data.providers.find((provider) => provider.id === "apple")?.hint ?? undefined)
+    : undefined;
 }
 
 function num(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
-/** Narrows the oRPC wire payload (`{ json: SetupStatus }`) to the two parts the CLI reads. */
-function parseLiveStatus(data: unknown): LiveStatus | null {
-  const json = typeof data === "object" && data !== null && "json" in data ? data.json : null;
+/** The parts of `setup.status` the CLI reads, checked at runtime (older deploys lack some). */
+function parseLiveStatus(json: unknown): LiveStatus | null {
   if (typeof json !== "object" || json === null) {
     return null;
   }
@@ -268,6 +269,7 @@ function parseLiveStatus(data: unknown): LiveStatus | null {
   const emailOtp = "emailOtpEnabled" in json ? json.emailOtpEnabled : null;
   return {
     emailOtpEnabled: typeof emailOtp === "boolean" ? emailOtp : undefined,
+    appleHint: appleHintOf(json),
     progress:
       typeof progress === "object" && progress !== null
         ? {
@@ -294,24 +296,18 @@ function parseLiveStatus(data: unknown): LiveStatus | null {
   };
 }
 
-const LIVE_STATUS_URL = `https://${REMY_ID_PRIMARY_HOST}/api/rpc/setup/status`;
-
-/** The deployed Worker's own view (same oRPC handler as /admin/setup). Null if unreachable. */
+/**
+ * The deployed Worker's own view: oRPC `setup.status` through the typed client (the same
+ * procedure as /admin/setup; anonymous, so the short view). REMY_ID_URL, else production. Null if
+ * unreachable.
+ */
 async function fetchLiveStatus(): Promise<LiveStatus | null> {
+  const origin = remyIdOrigin();
   try {
-    const res = await fetch(LIVE_STATUS_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ json: {} }),
-    });
-    if (!res.ok) {
-      say(`\nwarn live status check returned HTTP ${res.status} (${LIVE_STATUS_URL})`);
-      return null;
-    }
-    const data: unknown = await res.json();
-    return parseLiveStatus(data);
-  } catch {
-    say(`\nwarn could not reach ${LIVE_STATUS_URL}`);
+    const status: unknown = await createRpcClient(origin).setup.status({});
+    return parseLiveStatus(status);
+  } catch (error) {
+    say(`\nwarn live status check failed (${origin}): ${rpcErrorMessage(error)}`);
     return null;
   }
 }
@@ -331,6 +327,56 @@ async function probeLiveGoogle(): Promise<GoogleProbeResult | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Folds Apple into its row: NodeWarden's values asked of Apple (Services ID and return URL, a
+ * client secret minted from the key, each bundle ID), and the key the live Worker holds compared
+ * with NodeWarden's by thumbprint (Worker secrets can't be read back).
+ */
+async function withAppleProbe(
+  rows: Array<SetupCheck>,
+  live: LiveStatus | null,
+): Promise<Array<SetupCheck>> {
+  const row = rows.find((r) => r.id === "apple");
+  if (!row || row.status === "missing") {
+    return rows;
+  }
+  const facts = await appleSetupFacts(process.env);
+  if (!facts.settings) {
+    return rows;
+  }
+  const health = await appleSetupHealth(facts, {
+    redirectUri: providerRedirectUris("apple")[0],
+    probe: true,
+  });
+  const liveKey = /key (\S+)/.exec(live?.appleHint ?? "")?.[1] ?? null;
+  const vaultKey = facts.thumbprint ? shortThumbprint(facts.thumbprint) : null;
+  const otherKey =
+    liveKey && vaultKey && liveKey !== vaultKey
+      ? `The live Worker holds key ${liveKey}, NodeWarden has ${vaultKey}.`
+      : null;
+  const warning = health.warning ?? otherKey;
+  const command = setupItem("apple").command ?? "";
+  if (warning) {
+    const extra = row.status === "ok" ? "" : ` Also: ${row.detail}`;
+    return rows.map((r) =>
+      r === row
+        ? setupCheck(
+            "apple",
+            "warn",
+            `Live: ${warning}${extra}`,
+            `${command} -- ${otherKey && !health.warning ? "--sync" : "--wizard"}`,
+          )
+        : r,
+    );
+  }
+  const detail = [health.detail, liveKey === vaultKey ? "same key on the live Worker" : null]
+    .filter(Boolean)
+    .join(" · ");
+  return row.status === "ok" && detail
+    ? rows.map((r) => (r === row ? { ...r, detail: `${r.detail} · ${detail}` } : r))
+    : rows;
 }
 
 /** Folds the live Google probe into the Google row: keys present but rejected by Google → warn. */
@@ -369,6 +415,51 @@ async function withGoogleProbe(rows: Array<SetupCheck>): Promise<Array<SetupChec
         )
       : r,
   );
+}
+
+/**
+ * Folds live Turnstile checks into its row: keys being set is not enough. A deleted widget's keys
+ * still look "in sync", but then every email code request fails. Checks the site key the live
+ * /sign-in renders and asks Cloudflare whether NodeWarden's secret still verifies.
+ */
+async function withTurnstileProbe(rows: Array<SetupCheck>): Promise<Array<SetupCheck>> {
+  const row = rows.find((r) => r.id === "turnstile");
+  const siteKey = process.env.TURNSTILE_SITE_KEY?.trim();
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  if (!row || row.status !== "ok" || !siteKey || !secret) {
+    return rows;
+  }
+  const [live, verdict] = await Promise.all([
+    liveTurnstileSiteKey(`https://${REMY_ID_PRIMARY_HOST}`),
+    probeTurnstileSecret(secret),
+  ]);
+  const command = setupItem("turnstile").command ?? "";
+  const replacement =
+    verdict === "invalid"
+      ? setupCheck(
+          "turnstile",
+          "warn",
+          "Cloudflare rejects NodeWarden's TURNSTILE_SECRET_KEY (widget deleted?): every email code request fails",
+          `${command} -- --wizard`,
+        )
+      : typeof live === "string" && live !== siteKey
+        ? setupCheck(
+            "turnstile",
+            "drifted",
+            `Live /sign-in renders site key ${shortSiteKey(live)}, NodeWarden has ${shortSiteKey(siteKey)}`,
+            `${command} -- --sync`,
+          )
+        : null;
+  if (replacement) {
+    return rows.map((r) => (r === row ? replacement : r));
+  }
+  const proven = [
+    live === siteKey ? "live /sign-in renders it" : null,
+    verdict === "valid" ? "Cloudflare accepts secret" : null,
+  ].filter(Boolean);
+  return proven.length > 0
+    ? rows.map((r) => (r === row ? { ...r, detail: `${r.detail} · ${proven.join(" + ")}` } : r))
+    : rows;
 }
 
 /** MCP row: endpoint lock-down (probed here) + staff-only client (from the live Worker's D1). */
@@ -411,7 +502,7 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
     if (state === "missing" || (!state && live?.mcp?.clientRegistered === false)) {
       return setupCheck("mcp", "missing", `Endpoint locked down · ${MCP_CLIENT_DETAIL.missing}`);
     }
-    if (state === "open" || state === "disabled") {
+    if (state === "open" || state === "disabled" || state === "stale") {
       return setupCheck("mcp", "warn", MCP_CLIENT_DETAIL[state], "bun run setup mcp");
     }
     return setupCheck(
@@ -461,7 +552,7 @@ async function main() {
 
   if (sub === "mcp") {
     printMcpGuide();
-    await setupMcp();
+    await setupMcp(args);
     return;
   }
 
@@ -483,7 +574,12 @@ async function main() {
     say(`warn BETTER_AUTH_SECRET is not on the Worker: ${WORKER_DOWN}`);
   }
   const rows = orderChecks(
-    await withGoogleProbe([...buildRows(onWorker, live), await checkMcpLive(live, workerDown)]),
+    await withAppleProbe(
+      await withTurnstileProbe(
+        await withGoogleProbe([...buildRows(onWorker, live), await checkMcpLive(live, workerDown)]),
+      ),
+      live,
+    ),
   );
 
   say("\n=== Remy ID Setup & Drift Report ===");

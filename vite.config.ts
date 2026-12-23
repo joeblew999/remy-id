@@ -16,6 +16,8 @@ export default defineConfig({
       "**/.void/**",
       "**/.wrangler/**",
       "**/.cloudflare/**",
+      // Compiled by Paraglide from messages/*.json (`bun run messages`).
+      "src/paraglide/**",
     ],
     overrides: [
       {
@@ -25,7 +27,15 @@ export default defineConfig({
     ],
   },
   fmt: {
-    ignorePatterns: ["src/db/migrations/meta/**"],
+    ignorePatterns: [
+      "src/db/migrations/meta/**",
+      // Written by Void (`void connect` / `void deploy`) in its own style; formatting them would only
+      // churn generated files and fail `bun run check` whenever Void rewrites them.
+      ".void-wrangler.jsonc",
+      "void.lock.json",
+      // Compiled by Paraglide from messages/*.json (`bun run messages`).
+      "src/paraglide/**",
+    ],
   },
   test: { include: ["tests/**/*.test.ts"], testTimeout: 30_000, hookTimeout: 60_000 },
   plugins: [tailwindcss(), voidPlugin(), voidReact({ react: { compiler: true } }), voidMarkdown()],

@@ -8,6 +8,7 @@ import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { router } from "../src/app/router";
+import { accessMeta, requires } from "../src/contract/access";
 import type { D1DatabaseLike } from "../src/lib/admin";
 import { assertAuthSecret } from "../src/lib/auth-secret";
 import { MCP_WRITE_TOOL_RULES, isExposedMcpTool } from "../src/lib/mcp-tools";
@@ -18,6 +19,7 @@ import {
   isEmailOtpPath,
   setEmailOtpEnabled,
 } from "../src/lib/settings";
+import { asSession } from "./_callers";
 
 const ADMIN = "admin@remy-id.test";
 const META = { ip: null, country: null, userAgent: null };
@@ -146,41 +148,64 @@ describe("core secrets fail closed", () => {
   });
 });
 
-const tool = (name: string, annotations: Record<string, boolean>) =>
-  oc.meta(mcp.tool({ name, title: name, description: name, annotations })).input(z.object({}));
+const text = (name: string) => ({ name, title: name, description: name });
+
+/** A procedure with a scope rule and hand-written MCP hints (what requires() would never write). */
+const handTool = (
+  scope: "setup:remove" | "setup:write" | "clients:write",
+  name: string,
+  annotations: Record<string, boolean>,
+) =>
+  oc
+    .meta(accessMeta({ kind: "scope", scope }), mcp.tool({ ...text(name), annotations }))
+    .input(z.object({}));
+
+const tool = (meta: ReturnType<typeof requires>) => oc.meta(meta).input(z.object({}));
 
 describe("MCP write tools", () => {
-  it("exposes allow-listed write tools only with readOnlyHint false and the listed destructiveHint", () => {
+  it("are the tools whose scope a token may carry, with hints from the scope's kind", () => {
     expect(MCP_WRITE_TOOL_RULES).toEqual({
+      clients_delete: { destructive: true },
       setup_remove: { destructive: true },
       setup_restore: { destructive: false },
     });
-    const ok = { readOnlyHint: false };
-    expect(isExposedMcpTool(tool("setup_remove", { ...ok, destructiveHint: true }))).toBe(true);
-    expect(isExposedMcpTool(tool("setup_restore", { ...ok, destructiveHint: false }))).toBe(true);
-    // Wrong or missing hints, or a mutation that isn't allow-listed, stay hidden.
-    expect(isExposedMcpTool(tool("setup_remove", { ...ok, destructiveHint: false }))).toBe(false);
-    expect(isExposedMcpTool(tool("setup_restore", { ...ok, destructiveHint: true }))).toBe(false);
-    expect(isExposedMcpTool(tool("setup_restore", ok))).toBe(false);
-    expect(isExposedMcpTool(tool("clients_register", { ...ok, destructiveHint: false }))).toBe(
-      false,
-    );
-    expect(isExposedMcpTool(tool("toString", ok))).toBe(false);
+    expect(isExposedMcpTool(tool(requires("setup:remove", text("setup_remove"))))).toBe(true);
+    expect(isExposedMcpTool(tool(requires("setup:write", text("setup_restore"))))).toBe(true);
+    // Hints that disagree with the scope's kind, or a scope that never rides on a token, stay hidden.
+    const write = { readOnlyHint: false, idempotentHint: true, openWorldHint: false };
+    expect(
+      isExposedMcpTool(
+        handTool("setup:remove", "setup_remove", { ...write, destructiveHint: false }),
+      ),
+    ).toBe(false);
+    expect(
+      isExposedMcpTool(
+        handTool("setup:write", "setup_restore", { ...write, destructiveHint: true }),
+      ),
+    ).toBe(false);
+    expect(isExposedMcpTool(handTool("setup:write", "setup_restore", write))).toBe(false);
+    expect(
+      isExposedMcpTool(
+        handTool("clients:write", "clients_register", { ...write, destructiveHint: false }),
+      ),
+    ).toBe(false);
+    // No access rule at all: never a tool.
+    const bare = oc
+      .meta(mcp.tool({ ...text("toString"), annotations: { readOnlyHint: true } }))
+      .input(z.object({}));
+    expect(isExposedMcpTool(bare)).toBe(false);
   });
 });
 
 /** Everything required is set up, so the email-code switch decides what comes next. */
 function adminContext(db: D1DatabaseLike) {
-  return {
-    userEmail: ADMIN,
-    env: {
-      ADMIN_EMAILS: ADMIN,
-      BETTER_AUTH_SECRET: "test-only",
-      TURNSTILE_SITE_KEY: "site",
-      TURNSTILE_SECRET_KEY: "secret",
-      DB: db,
-    },
-  };
+  return asSession(ADMIN, {
+    ADMIN_EMAILS: ADMIN,
+    BETTER_AUTH_SECRET: "test-only",
+    TURNSTILE_SITE_KEY: "site",
+    TURNSTILE_SECRET_KEY: "secret",
+    DB: db,
+  });
 }
 
 describe("setup.remove / setup.restore (Web, MCP and the signed CLI share these)", () => {
@@ -251,7 +276,7 @@ describe("setup.remove / setup.restore (Web, MCP and the signed CLI share these)
     const registered = await new McpRegistrar(router, {
       filter: (procedure) => isExposedMcpTool(procedure),
     }).register(new McpServer({ name: "test", version: "0" }), {
-      context: { userEmail: ADMIN, env: {} },
+      context: asSession(ADMIN, { ADMIN_EMAILS: ADMIN }),
     });
     expect(registered.tools.setup_restore?.annotations).toMatchObject({
       readOnlyHint: false,

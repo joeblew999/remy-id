@@ -1,33 +1,16 @@
 import { Check } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Button } from "../components/ui/button";
-import type { MeResponse } from "../contract";
 import { authClient } from "../lib/auth-client";
+import { consentText } from "../lib/consent-text";
+import { around, m, serverOr } from "../lib/i18n";
+import { loadViewer } from "../lib/viewer";
 
 const KNOWN_APPS: Record<string, string> = {
   "remy-workforce": "Remy Workforce",
   "remy-remotion": "Remy Remotion",
   "remy-social": "Remy Social",
   "remy-sport": "Remy Sport",
-};
-
-const SCOPE_LABELS: Record<string, { title: string; desc: string }> = {
-  openid: {
-    title: "Account ID",
-    desc: "Verify that you are the same person each time you sign in.",
-  },
-  profile: {
-    title: "Display name",
-    desc: "Read your basic profile name.",
-  },
-  email: {
-    title: "Verified email address",
-    desc: "Read your email address and whether it has been verified.",
-  },
-  offline_access: {
-    title: "Stay signed in",
-    desc: "Refresh your session automatically without asking for a new code.",
-  },
 };
 
 const DEFAULT_SCOPES = ["openid", "profile", "email"];
@@ -63,11 +46,7 @@ async function loadPublicClient(clientId: string): Promise<PublicClient | null> 
 }
 
 async function loadSignedInEmail(): Promise<string | null> {
-  const res = await fetch("/api/me", { headers: { accept: "application/json" } });
-  if (!res.ok) {
-    return null;
-  }
-  const me: MeResponse = await res.json();
+  const me = await loadViewer();
   return me.user?.email ?? null;
 }
 
@@ -128,8 +107,10 @@ export default function ConsentPage() {
   }, [clientId]);
 
   const appName =
-    client?.client_name?.trim() ||
-    (clientId ? (KNOWN_APPS[clientId] ?? clientId) : "this Remy app");
+    client?.client_name?.trim() || (clientId ? (KNOWN_APPS[clientId] ?? clientId) : null);
+  // Each message split around its value, so the value keeps its own direction in any word order.
+  const title = around((value) => m.consent_title({ app: value }));
+  const signedInAs = around((value) => m.signed_in_as({ email: value }));
   const appHost = safeUrl(client?.client_uri)?.host ?? null;
   const policyUrl = safeUrl(client?.policy_uri)?.href ?? null;
   const termsUrl = safeUrl(client?.tos_uri)?.href ?? null;
@@ -140,7 +121,7 @@ export default function ConsentPage() {
     const res = await authClient.oauth2.consent({ accept });
     setBusy(null);
     if (res.error) {
-      setError(res.error.message ?? "Could not record your choice.");
+      setError(serverOr(res.error.message, m.consent_failed()));
       return;
     }
     if (res.data?.redirect) {
@@ -160,13 +141,28 @@ export default function ConsentPage() {
     <div className="mx-auto flex w-full max-w-md flex-col gap-6 sm:mt-4 sm:rounded-xl sm:border sm:border-border sm:bg-card sm:p-8 sm:shadow-xs">
       <header className="flex flex-col gap-1.5">
         <h1 className="text-2xl font-semibold tracking-tight text-balance break-words">
-          Allow {appName} to use your Remy ID?
+          {appName ? (
+            <>
+              {title[0]}
+              <bdi>{appName}</bdi>
+              {title[1]}
+            </>
+          ) : (
+            m.consent_title({ app: m.this_remy_app() })
+          )}
         </h1>
-        {appHost ? <p className="text-sm text-muted-foreground">{appHost}</p> : null}
+        {appHost ? (
+          <p className="text-sm text-muted-foreground">
+            <bdi dir="ltr">{appHost}</bdi>
+          </p>
+        ) : null}
         {accountEmail ? (
           <p className="text-sm text-muted-foreground">
-            Signed in as{" "}
-            <span className="font-medium break-all text-foreground">{accountEmail}</span>
+            {signedInAs[0]}
+            <bdi dir="ltr" className="font-medium break-all text-foreground">
+              {accountEmail}
+            </bdi>
+            {signedInAs[1]}
           </p>
         ) : null}
       </header>
@@ -182,20 +178,17 @@ export default function ConsentPage() {
 
       <section className="flex flex-col gap-3" aria-labelledby="consent-scopes">
         <h2 id="consent-scopes" className="text-sm text-muted-foreground">
-          It will be able to:
+          {m.consent_can()}
         </h2>
         <ul className="flex flex-col gap-3">
           {scopes.map((scope) => {
-            const info = SCOPE_LABELS[scope] ?? {
-              title: scope,
-              desc: "Basic identity scope requested by this application.",
-            };
+            const info = consentText(scope);
             return (
               <li key={scope} className="flex items-start gap-3">
                 <Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div className="flex flex-col gap-0.5">
                   <p className="text-sm font-medium">{info.title}</p>
-                  <p className="text-xs text-muted-foreground">{info.desc}</p>
+                  <p className="text-xs text-muted-foreground">{info.detail}</p>
                 </div>
               </li>
             );
@@ -211,7 +204,7 @@ export default function ConsentPage() {
             disabled={busy !== null}
             onClick={() => void decide(true)}
           >
-            {busy === "allow" ? "Continuing..." : "Allow access"}
+            {busy === "allow" ? m.continuing() : m.allow_access()}
           </Button>
           <Button
             variant="outline"
@@ -220,11 +213,11 @@ export default function ConsentPage() {
             disabled={busy !== null}
             onClick={() => void decide(false)}
           >
-            {busy === "deny" ? "Denying..." : "Deny"}
+            {busy === "deny" ? m.denying() : m.deny()}
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          You can disconnect it later from your Remy ID account.
+          {m.consent_disconnect_later()}
           {policyUrl ? (
             <>
               {" "}
@@ -234,7 +227,7 @@ export default function ConsentPage() {
                 rel="noreferrer"
                 className="underline underline-offset-4 hover:text-foreground"
               >
-                Privacy policy
+                {m.privacy_policy()}
               </a>
             </>
           ) : null}
@@ -246,7 +239,7 @@ export default function ConsentPage() {
               rel="noreferrer"
               className="underline underline-offset-4 hover:text-foreground"
             >
-              Terms
+              {m.terms_of_use()}
             </a>
           ) : null}
         </p>

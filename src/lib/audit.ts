@@ -79,15 +79,21 @@ function sanitizeMeta(raw: string | null | undefined, maxLen: number): string | 
   return trimmed ? trimmed : null;
 }
 
+/** `request.cf.country` on Cloudflare (absent in local dev, tests and on other runtimes). */
+function cfCountryOf(request: Request): string | undefined {
+  const cf: unknown = "cf" in request ? request.cf : undefined;
+  return typeof cf === "object" && cf !== null && "country" in cf && typeof cf.country === "string"
+    ? cf.country
+    : undefined;
+}
+
 export function extractRequestMeta(source?: Request | Headers | null): RequestMeta {
   if (!source) {
     return { ip: null, country: null, userAgent: null };
   }
-  const headers = source instanceof Headers ? source : source.headers;
-  const cfCountry =
-    !(source instanceof Headers) && "cf" in source
-      ? (source as { cf?: { country?: string } }).cf?.country
-      : undefined;
+  // Told apart by shape, not `instanceof`, which is false for a Headers/Request from another realm or polyfill.
+  const headers = "headers" in source ? source.headers : source;
+  const cfCountry = "headers" in source ? cfCountryOf(source) : undefined;
 
   const rawIp =
     headers.get("cf-connecting-ip") ?? headers.get("x-forwarded-for")?.split(",")[0] ?? null;

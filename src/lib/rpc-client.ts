@@ -15,9 +15,13 @@ export interface RpcClientOptions {
    * (src/lib/admin-signature.ts) and runs as the first ADMIN_EMAILS entry.
    */
   signWith?: string;
+  /** Tests: the fetch to send requests with (default: the global fetch). */
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
-function signingFetch(secret: string) {
+type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+function signingFetch(secret: string, send: FetchLike) {
   return async (url: string, init: RequestInit): Promise<Response> => {
     const body = typeof init.body === "string" ? init.body : "";
     const method = init.method ?? "GET";
@@ -26,7 +30,7 @@ function signingFetch(secret: string) {
     for (const [key, value] of Object.entries(signed)) {
       headers.set(key, value);
     }
-    return fetch(url, { ...init, headers });
+    return send(url, { ...init, headers });
   };
 }
 
@@ -37,11 +41,12 @@ export function createRpcClient(
   const origin =
     baseUrl ??
     (typeof window !== "undefined" ? window.location.origin : "https://remy-id.ubuntusoftware.net");
+  const send: FetchLike = options.fetch ?? ((url, init) => fetch(url, init));
   const link = new RPCLink({
     origin,
     url: "/api/rpc",
     ...(options.headers ? { headers: options.headers } : null),
-    ...(options.signWith ? { fetch: signingFetch(options.signWith) } : null),
+    fetch: options.signWith ? signingFetch(options.signWith, send) : send,
   });
   return createORPCClient(link);
 }

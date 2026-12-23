@@ -7,6 +7,8 @@ import type { D1DatabaseLike, RemyIdEnv } from "./admin";
 import { AUDIT_ACTIONS, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from "./admin-catalog";
 import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
+import { placeLabel } from "./place";
+import { isTestAddress } from "./sign-in-hints";
 
 interface UserRow {
   id: string;
@@ -20,6 +22,11 @@ interface SessionCountRow {
   userId: string;
   activeSessions: number;
   lastSessionAt: number | string | null;
+  /** Place columns of the most recently active session (see the query). */
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  network: string | null;
 }
 
 interface TokenCountRow {
@@ -86,7 +93,10 @@ export async function listUsers(
   const [sessionsRes, tokensRes] = await Promise.all([
     db
       .prepare(
-        `SELECT userId, COUNT(*) AS activeSessions, MAX(updatedAt) AS lastSessionAt
+        // SQLite fills bare columns beside a single MAX() from the row holding that maximum, so
+        // the place is the most recently active session's.
+        `SELECT userId, COUNT(*) AS activeSessions, MAX(updatedAt) AS lastSessionAt,
+           city, region, country, network
          FROM session
          WHERE expiresAt > ?1 AND userId IN (SELECT value FROM json_each(?2))
          GROUP BY userId`,
@@ -126,9 +136,11 @@ export async function listUsers(
         email: u.email,
         emailVerified: Boolean(u.emailVerified),
         isAdmin: adminSet.has(u.email.toLowerCase()),
+        testIdentity: !adminSet.has(u.email.toLowerCase()) && isTestAddress(u.email),
         activeSessions: Number(sess?.activeSessions ?? 0),
         appTokens: tokenMap.get(u.id) ?? 0,
         lastSessionAt: sess?.lastSessionAt ? Number(sess.lastSessionAt) : null,
+        lastSessionPlace: placeLabel(sess),
         createdAt: Number(u.createdAt ?? 0),
       };
     }),

@@ -1,110 +1,137 @@
-import { RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import { Ban, CircleCheck, LogOut, Trash2 } from "lucide-react";
+import { useState } from "react";
+import {
+  AccessProblem,
+  EmptyState,
+  ListCard,
+  ListSkeleton,
+  RefreshButton,
+  SearchForm,
+  SkeletonText,
+  SummaryLine,
+  formatWhen,
+  metaLine,
+  plural,
+  useAdminData,
+} from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
+import { ConfirmAction } from "../../components/ConfirmAction";
+import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Notice";
 import { Badge } from "../../components/ui/badge";
-import { Button, buttonVariants } from "../../components/ui/button";
-import { Card, CardContent, CardHeader } from "../../components/ui/card";
 import type { AdminUser, UserList } from "../../contract/admin";
 import {
   LIST_DEFAULT_LIMIT,
+  TEST_IDENTITY_HINT,
+  TEST_IDENTITY_LABEL,
+  USER_DELETE_EFFECT,
+  USER_DISABLED_LABEL,
+  USER_DISABLE_EFFECT,
+  USER_ENABLE_EFFECT,
   USER_REVOKE_EFFECT,
   USER_ROLE_LABEL,
   adminArea,
   capabilityLabel,
+  userDeleteBlockerText,
+  userDisableBlockerText,
 } from "../../lib/admin-catalog";
 import { rpc } from "../../lib/rpc-client";
-import { rpcAccessProblem, rpcErrorMessage } from "../../lib/rpc-errors";
+import { rpcErrorMessage } from "../../lib/rpc-errors";
+import { useViewer } from "../../lib/use-viewer";
+import { can } from "../../lib/viewer";
 
-type AdminUserItem = AdminUser;
-type UsersSummary = UserList["summary"];
 const AREA = adminArea("users");
 
-function formatWhen(ms: number | null): string {
-  if (!ms) {
-    return "—";
-  }
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) {
-    return "—";
-  }
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
+/** "Told 1 app (Remy Sport). Not told (no events URL): Remy Docs." after a lifecycle change. */
+function appsTold(result: {
+  notified: Array<{ name: string }>;
+  noEventsUri: Array<{ name: string }>;
+}): string {
+  const told =
+    result.notified.length > 0
+      ? `Told ${plural(result.notified.length, "app")} (${result.notified.map((a) => a.name).join(", ")}).`
+      : "No app had to be told.";
+  const missing =
+    result.noEventsUri.length > 0
+      ? ` Not told (no events URL): ${result.noEventsUri.map((a) => a.name).join(", ")}.`
+      : "";
+  return `${told}${missing}`;
 }
 
 export default function AdminUsersPage() {
-  const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
-  const [users, setUsers] = useState<Array<AdminUserItem>>([]);
-  const [matched, setMatched] = useState(0);
-  const [summary, setSummary] = useState<UsersSummary>({
-    totalUsers: 0,
-    adminUsers: 0,
-    activeSessions: 0,
-  });
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const feedback = useFeedback();
+  const viewer = useViewer();
+  const {
+    status,
+    data: list,
+    loadError,
+    refreshing,
+    refresh,
+    reload,
+  } = useAdminData<UserList>(
+    () => rpc.users.list({ search: searchQuery || undefined, limit: LIST_DEFAULT_LIMIT }),
+    "Could not load users.",
+    searchQuery,
+  );
 
-  async function loadUsers(q = searchQuery) {
-    setError(null);
+  async function revokeSessions(user: AdminUser) {
+    const at = `user:${user.id}`;
     try {
-      const data = await rpc.users.list({
-        search: q.trim() || undefined,
-        limit: LIST_DEFAULT_LIMIT,
-      });
-      setUsers(data.users);
-      setMatched(data.matched);
-      setSummary(data.summary);
-      setStatus("ready");
+      const done = await rpc.users.revokeSessions({ userId: user.id });
+      feedback.success(
+        at,
+        `Signed ${user.email} out everywhere: removed ${plural(done.sessions, "session")}, ${plural(done.accessTokens, "access token")} and ${plural(done.refreshTokens, "refresh token")}. App consents are kept.`,
+      );
+      await reload();
     } catch (error_) {
-      const problem = rpcAccessProblem(error_);
-      if (problem) {
-        setStatus(problem);
-        return;
-      }
-      setError(rpcErrorMessage(error_, "Could not load users."));
-      setStatus("ready");
+      feedback.error(at, rpcErrorMessage(error_));
     }
   }
 
-  useEffect(() => {
-    void loadUsers(searchQuery);
-  }, [searchQuery]);
-
-  async function revokeSessions(user: AdminUserItem) {
-    if (
-      !window.confirm(
-        `${capabilityLabel("users.revoke-sessions")} for ${user.email}?\n\n${USER_REVOKE_EFFECT}`,
-      )
-    ) {
-      return;
+  async function disableUser(user: AdminUser) {
+    const at = `user:${user.id}`;
+    try {
+      const done = await rpc.users.disable({ userId: user.id });
+      feedback.success(
+        at,
+        `Disabled ${user.email} everywhere: removed ${plural(done.sessions, "session")} and ${plural(done.accessTokens + done.refreshTokens, "app token")}. ${appsTold(done)}`,
+      );
+      await reload();
+    } catch (error_) {
+      feedback.error(at, rpcErrorMessage(error_));
     }
-    setBusyId(user.id);
-    setError(null);
-    setNotice(null);
-    const done = await rpc.users.revokeSessions({ userId: user.id }).catch((error_: unknown) => {
-      setError(rpcErrorMessage(error_));
-      return null;
-    });
-    setBusyId(null);
-    if (!done) {
-      return;
-    }
-    setNotice(
-      `Signed ${user.email} out everywhere: removed ${plural(done.sessions, "session")}, ${plural(done.accessTokens, "access token")} and ${plural(done.refreshTokens, "refresh token")}. App consents are kept.`,
-    );
-    await loadUsers(searchQuery);
   }
 
-  function onSearchSubmit(e: FormEvent) {
-    e.preventDefault();
-    setSearchQuery(searchInput.trim());
+  async function enableUser(user: AdminUser) {
+    const at = `user:${user.id}`;
+    try {
+      const done = await rpc.users.enable({ userId: user.id });
+      feedback.success(at, `Enabled ${user.email} again. ${appsTold(done)}`);
+      await reload();
+    } catch (error_) {
+      feedback.error(at, rpcErrorMessage(error_));
+    }
   }
+
+  async function deleteUser(user: AdminUser) {
+    const at = "users";
+    try {
+      const done = await rpc.users.delete({ userId: user.id });
+      feedback.success(
+        at,
+        `Deleted ${user.email}: removed ${plural(done.sessions, "session")}, ${plural(done.accounts, "linked sign-in")}, ${plural(done.accessTokens + done.refreshTokens, "app token")} and ${plural(done.consents, "consent")}. ${appsTold(done)}`,
+      );
+      await reload();
+    } catch (error_) {
+      feedback.error(`user:${user.id}`, rpcErrorMessage(error_));
+    }
+  }
+
+  const users = list?.users ?? [];
+  const matched = list?.matched ?? 0;
+  const summary = list?.summary;
+  const showPage = status === "loading" || status === "ready";
 
   return (
     <AdminLayout
@@ -112,139 +139,177 @@ export default function AdminUsersPage() {
       title={AREA.title}
       description={AREA.description}
       actions={
-        status === "ready" ? (
-          <Button variant="outline" size="sm" onClick={() => void loadUsers()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
+        showPage ? (
+          <RefreshButton
+            onRefresh={refresh}
+            refreshing={refreshing}
+            disabled={status === "loading"}
+          />
         ) : undefined
       }
     >
-      {status === "loading" ? (
-        <p className="text-sm text-muted-foreground">Loading users...</p>
-      ) : status === "signed_out" ? (
-        <div>
-          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
-            Sign in with email
-          </a>
-        </div>
-      ) : status === "forbidden" ? (
-        <p
-          role="alert"
-          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-        >
-          Your account is not in ADMIN_EMAILS for Remy ID.
-        </p>
+      {status === "signed_out" || status === "forbidden" ? (
+        <AccessProblem status={status} />
       ) : (
         <>
-          {notice ? (
-            <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
-              {notice}
-            </p>
-          ) : null}
-          {error ? (
-            <p
-              role="alert"
-              className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-            >
-              {error}
-            </p>
-          ) : null}
+          {summary ? (
+            <SummaryLine
+              items={[
+                { value: summary.totalUsers, label: summary.totalUsers === 1 ? "user" : "users" },
+                { value: summary.adminUsers, label: USER_ROLE_LABEL.staff.toLowerCase() },
+                {
+                  value: summary.activeSessions,
+                  label: summary.activeSessions === 1 ? "active session" : "active sessions",
+                },
+                ...(summary.disabledUsers
+                  ? [{ value: summary.disabledUsers, label: USER_DISABLED_LABEL.toLowerCase() }]
+                  : []),
+              ]}
+            />
+          ) : (
+            <SkeletonText className="w-64 max-w-full" />
+          )}
 
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-            <Card className="p-3 sm:p-4">
-              <span className="text-xs text-muted-foreground">Users</span>
-              <div className="mt-1 text-2xl font-semibold">{summary.totalUsers}</div>
-            </Card>
-            <Card className="p-3 sm:p-4">
-              <span className="text-xs text-muted-foreground">{USER_ROLE_LABEL.staff}</span>
-              <div className="mt-1 text-2xl font-semibold">{summary.adminUsers}</div>
-            </Card>
-            <Card className="p-3 sm:p-4">
-              <span className="text-xs text-muted-foreground">Active sessions</span>
-              <div className="mt-1 text-2xl font-semibold">{summary.activeSessions}</div>
-            </Card>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <SearchForm
+              label="Search users"
+              placeholder="Search email, name, or ID..."
+              value={searchInput}
+              onChange={setSearchInput}
+              onSubmit={() => setSearchQuery(searchInput.trim())}
+              onClear={() => {
+                setSearchInput("");
+                setSearchQuery("");
+              }}
+              active={searchQuery !== ""}
+            />
+            <span className="text-xs text-muted-foreground">
+              {list
+                ? users.length < matched
+                  ? `${users.length} of ${matched} users shown`
+                  : `${plural(users.length, "user")} shown`
+                : null}
+            </span>
           </div>
 
-          <form
-            onSubmit={onSearchSubmit}
-            className="flex flex-col gap-2 sm:flex-row sm:items-center"
-          >
-            <input
-              type="search"
-              className="h-9 w-full rounded-sm border border-input bg-card px-3 text-base sm:max-w-xs sm:text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search email, name, or ID..."
-            />
-            <div className="flex gap-2">
-              <Button type="submit" variant="outline" size="sm">
-                Filter
-              </Button>
-              {searchQuery ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setSearchInput("");
-                    setSearchQuery("");
-                  }}
-                >
-                  Clear
-                </Button>
-              ) : null}
-            </div>
-            <span className="text-xs text-muted-foreground sm:ml-auto">
-              {users.length < matched
-                ? `${users.length} of ${matched} users shown`
-                : `${users.length} ${users.length === 1 ? "user" : "users"} shown`}
-            </span>
-          </form>
+          {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
+          <FeedbackNotice feedback={feedback.at("users")} onDismiss={feedback.clear} />
 
-          {users.length > 0 ? (
-            <div className="space-y-3">
-              {users.map((u) => (
-                <Card key={u.id}>
-                  <CardHeader className="pb-2">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span className="break-all text-sm font-semibold">{u.email}</span>
-                        {u.isAdmin ? (
-                          <Badge variant="success">{USER_ROLE_LABEL.staff}</Badge>
-                        ) : null}
-                        <Badge variant="secondary">{plural(u.activeSessions, "session")}</Badge>
-                        {u.appTokens > 0 ? (
-                          <Badge variant="secondary">{plural(u.appTokens, "app token")}</Badge>
-                        ) : null}
+          {!list ? (
+            status === "loading" ? (
+              <ListSkeleton label="Loading users" />
+            ) : null
+          ) : users.length > 0 ? (
+            <ListCard busy={refreshing}>
+              {users.map((u) => {
+                const at = `user:${u.id}`;
+                const canRevoke =
+                  can(viewer, "users:revoke") && (u.activeSessions > 0 || u.appTokens > 0);
+                const disabled = u.disabled ?? false;
+                // Shown only where the server would allow it (it still decides).
+                const canDisable =
+                  can(viewer, "users:disable") &&
+                  userDisableBlockerText({ ...u, disabled }) === null;
+                const canEnable = can(viewer, "users:disable") && disabled;
+                const canDelete =
+                  can(viewer, "users:delete") && userDeleteBlockerText({ ...u, disabled }) === null;
+                return (
+                  <li key={u.id} className="space-y-2 px-4 py-3">
+                    {/* Wraps the confirm row below the text when it needs the width. */}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4">
+                      <div className="min-w-0 flex-1 space-y-0.5 sm:min-w-96">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="text-sm font-medium break-all">{u.email}</span>
+                          {u.isAdmin ? (
+                            <Badge variant="secondary">{USER_ROLE_LABEL.staff}</Badge>
+                          ) : null}
+                          {disabled ? (
+                            <Badge variant="destructive">{USER_DISABLED_LABEL}</Badge>
+                          ) : null}
+                          {u.testIdentity ? (
+                            <Badge variant="outline" title={TEST_IDENTITY_HINT}>
+                              {TEST_IDENTITY_LABEL}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {metaLine([
+                            u.name && u.name !== u.email ? u.name : null,
+                            plural(u.activeSessions, "session"),
+                            u.appTokens > 0 ? plural(u.appTokens, "app token") : null,
+                            u.lastSessionAt
+                              ? `Last active ${formatWhen(u.lastSessionAt)}${u.lastSessionPlace ? ` (signed in from ${u.lastSessionPlace})` : ""}`
+                              : null,
+                            `Joined ${formatWhen(u.createdAt)}`,
+                            disabled && u.disabledAt
+                              ? `${USER_DISABLED_LABEL} ${formatWhen(u.disabledAt)}`
+                              : null,
+                          ])}
+                        </p>
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="self-start border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800 sm:self-auto"
-                        disabled={busyId === u.id || (u.activeSessions === 0 && u.appTokens === 0)}
-                        title={USER_REVOKE_EFFECT}
-                        onClick={() => void revokeSessions(u)}
-                      >
-                        {busyId === u.id ? "Revoking..." : capabilityLabel("users.revoke-sessions")}
-                      </Button>
+                      {canRevoke ? (
+                        <ConfirmAction
+                          align="end"
+                          variant="ghost"
+                          icon={LogOut}
+                          label={capabilityLabel("users.revoke-sessions")}
+                          question={`${capabilityLabel("users.revoke-sessions")} for ${u.email}?`}
+                          effect={USER_REVOKE_EFFECT}
+                          confirmLabel="Revoke"
+                          busyLabel="Revoking..."
+                          onConfirm={() => revokeSessions(u)}
+                        />
+                      ) : null}
+                      {canDisable ? (
+                        <ConfirmAction
+                          align="end"
+                          variant="ghost"
+                          icon={Ban}
+                          label={capabilityLabel("users.disable")}
+                          question={`${capabilityLabel("users.disable")} ${u.email} everywhere?`}
+                          effect={USER_DISABLE_EFFECT}
+                          confirmLabel={capabilityLabel("users.disable")}
+                          busyLabel="Disabling..."
+                          onConfirm={() => disableUser(u)}
+                        />
+                      ) : null}
+                      {canEnable ? (
+                        <ConfirmAction
+                          align="end"
+                          variant="ghost"
+                          icon={CircleCheck}
+                          label={capabilityLabel("users.enable")}
+                          question={`${capabilityLabel("users.enable")} ${u.email}?`}
+                          effect={USER_ENABLE_EFFECT}
+                          confirmLabel={capabilityLabel("users.enable")}
+                          busyLabel="Enabling..."
+                          onConfirm={() => enableUser(u)}
+                        />
+                      ) : null}
+                      {canDelete ? (
+                        <ConfirmAction
+                          align="end"
+                          variant="ghost"
+                          icon={Trash2}
+                          label={capabilityLabel("users.delete")}
+                          question={`${capabilityLabel("users.delete")} ${u.email}'s Remy ID?`}
+                          effect={USER_DELETE_EFFECT}
+                          confirmText={u.email}
+                          confirmLabel={capabilityLabel("users.delete")}
+                          busyLabel="Deleting..."
+                          onConfirm={() => deleteUser(u)}
+                        />
+                      ) : null}
                     </div>
-                  </CardHeader>
-                  <CardContent>
-                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-                      <dt className="text-muted-foreground">Name</dt>
-                      <dd>{u.name}</dd>
-                      <dt className="text-muted-foreground">Last active</dt>
-                      <dd className="font-mono">{formatWhen(u.lastSessionAt)}</dd>
-                      <dt className="text-muted-foreground">Joined</dt>
-                      <dd className="font-mono">{formatWhen(u.createdAt)}</dd>
-                    </dl>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+                    <FeedbackNotice feedback={feedback.at(at)} onDismiss={feedback.clear} />
+                  </li>
+                );
+              })}
+            </ListCard>
           ) : (
-            <p className="text-xs text-muted-foreground">No users match your search.</p>
+            <EmptyState>
+              {searchQuery ? "No users match your search." : "No users have signed in yet."}
+            </EmptyState>
           )}
         </>
       )}

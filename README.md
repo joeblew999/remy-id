@@ -2,7 +2,7 @@
 
 Minimal shared **OpenID Connect / OAuth 2.1 identity provider** for Remy apps, built on **Cloudflare Workers + [Void](https://void.cloud)** with **Better Auth** (`@better-auth/oauth-provider` + `jwt()` + `emailOTP()`).
 
-**Identity only:** answers _who is this person?_ (`sub`, `email`, `email_verified`, `name`). Every app keeps its own permissions (`remy-sport` keeps its ReBAC; `remy-workforce` keeps `ADMIN` / `CITY_LEAD` / `SCOUT` / `ADS_MANAGER`).
+**Identity only:** answers _who is this person?_ (`sub`, `email`, `email_verified`, `name`). Every app keeps its own permissions (`remy-sport` keeps its rules and roles; `remy-workforce` keeps `ADMIN` / `CITY_LEAD` / `SCOUT` / `ADS_MANAGER`).
 
 ## Live Addresses
 
@@ -11,44 +11,62 @@ Minimal shared **OpenID Connect / OAuth 2.1 identity provider** for Remy apps, b
 | Production   | `https://remy-id.ubuntusoftware.net`          |
 | Workers URL  | `https://remy-id.gedw99.workers.dev`          |
 | OIDC Issuer  | `https://remy-id.ubuntusoftware.net/api/auth` |
+| MCP          | `https://remy-id.ubuntusoftware.net/api/mcp`  |
 | Email sender | `remy-id@ubuntusoftware.net`                  |
+
+## One Architecture: the oRPC Contract
+
+Every capability is a procedure in the oRPC contract (`src/contract/`), implemented once in `src/app/` and
+listed in `src/lib/admin-catalog.ts`. The Web pages (`/admin/*`, `/account`), the CLI (`bun run admin`,
+`bun run setup`, `bun run doctor`) and MCP (`/api/mcp`, tools generated from the contract) all call the
+same procedure, so they can't drift; `tests/admin-alignment.test.ts` and `tests/unity.test.ts` fail if they do. Each
+procedure has one access rule, a scope from `src/lib/scopes.ts` or anyone: a browser session holds `account:*`, staff
+and the signed CLI hold the admin scopes, and an MCP token holds the scopes it was granted. Only protocol endpoints live
+outside it: OAuth/OIDC and sign-in under `/api/auth`, `/.well-known/*`, `/health`. Old REST paths (`/api/clients`,
+`/api/me`, …) still answer from the contract, marked `Deprecation: true`. See [`AGENTS.md`](AGENTS.md) (_Adding a
+procedure_).
 
 ## Commands
 
-| Command                       | What it does                                                                                            |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `mise install && bun install` | Install toolchain and dependencies (`void prepare`)                                                     |
-| `bun run dev`                 | Run local dev server via `fnox exec -- vp dev`                                                          |
-| `bun run check`               | Typecheck, lint, format, and test                                                                       |
-| `bun run db:generate`         | Generate D1 migrations                                                                                  |
-| `bun run setup:secrets`       | Ensure `BETTER_AUTH_SECRET` and `ADMIN_EMAILS` are in NodeWarden and on the Worker                      |
-| `bun run setup:turnstile`     | Configure Cloudflare Turnstile keys for `/sign-in`                                                      |
-| `bun run setup:google`        | Configure dedicated Google OAuth (`Projects/remy-id`) and sync to the Worker (`-- --sync` to overwrite) |
-| `bun run setup:google:open`   | Open the exact Google Cloud Console OAuth client page and copy the primary redirect URI                 |
-| `bun run register:client`     | Register an OAuth client for a downstream Remy app                                                      |
-| `bun run email:status`        | Check Cloudflare Email Sending status                                                                   |
-| `bun run deploy`              | Generate migrations, connect, and deploy straight to Cloudflare                                         |
-| `bun run smoke`               | Check live health, OIDC issuer, Turnstile, Google config, and admin routes                              |
+| Command                            | What it does                                                                                                           |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `mise install && bun install`      | Install toolchain and dependencies (`void prepare`)                                                                    |
+| `bun run dev`                      | Local dev server (`fnox exec -- vp dev`); email codes in the Void inbox                                                |
+| `bun run db:seed`                  | Seed local D1 with sample users, clients and audit events                                                              |
+| `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                    |
+| `bun run deploy`                   | `check` → migrations → deploy to Cloudflare → `smoke`                                                                  |
+| `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down    |
+| `bun run doctor`                   | Setup checklist: NodeWarden vs Worker, live probes (Google, Turnstile, MCP), next action                               |
+| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `email-otp` (`-- --wizard`, `-- --sync`)            |
+| `bun run setup <item> -- --remove` | Remove that item completely (Worker, NodeWarden, provider side); `--keep-vault`, `--keep-provider`, `--yes`            |
+| `bun run setup:selftest`           | Remove and set up again every ready item, with a results table (`-- --production`, `--include-core-secrets`, `--json`) |
+| `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit`, `keys` (run through fnox to sign requests on production)     |
+| `bun run register:client`          | Register or re-sync an OAuth client for a downstream Remy app                                                          |
+| `bun run email:status`             | Check Cloudflare Email Sending status                                                                                  |
 
-## Google Sign-In Setup (Dedicated OAuth Client)
+## Setup
 
-Google credentials live in NodeWarden folder **`Projects/remy-id`** as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (never share another app's GCP project or OAuth client).
+`bun run doctor` shows what is ready and the next step; `bun run setup <item>` walks through it (browser steps open in
+`REMY_ID_BROWSER`, Chrome by default via `mise.toml`), stores secrets in NodeWarden (`Projects/remy-id`), syncs them to
+the Worker, and verifies with a live probe. The same checklist, with the same remove and restore actions, is at
+`/admin/setup` and in the MCP tools `setup_status`, `setup_remove`, `setup_restore`.
 
-1. Run `bun run setup:google -- --sync` (it opens Google Cloud Console and copies the primary callback URI to your clipboard).
-2. In a dedicated **Remy ID** GCP project, set OAuth consent screen branding to **Remy ID** (External).
-3. Create a **Web application** OAuth client named `remy-id` with:
-   - **Authorized JavaScript origins:**
-     - `https://remy-id.ubuntusoftware.net`
-     - `https://remy-id.gedw99.workers.dev`
-   - **Authorized redirect URIs:**
-     - `https://remy-id.ubuntusoftware.net/api/auth/callback/google`
-     - `https://remy-id.gedw99.workers.dev/api/auth/callback/google`
-4. Paste the **Client ID** and **Client Secret** into the masked terminal prompt. The script saves both in NodeWarden (`Projects/remy-id`) and syncs them to the Worker.
-5. Run `bun run smoke` and confirm `OK /api/config google: enabled`.
+**MCP connector:** `bun run setup mcp` registers `remy-id-mcp` (staff only, with a consent screen) for the default
+scopes `setup:read setup:write setup:remove clients:read users:read audit:read keys:read`; `-- --grant clients:delete`
+adds the opt-in one, `-- --revoke <scope>` removes one. A revoke works at once; after a grant, reconnect the connector.
+The connector sees only the tools its token's scopes unlock. Its redirect URIs include Claude Code's OAuth callbacks
+(`http://localhost:33418/callback`, `http://127.0.0.1:33418/callback`): production allows those http redirects for
+`remy-id-mcp` only, and still requires its client secret (plans/native-apps.md, "Redirects for web clients").
+
+**Google:** `bun run setup google -- --wizard` guides the Google Cloud console (dedicated `remy-id` project, Web
+application client, origins and redirect URIs for both addresses above), imports the downloaded client JSON (then moves
+it to the Trash), and checks with Google that the redirect URI and the client secret are accepted.
 
 ## Where Things Go
 
-- [`AGENTS.md`](AGENTS.md) — Repo rules and `remy-remotion` conventions.
-- [`plans/README.md`](plans/README.md) — Ordered setup and rollout plan.
-- `src/auth.ts` — Better Auth server config (`emailOTP`, `jwt`, `oauthProvider`, Google social provider, audit hooks).
-- `src/lib/auth-client.ts` — Browser client config (`oauthProviderClient`).
+- [`AGENTS.md`](AGENTS.md) — Repo rules (oRPC contract for everything, setup round-trips, identity only).
+- [`plans/`](plans/README.md) — Plans, each with its state (active and done), indexed in `plans/README.md`.
+- `src/contract/` — The oRPC contract; `src/app/` — its implementation; `src/lib/` — shared domain logic.
+- `src/auth.ts` — Better Auth server config (`emailOTP`, `jwt`, `oauthProvider`, social providers, hooks).
+- `cli/` — The CLI (`bun run setup`, `admin`, `doctor`, `smoke`).
+- [`clients/`](clients/README.md) — The shared app-side client every Remy app imports (Rust core, Tauri plugin, TypeScript bindings, example app); `bun run client:check`.

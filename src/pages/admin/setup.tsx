@@ -4,13 +4,15 @@
 // Web = live status + copy-ready URLs and steps. Terminal (`bun run setup`) = save secrets to
 // NodeWarden, sync to Cloudflare, and check drift (the Worker cannot see NodeWarden).
 // Secret *values* never cross the browser — only key names, booleans, public hints, and URLs.
-// Remove: the Worker removes what lives in D1 itself (MCP client); Worker secrets + NodeWarden are
-// removed from the terminal, so the page shows that command (rules: setup-checklist.ts removeVia),
-// plus the provider-console steps it walks (delete the Google OAuth client, the Apple Services ID
-// and key: removalGuide in setup-providers.ts), collapsed.
+// Each row is one line; "Steps" opens its setup guide, "Manage" its Remove / Turn off controls.
+// Remove: the Worker removes what lives in D1 itself (MCP client) after a two-step inline confirm
+// that says what will happen; Worker secrets + NodeWarden are removed from the terminal, so the
+// page shows that command (rules: setup-checklist.ts removeVia), plus the provider-console steps it
+// walks (delete the Google OAuth client, the Apple Services ID and key: removalGuide in
+// setup-providers.ts), collapsed.
 // Email OTP is a switch the Worker flips itself: "Turn off" (setup.remove) and, once off,
 // "Turn back on" (setup.restore, rules: setup-checklist.ts restoreVia). Core secrets are removed
-// from the terminal like the other Worker secrets.
+// from the terminal like the other Worker secrets. Outcomes are shown under the row they belong to.
 import {
   Check,
   ChevronRight,
@@ -22,19 +24,25 @@ import {
   Globe,
   Power,
   PowerOff,
-  RefreshCw,
   SquareTerminal,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { AccessProblem, RefreshButton, SkeletonText } from "../../components/AdminKit";
+import type { AdminPageStatus } from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
+import { ConfirmAction } from "../../components/ConfirmAction";
+import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Notice";
+import type { Feedback, NoticeTone } from "../../components/Notice";
 import { Button, buttonVariants } from "../../components/ui/button";
-import type { MeResponse, ProviderSetup, SetupStatus, SetupStep } from "../../contract";
+import type { ProviderSetup, SetupStatus, SetupStep } from "../../contract";
+import { adminArea } from "../../lib/admin-catalog";
 import {
   DOCTOR_COMMAND,
   SETUP_COMMAND,
+  SETUP_ITEMS,
   setupItem,
   SETUP_STATUS_LABEL,
   SETUP_TIERS,
@@ -44,6 +52,10 @@ import {
 import type { SetupStatusWord } from "../../lib/setup-checklist";
 import { rpc } from "../../lib/rpc-client";
 import { cn } from "../../lib/utils";
+import { useViewer } from "../../lib/use-viewer";
+import { can, loadViewer } from "../../lib/viewer";
+
+const AREA = adminArea("setup");
 
 type ChecklistRow = SetupStatus["readiness"][number];
 
@@ -118,12 +130,11 @@ const STATUS_STYLE: Record<SetupStatusWord, { icon: ReactNode; text: string }> =
 
 function RowSummary({
   row,
-  expandable,
-  expandLabel = "Steps",
+  toggle,
 }: {
   row: ChecklistRow;
-  expandable: boolean;
-  expandLabel?: string;
+  /** Word on the expand control ("Steps" or "Manage"); null for a row with nothing to open. */
+  toggle: string | null;
 }) {
   const style = STATUS_STYLE[row.status];
   return (
@@ -142,16 +153,18 @@ function RowSummary({
           <p className="text-xs text-muted-foreground">{row.detail}</p>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2 pl-7 sm:pl-0">
-        {row.command ? <CommandChip command={row.command} /> : null}
-        {expandable ? (
-          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-            <span className="group-open:hidden">{expandLabel}</span>
-            <span className="hidden group-open:inline">Hide</span>
-            <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-          </span>
-        ) : null}
-      </div>
+      {row.command || toggle ? (
+        <div className="flex shrink-0 items-center gap-2 pl-7 sm:pl-0">
+          {row.command ? <CommandChip command={row.command} /> : null}
+          {toggle ? (
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <span className="group-open:hidden">{toggle}</span>
+              <span className="hidden group-open:inline">Hide</span>
+              <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+            </span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -191,87 +204,67 @@ function StepActor({ actor }: { actor: "browser" | "terminal" }) {
   );
 }
 
+type ResultHandler = (tone: NoticeTone, text: string) => void;
+
 /**
- * Undo one item so its setup can be run again. "server" items are removed here (two-step confirm,
- * no browser dialog); "terminal" items show the command, since only a terminal can change Worker
- * secrets and NodeWarden.
+ * Undo one item so its setup can be run again. "server" items are removed here (two-step inline
+ * confirm that says what will happen, no browser dialog); "terminal" items show the command, since
+ * only a terminal can change Worker secrets and NodeWarden.
  */
 function RemoveSection({
   row,
   steps,
-  onChanged,
+  onResult,
 }: {
   row: ChecklistRow;
   /** Provider-console steps, then the terminal step (empty when there is no console part). */
   steps: Array<SetupStep>;
-  onChanged: (notice: string) => void;
+  onResult: ResultHandler;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
   const item = setupItem(row.id);
-  const note = item.removeNote;
-  // "Turn off" for a switch (email codes), "Remove" for everything else.
-  const RemoveIcon = item.restoreVia === "server" ? PowerOff : Trash2;
 
   if (row.removeVia === "none" || row.status === "missing") {
     return null;
   }
 
+  // "Turn off" for a switch (email codes), "Remove" for everything else.
+  const RemoveIcon = item.restoreVia === "server" ? PowerOff : Trash2;
+
   async function remove() {
-    setBusy(true);
-    setFailed(false);
     try {
       const result = await rpc.setup.remove({ id: row.id });
-      setConfirming(false);
-      // The row re-renders as Missing (and this section disappears): the page keeps the message.
-      onChanged(result.message);
+      // The row re-renders as Missing (and this section disappears): the row keeps the message.
+      onResult(
+        result.outcome === "removed" || result.outcome === "absent" ? "success" : "info",
+        result.message,
+      );
     } catch (error_) {
-      setFailed(true);
-      setMessage(error_ instanceof Error ? error_.message : "Could not remove it.");
-    } finally {
-      setBusy(false);
+      onResult("error", error_ instanceof Error ? error_.message : "Could not remove it.");
     }
   }
 
   return (
     <div className="space-y-2 border-t border-border pt-3">
       {row.removeVia === "terminal" && row.removeCommand ? (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <Trash2 className="h-3 w-3" aria-hidden="true" />
-            Remove from the terminal:
-          </span>
-          <CommandChip command={row.removeCommand} />
-        </div>
-      ) : confirming ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-foreground">
-            {item.removeLabel} {row.label}?
-          </span>
-          <Button variant="destructive" size="sm" onClick={() => void remove()} disabled={busy}>
-            {busy ? "Working..." : item.removeLabel}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setConfirming(false)} disabled={busy}>
-            Cancel
-          </Button>
-        </div>
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <SquareTerminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              {item.removeLabel} from a terminal
+            </span>
+            <CommandChip command={row.removeCommand} />
+          </div>
+          <p className="text-xs text-muted-foreground">{item.removeNote}</p>
+        </>
       ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          className="text-muted-foreground"
-          onClick={() => {
-            setMessage(null);
-            setConfirming(true);
-          }}
-        >
-          <RemoveIcon className="h-3.5 w-3.5" />
-          {item.removeLabel}
-        </Button>
+        <ConfirmAction
+          icon={RemoveIcon}
+          label={item.removeLabel}
+          question={`${item.removeLabel} ${row.label}?`}
+          effect={item.removeNote}
+          onConfirm={remove}
+        />
       )}
-      <p className="text-xs text-muted-foreground">{note}</p>
       {steps.some((step) => step.actor === "browser") ? (
         <details className="group/remove">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
@@ -283,14 +276,6 @@ function RemoveSection({
           </div>
         </details>
       ) : null}
-      {message ? (
-        <p
-          role={failed ? "alert" : "status"}
-          className={cn("text-xs", failed ? "text-red-700" : "text-foreground")}
-        >
-          {message}
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -299,15 +284,8 @@ function RemoveSection({
  * Set a removed item up again where the Worker can do it itself (email codes back on). Items that
  * need NodeWarden show their terminal command in the row instead.
  */
-function RestoreSection({
-  row,
-  onChanged,
-}: {
-  row: ChecklistRow;
-  onChanged: (notice: string) => void;
-}) {
+function RestoreSection({ row, onResult }: { row: ChecklistRow; onResult: ResultHandler }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const item = setupItem(row.id);
 
   if (row.restoreVia !== "server" || row.status !== "missing") {
@@ -316,30 +294,25 @@ function RestoreSection({
 
   async function restore() {
     setBusy(true);
-    setError(null);
     try {
       const result = await rpc.setup.restore({ id: row.id });
-      // The row re-renders as Ready (and this section disappears): the page keeps the message.
-      onChanged(result.message);
+      // The row re-renders as Ready (and this section disappears): the row keeps the message.
+      onResult(result.outcome === "terminal" ? "info" : "success", result.message);
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : "Could not turn it back on.");
+      onResult("error", error_ instanceof Error ? error_.message : "Could not turn it back on.");
     } finally {
       setBusy(false);
     }
   }
 
+  // The fix for a switched-off item: this row's one primary button.
   return (
     <div className="space-y-2 border-t border-border pt-3">
-      <Button variant="outline" size="sm" onClick={() => void restore()} disabled={busy}>
-        <Power className="h-3.5 w-3.5" />
+      <Button size="sm" onClick={() => void restore()} disabled={busy}>
+        <Power className="h-3.5 w-3.5" aria-hidden="true" />
         {busy ? "Working..." : item.restoreLabel}
       </Button>
       <p className="text-xs text-muted-foreground">{item.restoreNote}</p>
-      {error ? (
-        <p role="alert" className="text-xs text-red-700">
-          {error}
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -447,25 +420,38 @@ function McpGuide({ mcp }: { mcp: SetupStatus["mcp"] }) {
 function ChecklistItemRow({
   row,
   setup,
-  onChanged,
+  notice,
+  onResult,
+  onDismissNotice,
 }: {
   row: ChecklistRow;
   setup: SetupStatus;
-  onChanged: (notice: string) => void;
+  /** The outcome of this row's last Remove / Turn off / Turn back on, shown under the row. */
+  notice: Feedback | null;
+  onResult: ResultHandler;
+  onDismissNotice: () => void;
 }) {
+  const viewer = useViewer();
   const provider = setup.providers.find((p) => p.id === row.id);
   const guide = provider ? (
     <ProviderGuide provider={provider} />
   ) : row.id === "mcp" ? (
     <McpGuide mcp={setup.mcp} />
   ) : null;
-  const removable = row.removeVia !== "none" && row.status !== "missing";
-  const restorable = row.restoreVia === "server" && row.status === "missing";
+  // Shown only to a viewer who may do it (setup.remove / setup.restore); the server still decides.
+  const removable =
+    row.removeVia !== "none" && row.status !== "missing" && can(viewer, "setup:remove");
+  const restorable =
+    row.restoreVia === "server" && row.status === "missing" && can(viewer, "setup:write");
+  const noticeLine = (
+    <FeedbackNotice feedback={notice} onDismiss={onDismissNotice} className="mb-3 ml-7" />
+  );
 
   if (!guide && !removable && !restorable) {
     return (
       <li>
-        <RowSummary row={row} expandable={false} />
+        <RowSummary row={row} toggle={null} />
+        {noticeLine}
       </li>
     );
   }
@@ -476,180 +462,170 @@ function ChecklistItemRow({
     <li>
       <details open={needsAttention} className="group">
         <summary className="cursor-pointer list-none rounded-md hover:bg-accent/40 [&::-webkit-details-marker]:hidden">
-          <RowSummary row={row} expandable expandLabel={guide ? "Steps" : "Options"} />
+          {/* "Manage" when the panel has something to do (remove, turn off/on), "Steps" for a guide. */}
+          <RowSummary row={row} toggle={removable || restorable ? "Manage" : "Steps"} />
         </summary>
-        <div className="mb-4 ml-7 space-y-4 border-l border-border pl-4 pt-1">
+        <div className="mb-4 ml-7 space-y-4 border-l border-border pt-1 pl-4">
           {guide}
-          <RemoveSection row={row} steps={provider?.removeSteps ?? []} onChanged={onChanged} />
-          <RestoreSection row={row} onChanged={onChanged} />
+          {removable ? (
+            <RemoveSection row={row} steps={provider?.removeSteps ?? []} onResult={onResult} />
+          ) : null}
+          {restorable ? <RestoreSection row={row} onResult={onResult} /> : null}
         </div>
       </details>
+      {noticeLine}
     </li>
   );
 }
 
-export default function AdminSetupPage() {
-  const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
-  const [setup, setSetup] = useState<SetupStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+type SetupLoad =
+  | { kind: "ok"; data: SetupStatus }
+  | { kind: "access"; access: "signed_out" | "forbidden" }
+  | { kind: "error"; message: string };
 
-  async function load() {
-    setError(null);
-    setRefreshing(true);
-    try {
-      const meRes = await fetch("/api/me");
-      if (meRes.status === 401) {
-        setStatus("signed_out");
-        return;
-      }
-      const me = meRes.ok ? ((await meRes.json()) as MeResponse) : null;
-      if (!me?.signedIn) {
-        setStatus("signed_out");
-        return;
-      }
-      if (!me.isAdmin) {
-        setStatus("forbidden");
-        return;
-      }
-      const data = await rpc.setup.status({});
-      setSetup(data);
-      setStatus("ready");
-    } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : "Could not load setup status.");
-      setStatus("ready");
-    } finally {
-      setRefreshing(false);
+/**
+ * Who is looking (account.me), then the live checklist for admins. setup.status is public (anyone
+ * gets the short view), so it can't tell us who is signed in.
+ */
+async function loadSetup(): Promise<SetupLoad> {
+  try {
+    const me = await loadViewer();
+    if (!me.signedIn) {
+      return { kind: "access", access: "signed_out" };
     }
+    if (!can(me, "setup:read")) {
+      return { kind: "access", access: "forbidden" };
+    }
+    return { kind: "ok", data: await rpc.setup.status({}) };
+  } catch (error_) {
+    return {
+      kind: "error",
+      message: error_ instanceof Error ? error_.message : "Could not load setup status.",
+    };
+  }
+}
+
+/** Same shape as the loaded page (real item labels, grey status), so nothing jumps. */
+function SetupSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true">
+      <div className="space-y-0.5 rounded-lg border border-border px-4 py-3">
+        <SkeletonText className="w-72 max-w-full" />
+        <SkeletonText size="xs" className="w-40" />
+      </div>
+      {SETUP_TIERS.map((tier) => (
+        <section key={tier} className="space-y-1">
+          <h2 className="text-sm font-semibold text-foreground">{SETUP_TIER_TITLE[tier]}</h2>
+          <ul className="divide-y divide-border border-y border-border">
+            {SETUP_ITEMS.filter((item) => item.tier === tier).map((item) => (
+              <li key={item.id} className="flex items-start gap-3 py-3">
+                <span className="mt-0.5 h-4 w-4 shrink-0 rounded-full border border-border" />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-sm font-medium text-foreground">{item.label}</p>
+                  <SkeletonText size="xs" className="w-48" />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      <span className="sr-only">Loading live setup status</span>
+    </div>
+  );
+}
+
+export default function AdminSetupPage() {
+  const [status, setStatus] = useState<AdminPageStatus>("loading");
+  const [setup, setSetup] = useState<SetupStatus | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const feedback = useFeedback();
+
+  function load(): Promise<void> {
+    return loadSetup().then((result) => {
+      if (result.kind === "access") {
+        setStatus(result.access);
+        return;
+      }
+      if (result.kind === "ok") {
+        setSetup(result.data);
+        setLoadError(null);
+      } else {
+        setLoadError(result.message);
+      }
+      setStatus("ready");
+    });
   }
 
   useEffect(() => {
-    let active = true;
-    const fetchInitial = async () => {
-      const meRes = await fetch("/api/me");
-      if (!active) {
-        return;
-      }
-      if (meRes.status === 401) {
-        setStatus("signed_out");
-        return;
-      }
-      const me = meRes.ok ? ((await meRes.json()) as MeResponse) : null;
-      if (!active) {
-        return;
-      }
-      if (!me?.signedIn) {
-        setStatus("signed_out");
-        return;
-      }
-      if (!me.isAdmin) {
-        setStatus("forbidden");
-        return;
-      }
-      try {
-        const data = await rpc.setup.status({});
-        if (active) {
-          setSetup(data);
-          setStatus("ready");
-        }
-      } catch (error_) {
-        if (active) {
-          setError(error_ instanceof Error ? error_.message : "Could not load setup status.");
-          setStatus("ready");
-        }
-      }
-    };
-    void fetchInitial();
-    return () => {
-      active = false;
-    };
+    void load();
   }, []);
+
+  function refresh() {
+    setRefreshing(true);
+    void load().finally(() => setRefreshing(false));
+  }
+
+  const showPage = status === "loading" || status === "ready";
 
   return (
     <AdminLayout
-      current="/admin/setup"
-      title="Setup guide"
+      current={AREA.page}
+      title={AREA.title}
       description="The same checklist as bun run doctor. Secrets are saved from the terminal, never in the browser."
       actions={
-        status === "ready" ? (
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={refreshing}>
-            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
-            Refresh
-          </Button>
+        showPage ? (
+          <RefreshButton
+            onRefresh={refresh}
+            refreshing={refreshing}
+            disabled={status === "loading"}
+          />
         ) : undefined
       }
     >
-      {status === "loading" ? (
-        <p className="text-sm text-muted-foreground">Loading live setup status...</p>
-      ) : status === "signed_out" ? (
-        <div>
-          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
-            Sign in
-          </a>
-        </div>
-      ) : status === "forbidden" ? (
-        <div
-          role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-        >
-          Your account is not in ADMIN_EMAILS for Remy ID.
-        </div>
+      {status === "signed_out" || status === "forbidden" ? (
+        <AccessProblem status={status} />
       ) : (
         <>
-          {error ? (
-            <div
-              role="alert"
-              className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-            >
-              {error}
-            </div>
-          ) : null}
+          {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
 
-          {notice ? (
-            <div
-              role="status"
-              className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-foreground"
-            >
-              <span>{notice}</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 px-2"
-                onClick={() => setNotice(null)}
-              >
-                Dismiss
-              </Button>
-            </div>
-          ) : null}
+          {!setup ? (
+            status === "loading" ? (
+              <SetupSkeleton />
+            ) : null
+          ) : (
+            <>
+              {setup.nextAction ? (
+                <section
+                  aria-label="Next action"
+                  className="flex flex-col gap-2 rounded-lg border border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-sm">
+                      <span className="text-muted-foreground">Next: </span>
+                      <span className="font-medium text-foreground">{setup.nextAction.title}</span>
+                    </p>
+                    <p className="text-xs text-muted-foreground">{setup.nextAction.reason}</p>
+                  </div>
+                  <CommandChip command={setup.nextAction.command} />
+                </section>
+              ) : (
+                <section
+                  aria-label="Next action"
+                  className="flex items-start gap-2 rounded-lg border border-border px-4 py-3 text-sm text-foreground"
+                >
+                  <CircleCheck
+                    className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Everything the Worker can see is set up. Run {DOCTOR_COMMAND} to confirm
+                    NodeWarden is in sync.
+                  </span>
+                </section>
+              )}
 
-          {setup?.nextAction ? (
-            <section
-              aria-label="Next action"
-              className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Next action
-                </p>
-                <p className="text-sm font-semibold text-foreground">{setup.nextAction.title}</p>
-                <p className="text-xs text-muted-foreground">{setup.nextAction.reason}</p>
-              </div>
-              <CommandChip command={setup.nextAction.command} />
-            </section>
-          ) : setup ? (
-            <section
-              aria-label="Next action"
-              className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"
-            >
-              <CircleCheck className="h-4 w-4" />
-              Everything the Worker can see is set up. Run {DOCTOR_COMMAND} to confirm NodeWarden is
-              in sync.
-            </section>
-          ) : null}
-
-          {setup
-            ? SETUP_TIERS.map((tier) => {
+              {SETUP_TIERS.map((tier) => {
                 const rows = setup.readiness.filter((row) => row.tier === tier);
                 const { ready, total } = tierCounts(rows, tier);
                 return (
@@ -658,7 +634,7 @@ export default function AdminSetupPage() {
                       <h2 className="text-sm font-semibold text-foreground">
                         {SETUP_TIER_TITLE[tier]}
                       </h2>
-                      <span className="font-mono text-xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground tabular-nums">
                         {ready}/{total} ready
                       </span>
                     </div>
@@ -668,32 +644,35 @@ export default function AdminSetupPage() {
                           key={row.id}
                           row={row}
                           setup={setup}
-                          onChanged={(message) => {
-                            setNotice(message);
-                            void load();
+                          notice={feedback.at(row.id)}
+                          onDismissNotice={feedback.clear}
+                          onResult={(tone, text) => {
+                            feedback.show(row.id, tone, text);
+                            if (tone !== "error") {
+                              void load();
+                            }
                           }}
                         />
                       ))}
                     </ul>
                   </section>
                 );
-              })
-            : null}
+              })}
 
-          {setup ? (
-            <section
-              aria-label="Terminal"
-              className="flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4"
-            >
-              <span>The Worker can&apos;t see NodeWarden. From the terminal:</span>
-              <span className="inline-flex items-center gap-2">
-                Save &amp; sync <CommandChip command={SETUP_COMMAND} />
-              </span>
-              <span className="inline-flex items-center gap-2">
-                Check drift <CommandChip command={DOCTOR_COMMAND} />
-              </span>
-            </section>
-          ) : null}
+              <section
+                aria-label="Terminal"
+                className="flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4"
+              >
+                <span>The Worker can&apos;t see NodeWarden. From the terminal:</span>
+                <span className="inline-flex items-center gap-2">
+                  Save &amp; sync <CommandChip command={SETUP_COMMAND} />
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  Check drift <CommandChip command={DOCTOR_COMMAND} />
+                </span>
+              </section>
+            </>
+          )}
         </>
       )}
     </AdminLayout>

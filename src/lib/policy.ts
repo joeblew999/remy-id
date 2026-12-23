@@ -30,7 +30,25 @@ export async function getClientPolicyMap(db: D1DatabaseLike): Promise<Map<string
   return map;
 }
 
-export async function isClientStaffOnly(
+// Test sign-in (plans/remy-sport-on-remy-id.md N2). The column comes from the migration
+// (src/db/schema/policy.ts); the runtime CREATE above keeps the table's first shape so that
+// migration still applies cleanly on a database the runtime created first.
+
+/** Clients with test sign-in on. A failed read lists none (the gate then refuses test identities). */
+export async function getTestSignInClients(db: D1DatabaseLike): Promise<Set<string>> {
+  try {
+    await ensureTable(db);
+    const res = await db
+      .prepare("SELECT clientId FROM client_policy WHERE testSignIn = 1")
+      .all<{ clientId: string }>();
+    return new Set((res.results ?? []).map((row) => row.clientId));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Whether test identities may sign in to this client; false when it can't be read (fail closed). */
+export async function readClientTestSignIn(
   db: D1DatabaseLike | undefined,
   clientId: string,
 ): Promise<boolean> {
@@ -40,10 +58,51 @@ export async function isClientStaffOnly(
   try {
     await ensureTable(db);
     const row = await db
-      .prepare("SELECT staffOnly FROM client_policy WHERE clientId = ?")
+      .prepare("SELECT testSignIn FROM client_policy WHERE clientId = ?")
       .bind(clientId)
-      .first<{ staffOnly: number }>();
-    return Boolean(row?.staffOnly);
+      .first<{ testSignIn: number }>();
+    return Boolean(row?.testSignIn);
+  } catch {
+    return false;
+  }
+}
+
+export async function setClientTestSignIn(
+  db: D1DatabaseLike,
+  clientId: string,
+  testSignIn: boolean,
+): Promise<void> {
+  await ensureTable(db);
+  await db
+    .prepare(
+      `INSERT INTO client_policy (clientId, staffOnly, testSignIn, updatedAt)
+       VALUES (?, 0, ?, ?)
+       ON CONFLICT(clientId) DO UPDATE SET testSignIn = excluded.testSignIn, updatedAt = excluded.updatedAt`,
+    )
+    .bind(clientId, testSignIn ? 1 : 0, Date.now())
+    .run();
+}
+
+/** Whether the client is staff-only. A failed read throws: access gates treat that as staff-only. */
+export async function readClientStaffOnly(db: D1DatabaseLike, clientId: string): Promise<boolean> {
+  await ensureTable(db);
+  const row = await db
+    .prepare("SELECT staffOnly FROM client_policy WHERE clientId = ?")
+    .bind(clientId)
+    .first<{ staffOnly: number }>();
+  return Boolean(row?.staffOnly);
+}
+
+/** For display (admin pages, setup status): a failed read shows the client as open. */
+export async function isClientStaffOnly(
+  db: D1DatabaseLike | undefined,
+  clientId: string,
+): Promise<boolean> {
+  if (!db || !clientId) {
+    return false;
+  }
+  try {
+    return await readClientStaffOnly(db, clientId);
   } catch {
     return false;
   }

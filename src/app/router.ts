@@ -1,11 +1,14 @@
-// oRPC router implementation for remy-id.
-// Returns live readiness flags + canonical URLs/steps + safe public metadata for Google, Apple, and MCP.
-// Never returns secret values over HTTP — only key names, booleans, public GCP project prefix, and JWT expiry.
-import { implement } from "@orpc/server";
-import { contract } from "../contract";
+// oRPC router implementation for remy-id: every router is built on the shared `os` (src/app/rpc.ts,
+// which enforces each procedure's access rule) and assembled here.
+// setup.status returns live readiness flags + canonical URLs/steps + safe public metadata for Google,
+// Apple, and MCP; callers holding setup:read get the full (staff) view.
+// Never returns secret values over HTTP — only key names, booleans, the public GCP project prefix and
+// the Apple key's public thumbprint.
 import type { ProviderSetup } from "../contract";
-import { isAdminEmail } from "../lib/admin";
-import { remyIdEnv } from "../lib/rest-admin";
+import { credentialEmail } from "../lib/access";
+import { appleSetupFacts, appleSetupHealth } from "../lib/apple-setup";
+import type { AppleSetupFacts, AppleSetupHealth } from "../lib/apple-setup";
+import { remyIdEnv } from "../lib/env";
 import {
   EMAIL_OTP_DETAIL,
   orderChecks,
@@ -18,8 +21,11 @@ import {
 import type { SetupCheck } from "../lib/setup-checklist";
 // Admin procedures (clients, users, audit, keys) live in ./routers — see plans/alignment.md.
 import { adminRouter } from "./routers";
+import { accountRouter } from "./routers/account";
+import { publicRouter } from "./routers/public";
 import { setupRemove } from "./routers/setup-remove";
 import { setupRestore } from "./routers/setup-restore";
+import { assemble, os } from "./rpc";
 import { isEmailOtpEnabled } from "../lib/settings";
 import { MCP_TOOL_NAMES } from "../lib/mcp-tools";
 import { MCP_CLIENT_DETAIL, mcpClientState } from "../lib/setup-mcp";
@@ -31,7 +37,6 @@ import {
   toNumberedSteps,
 } from "../lib/setup-providers";
 import {
-  APPLE_JWT_WARN_DAYS,
   REMY_ID_ISSUER,
   REMY_ID_MCP_CLAUDE_CODE_COMMAND,
   REMY_ID_MCP_CLIENT_ID,
@@ -40,7 +45,6 @@ import {
   REMY_ID_MCP_URL,
   REMY_ID_ORIGINS,
   REMY_ID_VAULT_FOLDER,
-  decodeJwtExp,
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
@@ -48,11 +52,6 @@ import {
 } from "../lib/setup-spec";
 
 const ORIGINS = [...REMY_ID_ORIGINS];
-
-export interface RpcContext {
-  userEmail: string | null;
-  env: unknown;
-}
 
 function readEnvValue(env: unknown, key: string): string {
   return readStringProp(env, key);
@@ -63,18 +62,8 @@ function resolveProviderState(
   hasSecret: boolean,
   secretNames: [string, string],
 ): { state: ProviderSetup["state"]; configuredKeys: Array<string>; missingKeys: Array<string> } {
-  const configuredKeys: Array<string> = [];
-  const missingKeys: Array<string> = [];
-  if (hasId) {
-    configuredKeys.push(secretNames[0]);
-  } else {
-    missingKeys.push(secretNames[0]);
-  }
-  if (hasSecret) {
-    configuredKeys.push(secretNames[1]);
-  } else {
-    missingKeys.push(secretNames[1]);
-  }
+  const configuredKeys = secretNames.filter((_, i) => [hasId, hasSecret][i]);
+  const missingKeys = secretNames.filter((_, i) => ![hasId, hasSecret][i]);
   const state: ProviderSetup["state"] =
     hasId && hasSecret ? "enabled" : configuredKeys.length > 0 ? "partial" : "not_configured";
   return { state, configuredKeys, missingKeys };
@@ -123,51 +112,27 @@ function buildGoogleProvider(
   };
 }
 
+/**
+ * Apple's card: which of its four values are set (src/lib/apple-setup.ts), and for staff whether
+ * Apple accepts them (the same probe as `bun run doctor`). `removeServicesId`: staff only.
+ */
 function buildAppleProvider(
-  hasId: boolean,
-  clientSecret: string,
+  facts: AppleSetupFacts,
+  health: AppleSetupHealth,
   removeServicesId: string | null = null,
 ): ProviderSetup {
-  const secretNames = providerSecretNames("apple");
-  const redirectUris = providerRedirectUris("apple");
-  const hasSecret = clientSecret.length > 0;
-  const { state, configuredKeys, missingKeys } = resolveProviderState(
-    hasId,
-    hasSecret,
-    secretNames,
-  );
-
-  const expMs = hasSecret ? decodeJwtExp(clientSecret) : null;
-  let hint: string | null = null;
-  let warning: string | null = null;
-  if (expMs !== null) {
-    const daysLeft = Math.floor((expMs - Date.now()) / 86_400_000);
-    if (daysLeft < 0) {
-      hint = `JWT expired ${Math.abs(daysLeft)}d ago`;
-      warning =
-        "APPLE_CLIENT_SECRET JWT has expired — run `bun run setup apple -- --wizard` to rotate it.";
-    } else {
-      hint = `JWT expires in ${daysLeft}d`;
-      if (daysLeft <= APPLE_JWT_WARN_DAYS) {
-        warning = `APPLE_CLIENT_SECRET JWT expires in ${daysLeft} days — rotate it soon with \`bun run setup apple -- --wizard\`.`;
-      }
-    }
-  } else if (state === "enabled") {
-    warning = "APPLE_CLIENT_SECRET does not look like a signed JWT (expected ES256 client secret).";
-  }
-
   return {
     id: "apple",
     name: "Sign in with Apple",
     required: false,
-    state,
+    state: facts.state,
     vaultFolder: REMY_ID_VAULT_FOLDER,
-    secretNames,
-    configuredKeys,
-    missingKeys,
-    hint,
-    warning,
-    callbackUrl: redirectUris[0],
+    secretNames: providerSecretNames("apple"),
+    configuredKeys: facts.configuredKeys,
+    missingKeys: facts.missingKeys,
+    hint: health.detail,
+    warning: health.warning,
+    callbackUrl: providerRedirectUris("apple")[0],
     setupCommand: "bun run setup apple",
     openCommand: "bun run setup apple -- --open",
     steps: toNumberedSteps(appleGuide()),
@@ -179,7 +144,7 @@ function buildAppleProvider(
 function providerCheck(provider: ProviderSetup): SetupCheck {
   if (provider.state === "enabled") {
     if (provider.warning) {
-      // e.g. Apple JWT expiring/expired: same fix command the CLI suggests.
+      // e.g. Google or Apple refusing the values: same fix command the CLI suggests.
       return setupCheck(
         provider.id,
         "warn",
@@ -193,43 +158,36 @@ function providerCheck(provider: ProviderSetup): SetupCheck {
       provider.hint ? `Set on Worker · ${provider.hint}` : "Set on Worker",
     );
   }
-  const { status, missing } = pairStatus(
-    [provider.secretNames[0], provider.secretNames[1]],
-    [
-      provider.configuredKeys.includes(provider.secretNames[0]),
-      provider.configuredKeys.includes(provider.secretNames[1]),
-    ],
-  );
+  const missing = provider.secretNames.filter((name) => !provider.configuredKeys.includes(name));
+  const status = missing.length === provider.secretNames.length ? "missing" : "drifted";
   return setupCheck(
     provider.id,
     status,
     status === "drifted"
-      ? `Incomplete pair on Worker: ${missing.join(", ")}`
+      ? `Incomplete on Worker: missing ${missing.join(", ")}`
       : "Not configured yet",
   );
 }
 
-const os = implement(contract).$context<RpcContext>();
-
-export const router = os.router({
+export const router = assemble({
   ...adminRouter,
+  account: accountRouter,
+  public: publicRouter,
   setup: {
     status: os.setup.status.handler(async ({ context }) => {
       const turnstileSiteKey = readEnvValue(context.env, "TURNSTILE_SITE_KEY");
       const googleId = readEnvValue(context.env, "GOOGLE_CLIENT_ID");
       const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");
-      const appleId = readEnvValue(context.env, "APPLE_CLIENT_ID");
-      const appleSecret = readEnvValue(context.env, "APPLE_CLIENT_SECRET");
+      const appleFacts = await appleSetupFacts(context.env);
       // emailOtpEnabled: an admin can switch email codes off (setup.remove) and on (setup.restore).
-      const [staff, mcpClient, emailOtpEnabled] = await Promise.all([
-        context.userEmail
-          ? isAdminEmail(context.userEmail, remyIdEnv(context.env))
-          : Promise.resolve(false),
+      // The full (staff) view: setup:read (staff sessions, the signed CLI, MCP tokens with it).
+      const staff = context.access.scopes.has("setup:read");
+      const [mcpClient, emailOtpEnabled] = await Promise.all([
         mcpClientState(remyIdEnv(context.env).DB),
         isEmailOtpEnabled(remyIdEnv(context.env).DB),
       ]);
       const turnstileEnabled = turnstileSiteKey.length > 0;
-      const adminEmail = staff ? context.userEmail : null;
+      const adminEmail = staff ? credentialEmail(context.credential) : null;
       // Same contact email the CLI wizard copies: the first ADMIN_EMAILS entry (staff only).
       const firstAdmin = readEnvValue(context.env, "ADMIN_EMAILS").split(",")[0]?.trim();
       const contactEmail = staff ? firstAdmin || adminEmail : null;
@@ -247,7 +205,17 @@ export const router = os.router({
         googleProbe,
         staff ? googleId : null,
       );
-      const apple = buildAppleProvider(appleId.length > 0, appleSecret, staff ? appleId : null);
+      // Apple: Services ID + return URL (authorize page), a client secret minted from the key, and
+      // each app's bundle ID. Staff only, like Google's.
+      const appleHealth = await appleSetupHealth(appleFacts, {
+        redirectUri: providerRedirectUris("apple")[0],
+        probe: staff,
+      });
+      const apple = buildAppleProvider(
+        appleFacts,
+        appleHealth,
+        staff ? (appleFacts.settings?.servicesId ?? null) : null,
+      );
 
       const coreKeys = ["BETTER_AUTH_SECRET", "ADMIN_EMAILS"] as const;
       const core = pairStatus(coreKeys, [
@@ -298,7 +266,7 @@ export const router = os.router({
           url: REMY_ID_MCP_URL,
           metadataUrl: REMY_ID_MCP_METADATA_URL,
           authMode: "oauth2_admin",
-          tools: MCP_TOOL_NAMES,
+          tools: [...MCP_TOOL_NAMES],
           clientRegistered: mcpClient !== "missing",
           clientId: REMY_ID_MCP_CLIENT_ID,
           clientState: mcpClient,

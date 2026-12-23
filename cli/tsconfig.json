@@ -1,0 +1,11 @@
+{
+  // CLI scripts run under Bun (`bun cli/<file>.ts`), not on the Worker: Bun + Node globals only.
+  // `files: []` drops the Void-generated .void/*.d.ts the root config pulls in; they load
+  // @cloudflare/workers-types, whose `declare var Buffer: any` would hide Node's real Buffer type.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "files": [],
+  "include": ["./**/*.ts"]
+}

@@ -1,0 +1,476 @@
+// `bun run setup:selftest` (= `bun run setup selftest`): one-command proof that setup really
+// round-trips. For each item: remove it → wait until the checklist (oRPC setup.status, the same
+// rows as /admin/setup, the setup_status MCP tool and `bun run doctor`) reads missing → set it up
+// again → wait until it reads ready. Prints one table row per item (or JSON with --json).
+//
+//   REMY_ID_URL=http://localhost:5174 bun run setup:selftest
+//       local dev server: the server-side items (email-otp, mcp) through the signed oRPC client;
+//       items kept in production's Worker secrets and NodeWarden are skipped with the reason.
+//   bun run setup:selftest -- --production [--yes] [--include-core-secrets]
+//       production, after a typed confirmation (--yes skips it): email-otp, mcp (a new client
+//       secret goes to NodeWarden; connected MCP clients sign in again), and the gentle loop for
+//       turnstile / google / apple (`-- --remove --yes --keep-provider --keep-vault`, then
+//       `-- --sync`). Core secrets only with --include-core-secrets (the Worker refuses every
+//       request for a few seconds). Never deletes anything at a provider.
+//   --only <ids>  limit to some items (e.g. --only email-otp,turnstile)
+//   --json        progress on stderr, one JSON result on stdout
+//
+// Items that aren't ready beforehand are left alone (locally, server items are set up first). Before
+// a gentle loop it checks that NodeWarden's copy is the live one, so --sync can't change anything.
+// If a step fails, it puts that item back at once (restore / --sync) before going on, and exits 1.
+// Never prints secret values. Rules: cli/setup-selftest-plan.ts.
+import { setupItem } from "../src/lib/setup-checklist";
+import type { SetupItemId, SetupStatusWord } from "../src/lib/setup-checklist";
+import {
+  fetchLiveGoogleAuthorizeUrl,
+  googleClientIdFromUrl,
+  probeGoogleClientSecret,
+} from "../src/lib/setup-providers";
+import { REMY_ID_PRIMARY_HOST, providerRedirectUris } from "../src/lib/setup-spec";
+import {
+  adminRpc,
+  humanOutputFd,
+  humanOutputToStderr,
+  isProductionTarget,
+  killTree,
+  readLine,
+  remyIdOrigin,
+  repoRoot,
+  say,
+  stop,
+  throwOnStop,
+} from "./_lib";
+import { waitForHealth } from "./core-secrets";
+import { setupEmailOtp } from "./setup-email-otp";
+import { removeItem, setupMcp } from "./setup-remove";
+import { isSkip, parseSelftestArgs, planSelftest, targetError } from "./setup-selftest-plan";
+import type { SelftestEntry, SelftestStep } from "./setup-selftest-plan";
+import { liveTurnstileSiteKey, probeTurnstileSecret } from "./turnstile";
+
+type SetupStatus = Awaited<ReturnType<ReturnType<typeof adminRpc>["setup"]["status"]>>;
+
+export interface SelftestResult {
+  id: SetupItemId;
+  label: string;
+  outcome: "passed" | "failed" | "skipped";
+  removed: boolean;
+  missingSeen: boolean;
+  restored: boolean;
+  okSeen: boolean;
+  seconds: number | null;
+  /** Skip reason, what failed, or "was missing: set up first". */
+  note: string;
+  /** Failed items only: ready again after the repair step. */
+  recovered?: boolean;
+  removeCommand?: string;
+  restoreCommand?: string;
+}
+
+const POLL_MS = 2000;
+/** Secret changes reach the live Worker within seconds; give it plenty. */
+const WAIT_MS = 90_000;
+/** A `--sync` script that hasn't finished by then is stuck (e.g. on a vault prompt). */
+const SYNC_TIMEOUT_MS = 5 * 60_000;
+
+function errorText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).trim().split("\n")[0] ?? "";
+}
+
+/** One item's status on the live checklist, or why it couldn't be read. */
+async function rowStatus(id: SetupItemId): Promise<string> {
+  try {
+    const status = await adminRpc().setup.status({});
+    return status.readiness.find((row) => row.id === id)?.status ?? "absent";
+  } catch (error) {
+    return `unreachable (${errorText(error)})`;
+  }
+}
+
+async function waitForStatus(
+  id: SetupItemId,
+  want: SetupStatusWord,
+): Promise<{ seen: boolean; last: string }> {
+  const deadline = Date.now() + WAIT_MS;
+  while (true) {
+    const last = await rowStatus(id);
+    if (last === want) {
+      return { seen: true, last };
+    }
+    if (Date.now() > deadline) {
+      return { seen: false, last };
+    }
+    await Bun.sleep(POLL_MS);
+  }
+}
+
+/** Removed means "missing" on the checklist; without core secrets the Worker refuses everything. */
+async function waitMissing(step: SelftestStep): Promise<{ seen: boolean; last: string }> {
+  if (step.id === "core-secrets") {
+    const down = await waitForHealth((s) => s !== null && s >= 500, WAIT_MS / 3000);
+    return { seen: down.ok, last: `/health HTTP ${down.status ?? "unreachable"}` };
+  }
+  return waitForStatus(step.id, "missing");
+}
+
+async function waitReady(step: SelftestStep): Promise<{ seen: boolean; last: string }> {
+  if (step.id === "core-secrets") {
+    const up = await waitForHealth((s) => s === 200, WAIT_MS / 3000);
+    if (!up.ok) {
+      return { seen: false, last: `/health HTTP ${up.status ?? "unreachable"}` };
+    }
+  }
+  return waitForStatus(step.id, "ok");
+}
+
+/** `bun <script> --sync`: pushes NodeWarden's values (this process's fnox env) to the Worker. */
+async function runSync(script: string) {
+  say(`...  bun ${script} --sync`);
+  const proc = Bun.spawn(["bun", script, "--sync"], {
+    cwd: repoRoot,
+    env: { ...process.env, REMY_ID_BROWSER: "none" },
+    stdin: "ignore",
+    stdout: humanOutputFd() === 2 ? 2 : "inherit",
+    stderr: "inherit",
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killTree(proc.pid);
+  }, SYNC_TIMEOUT_MS);
+  const code = await proc.exited;
+  clearTimeout(timer);
+  if (timedOut) {
+    throw new Error(`bun ${script} --sync timed out`);
+  }
+  if (code !== 0) {
+    throw new Error(`bun ${script} --sync exited ${code}`);
+  }
+}
+
+/** Sets the item up again, the way its restoreCommand does. */
+async function restore(step: SelftestStep) {
+  if (step.restore.kind === "rpc") {
+    await setupEmailOtp();
+  } else if (step.restore.kind === "mcp") {
+    await setupMcp();
+  } else {
+    await runSync(step.restore.script);
+  }
+}
+
+/** NodeWarden's value of `name`, as fnox put it in this process's environment ("" if absent). */
+function env(name: string): string {
+  return process.env[name]?.trim() ?? "";
+}
+
+/**
+ * Before a gentle loop: `--sync` must put back exactly what is live now, so NodeWarden's copy has
+ * to be there and be the live one. Returns why the item is skipped, or null to go ahead.
+ */
+async function preflight(step: SelftestStep, before: SetupStatus): Promise<string | null> {
+  if (step.restore.kind !== "sync") {
+    return null;
+  }
+  const missing = setupItem(step.id).removeKeys.filter((name) => !env(name));
+  if (missing.length > 0) {
+    return `NodeWarden has no ${missing.join(", ")}, so --sync could not put it back`;
+  }
+  const origin = remyIdOrigin();
+  if (step.id === "turnstile") {
+    if ((await liveTurnstileSiteKey(origin)) !== env("TURNSTILE_SITE_KEY")) {
+      return "NodeWarden's TURNSTILE_SITE_KEY is not the one the live /sign-in renders (see bun run doctor)";
+    }
+    if ((await probeTurnstileSecret(env("TURNSTILE_SECRET_KEY"))) !== "valid") {
+      return "Cloudflare does not accept NodeWarden's TURNSTILE_SECRET_KEY (see bun run doctor)";
+    }
+  } else if (step.id === "google") {
+    const liveId = googleClientIdFromUrl(await fetchLiveGoogleAuthorizeUrl(origin));
+    if (liveId !== env("GOOGLE_CLIENT_ID")) {
+      return "NodeWarden's GOOGLE_CLIENT_ID is not the one the live sign-in uses (see bun run doctor)";
+    }
+    const secret = await probeGoogleClientSecret(
+      env("GOOGLE_CLIENT_ID"),
+      env("GOOGLE_CLIENT_SECRET"),
+      providerRedirectUris("google")[0],
+    );
+    if (secret !== "valid") {
+      return `Google answers "${secret}" for NodeWarden's GOOGLE_CLIENT_SECRET (see bun run doctor)`;
+    }
+  } else if (step.id === "core-secrets") {
+    // The signed status call already proved NodeWarden's BETTER_AUTH_SECRET is the live one; the
+    // Worker reports its first ADMIN_EMAILS entry (who signed requests act as).
+    const first = env("ADMIN_EMAILS").split(",")[0]?.trim().toLowerCase();
+    if (!before.adminEmail || before.adminEmail.toLowerCase() !== first) {
+      return "the live first ADMIN_EMAILS entry is not NodeWarden's, so --sync would change who is admin";
+    }
+  }
+  return null;
+}
+
+/** Puts a failed item back (twice at most) and says whether it reads ready again. */
+async function repair(step: SelftestStep): Promise<boolean> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await restore(step);
+    } catch (error) {
+      say(`warn putting ${step.id} back failed (attempt ${attempt}): ${errorText(error)}`);
+      continue;
+    }
+    if ((await waitReady(step)).seen) {
+      say(`ok   ${step.label} is ready again`);
+      return true;
+    }
+  }
+  say(`FAIL ${step.label} is NOT ready again: run ${step.restoreCommand}, then bun run doctor`);
+  return false;
+}
+
+function skipped(entry: SelftestEntry, reason: string): SelftestResult {
+  return {
+    id: entry.id,
+    label: entry.label,
+    outcome: "skipped",
+    removed: false,
+    missingSeen: false,
+    restored: false,
+    okSeen: false,
+    seconds: null,
+    note: reason,
+  };
+}
+
+/** The item that is mid-loop, so an interrupted run can say what to put back. */
+let current: SelftestStep | null = null;
+
+async function runStep(
+  step: SelftestStep,
+  before: SetupStatus,
+  production: boolean,
+): Promise<SelftestResult> {
+  say(`\n── ${step.label} (${step.id}) ──`);
+  const started = performance.now();
+  const result: SelftestResult = {
+    ...skipped(step, ""),
+    outcome: "failed",
+    removeCommand: step.removeCommand,
+    restoreCommand: step.restoreCommand,
+  };
+  const finish = () => {
+    result.seconds = Math.round((performance.now() - started) / 100) / 10;
+    current = null;
+    return result;
+  };
+
+  let status = before.readiness.find((row) => row.id === step.id)?.status ?? "absent";
+  if (status !== "ok" && !production && step.restore.kind !== "sync") {
+    // A local dev server's server items can simply be set up first.
+    say(`...  ${step.label} is ${status}: setting it up first (${step.restoreCommand})`);
+    try {
+      await restore(step);
+    } catch (error) {
+      return { ...skipped(step, `was ${status}; setting it up first failed: ${errorText(error)}`) };
+    }
+    const ready = await waitForStatus(step.id, "ok");
+    if (!ready.seen) {
+      return skipped(step, `was ${status} and still reads ${ready.last} after setting it up`);
+    }
+    result.note = `was ${status}: set up first`;
+    status = "ok";
+  }
+  if (status !== "ok") {
+    say(`--   skipped: it was ${status} before the test`);
+    return skipped(step, `was ${status} before the test: left alone`);
+  }
+  const reason = await preflight(step, before);
+  if (reason) {
+    say(`--   skipped: ${reason}`);
+    return skipped(step, reason);
+  }
+
+  current = step;
+  try {
+    say(`...  ${step.removeCommand}`);
+    await removeItem(step.id, { ...step.remove });
+    result.removed = true;
+    const gone = await waitMissing(step);
+    result.missingSeen = gone.seen;
+    if (!gone.seen) {
+      throw new Error(`still ${gone.last} after removal`);
+    }
+    say(`ok   ${step.label} reads missing; setting it up again: ${step.restoreCommand}`);
+    await restore(step);
+    result.restored = true;
+    const back = await waitReady(step);
+    result.okSeen = back.seen;
+    if (!back.seen) {
+      throw new Error(`still ${back.last} after setting it up again`);
+    }
+    say(`ok   ${step.label} reads ready again`);
+    result.outcome = "passed";
+  } catch (error) {
+    result.note = [result.note, errorText(error)].filter(Boolean).join("; ");
+    say(`FAIL ${step.label}: ${errorText(error)}; putting it back now`);
+    result.recovered = await repair(step);
+  }
+  return finish();
+}
+
+function yesNo(result: SelftestResult, value: boolean): string {
+  return result.outcome === "skipped" ? "-" : value ? "yes" : "no";
+}
+
+function resultText(result: SelftestResult): string {
+  if (result.outcome === "skipped") {
+    return `skipped: ${result.note}`;
+  }
+  if (result.outcome === "passed") {
+    return result.note ? `passed (${result.note})` : "passed";
+  }
+  return `FAILED: ${result.note} — ${result.recovered ? "put back, ready again" : `NOT ready: ${result.restoreCommand}`}`;
+}
+
+function printTable(results: ReadonlyArray<SelftestResult>) {
+  const header = ["item", "removed", "missing seen", "restored", "ok seen", "seconds", "result"];
+  const rows = results.map((r) => [
+    r.id,
+    yesNo(r, r.removed),
+    yesNo(r, r.missingSeen),
+    yesNo(r, r.restored),
+    yesNo(r, r.okSeen),
+    r.seconds === null ? "-" : r.seconds.toFixed(1),
+    resultText(r),
+  ]);
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((row) => row[i].length)));
+  const line = (cells: ReadonlyArray<string>) =>
+    cells
+      .map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i])))
+      .join("  ")
+      .trimEnd();
+  say("");
+  say(line(header));
+  say(line(widths.map((w, i) => "-".repeat(i === widths.length - 1 ? header[i].length : w))));
+  for (const row of rows) {
+    say(line(row));
+  }
+}
+
+async function main() {
+  const flags = parseSelftestArgs(process.argv.slice(2));
+  if ("error" in flags) {
+    stop(flags.error);
+  }
+  if (flags.json) {
+    humanOutputToStderr();
+  }
+  const origin = remyIdOrigin();
+  const production = isProductionTarget();
+  const wrongTarget = targetError(flags, origin, production);
+  if (wrongTarget) {
+    stop(wrongTarget);
+  }
+  const plan = planSelftest(flags);
+
+  say(`\n=== Remy ID setup selftest — ${origin}${production ? " (PRODUCTION)" : ""} ===`);
+  say("Each item: remove → checklist reads missing → set up again → checklist reads ready.");
+  const width = Math.max(...plan.map((entry) => entry.id.length));
+  for (const entry of plan) {
+    say(
+      `  ${entry.id.padEnd(width)}  ${isSkip(entry) ? `skip: ${entry.skip}` : `${entry.removeCommand}  →  ${entry.restoreCommand}`}`,
+    );
+  }
+
+  let before: SetupStatus;
+  try {
+    before = await adminRpc().setup.status({});
+  } catch (error) {
+    stop(`Could not read the checklist from ${origin} (nothing changed): ${errorText(error)}`);
+  }
+  if (!before.adminEmail) {
+    stop(`${origin} did not accept this CLI's signed request as an admin (nothing changed).`);
+  }
+
+  if (production && !flags.yes && plan.some((entry) => !isSkip(entry))) {
+    say(
+      "\nProduction: each item is briefly off while it is tested (sign-in keeps working by email).",
+    );
+    if (plan.some((entry) => entry.id === "mcp" && !isSkip(entry))) {
+      say(
+        "The MCP client gets a new secret (NodeWarden keeps it): connected MCP clients reconnect.",
+      );
+    }
+    const answer = readLine(`Type the production host (${REMY_ID_PRIMARY_HOST}) to run it: `);
+    if (answer !== REMY_ID_PRIMARY_HOST) {
+      stop("Cancelled: nothing changed.");
+    }
+  }
+
+  // From here on, a failing step throws instead of exiting, so the item can be put back first.
+  throwOnStop();
+  process.once("SIGINT", () => {
+    say(
+      current
+        ? `\nInterrupted while testing ${current.label}: put it back with ${current.restoreCommand}`
+        : "\nInterrupted between items: nothing is half-removed.",
+    );
+    process.exit(130);
+  });
+
+  const results: Array<SelftestResult> = [];
+  for (const entry of plan) {
+    results.push(
+      isSkip(entry) ? skipped(entry, entry.skip) : await runStep(entry, before, production),
+    );
+  }
+
+  // Ends as it started: everything that was ready (or was set up first) reads ready now.
+  const wantReady = new Set<string>([
+    ...before.readiness.flatMap((row) => (row.status === "ok" ? [row.id] : [])),
+    ...results.flatMap((r) => (r.outcome === "skipped" ? [] : [r.id])),
+  ]);
+  const after = await adminRpc()
+    .setup.status({})
+    .catch(() => null);
+  const notReady = after
+    ? after.readiness.flatMap((row) =>
+        wantReady.has(row.id) && row.status !== "ok" ? [row.id] : [],
+      )
+    : ["(checklist unreachable)"];
+
+  const passed = results.filter((r) => r.outcome === "passed").length;
+  const failed = results.filter((r) => r.outcome === "failed").length;
+  const skippedCount = results.filter((r) => r.outcome === "skipped").length;
+  const ok = failed === 0 && notReady.length === 0;
+
+  if (flags.json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          origin,
+          production,
+          ok,
+          passed,
+          failed,
+          skipped: skippedCount,
+          notReadyAfter: notReady,
+          items: results,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  } else {
+    printTable(results);
+    say(
+      `\n${ok ? "ok  " : "FAIL"} ${passed} passed, ${failed} failed, ${skippedCount} skipped · ${
+        notReady.length === 0
+          ? "everything that was ready is ready again"
+          : `NOT ready afterwards: ${notReady.join(", ")} (run bun run doctor)`
+      }`,
+    );
+  }
+  process.exit(ok ? 0 : 1);
+}
+
+if (import.meta.main) {
+  await main();
+}

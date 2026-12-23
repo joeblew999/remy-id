@@ -5,13 +5,16 @@
 // Removal undoes the provider side too, so the wizard can be tested from a clean slate:
 //   google    → walks the console step (delete the OAuth client), then asks Google until it refuses
 //               the client (authorize + token probes) before the secrets go;
-//   apple     → walks the console steps (remove the Services ID, revoke the key);
-//   turnstile → deletes the remy-id widget through Cloudflare's API.
+//   apple     → walks the console steps (remove the Services ID, revoke the key, turn Sign in with
+//               Apple off on the primary App ID), then asks Apple until it refuses the Services ID;
+//   turnstile → deletes the remy-id widget through Cloudflare's API, then checks it is gone.
 // The console steps come from removalGuide() in src/lib/setup-providers.ts, the same steps the Web
 // Remove section and the `setup_remove` MCP tool show. `--keep-provider` skips this part.
 //   email-otp    → the Worker switches email codes off (setup.remove); `bun run setup email-otp`
 //                  turns them back on (setup.restore, cli/setup-email-otp.ts);
 //   core-secrets → cli/core-secrets.ts (stronger confirmation; the Worker is down until restored).
+import { probeAppleClientGone, readAppleSettings } from "../src/lib/apple";
+import { BEARER_SCOPES, connectorScopes } from "../src/lib/scopes";
 import { removeCommand, setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId } from "../src/lib/setup-checklist";
 import {
@@ -226,15 +229,63 @@ async function removeGoogleClient(): Promise<{
   return { steps, outcome: await waitUntilGoogleRefuses(clientId, clientSecret) };
 }
 
-/** Apple: remove the Services ID and revoke the key in the console. Apple has no public check. */
-function removeAppleConsole(): Array<GuideStep> {
-  const steps = removalGuide("apple", { clientId: process.env.APPLE_CLIENT_ID?.trim() || null });
+/**
+ * Asks Apple until it refuses the Services ID (its authorize page answers invalid_client, and a
+ * secret from NodeWarden's key no longer passes): every 10s for 2 minutes, then the person decides.
+ */
+async function waitUntilAppleRefuses(servicesId: string): Promise<"gone" | "skipped"> {
+  const redirectUri = providerRedirectUris("apple")[0];
+  const key = readAppleSettings(process.env);
+  while (true) {
+    for (let attempt = 1; attempt <= 12; attempt++) {
+      const result = await probeAppleClientGone({ servicesId, redirectUri, key });
+      const seen = `sign-in: ${result.authorize}${result.secret ? `, secret: ${result.secret}` : ""}`;
+      if (result.gone) {
+        say(`ok   Apple refuses ${servicesId} (${seen})`);
+        return "gone";
+      }
+      if (attempt === 1) {
+        say(
+          `...  Apple hasn't refused ${servicesId} yet (${seen}); checking every 10s for 2 minutes`,
+        );
+      }
+      await Bun.sleep(10_000);
+    }
+    const answer = readLine(
+      `     Apple still accepts ${servicesId}. Is it removed under Services IDs? Press Enter to check again, or type "skip" to remove the values anyway: `,
+    ).toLowerCase();
+    if (answer === "skip") {
+      say(
+        "warn removing the values although Apple hasn't refused the Services ID: make sure it is removed in Apple Developer",
+      );
+      return "skipped";
+    }
+  }
+}
+
+/** Apple: remove the Services ID, revoke the key, turn off the primary App ID; then prove it with Apple. */
+async function removeAppleConsole(): Promise<Array<GuideStep>> {
+  const servicesId = process.env.APPLE_CLIENT_ID?.trim() || null;
+  const steps = removalGuide("apple", { clientId: servicesId });
   steps.forEach((step, i) => {
     if (step.kind === "browser") {
-      walkRemovalStep(step, i, steps.length, "     Done? Press Enter... ");
+      walkRemovalStep(
+        step,
+        i,
+        steps.length,
+        servicesId && i === 0
+          ? "     Removed it? Press Enter (Apple is asked at the end)... "
+          : "     Done? Press Enter... ",
+      );
     }
   });
-  say("--   Apple has no public check for this: make sure both steps are done");
+  if (servicesId) {
+    await waitUntilAppleRefuses(servicesId);
+  } else {
+    say(
+      "warn no APPLE_CLIENT_ID in NodeWarden, so Apple can't confirm the removal: make sure the steps above are done",
+    );
+  }
   return steps;
 }
 
@@ -256,14 +307,20 @@ function cfErrors(body: unknown): string {
     : "unknown error";
 }
 
-/** Turnstile: delete the remy-id widget `bun run setup turnstile` created (Cloudflare API). */
-async function deleteTurnstileWidget() {
+/**
+ * Turnstile: delete the remy-id widget `bun run setup turnstile` created (Cloudflare API, with the
+ * Shared CLOUDFLARE_API_TOKEN). Only widgets named remy-id are touched: the account also holds
+ * other services' widgets. Then checks with Cloudflare's API that each is gone (GET answers 404).
+ * (siteverify is no proof here: it kept accepting a deleted widget's secret for over 30s.)
+ * Returns false when it couldn't delete (the person has to do it in the dashboard).
+ */
+async function deleteTurnstileWidget(): Promise<boolean> {
   const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
   const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const manual = `delete the "${REMY_ID_CLIENT_NAME}" widget in the Cloudflare dashboard (Turnstile)`;
   if (!token || !account) {
     say(`warn CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing: ${manual}`);
-    return;
+    return false;
   }
   const base = `${CF_API}/accounts/${encodeURIComponent(account)}/challenges/widgets`;
   const headers = { Authorization: `Bearer ${token}` };
@@ -274,36 +331,57 @@ async function deleteTurnstileWidget() {
     say(
       `warn could not list Turnstile widgets (HTTP ${listed.status}: ${cfErrors(body)}): ${manual}`,
     );
-    return;
+    return false;
   }
-  const siteKey = process.env.TURNSTILE_SITE_KEY?.trim();
-  const widgets = result.filter(
+  const all = result.filter(
     (w: unknown): w is CfWidget =>
       typeof w === "object" &&
       w !== null &&
       "sitekey" in w &&
+      typeof w.sitekey === "string" &&
       "name" in w &&
-      (w.name === REMY_ID_CLIENT_NAME || (siteKey !== undefined && w.sitekey === siteKey)),
+      typeof w.name === "string",
   );
+  // Only remy-id's own widget. NodeWarden's site key pointing at a widget with another name means it
+  // was pointed at a shared one by hand: deleting that would break the other services using it.
+  const siteKey = process.env.TURNSTILE_SITE_KEY?.trim();
+  const foreign = siteKey
+    ? all.find((w) => w.sitekey === siteKey && w.name !== REMY_ID_CLIENT_NAME)
+    : undefined;
+  if (foreign) {
+    say(
+      `warn NodeWarden's TURNSTILE_SITE_KEY belongs to the widget "${foreign.name}", not "${REMY_ID_CLIENT_NAME}": left alone (other services may use it)`,
+    );
+  }
+  const widgets = all.filter((w) => w.name === REMY_ID_CLIENT_NAME);
   if (widgets.length === 0) {
     say(`--   no "${REMY_ID_CLIENT_NAME}" Turnstile widget in Cloudflare`);
-    return;
+    return true;
   }
+  let allGone = true;
   for (const widget of widgets) {
-    const done = await fetch(`${base}/${encodeURIComponent(widget.sitekey)}`, {
-      method: "DELETE",
-      headers,
-    });
-    if (done.ok) {
-      say(
-        `ok   deleted Turnstile widget "${widget.name}" (site key ${widget.sitekey}) in Cloudflare`,
-      );
-    } else {
+    const url = `${base}/${encodeURIComponent(widget.sitekey)}`;
+    const done = await fetch(url, { method: "DELETE", headers });
+    if (!done.ok) {
       say(
         `warn could not delete Turnstile widget "${widget.name}" (HTTP ${done.status}: ${cfErrors(await done.json().catch(() => null))}): ${manual}`,
       );
+      allGone = false;
+      continue;
+    }
+    const check = await fetch(url, { headers });
+    if (check.status === 404) {
+      say(
+        `ok   deleted Turnstile widget "${widget.name}" (site key ${widget.sitekey}); Cloudflare no longer has it`,
+      );
+    } else {
+      say(
+        `warn deleted Turnstile widget "${widget.name}" but Cloudflare still answers HTTP ${check.status} for it: check the dashboard (Turnstile)`,
+      );
+      allGone = false;
     }
   }
+  return allGone;
 }
 
 /** What to run to set the item up again, given what was kept. */
@@ -354,7 +432,12 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   const keepProvider =
     options.keepProvider || ((id === "turnstile" || id === "apple") && options.keepVault);
   say(`\nRemove ${item.label} (${remyIdOrigin()})`);
-  say(`     ${item.removeNote}`);
+  // The checklist note describes a full removal; with both kept only the Worker secrets go.
+  say(
+    keepProvider && options.keepVault && item.removeVia === "terminal"
+      ? `     Removes ${item.removeKeys.join(" and ")} from the Worker only.`
+      : `     ${item.removeNote}`,
+  );
   if (options.keepVault) {
     say("     --keep-vault: NodeWarden keeps its copy, so `-- --sync` can restore it.");
   }
@@ -389,14 +472,18 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
         providerRemoved = google.outcome !== "skipped";
         announceRemoveStep(google.steps);
       } else if (id === "apple") {
-        announceRemoveStep(removeAppleConsole());
+        announceRemoveStep(await removeAppleConsole());
         providerRemoved = true;
       } else if (id === "turnstile") {
-        await deleteTurnstileWidget();
-        providerRemoved = true;
+        providerRemoved = await deleteTurnstileWidget();
       }
     }
-    for (const name of item.removeKeys) {
+    // Turnstile: secret key first. With only the site key gone, the Worker would still demand a
+    // token the page no longer renders a widget for, and every email code request would fail.
+    // Optional values (Apple's bundle IDs) go too: removal leaves nothing of the item behind.
+    const all = [...item.removeKeys, ...(item.optionalKeys ?? [])];
+    const keys = id === "turnstile" ? all.reverse() : all;
+    for (const name of keys) {
       deleteSecret(name);
     }
   }
@@ -405,7 +492,7 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
       say("--   local target: NodeWarden left alone (it holds production's copy)");
     }
   } else if (!options.keepVault) {
-    await removeFromVault(item.removeKeys);
+    await removeFromVault([...item.removeKeys, ...(item.optionalKeys ?? [])]);
   }
   await waitForRow(id, (status) => status !== "ok");
   say("");
@@ -418,29 +505,67 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
  * `bun run setup mcp`: registers (or repairs) the staff-only MCP client, keeps its ID and secret
  * in NodeWarden, and prints how to connect Claude and Claude Code.
  */
-export async function setupMcp() {
+/** `--grant <scope>` / `--revoke <scope>` values (repeatable). */
+function flagValues(args: ReadonlyArray<string>, flag: string): Array<string> {
+  return args.flatMap((arg, i) => (arg === flag && args[i + 1] ? [args[i + 1] ?? ""] : []));
+}
+
+/**
+ * `bun run setup mcp [-- --grant <scope>] [-- --revoke <scope>]`: registers the MCP connector
+ * client for the OIDC scopes plus its Remy ID scopes (plans/scopes.md: the defaults, setup:remove
+ * included, for a new client; the ones it has otherwise), staff-only, with a consent screen that
+ * lists what the connector may do. /api/mcp honours a token's scopes only while the client is
+ * still registered for them, so a --revoke takes effect at once; new scopes need a reconnect.
+ */
+export async function setupMcp(args: ReadonlyArray<string> = []) {
   const rpc = adminRpc();
   const before = await rpc.setup.status({});
   const state = before.mcp.clientState;
   const vaultHasSecret = Boolean(process.env.MCP_CLIENT_SECRET?.trim());
   say(`\nMCP connector client ${REMY_ID_MCP_CLIENT_ID} on ${remyIdOrigin()}: ${state}`);
 
+  const { clients } = await rpc.clients.list({});
+  const existing = clients.find((client) => client.clientId === REMY_ID_MCP_CLIENT_ID);
+  const wanted = connectorScopes(existing?.scopes ?? [], {
+    grant: flagValues(args, "--grant"),
+    revoke: flagValues(args, "--revoke"),
+  });
+  if (!wanted.ok) {
+    stop(wanted.problem);
+  }
+  const had = new Set(existing?.scopes ?? []);
+  const scopesChanged =
+    existing !== undefined &&
+    (had.size !== wanted.scopes.length || wanted.scopes.some((scope) => !had.has(scope)));
+
   // New client, or an existing one whose secret NodeWarden lost: issue a secret (shown once, stored).
-  // Otherwise just re-sync its redirect URIs and staff-only policy.
+  // Otherwise just re-sync its redirect URIs, scopes and staff-only policy.
   const rotate = state !== "missing" && !vaultHasSecret && isProductionTarget();
   const result = await rpc.clients.register({
     clientId: REMY_ID_MCP_CLIENT_ID,
     name: REMY_ID_MCP_CLIENT_NAME,
     applicationType: "web",
     redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
+    scopes: wanted.scopes,
     staffOnly: true,
-    skipConsent: true,
+    // The person sees what the connector may do (setup:remove can't be undone) before allowing it.
+    skipConsent: false,
     rotate,
   });
   if (result.outcome === "updated") {
-    say("ok   client already registered: redirect URIs and staff-only policy re-synced");
+    say("ok   client already registered: redirect URIs, scopes and staff-only policy re-synced");
   } else {
     say(`ok   client ${result.outcome}${rotate ? " (new secret: NodeWarden had none)" : ""}`);
+  }
+  say(`ok   Remy ID scopes: ${wanted.remy.join(" ") || "(none)"}`);
+  const notGranted = BEARER_SCOPES.filter((scope) => !wanted.remy.includes(scope));
+  if (notGranted.length > 0) {
+    say(`--   not granted (add with -- --grant <scope>): ${notGranted.join(" ")}`);
+  }
+  if (scopesChanged) {
+    say(
+      "!!   scopes changed: removed ones stop working at once; for added ones, disconnect and reconnect the connector",
+    );
   }
   if (result.clientSecret && !isProductionTarget()) {
     say("--   local target: secret not stored (NodeWarden holds production's MCP client)");

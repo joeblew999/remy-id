@@ -1,9 +1,20 @@
-import { RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Archive, Trash2 } from "lucide-react";
+import {
+  AccessProblem,
+  EmptyState,
+  ListCard,
+  ListSkeleton,
+  RefreshButton,
+  SkeletonText,
+  SummaryLine,
+  formatWhen,
+  metaLine,
+  useAdminData,
+} from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
+import { ConfirmAction } from "../../components/ConfirmAction";
+import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Notice";
 import { Badge } from "../../components/ui/badge";
-import { Button, buttonVariants } from "../../components/ui/button";
-import { Card, CardContent, CardHeader } from "../../components/ui/card";
 import type { SigningKey } from "../../contract/admin";
 import {
   KEY_RETIRE_GRACE_HOURS,
@@ -13,89 +24,68 @@ import {
   adminArea,
   capabilityLabel,
 } from "../../lib/admin-catalog";
+import type { KeyStatus } from "../../lib/admin-catalog";
 import { rpc } from "../../lib/rpc-client";
-import { rpcAccessProblem, rpcErrorMessage } from "../../lib/rpc-errors";
+import { rpcErrorMessage } from "../../lib/rpc-errors";
+import { cn } from "../../lib/utils";
+import { useViewer } from "../../lib/use-viewer";
+import { can } from "../../lib/viewer";
 
-type JwksKeyItem = SigningKey;
 const AREA = adminArea("keys");
 
-function formatWhen(ms: number | null): string {
-  if (!ms) {
-    return "—";
-  }
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) {
-    return "—";
-  }
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
+// "Active" is the normal state, so it stays muted; only the lifecycle states that need a look get colour.
+const STATUS_TEXT: Record<KeyStatus, string> = {
+  active: "text-muted-foreground",
+  retiring: "text-amber-700",
+  expired: "text-red-700",
+};
 
 export default function AdminKeysPage() {
-  const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
-  const [keys, setKeys] = useState<Array<JwksKeyItem>>([]);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  async function loadKeys() {
-    setError(null);
-    try {
-      const data = await rpc.keys.list({});
-      setKeys(data.keys);
-      setStatus("ready");
-    } catch (error_) {
-      const problem = rpcAccessProblem(error_);
-      if (problem) {
-        setStatus(problem);
-        return;
-      }
-      setError(rpcErrorMessage(error_, "Could not load signing keys."));
-      setStatus("ready");
-    }
-  }
-
-  useEffect(() => {
-    void loadKeys();
-  }, []);
+  const feedback = useFeedback();
+  const viewer = useViewer();
+  const {
+    status,
+    data: keys,
+    setData: setKeys,
+    loadError,
+    refreshing,
+    refresh,
+  } = useAdminData<Array<SigningKey>>(
+    () => rpc.keys.list({}).then((data) => data.keys),
+    "Could not load signing keys.",
+  );
 
   async function retireKey(keyId: string) {
-    setBusyId(`retire:${keyId}`);
-    setError(null);
-    setNotice(null);
-    const data = await rpc.keys.retire({ keyId }).catch((error_: unknown) => {
-      setError(rpcErrorMessage(error_));
-      return null;
-    });
-    setBusyId(null);
-    if (!data) {
-      return;
+    const at = `key:${keyId}`;
+    try {
+      const data = await rpc.keys.retire({ keyId });
+      setKeys(data.keys);
+      const stillSigning = data.keys.some((k) => k.id === keyId && k.signing);
+      feedback.success(
+        at,
+        `Scheduled ${KEY_RETIRE_GRACE_HOURS}h grace-period retirement for key ${keyId}.${stillSigning ? ` ${KEY_SIGNING_HINT}` : ""}`,
+      );
+    } catch (error_) {
+      feedback.error(at, rpcErrorMessage(error_));
     }
-    setKeys(data.keys);
-    const stillSigning = data.keys.some((k) => k.id === keyId && k.signing);
-    setNotice(
-      `Scheduled ${KEY_RETIRE_GRACE_HOURS}h grace-period retirement for key ${keyId}.${stillSigning ? ` ${KEY_SIGNING_HINT}` : ""}`,
-    );
   }
 
   async function pruneExpired() {
-    setBusyId("prune");
-    setError(null);
-    setNotice(null);
-    const data = await rpc.keys.prune({}).catch((error_: unknown) => {
-      setError(rpcErrorMessage(error_));
-      return null;
-    });
-    setBusyId(null);
-    if (!data) {
-      return;
+    try {
+      const data = await rpc.keys.prune({});
+      setKeys(data.keys);
+      feedback.success(
+        "prune",
+        `Pruned ${data.pruned} expired signing ${data.pruned === 1 ? "key" : "keys"} from JWKS.`,
+      );
+    } catch (error_) {
+      feedback.error("prune", rpcErrorMessage(error_));
     }
-    setKeys(data.keys);
-    setNotice(
-      `Pruned ${data.pruned} expired signing ${data.pruned === 1 ? "key" : "keys"} from JWKS.`,
-    );
   }
 
-  const expiredCount = keys.filter((k) => k.status === "expired").length;
+  const list = keys ?? [];
+  const expiredCount = list.filter((k) => k.status === "expired").length;
+  const showPage = status === "loading" || status === "ready";
 
   return (
     <AdminLayout
@@ -103,119 +93,105 @@ export default function AdminKeysPage() {
       title={AREA.title}
       description={AREA.description}
       actions={
-        status === "ready" ? (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
-              disabled={busyId === "prune" || expiredCount === 0}
-              onClick={() => void pruneExpired()}
-            >
-              {busyId === "prune"
-                ? "Pruning..."
-                : `${capabilityLabel("keys.prune")} (${expiredCount})`}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void loadKeys()}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh
-            </Button>
-          </>
+        showPage ? (
+          <RefreshButton
+            onRefresh={refresh}
+            refreshing={refreshing}
+            disabled={status === "loading"}
+          />
         ) : undefined
       }
     >
-      {status === "loading" ? (
-        <p className="text-sm text-muted-foreground">Loading JWKS metadata...</p>
-      ) : status === "signed_out" ? (
-        <div>
-          <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
-            Sign in with email
-          </a>
-        </div>
-      ) : status === "forbidden" ? (
-        <p
-          role="alert"
-          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-        >
-          Your account is not in ADMIN_EMAILS for Remy ID.
-        </p>
+      {status === "signed_out" || status === "forbidden" ? (
+        <AccessProblem status={status} />
       ) : (
         <>
-          {notice ? (
-            <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
-              {notice}
-            </p>
-          ) : null}
-          {error ? (
-            <p
-              role="alert"
-              className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-            >
-              {error}
-            </p>
-          ) : null}
+          <div className="space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              {keys ? (
+                <SummaryLine
+                  items={[
+                    {
+                      value: list.length,
+                      label: list.length === 1 ? "key in JWKS" : "keys in JWKS",
+                    },
+                    { value: expiredCount, label: KEY_STATUS_LABEL.expired.toLowerCase() },
+                  ]}
+                />
+              ) : (
+                <SkeletonText className="w-48" />
+              )}
+              {can(viewer, "keys:prune") ? (
+                <ConfirmAction
+                  align="end"
+                  icon={Trash2}
+                  label={`${capabilityLabel("keys.prune")} (${expiredCount})`}
+                  question={`Delete ${expiredCount} expired ${expiredCount === 1 ? "key" : "keys"} from JWKS?`}
+                  confirmLabel={capabilityLabel("keys.prune")}
+                  busyLabel="Pruning..."
+                  disabled={!keys || expiredCount === 0}
+                  onConfirm={pruneExpired}
+                />
+              ) : null}
+            </div>
+            <FeedbackNotice feedback={feedback.at("prune")} onDismiss={feedback.clear} />
+          </div>
 
-          <p className="text-xs text-muted-foreground">
-            {keys.length} {keys.length === 1 ? "key" : "keys"} in JWKS
-          </p>
+          {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
 
-          {keys.length > 0 ? (
-            <div className="space-y-3">
-              {keys.map((key) => (
-                <Card key={key.id}>
-                  <CardHeader className="pb-2">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span className="break-all font-mono text-xs font-medium">{key.id}</span>
-                        <Badge variant="secondary">
-                          {key.alg}
-                          {key.crv ? ` (${key.crv})` : ""}
-                        </Badge>
-                        <Badge
-                          variant={
-                            key.status === "active"
-                              ? "success"
-                              : key.status === "retiring"
-                                ? "warning"
-                                : "destructive"
-                          }
-                        >
-                          {KEY_STATUS_LABEL[key.status]}
-                        </Badge>
-                        {key.signing ? (
-                          <Badge variant="secondary" title={KEY_SIGNING_HINT}>
-                            {KEY_SIGNING_LABEL}
-                          </Badge>
-                        ) : null}
+          {!keys ? (
+            status === "loading" ? (
+              <ListSkeleton rows={2} label="Loading signing keys" />
+            ) : null
+          ) : list.length > 0 ? (
+            <ListCard busy={refreshing}>
+              {list.map((key) => {
+                const at = `key:${key.id}`;
+                return (
+                  <li key={key.id} className="space-y-2 px-4 py-3">
+                    {/* Wraps the confirm row below the text when it needs the width. */}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4">
+                      <div className="min-w-0 flex-1 space-y-0.5 sm:min-w-96">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-mono text-sm font-medium break-all">{key.id}</span>
+                          {key.signing ? (
+                            <Badge variant="secondary" title={KEY_SIGNING_HINT}>
+                              {KEY_SIGNING_LABEL}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          <span className={cn("font-medium", STATUS_TEXT[key.status])}>
+                            {KEY_STATUS_LABEL[key.status]}
+                          </span>
+                          {" · "}
+                          {metaLine([
+                            `${key.alg}${key.crv ? ` (${key.crv})` : ""}`,
+                            `Created ${formatWhen(key.createdAt)}`,
+                            `Expires ${formatWhen(key.expiresAt)}`,
+                          ])}
+                        </p>
                       </div>
-                      {key.status === "active" ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="self-start sm:self-auto"
-                          disabled={busyId === `retire:${key.id}`}
-                          onClick={() => void retireKey(key.id)}
-                        >
-                          {busyId === `retire:${key.id}`
-                            ? "Retiring..."
-                            : capabilityLabel("keys.retire")}
-                        </Button>
+                      {key.status === "active" && can(viewer, "keys:write") ? (
+                        <ConfirmAction
+                          align="end"
+                          icon={Archive}
+                          label={capabilityLabel("keys.retire")}
+                          question={`Retire key ${key.id.slice(0, 8)}…?`}
+                          effect={`It stays in JWKS for ${KEY_RETIRE_GRACE_HOURS} hours, then expires.${key.signing ? ` ${KEY_SIGNING_HINT}` : ""}`}
+                          confirmLabel="Retire"
+                          busyLabel="Retiring..."
+                          onConfirm={() => retireKey(key.id)}
+                        />
                       ) : null}
                     </div>
-                  </CardHeader>
-                  <CardContent>
-                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-                      <dt className="text-muted-foreground">Created</dt>
-                      <dd className="font-mono">{formatWhen(key.createdAt)}</dd>
-                      <dt className="text-muted-foreground">Expires</dt>
-                      <dd className="font-mono">{formatWhen(key.expiresAt)}</dd>
-                    </dl>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+                    <FeedbackNotice feedback={feedback.at(at)} onDismiss={feedback.clear} />
+                  </li>
+                );
+              })}
+            </ListCard>
           ) : (
-            <p className="text-xs text-muted-foreground">No signing keys found in JWKS yet.</p>
+            <EmptyState>No signing keys found in JWKS yet.</EmptyState>
           )}
         </>
       )}

@@ -6,6 +6,7 @@ import { getClientPolicyMap } from "./policy";
 interface OAuthClientAppRow {
   clientId: string;
   name: string | null;
+  applicationType: string | null;
   redirectUris: string | null;
   postLogoutRedirectUris: string | null;
   disabled: number | boolean | null;
@@ -23,7 +24,7 @@ export interface LauncherViewer {
 }
 
 /**
- * Enabled clients with an http(s) launch URL (service and native clients drop out).
+ * Enabled web clients with an http(s) launch URL (service and native clients drop out).
  * Staff-only clients are listed only for staff (plans/alignment.md D6): anyone else would get a
  * tile that ends in a 403 at /oauth2/authorize. Without a viewer, staff-only apps are hidden.
  */
@@ -34,7 +35,7 @@ export async function listLauncherApps(
   const [res, policyMap] = await Promise.all([
     db
       .prepare(
-        "SELECT clientId, name, redirectUris, postLogoutRedirectUris, disabled FROM oauthClient WHERE disabled = 0 OR disabled IS NULL ORDER BY name ASC",
+        "SELECT clientId, name, applicationType, redirectUris, postLogoutRedirectUris, disabled FROM oauthClient WHERE disabled = 0 OR disabled IS NULL ORDER BY name ASC",
       )
       .all<OAuthClientAppRow>(),
     viewer.isStaff ? null : getClientPolicyMap(db),
@@ -42,7 +43,9 @@ export async function listLauncherApps(
 
   const apps: Array<LauncherApp> = [];
   for (const row of res.results ?? []) {
-    if (policyMap?.get(row.clientId)) {
+    // A native app is opened on the device, not at a URL: its loopback or https redirects are
+    // no launch URL.
+    if (policyMap?.get(row.clientId) || row.applicationType === "native") {
       continue;
     }
     const launchUrl = deriveLaunchUrl(

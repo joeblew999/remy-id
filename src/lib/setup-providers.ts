@@ -10,6 +10,7 @@
 import { DOCTOR_COMMAND, removeCommand, setupItem } from "./setup-checklist";
 import type { SetupItemId } from "./setup-checklist";
 import {
+  REMY_ID_APPLE_NOTIFICATIONS_URL,
   REMY_ID_APP_NAME,
   REMY_ID_CLIENT_NAME,
   REMY_ID_HOME_URL,
@@ -50,6 +51,7 @@ export const GOOGLE_RESTORE_DAYS = 30;
 export const APPLE_KEY_NAME = `${REMY_ID_APP_NAME} OAuth`;
 const APPLE_SERVICES_IDS_URL =
   "https://developer.apple.com/account/resources/identifiers/list/serviceId";
+const APPLE_APP_IDS_URL = "https://developer.apple.com/account/resources/identifiers/list/bundleId";
 const APPLE_KEYS_URL = "https://developer.apple.com/account/resources/authkeys/list";
 
 /**
@@ -140,15 +142,32 @@ export function googleGuide(
   ];
 }
 
+/**
+ * Sign in with Apple on the organisation team only (Apple user ids are team-scoped: never another
+ * team). Remy ID's own primary App ID groups everything: the Services ID (web), the key, and later
+ * each app's App ID, so no app is special and one notification URL covers them all.
+ */
 export function appleGuide(): Array<GuideStep> {
-  const [idKey, secretKey] = providerSecretNames("apple");
+  const [idKey, teamKey, keyIdKey, privateKey] = providerSecretNames("apple");
   const domains = providerDomains();
   const redirects = providerRedirectUris("apple");
   return [
     {
+      id: "apple-app-id",
+      title: "Register Remy ID's primary App ID",
+      description: `On the organisation team only. In Identifiers, add an App ID (type App) for ${REMY_ID_APP_NAME} itself, with an explicit bundle ID such as net.ubuntusoftware.remyid (it ships no app). Tick Sign in with Apple, click Configure, choose Enable as a primary App ID and set the Server-to-Server Notification Endpoint, then Continue and Register.`,
+      actionLabel: "App IDs",
+      actionUrl: APPLE_APP_IDS_URL,
+      fields: [
+        { label: "Description", value: REMY_ID_APP_NAME },
+        { label: "Server-to-Server Notification Endpoint", value: REMY_ID_APPLE_NOTIFICATIONS_URL },
+      ],
+      kind: "browser",
+    },
+    {
       id: "apple-service-id",
       title: "Register a Services ID",
-      description: `Create a Services ID for Remy ID and enable Sign in with Apple. Its identifier becomes ${idKey}.`,
+      description: `Add a Services ID for ${REMY_ID_APP_NAME} (its identifier must differ from the App ID, e.g. net.ubuntusoftware.remyid.web) and tick Sign in with Apple. Its identifier becomes ${idKey}.`,
       actionLabel: "Services IDs",
       actionUrl: APPLE_SERVICES_IDS_URL,
       fields: [{ label: "Description", value: REMY_ID_APP_NAME }],
@@ -158,7 +177,7 @@ export function appleGuide(): Array<GuideStep> {
       id: "apple-uris",
       title: "Add domains and return URLs",
       description:
-        "In the Services ID's Sign in with Apple settings, register both domains and both return URLs, then Save and Continue.",
+        "In the Services ID's Sign in with Apple settings, choose the primary App ID from the first step, register both domains and both return URLs, then Save and Continue.",
       actionLabel: null,
       actionUrl: null,
       fields: [
@@ -171,7 +190,7 @@ export function appleGuide(): Array<GuideStep> {
       id: "apple-key",
       title: "Create and download a Sign in with Apple key (.p8)",
       description:
-        "Create a key with Sign in with Apple enabled and download AuthKey_<KEY_ID>.p8 (Apple lets you download it once). Note your Team ID and Key ID.",
+        "Add a key with Sign in with Apple ticked, configured for the primary App ID, and download AuthKey_<KEY_ID>.p8 (Apple allows one download). Note the Key ID, and the Team ID under Membership details.",
       actionLabel: "Keys",
       actionUrl: APPLE_KEYS_URL,
       fields: [{ label: "Key name", value: APPLE_KEY_NAME }],
@@ -179,8 +198,8 @@ export function appleGuide(): Array<GuideStep> {
     },
     {
       id: "apple-save",
-      title: "Generate the JWT and save from the terminal",
-      description: `The CLI builds the 180-day ES256 client secret JWT locally from your .p8 file, stores ${idKey} and ${secretKey} in NodeWarden (${REMY_ID_VAULT_FOLDER}), and syncs them to the Worker.`,
+      title: "Import the key from the terminal",
+      description: `The CLI asks for the Team ID, Key ID, the .p8 file and the Services ID, checks them (it shows only the key's thumbprint), stores ${idKey}, ${teamKey}, ${keyIdKey} and ${privateKey} in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker, and asks Apple whether it accepts them. There is no client secret to rotate: Remy ID mints short-lived ones from the key.`,
       actionLabel: null,
       actionUrl: null,
       fields: [
@@ -238,15 +257,14 @@ export function googleRemovalGuide(
   ];
 }
 
-/** Removes the Services ID and revokes the key the Apple guide created. */
+/** Removes what the Apple guide created: the Services ID, the key, and the primary App ID's Sign in with Apple. */
 export function appleRemovalGuide(opts: { servicesId?: string | null } = {}): Array<GuideStep> {
-  const [idKey, secretKey] = providerSecretNames("apple");
   const servicesId = opts.servicesId?.trim() || null;
   return [
     {
       id: "apple-remove-service-id",
       title: "Remove the Services ID",
-      description: `In Services IDs, open the ${REMY_ID_APP_NAME} Services ID${servicesId ? " with this identifier" : ""}, click Remove and confirm: Sign in with Apple stops for it. To keep the identifier for later, untick Sign in with Apple and Save instead.`,
+      description: `In Services IDs, open the ${REMY_ID_APP_NAME} Services ID${servicesId ? " with this identifier" : ""}, click Remove and confirm: web sign-in with Apple stops. To keep the identifier for later, untick Sign in with Apple and Save instead.`,
       actionLabel: "Services IDs",
       actionUrl: APPLE_SERVICES_IDS_URL,
       fields: [
@@ -259,15 +277,24 @@ export function appleRemovalGuide(opts: { servicesId?: string | null } = {}): Ar
       id: "apple-revoke-key",
       title: "Revoke the Sign in with Apple key",
       description:
-        "In Keys, open the key with this name, click Revoke and confirm. The client secret JWT signed with it stops working at once, and Apple can't undo a revoke: setting up again creates a new key. Skip this if another app uses the same key.",
+        "In Keys, open the key with this name, click Revoke and confirm. Client secrets minted from it stop working at once, and Apple can't undo a revoke: setting up again creates a new key.",
       actionLabel: "Keys",
       actionUrl: APPLE_KEYS_URL,
       fields: [{ label: "Key name", value: APPLE_KEY_NAME }],
       kind: "browser",
     },
+    {
+      id: "apple-primary-off",
+      title: "Turn off Sign in with Apple on Remy ID's primary App ID",
+      description: `In App IDs, open ${REMY_ID_APP_NAME}'s App ID, untick Sign in with Apple (this also drops the notification endpoint) and Save. Keep the App ID itself: setting up again ticks it back. Apps grouped with it lose Sign in with Apple too.`,
+      actionLabel: "App IDs",
+      actionUrl: APPLE_APP_IDS_URL,
+      fields: [{ label: "Description", value: REMY_ID_APP_NAME }],
+      kind: "browser",
+    },
     removeStep(
       "apple",
-      `The CLI walks both steps above, then removes ${idKey} and ${secretKey} from the Worker and NodeWarden (${REMY_ID_VAULT_FOLDER}). Apple has no public check, so make sure both are done.`,
+      `The CLI walks the steps above, asks Apple until it refuses the Services ID, then removes the Services ID, Team ID, Key ID, key and any app bundle IDs from the Worker and NodeWarden (${REMY_ID_VAULT_FOLDER}).`,
     ),
   ];
 }

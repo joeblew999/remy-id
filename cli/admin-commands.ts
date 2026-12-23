@@ -4,7 +4,13 @@
 // No Bun-only imports here so tests/admin-alignment.test.ts can import the table.
 import type { ContractRouterClient } from "@orpc/contract";
 import type { Contract } from "../src/contract";
-import type { OAuthClient } from "../src/contract/admin";
+import type { AdminUser, OAuthClient } from "../src/contract/admin";
+import {
+  DELIVERY_STATUSES,
+  DELIVERY_STATUS_LABEL,
+  SECURITY_EVENT_LABEL,
+} from "../src/lib/security-event-types";
+import type { DeliveryStatus } from "../src/lib/security-event-types";
 import {
   AUDIT_CATEGORIES,
   AUDIT_CATEGORY_LABEL,
@@ -13,6 +19,7 @@ import {
   AUDIT_OUTCOME_LABEL,
   AUDIT_RETENTION_DAYS,
   CLIENT_ACCESS_LABEL,
+  CLIENT_DELETE_EFFECT,
   CLIENT_SAVE_OUTCOME_LABEL,
   CLIENT_STATUS_LABEL,
   CLIENT_TYPES,
@@ -23,12 +30,24 @@ import {
   KEY_SIGNING_LABEL,
   KEY_STATUS_LABEL,
   LIST_DEFAULT_LIMIT,
+  TEST_IDENTITY_LABEL,
+  TEST_SIGN_IN_LABEL,
+  USER_DELETE_EFFECT,
+  USER_DISABLED_LABEL,
+  USER_DISABLE_EFFECT,
+  USER_ENABLE_EFFECT,
   USER_REVOKE_EFFECT,
   USER_ROLE_LABEL,
   adminArea,
   capability,
   clientAccess,
+  clientConsentText,
+  clientTestSignInText,
+  clientDeleteBlocker,
   clientStatus,
+  clientSummary,
+  userDeleteBlockerText,
+  userDisableBlockerText,
   userRole,
 } from "../src/lib/admin-catalog";
 import type {
@@ -139,7 +158,8 @@ function heading(ctx: CommandContext, areaId: Parameters<typeof adminArea>[0], s
   ctx.print(`${area.title} · ${suffix}`);
 }
 
-function printClient(ctx: CommandContext, client: OAuthClient) {
+/** The client's row as on /admin/clients: badges, name and id, then where it sends people (D11). */
+function printClientRow(ctx: CommandContext, client: OAuthClient) {
   const badges = [
     badge(CLIENT_STATUS_LABEL[clientStatus(client)]),
     badge(CLIENT_TYPE_LABEL[client.applicationType]),
@@ -149,8 +169,18 @@ function printClient(ctx: CommandContext, client: OAuthClient) {
     ...(client.skipConsent && client.applicationType !== "service"
       ? [badge(FIRST_PARTY_LABEL)]
       : []),
+    ...(client.testSignIn ? [badge(TEST_SIGN_IN_LABEL)] : []),
   ];
   ctx.print(`  ${badges.join(" ")} ${client.name}  (${client.clientId})`);
+  const summary = clientSummary(client);
+  if (summary) {
+    ctx.print(`      ${summary}`);
+  }
+}
+
+/** The row plus what the Web shows under Manage (full redirect/logout URIs and scopes). */
+function printClient(ctx: CommandContext, client: OAuthClient) {
+  printClientRow(ctx, client);
   if (client.applicationType === "service") {
     ctx.print(`      Service scopes: ${client.clientCredentialsScopes.join(" ") || "—"}`);
     return;
@@ -158,6 +188,9 @@ function printClient(ctx: CommandContext, client: OAuthClient) {
   ctx.print(`      Redirect URIs:  ${client.redirectUris.join(", ") || "—"}`);
   ctx.print(`      Logout URIs:    ${client.postLogoutRedirectUris.join(", ") || "—"}`);
   ctx.print(`      Scopes:         ${client.scopes.join(" ") || "—"}`);
+  ctx.print(`      Consent:        ${clientConsentText(client)}`);
+  ctx.print(`      Test sign-in:   ${clientTestSignInText(client)}`);
+  ctx.print(`      Events URL:     ${client.eventsUri ?? "—"}`);
 }
 
 function printSecret(ctx: CommandContext, clientId: string, secret: string | null) {
@@ -194,6 +227,39 @@ function clientToggle(
   };
 }
 
+/** A user by email (case-insensitive) or id, from users.list (same rows the Web shows). */
+async function findUser(ctx: CommandContext, id: AdminCapabilityId): Promise<AdminUser> {
+  const ref = requireArg(ctx, id, "<email|userId>");
+  const { users } = await ctx.rpc.users.list({ search: ref });
+  const match = ref.includes("@")
+    ? users.find((u) => u.email.toLowerCase() === ref.toLowerCase())
+    : users.find((u) => u.id === ref);
+  if (!match) {
+    throw new UsageError(`No user ${ref.includes("@") ? "with email" : "with id"} ${ref}.`);
+  }
+  return match;
+}
+
+/** "told 1 app (Remy Sport); not told (no events URL): Remy Docs" after a lifecycle change. */
+function appsTold(result: {
+  notified: Array<{ name: string }>;
+  noEventsUri: Array<{ name: string }>;
+}): string {
+  const told =
+    result.notified.length > 0
+      ? `Told ${plural(result.notified.length, "app")} (${result.notified.map((a) => a.name).join(", ")}).`
+      : "No app had to be told.";
+  const missing =
+    result.noEventsUri.length > 0
+      ? ` Not told (no events URL): ${result.noEventsUri.map((a) => a.name).join(", ")}.`
+      : "";
+  return `${told}${missing}`;
+}
+
+function isDeliveryStatus(value: string): value is DeliveryStatus {
+  return DELIVERY_STATUSES.some((status) => status === value);
+}
+
 function isClientType(value: string): value is ClientType {
   return CLIENT_TYPES.some((type) => type === value);
 }
@@ -216,8 +282,14 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
         return;
       }
       heading(ctx, "clients", `${data.clients.length} registered`);
+      // One row per client, like the Web list; --details adds what the Web shows under Manage.
+      const details = ctx.flags.has("details");
       for (const client of data.clients) {
-        printClient(ctx, client);
+        if (details) {
+          printClient(ctx, client);
+        } else {
+          printClientRow(ctx, client);
+        }
       }
     },
   },
@@ -248,6 +320,7 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
         clientId,
         name,
         applicationType: type,
+        eventsUri: flag(ctx, "events-uri"),
         ...(type === "service"
           ? { clientCredentialsScopes: scopes }
           : {
@@ -255,6 +328,10 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
               postLogoutRedirectUris: logout.length > 0 ? logout : undefined,
               scopes: scopes.length > 0 ? scopes : undefined,
               staffOnly: ctx.flags.has("staff-only"),
+              // Omitted: web skips consent, native asks (REGISTER_CLIENT_DEFAULTS).
+              skipConsent: parseBool(flag(ctx, "skip-consent"), id, "skip-consent"),
+              // Omitted: off (plans/remy-sport-on-remy-id.md N2).
+              testSignIn: parseBool(flag(ctx, "test-sign-in"), id, "test-sign-in"),
             }),
       });
       if (ctx.json) {
@@ -282,8 +359,11 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
         clientId,
         name: flag(ctx, "name"),
         skipConsent: parseBool(flag(ctx, "skip-consent"), id, "skip-consent"),
+        testSignIn: parseBool(flag(ctx, "test-sign-in"), id, "test-sign-in"),
         redirectUris: redirects.length > 0 ? redirects : undefined,
         postLogoutRedirectUris: logout.length > 0 ? logout : undefined,
+        // `--events-uri ""` removes it.
+        eventsUri: flag(ctx, "events-uri"),
         ...(scopes.length === 0
           ? null
           : service
@@ -303,6 +383,42 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
   "clients staff-only": clientToggle("clients.staff-only", { staffOnly: true }),
   "clients open": clientToggle("clients.open", { staffOnly: false }),
   "clients rotate": clientToggle("clients.rotate", { rotate: true }),
+  "clients delete": {
+    capability: "clients.delete",
+    run: async (ctx) => {
+      const id = "clients.delete";
+      const cap = capability(id);
+      const clientId = requireArg(ctx, id, "<clientId>");
+      const existing = await findClient(ctx, clientId);
+      if (!existing) {
+        throw new UsageError(`Client not found: ${clientId}`);
+      }
+      // Same refusals as the server (and the Web, which shows Delete only for disabled clients).
+      // A client setup owns (remy-id-mcp) is refused whatever its state, with no disable hint.
+      const ownedElsewhere = clientDeleteBlocker({ clientId, disabled: true });
+      if (ownedElsewhere) {
+        throw new UsageError(ownedElsewhere);
+      }
+      const blocker = clientDeleteBlocker(existing);
+      if (blocker) {
+        throw new UsageError(`${blocker}\nRun: ${capability("clients.disable").cli} ${clientId}`);
+      }
+      if (!ctx.flags.has("yes")) {
+        throw new UsageError(
+          `Not deleted: ${existing.name} (${clientId}).\n${CLIENT_DELETE_EFFECT}\nTo delete it: ${cap.cli} ${clientId} --yes`,
+        );
+      }
+      const result = await ctx.rpc.clients.delete({ clientId });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(
+        `ok   ${cap.label}: ${result.name} (${result.clientId}) — removed ${plural(result.accessTokens, "access token")}, ${plural(result.refreshTokens, "refresh token")} and ${plural(result.consents, "consent")}.`,
+      );
+      ctx.print(`     ${CLIENT_DELETE_EFFECT}`);
+    },
+  },
   "users list": {
     capability: "users.list",
     run: async (ctx) => {
@@ -318,12 +434,14 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
       heading(
         ctx,
         "users",
-        `Users ${summary.totalUsers} · ${USER_ROLE_LABEL.staff} ${summary.adminUsers} · Active sessions ${summary.activeSessions} · ${shown(data.users.length, data.matched)}`,
+        `Users ${summary.totalUsers} · ${USER_ROLE_LABEL.staff} ${summary.adminUsers} · Active sessions ${summary.activeSessions}${summary.disabledUsers ? ` · ${USER_DISABLED_LABEL} ${summary.disabledUsers}` : ""} · ${shown(data.users.length, data.matched)}`,
       );
       for (const user of data.users) {
         const role = userRole(user);
         const tags = [
           ...(role === "staff" ? [badge(USER_ROLE_LABEL.staff)] : []),
+          ...(user.disabled ? [badge(USER_DISABLED_LABEL)] : []),
+          ...(user.testIdentity ? [badge(TEST_IDENTITY_LABEL)] : []),
           badge(plural(user.activeSessions, "session")),
           ...(user.appTokens > 0 ? [badge(plural(user.appTokens, "app token"))] : []),
         ];
@@ -331,6 +449,9 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
         ctx.print(
           `      Name: ${user.name} · Last active: ${when(user.lastSessionAt)} · Joined: ${when(user.createdAt)}`,
         );
+        if (user.lastSessionPlace) {
+          ctx.print(`      Signed in from: ${user.lastSessionPlace}`);
+        }
       }
     },
   },
@@ -357,6 +478,84 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
         `ok   ${capability(id).label}: ${result.userId} — removed ${plural(result.sessions, "session")}, ${plural(result.accessTokens, "access token")} and ${plural(result.refreshTokens, "refresh token")}.`,
       );
       ctx.print(`     ${USER_REVOKE_EFFECT}`);
+    },
+  },
+  "users disable": {
+    capability: "users.disable",
+    run: async (ctx) => {
+      const id = "users.disable";
+      const cap = capability(id);
+      const user = await findUser(ctx, id);
+      // Same refusals as the server (and the Web, which shows Disable only when allowed).
+      const blocker = userDisableBlockerText({ ...user, disabled: user.disabled ?? false });
+      if (blocker) {
+        throw new UsageError(blocker);
+      }
+      if (!ctx.flags.has("yes")) {
+        throw new UsageError(
+          `Not disabled: ${user.email}.\n${USER_DISABLE_EFFECT}\nTo disable: ${cap.cli} ${user.email} --yes`,
+        );
+      }
+      const result = await ctx.rpc.users.disable({ userId: user.id, reason: flag(ctx, "reason") });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(
+        `ok   ${cap.label}: ${result.email} — removed ${plural(result.sessions, "session")}, ${plural(result.accessTokens, "access token")} and ${plural(result.refreshTokens, "refresh token")}.`,
+      );
+      ctx.print(`     ${appsTold(result)}`);
+    },
+  },
+  "users enable": {
+    capability: "users.enable",
+    run: async (ctx) => {
+      const id = "users.enable";
+      const user = await findUser(ctx, id);
+      const result = await ctx.rpc.users.enable({ userId: user.id });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(`ok   ${capability(id).label}: ${result.email}. ${USER_ENABLE_EFFECT}`);
+      ctx.print(`     ${appsTold(result)}`);
+    },
+  },
+  "users delete": {
+    capability: "users.delete",
+    run: async (ctx) => {
+      const id = "users.delete";
+      const cap = capability(id);
+      const user = await findUser(ctx, id);
+      const blocker = userDeleteBlockerText({ ...user, disabled: user.disabled ?? false });
+      if (blocker) {
+        throw new UsageError(
+          user.isAdmin || user.disabled
+            ? blocker
+            : `${blocker}\nRun: ${capability("users.disable").cli} ${user.email} --yes`,
+        );
+      }
+      if (!ctx.flags.has("yes")) {
+        throw new UsageError(
+          `Not deleted: ${user.email}.\n${USER_DELETE_EFFECT}\nTo delete: ${cap.cli} ${user.email} --yes`,
+        );
+      }
+      const result = await ctx.rpc.users.delete({ userId: user.id });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(
+        `ok   ${cap.label}: ${result.email} (${result.userId}) — removed ${plural(result.sessions, "session")}, ${plural(result.accounts, "linked sign-in")}, ${plural(result.accessTokens, "access token")}, ${plural(result.refreshTokens, "refresh token")} and ${plural(result.consents, "consent")}.`,
+      );
+      for (const provider of result.providers) {
+        ctx.print(
+          provider.ok
+            ? `     Revoked ${provider.label} sign-in.`
+            : `     Could not revoke ${provider.label} sign-in: ${provider.error ?? "unknown error"}`,
+        );
+      }
+      ctx.print(`     ${appsTold(result)}`);
     },
   },
   "audit list": {
@@ -412,6 +611,42 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
         return;
       }
       ctx.print(`ok   Pruned ${result.deleted} audit events older than ${result.days} days.`);
+    },
+  },
+  "audit notices": {
+    capability: "audit.notices",
+    run: async (ctx) => {
+      const id = "audit.notices";
+      const status = flag(ctx, "status");
+      if (status !== undefined && !isDeliveryStatus(status)) {
+        usage(id, `--status must be one of ${DELIVERY_STATUSES.join(", ")}.`);
+      }
+      const data = await ctx.rpc.audit.notices({ status, limit: parseLimit(ctx, id) });
+      if (ctx.json) {
+        printJson(ctx, data);
+        return;
+      }
+      const counts = DELIVERY_STATUSES.map(
+        (s) => `${DELIVERY_STATUS_LABEL[s]} ${data.summary[s]}`,
+      ).join(" · ");
+      heading(
+        ctx,
+        "audit",
+        `${capability(id).label}: ${counts} · ${shown(data.deliveries.length, data.matched)}`,
+      );
+      for (const notice of data.deliveries) {
+        ctx.print(
+          `  ${when(notice.createdAt)} ${badge(DELIVERY_STATUS_LABEL[notice.status])} ${badge(SECURITY_EVENT_LABEL[notice.event])} ${notice.email ?? notice.subject} → ${notice.appName} (${notice.clientId})`,
+        );
+        const tries = `${plural(notice.attempts, "attempt")}`;
+        const next = notice.nextAttemptAt ? ` · next try ${when(notice.nextAttemptAt)}` : "";
+        const last = notice.lastError
+          ? ` · last error: ${notice.lastError}`
+          : notice.lastStatus
+            ? ` · last answer: HTTP ${notice.lastStatus}`
+            : "";
+        ctx.print(`      ${tries}${next}${last}`);
+      }
     },
   },
   "keys list": {

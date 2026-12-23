@@ -6,35 +6,28 @@
 //              this returns the command for a person (or an agent with a terminal) to run.
 import { setupItem } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";
-import { adminOnly, os, runAdminAsync, sameOrigin } from "./_admin";
+import { adminOf, os, runAdminAsync } from "../rpc";
 
-export const setupRestore = os.setup.restore
-  .use(sameOrigin)
-  .use(adminOnly)
-  .handler(({ context, input }) =>
-    runAdminAsync(async () => {
-      const item = setupItem(input.id);
-      if (item.restoreVia === "terminal") {
-        return {
-          id: input.id,
-          outcome: "terminal" as const,
-          message: `${item.label} needs a terminal to set up again. ${item.restoreNote}`,
-          command: item.command,
-        };
-      }
-      const changed = await setEmailOtpEnabled(
-        context.admin.db,
-        true,
-        context.admin.email,
-        context.admin.meta,
-      );
+export const setupRestore = os.setup.restore.handler(({ context, input }) =>
+  runAdminAsync(async () => {
+    const admin = adminOf(context);
+    const item = setupItem(input.id);
+    if (item.restoreVia === "terminal") {
       return {
         id: input.id,
-        outcome: changed ? ("restored" as const) : ("already" as const),
-        message: changed
-          ? "Email sign-in codes are back on: /sign-in shows the email form again."
-          : "Email sign-in codes are already on: nothing to do.",
-        command: null,
+        outcome: "terminal" as const,
+        message: `${item.label} needs a terminal to set up again. ${item.restoreNote}`,
+        command: item.command,
       };
-    }),
-  );
+    }
+    const changed = await setEmailOtpEnabled(admin.db, true, admin.email, admin.meta);
+    return {
+      id: input.id,
+      outcome: changed ? ("restored" as const) : ("already" as const),
+      message: changed
+        ? "Email sign-in codes are back on: /sign-in shows the email form again."
+        : "Email sign-in codes are already on: nothing to do.",
+      command: null,
+    };
+  }),
+);

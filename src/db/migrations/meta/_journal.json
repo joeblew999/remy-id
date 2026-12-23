@@ -29,6 +29,34 @@
       "when": 1798005686911,
       "tag": "20261223060126_gray_bastion",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798016318828,
+      "tag": "20261223085838_solid_franklin_richards",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798021110510,
+      "tag": "20261223101830_sour_slipstream",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798021356441,
+      "tag": "20261223102236_bright_leper_queen",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798023878310,
+      "tag": "20261223110438_fixed_krista_starr",
+      "breakpoints": true
     }
   ]
 }

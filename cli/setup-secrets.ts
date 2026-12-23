@@ -4,6 +4,10 @@
 // ADMIN_EMAILS comes from `--admin a@x,b@y`, NodeWarden, or (in a terminal) a prompt.
 //   -- --sync                         re-push NodeWarden's values to the Worker (same values: sessions survive)
 //   -- --remove [--yes] [--keep-vault] tear core secrets down (cli/core-secrets.ts)
+//   -- --expire-keys [--local] [--yes] expire every signing key, no secret changes (cli/core-secrets.ts)
+// A NEW BETTER_AUTH_SECRET (none in NodeWarden, e.g. after a full `-- --remove`) first expires every
+// signing key in production D1, because their private keys are encrypted with the old secret
+// (NEW_SECRET_EFFECTS in cli/core-secrets-plan.ts lists what changes and what doesn't).
 // After changing the production Worker it waits until the live Worker answers again and the
 // signed CLI door accepts the secret.
 import { REMY_ID_VAULT_FOLDER } from "../src/lib/setup-spec";
@@ -12,11 +16,23 @@ import {
   isProductionTarget,
   putSecret,
   readLine,
+  remyIdOrigin,
   say,
+  stop,
   vaultSet,
   workerSecretNames,
 } from "./_lib";
-import { removeCoreSecrets, waitForHealth } from "./core-secrets";
+import {
+  EXPIRE_KEYS_COMMAND,
+  NEW_SECRET_EFFECTS,
+  expireKeysCommand,
+  expireLocalKeys,
+  expireProductionKeys,
+  removeCoreSecrets,
+  sayBullet,
+  waitForHealth,
+} from "./core-secrets";
+import { authSecretStep } from "./core-secrets-plan";
 
 function randomSecret() {
   const bytes = new Uint8Array(32);
@@ -64,17 +80,25 @@ async function verifyLive() {
     say(`warn live /health answers HTTP ${up.status ?? "?"}; check again with: bun run doctor`);
     return;
   }
-  try {
-    const status = await adminRpc().setup.status({});
-    const row = status.readiness.find((r) => r.id === "core-secrets");
-    say(
-      `ok   live: Worker answers again, signed CLI accepted · ${row?.label ?? "Core secrets"} — ${row?.status ?? "?"}${row ? ` (${row.detail})` : ""}`,
-    );
-  } catch (error) {
-    say(
-      `warn live Worker answers, but the signed CLI request failed (${error instanceof Error ? error.message : String(error)}); check: bun run doctor`,
-    );
+  // A replaced secret reaches every Worker instance within seconds: retry until one signed with it
+  // is accepted (the Worker may still answer /health with the old one).
+  let lastError = "";
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const status = await adminRpc().setup.status({});
+      const row = status.readiness.find((r) => r.id === "core-secrets");
+      say(
+        `ok   live: Worker answers again, signed CLI accepted · ${row?.label ?? "Core secrets"} — ${row?.status ?? "?"}${row ? ` (${row.detail})` : ""}`,
+      );
+      return;
+    } catch (error) {
+      lastError = String(error);
+      await Bun.sleep(3000);
+    }
   }
+  say(
+    `warn live Worker answers, but the signed CLI request failed (${lastError}); check: bun run doctor`,
+  );
 }
 
 async function main() {
@@ -85,27 +109,53 @@ async function main() {
     });
     return;
   }
+  if (process.argv.includes("--expire-keys")) {
+    await expireKeysCommand({
+      local: process.argv.includes("--local"),
+      yes: process.argv.includes("--yes"),
+    });
+    return;
+  }
   const forceSync = process.argv.includes("--sync");
   const onWorker = workerSecretNames();
   let changedCore = false;
 
   // 1. BETTER_AUTH_SECRET — generate once, keep in NodeWarden, pipe straight to Cloudflare.
-  const hasAuthOnWorker = /\bBETTER_AUTH_SECRET\b/.test(onWorker);
-  const existingAuth = process.env.BETTER_AUTH_SECRET?.trim();
-  if (existingAuth && hasAuthOnWorker && !forceSync) {
+  const existingAuth = process.env.BETTER_AUTH_SECRET?.trim() ?? "";
+  const authStep = authSecretStep({
+    inVault: Boolean(existingAuth),
+    onWorker: /\bBETTER_AUTH_SECRET\b/.test(onWorker),
+    forceSync,
+  });
+  if (authStep.kind === "keep") {
     say(
       `ok   BETTER_AUTH_SECRET already in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker`,
     );
+  } else if (authStep.kind === "sync") {
+    putSecret("BETTER_AUTH_SECRET", existingAuth);
+    changedCore = true;
   } else {
-    const secret = existingAuth || randomSecret();
-    if (!existingAuth) {
-      await vaultSet("BETTER_AUTH_SECRET", secret);
-      say(`ok   generated and stored BETTER_AUTH_SECRET in NodeWarden (${REMY_ID_VAULT_FOLDER})`);
-      // The signed CLI door (verifyLive) must sign with the new secret.
-      process.env.BETTER_AUTH_SECRET = secret;
+    if (!isProductionTarget()) {
+      stop(
+        `A new BETTER_AUTH_SECRET goes to the production Worker and its D1, but REMY_ID_URL points at ${remyIdOrigin()}. Unset REMY_ID_URL to set up production.`,
+      );
     }
+    say("...  making a NEW BETTER_AUTH_SECRET:");
+    for (const effect of NEW_SECRET_EFFECTS) {
+      sayBullet(effect, "     ");
+    }
+    // Before the secret exists anywhere: stops with nothing changed when D1 can't be reached.
+    await expireProductionKeys();
+    const secret = randomSecret();
+    await vaultSet("BETTER_AUTH_SECRET", secret);
+    say(`ok   generated and stored BETTER_AUTH_SECRET in NodeWarden (${REMY_ID_VAULT_FOLDER})`);
+    // The signed CLI door (verifyLive) must sign with the new secret.
+    process.env.BETTER_AUTH_SECRET = secret;
     putSecret("BETTER_AUTH_SECRET", secret);
     changedCore = true;
+    // `bun run dev` signs with NodeWarden's secret through fnox, so local keys are dead too.
+    await expireLocalKeys();
+    say(`     Other checkouts that run bun run dev: run ${EXPIRE_KEYS_COMMAND} --local there.`);
   }
 
   // 2. ADMIN_EMAILS — from `--admin <emails>`, NodeWarden, or a prompt when it's nowhere yet.
@@ -165,6 +215,10 @@ async function main() {
 
   if (changedCore && isProductionTarget()) {
     await verifyLive();
+  }
+  if (authStep.kind === "new" && authStep.replacesLive) {
+    // The old secret kept serving while the new one rolled out: expire keys it made meanwhile.
+    await expireProductionKeys({ again: true });
   }
 }
 

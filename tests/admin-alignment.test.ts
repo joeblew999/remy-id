@@ -16,12 +16,12 @@ import {
   KeyStatusSchema,
   RegisterClientInputSchema,
 } from "../src/contract/admin";
+import { ACCOUNT_CONTRACT_KEY } from "../src/contract/account";
 import { isAdminError } from "../src/lib/admin";
 import type { D1DatabaseLike } from "../src/lib/admin";
 import {
   ADMIN_AREAS,
   ADMIN_CAPABILITIES,
-  ADMIN_MCP_TOOLS,
   AUDIT_CATEGORIES,
   AUDIT_CATEGORY_LABEL,
   AUDIT_OUTCOMES,
@@ -40,6 +40,7 @@ import {
   USER_ROLES,
   USER_ROLE_LABEL,
 } from "../src/lib/admin-catalog";
+import { capabilityAccess } from "../src/lib/capability-access";
 import { registerClient } from "../src/lib/clients";
 import { serializeKeys } from "../src/lib/keys";
 import {
@@ -48,9 +49,9 @@ import {
   MCP_WRITE_TOOL_RULES,
   contractProcedures,
   isExposedMcpTool,
-  isReadOnlyMcpTool,
 } from "../src/lib/mcp-tools";
 import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
+import { asAnonymous, asSession } from "./_callers";
 
 const ADMIN = "admin@remy-id.test";
 const META = { ip: null, country: null, userAgent: null };
@@ -69,10 +70,15 @@ const SAMPLE_INPUT: Record<string, SampleInput> = {
   "clients.list": {},
   "clients.register": { name: "x", redirectUris: ["https://x.example.test/cb"] },
   "clients.update": { clientId: "x" },
+  "clients.delete": { clientId: "x" },
   "users.list": {},
   "users.revokeSessions": { userId: "u" },
+  "users.disable": { userId: "u" },
+  "users.enable": { userId: "u" },
+  "users.delete": { userId: "u" },
   "audit.list": {},
   "audit.prune": {},
+  "audit.notices": {},
   "keys.list": {},
   "keys.retire": { keyId: "k" },
   "keys.prune": {},
@@ -112,9 +118,18 @@ function routerProcedure(path: string): CallableProcedure {
   return procedure as CallableProcedure;
 }
 
-const adminPaths = contractProcedures()
+/**
+ * Self-service /account procedures (src/contract/account.ts) and public ones (src/contract/public.ts)
+ * are not admin capabilities, so they are outside the admin catalog and this guard.
+ * tests/account-rpc.test.ts and tests/access.test.ts hold their rules.
+ */
+const isAccountPath = (path: string) =>
+  [ACCOUNT_CONTRACT_KEY, "public"].includes(path.split(".")[0] ?? "");
+const adminContractPaths = contractProcedures()
   .map((p) => p.path)
-  .filter((path) => path !== "setup.status");
+  .filter((path) => !isAccountPath(path));
+
+const adminPaths = adminContractPaths.filter((path) => path !== "setup.status");
 
 describe("admin catalog SSOT", () => {
   it("has unique area and capability ids, and every capability belongs to a known area", () => {
@@ -129,7 +144,7 @@ describe("admin catalog SSOT", () => {
 
   it("maps onto exactly the procedures in the oRPC contract", () => {
     const catalogRpc = new Set<string>(ADMIN_CAPABILITIES.map((c) => c.rpc));
-    const contractPaths = new Set(contractProcedures().map((p) => p.path));
+    const contractPaths = new Set(adminContractPaths);
     expect([...catalogRpc].sort()).toEqual([...contractPaths].sort());
   });
 
@@ -156,25 +171,45 @@ describe("admin catalog SSOT", () => {
   });
 });
 
+/** Today's tools (plans/scopes.md): every read capability, plus the three write tools. */
+const ADMIN_MCP_TOOLS = [
+  "setup_status",
+  "setup_remove",
+  "setup_restore",
+  "clients_list",
+  "clients_delete",
+  "users_list",
+  "audit_list",
+  "audit_notices",
+  "keys_list",
+];
+
 describe("MCP exposes only read-only tools plus the allow-listed write tools, matching the catalog", () => {
-  it("tags exactly the read-only capabilities (and MCP_WRITE_TOOLS) as MCP tools, with the catalog's names", () => {
-    const byPath = new Map(contractProcedures().map((p) => [p.path, p.procedure]));
+  it("derives the tools from the access rules: every read capability, and the write tools whose scope a token may carry", () => {
+    const tools = new Set<string>();
     for (const cap of ADMIN_CAPABILITIES) {
-      const procedure = byPath.get(cap.rpc);
-      expect(procedure, cap.rpc).toBeDefined();
-      if (!procedure) {
-        continue;
+      const access = capabilityAccess(cap);
+      if (access.mcp) {
+        tools.add(access.mcp);
       }
-      expect(isReadOnlyMcpTool(procedure), cap.id).toBe(cap.readOnly);
-      const writeTool = cap.mcp !== null && MCP_WRITE_TOOLS.includes(cap.mcp);
-      expect(cap.mcp !== null, cap.id).toBe(cap.readOnly || writeTool);
-      expect(isExposedMcpTool(procedure), cap.id).toBe(cap.mcp !== null);
+      // A read capability is always a tool; a write one only when listed (its scope rides on tokens).
+      if (access.readOnly) {
+        expect(access.mcp, cap.id).not.toBeNull();
+      } else if (access.mcp) {
+        expect(MCP_WRITE_TOOLS, cap.id).toContain(access.mcp);
+      }
     }
+    expect([...tools].sort()).toEqual([...ADMIN_MCP_TOOLS].sort());
     expect([...MCP_TOOL_NAMES].sort()).toEqual([...ADMIN_MCP_TOOLS].sort());
+    expect(MCP_WRITE_TOOL_RULES).toEqual({
+      setup_remove: { destructive: true },
+      setup_restore: { destructive: false },
+      clients_delete: { destructive: true },
+    });
   });
 
   it("registers only the read-only and allow-listed write tools on a real MCP server (filter used by /api/mcp)", async () => {
-    const context = { userEmail: ADMIN, env: {} };
+    const context = asSession(ADMIN, { ADMIN_EMAILS: ADMIN });
     const filtered = await new McpRegistrar(router, {
       filter: (procedure) => isExposedMcpTool(procedure),
     }).register(new McpServer({ name: "test", version: "0" }), { context });
@@ -197,6 +232,24 @@ describe("MCP exposes only read-only tools plus the allow-listed write tools, ma
     );
     expect(Object.keys(unfiltered.tools).length).toBeGreaterThan(tools.length);
     expect(Object.keys(unfiltered.tools)).toContain("clients_register");
+  });
+});
+
+describe("Delete (D12) is a destructive MCP write tool; Disable/Enable stay off MCP", () => {
+  it("publishes clients_delete with destructiveHint and a description agents can act on", async () => {
+    const registered = await new McpRegistrar(router, {
+      filter: (procedure) => isExposedMcpTool(procedure),
+    }).register(new McpServer({ name: "test", version: "0" }), {
+      context: asSession(ADMIN, { ADMIN_EMAILS: ADMIN }),
+    });
+    const tool = registered.tools.clients_delete;
+    expect(tool?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(tool?.description).toContain("ALREADY DISABLED");
+    expect(tool?.description).toContain("cannot disable or enable");
+    expect(tool?.description).toContain("setup_remove");
+    // clients.update carries Disable/Enable/Staff only/Rotate: never an MCP tool.
+    expect(Object.keys(registered.tools)).not.toContain("clients_update");
+    expect(Object.keys(registered.tools)).not.toContain("clients_register");
   });
 });
 
@@ -242,19 +295,19 @@ describe("admin procedures enforce the same ADMIN_EMAILS guard as REST", () => {
       const procedure = routerProcedure(path);
       const input = SAMPLE_INPUT[path];
       await expect(
-        call(procedure, input, { context: { userEmail: null, env: { ADMIN_EMAILS: ADMIN } } }),
+        call(procedure, input, { context: asAnonymous({ ADMIN_EMAILS: ADMIN }) }),
         path,
       ).rejects.toMatchObject({ code: "UNAUTHORIZED", message: "Sign in required" });
       await expect(
         call(procedure, input, {
-          context: { userEmail: "someone@example.test", env: { ADMIN_EMAILS: ADMIN } },
+          context: asSession("someone@example.test", { ADMIN_EMAILS: ADMIN }),
         }),
         path,
       ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Admin access required" });
       // Admin passes the guard and reaches the (missing) database.
       await expect(
         call(procedure, input, {
-          context: { userEmail: ADMIN.toUpperCase(), env: { ADMIN_EMAILS: ADMIN } },
+          context: asSession(ADMIN.toUpperCase(), { ADMIN_EMAILS: ADMIN }),
         }),
         path,
       ).rejects.toMatchObject({
@@ -266,7 +319,7 @@ describe("admin procedures enforce the same ADMIN_EMAILS guard as REST", () => {
 
   it("rejects mutations from a foreign Origin, like the REST routes", async () => {
     const mutationPaths = new Set<string>(
-      ADMIN_CAPABILITIES.filter((c) => !c.readOnly).map((c) => c.rpc),
+      ADMIN_CAPABILITIES.filter((c) => !capabilityAccess(c).readOnly).map((c) => c.rpc),
     );
     for (const path of adminPaths) {
       const request = new Request(`http://localhost/api/rpc/${path.replace(".", "/")}`, {
@@ -274,7 +327,7 @@ describe("admin procedures enforce the same ADMIN_EMAILS guard as REST", () => {
         headers: { origin: "https://evil.example" },
       });
       const result = call(routerProcedure(path), SAMPLE_INPUT[path], {
-        context: { userEmail: ADMIN, env: { ADMIN_EMAILS: ADMIN }, request },
+        context: asSession(ADMIN, { ADMIN_EMAILS: ADMIN }, { request }),
       });
       await expect(result, path).rejects.toMatchObject(
         mutationPaths.has(path)

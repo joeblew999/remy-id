@@ -7,13 +7,46 @@ import { REMY_ID_ORIGINS, REMY_ID_VAULT_FOLDER } from "../src/lib/setup-spec";
 
 export const repoRoot = resolve(import.meta.dir, "..");
 
+/** Where progress lines go: stdout, or stderr when stdout carries a JSON result (`--json`). */
+let humanFd: 1 | 2 = 1;
+/** When set, stop() throws CliStop instead of exiting, so a caller can undo what it started. */
+let stopThrows = false;
+
+/** Thrown by stop() once a caller opted in with throwOnStop(). */
+export class CliStop extends Error {}
+
+/** Sends say()/stop() output and vault tool output to stderr, keeping stdout for a JSON result. */
+export function humanOutputToStderr() {
+  humanFd = 2;
+}
+
+/** The fd progress lines go to (1 or 2), for child processes that should print alongside them. */
+export function humanOutputFd(): 1 | 2 {
+  return humanFd;
+}
+
+/**
+ * Makes stop() throw CliStop instead of exiting the process. For the setup selftest: when a step
+ * fails, it must still put the item back before it exits.
+ */
+export function throwOnStop() {
+  stopThrows = true;
+}
+
+function writeHuman(text: string) {
+  (humanFd === 2 ? process.stderr : process.stdout).write(text);
+}
+
 export function stop(message: string): never {
-  process.stdout.write(`\n${message}\n`);
+  if (stopThrows) {
+    throw new CliStop(message);
+  }
+  writeHuman(`\n${message}\n`);
   process.exit(1);
 }
 
 export function say(message: string): void {
-  process.stdout.write(`${message}\n`);
+  writeHuman(`${message}\n`);
 }
 
 export function run(cmd: Array<string>, options?: { cwd?: string; input?: string }) {
@@ -37,7 +70,8 @@ export function workerSecretNames(cwd = repoRoot): string {
   return listed.out;
 }
 
-function killTree(pid: number) {
+/** Kills a process and its children (a hung `mise run` / `bunx void` leaves grandchildren). */
+export function killTree(pid: number) {
   const children = Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout.toString();
   for (const child of children.split("\n").filter(Boolean)) {
     killTree(Number(child));
@@ -56,7 +90,7 @@ export async function vaultSet(name: string, value: string, folder = REMY_ID_VAU
     cwd: repoRoot,
     env: cleanEnv,
     stdin: "inherit",
-    stdout: "inherit",
+    stdout: humanFd === 2 ? 2 : "inherit",
     stderr: "inherit",
   });
   let timedOut = false;
@@ -71,6 +105,11 @@ export async function vaultSet(name: string, value: string, folder = REMY_ID_VAU
   }
   if (code !== 0) {
     stop(`mise run vault:set ${name} failed (exit ${code}).`);
+  }
+  // fnox filled process.env when this process started: keep it in step with NodeWarden, so later
+  // steps in the same run (e.g. `bun run setup mcp` deciding whether to rotate) see the new value.
+  if (folder === REMY_ID_VAULT_FOLDER) {
+    process.env[name] = value;
   }
 }
 
@@ -113,7 +152,7 @@ export async function vaultRemove(
     cwd: repoRoot,
     env: { ...process.env, FNOX_NON_INTERACTIVE: "1" },
     stdin: "ignore",
-    stdout: "inherit",
+    stdout: humanFd === 2 ? 2 : "inherit",
     stderr: "pipe",
   });
   let timedOut = false;
@@ -126,6 +165,10 @@ export async function vaultRemove(
   clearTimeout(timer);
   if (timedOut) {
     stop(`mise run vault:remove ${name} timed out after 60s. ${await vaultDiagnosis()}`);
+  }
+  if ((code === 0 || code === 3) && folder === REMY_ID_VAULT_FOLDER) {
+    // Same reason as vaultSet: later steps in this run must not see the old value.
+    delete process.env[name];
   }
   if (code === 3) {
     return "absent";

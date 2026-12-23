@@ -1,0 +1,1 @@
+ALTER TABLE `client_policy` ADD `testSignIn` integer DEFAULT 0 NOT NULL;

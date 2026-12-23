@@ -12,75 +12,64 @@ import { setEmailOtpEnabled } from "../../lib/settings";
 import { deleteMcpClient } from "../../lib/setup-mcp";
 import { removalGuide, toNumberedSteps } from "../../lib/setup-providers";
 import { REMY_ID_MCP_CLIENT_ID, readStringProp } from "../../lib/setup-spec";
-import { adminOnly, os, runAdminAsync, sameOrigin } from "./_admin";
+import { adminOf, os, runAdminAsync } from "../rpc";
 
-export const setupRemove = os.setup.remove
-  .use(sameOrigin)
-  .use(adminOnly)
-  .handler(({ context, input }) =>
-    runAdminAsync(async () => {
-      const item = setupItem(input.id);
-      const command = removeCommand(input.id);
-      if (item.removeVia === "none") {
-        return {
-          id: input.id,
-          outcome: "refused" as const,
-          message: item.removeNote,
-          command,
-          steps: [],
-        };
-      }
-      if (item.removeVia === "terminal") {
-        // The client ID is public (every Google sign-in URL carries it); it tells the person or
-        // agent which client to delete. Never the secret, and never read for other items (for
-        // core-secrets the first key IS the secret).
-        const clientId =
-          input.id === "google" || input.id === "apple"
-            ? readStringProp(context.env, item.removeKeys[0])
-            : null;
-        const steps = toNumberedSteps(removalGuide(input.id, { clientId }));
-        const consolePart =
-          steps.length > 0
-            ? " Do the browser steps in the provider's console (a person or an agent signed in there), then run the command; it walks the same steps for anyone at a terminal."
-            : "";
-        return {
-          id: input.id,
-          outcome: "terminal" as const,
-          message: `${item.label} lives in Worker secrets and NodeWarden, which only an admin's terminal can change. ${item.removeNote}${consolePart}`,
-          command,
-          steps,
-        };
-      }
-      if (input.id === "email-otp") {
-        const turnedOff = await setEmailOtpEnabled(
-          context.admin.db,
-          false,
-          context.admin.email,
-          context.admin.meta,
-        );
-        return {
-          id: input.id,
-          outcome: turnedOff ? ("removed" as const) : ("absent" as const),
-          message: turnedOff
-            ? `Email sign-in codes are off: /sign-in hides the email form and the Worker rejects code requests. Turn them back on with setup.restore (Web: ${item.restoreLabel} · terminal: ${item.command} · MCP: setup_restore).`
-            : `Email sign-in codes are already off: nothing to remove. Turn them back on with ${item.command}.`,
-          command,
-          steps: [],
-        };
-      }
-      const removed = await deleteMcpClient(
-        context.admin.db,
-        context.admin.email,
-        context.admin.meta,
-      );
+export const setupRemove = os.setup.remove.handler(({ context, input }) =>
+  runAdminAsync(async () => {
+    const admin = adminOf(context);
+    const item = setupItem(input.id);
+    const command = removeCommand(input.id);
+    if (item.removeVia === "none") {
       return {
         id: input.id,
-        outcome: removed ? ("removed" as const) : ("absent" as const),
-        message: removed
-          ? `Deleted ${REMY_ID_MCP_CLIENT_ID} with its consents and tokens. Its NodeWarden copy (MCP_CLIENT_ID, MCP_CLIENT_SECRET) stays until \`${command}\` runs in a terminal.`
-          : `${REMY_ID_MCP_CLIENT_ID} is not registered: nothing to remove.`,
+        outcome: "refused" as const,
+        message: item.removeNote,
         command,
         steps: [],
       };
-    }),
-  );
+    }
+    if (item.removeVia === "terminal") {
+      // The client ID is public (every Google sign-in URL carries it); it tells the person or
+      // agent which client to delete. Never the secret, and never read for other items (for
+      // core-secrets the first key IS the secret).
+      const clientId =
+        input.id === "google" || input.id === "apple"
+          ? readStringProp(context.env, item.removeKeys[0])
+          : null;
+      const steps = toNumberedSteps(removalGuide(input.id, { clientId }));
+      const consolePart =
+        steps.length > 0
+          ? " Do the browser steps in the provider's console (a person or an agent signed in there), then run the command; it walks the same steps for anyone at a terminal."
+          : "";
+      return {
+        id: input.id,
+        outcome: "terminal" as const,
+        message: `${item.label} lives in Worker secrets and NodeWarden, which only an admin's terminal can change. ${item.removeNote}${consolePart}`,
+        command,
+        steps,
+      };
+    }
+    if (input.id === "email-otp") {
+      const turnedOff = await setEmailOtpEnabled(admin.db, false, admin.email, admin.meta);
+      return {
+        id: input.id,
+        outcome: turnedOff ? ("removed" as const) : ("absent" as const),
+        message: turnedOff
+          ? `Email sign-in codes are off: /sign-in hides the email form and the Worker rejects code requests. Turn them back on with setup.restore (Web: ${item.restoreLabel} · terminal: ${item.command} · MCP: setup_restore).`
+          : `Email sign-in codes are already off: nothing to remove. Turn them back on with ${item.command}.`,
+        command,
+        steps: [],
+      };
+    }
+    const removed = await deleteMcpClient(admin.db, admin.email, admin.meta);
+    return {
+      id: input.id,
+      outcome: removed ? ("removed" as const) : ("absent" as const),
+      message: removed
+        ? `Deleted ${REMY_ID_MCP_CLIENT_ID} with its consents and tokens. Its NodeWarden copy (MCP_CLIENT_ID, MCP_CLIENT_SECRET) stays until \`${command}\` runs in a terminal.`
+        : `${REMY_ID_MCP_CLIENT_ID} is not registered: nothing to remove.`,
+      command,
+      steps: [],
+    };
+  }),
+);

@@ -1,9 +1,36 @@
-// Live smoke test for remy-id: checks /health, OIDC discovery, config, pages, and typed oRPC client.
+// Live smoke test for remy-id (`bun run smoke`, after every deploy): /health, OIDC discovery, the
+// public config, pages, the typed oRPC client, the closed doors (provider ID-token sign-in,
+// Better Auth's own account endpoints, account procedures without a session), the legacy REST face
+// and the MCP lock. REMY_ID_URL points it at a local dev server.
+import { z } from "zod";
+import { MCP_TOOL_NAMES } from "../src/lib/mcp-tools";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { REMY_ID_PRIMARY_HOST } from "../src/lib/setup-spec";
 import { say } from "./_lib";
+import { readLiveConfig } from "./live-config";
 
 const base = process.env.REMY_ID_URL ?? `https://${REMY_ID_PRIMARY_HOST}`;
+
+const OidcMetadataSchema = z.object({
+  issuer: z.string().min(1),
+  authorization_endpoint: z.string().min(1),
+});
+
+/** RFC 9728 OAuth protected resource metadata. */
+const ProtectedResourceSchema = z.object({
+  resource: z.string().min(1),
+  authorization_servers: z.array(z.string()).min(1),
+});
+
+/** Parses a JSON response body, throwing `<what>: <body>` when it does not match the schema. */
+async function readJson<T>(res: Response, schema: z.ZodType<T>, what: string): Promise<T> {
+  const body: unknown = await res.json();
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    throw new Error(`${what}: ${JSON.stringify(body)}`);
+  }
+  return parsed.data;
+}
 
 const healthRes = await fetch(`${base}/health`);
 if (!healthRes.ok) {
@@ -15,27 +42,76 @@ const oidcRes = await fetch(`${base}/.well-known/openid-configuration`);
 if (!oidcRes.ok) {
   throw new Error(`/.well-known/openid-configuration failed: ${oidcRes.status}`);
 }
-const oidc = (await oidcRes.json()) as { issuer?: string; authorization_endpoint?: string };
-if (!oidc.issuer || !oidc.authorization_endpoint) {
-  throw new Error(`Invalid OIDC metadata: ${JSON.stringify(oidc)}`);
-}
+const oidc = await readJson(oidcRes, OidcMetadataSchema, "Invalid OIDC metadata");
 say(`OK OIDC issuer: ${oidc.issuer}`);
 
-const configRes = await fetch(`${base}/api/config`);
-if (!configRes.ok) {
-  throw new Error(`/api/config failed: ${configRes.status}`);
+const live = await readLiveConfig(base);
+if (!live.ok) {
+  throw new Error(`public.config failed: ${live.problem}`);
 }
-const cfg = (await configRes.json()) as {
-  turnstileSiteKey?: string | null;
-  emailOtpEnabled?: boolean;
-  googleEnabled?: boolean;
-  appleEnabled?: boolean;
-};
-say(`OK /api/config turnstile: ${cfg.turnstileSiteKey ? "enabled" : "disabled"}`);
+const cfg = live.config;
+const via = live.via === "rpc" ? "public.config" : "public config (legacy route)";
+say(`OK ${via} turnstile: ${cfg.turnstileSiteKey ? "enabled" : "disabled"}`);
 // Older deploys don't report it; they always had email codes on.
-say(`OK /api/config email codes: ${cfg.emailOtpEnabled === false ? "turned off" : "enabled"}`);
-say(`OK /api/config google: ${cfg.googleEnabled ? "enabled" : "disabled"}`);
-say(`OK /api/config apple: ${cfg.appleEnabled ? "enabled" : "disabled"}`);
+say(`OK ${via} email codes: ${cfg.emailOtpEnabled === false ? "turned off" : "enabled"}`);
+say(`OK ${via} google: ${cfg.googleEnabled ? "enabled" : "disabled"}`);
+say(`OK ${via} apple: ${cfg.appleEnabled ? "enabled" : "disabled"}`);
+
+/** `{ code }` of a JSON error body, or null. */
+async function errorCode(res: Response): Promise<string | null> {
+  const body: unknown = await res.json().catch(() => null);
+  return typeof body === "object" &&
+    body !== null &&
+    "code" in body &&
+    typeof body.code === "string"
+    ? body.code
+    : null;
+}
+
+/**
+ * Runs a check that depends on the newest deploy: Cloudflare takes a few seconds to roll a version out to every
+ * edge location, so a check run right after `void deploy` may still reach the old one. Retries for up to 30s.
+ */
+async function eventually(check: () => Promise<string | null>): Promise<void> {
+  const attempts = 7;
+  for (let attempt = 1; ; attempt++) {
+    const failure = await check();
+    if (failure === null) {
+      return;
+    }
+    if (attempt === attempts) {
+      throw new Error(failure);
+    }
+    await Bun.sleep(5000);
+  }
+}
+
+// Signing in with a posted provider ID token skips the nonce, Turnstile and the audit log: closed.
+if (cfg.googleEnabled) {
+  await eventually(async () => {
+    const idTokenRes = await fetch(`${base}/api/auth/sign-in/social`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: base },
+      body: JSON.stringify({ provider: "google", idToken: { token: "a.b.c" } }),
+    });
+    const code = await errorCode(idTokenRes);
+    return idTokenRes.status === 404 && code === "ID_TOKEN_NOT_SUPPORTED"
+      ? null
+      : `POST /api/auth/sign-in/social with an idToken must be 404 ID_TOKEN_NOT_SUPPORTED (got ${idTokenRes.status} ${code})`;
+  });
+  say("OK Google ID-token sign-in closed (404 ID_TOKEN_NOT_SUPPORTED)");
+}
+
+// /account works through oRPC account.* only: Better Auth's own account endpoints are closed.
+const updateUserRes = await fetch(`${base}/api/auth/update-user`, {
+  method: "POST",
+  headers: { "content-type": "application/json", origin: base },
+  body: JSON.stringify({ name: "smoke" }),
+});
+if (updateUserRes.status !== 404) {
+  throw new Error(`/api/auth/update-user must be closed (404), got ${updateUserRes.status}`);
+}
+say("OK /api/auth/update-user closed (404)");
 
 const routes = [
   "/sign-in",
@@ -74,6 +150,50 @@ say(
 say(
   `OK Progress: required ${status.progress.requiredCompleted}/${status.progress.requiredTotal} ready · optional social ${status.progress.optionalCompleted}/${status.progress.optionalTotal} enabled`,
 );
+/** The oRPC error code a call fails with, or "answered". */
+async function refusal(call: Promise<unknown>): Promise<string> {
+  return call.then(
+    () => "answered",
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "code" in error ? String(error.code) : "error",
+  );
+}
+
+// Admin procedures refuse a caller with no credential.
+const clientsProblem = await refusal(rpcClient.clients.list({}));
+if (clientsProblem !== "UNAUTHORIZED") {
+  throw new Error(`clients.list without a credential must be UNAUTHORIZED (got ${clientsProblem})`);
+}
+say("OK oRPC clients.list refuses a caller with no credential (UNAUTHORIZED)");
+
+// Account procedures need a browser session: no session, no answer.
+const sessionsProblem = await refusal(rpcClient.account.sessions.list({}));
+if (sessionsProblem !== "UNAUTHORIZED") {
+  throw new Error(
+    `account.sessions.list without a session must be UNAUTHORIZED (got ${sessionsProblem})`,
+  );
+}
+say("OK oRPC account.sessions.list refuses a caller with no session (UNAUTHORIZED)");
+
+// The live MCP tools are exactly the ones this checkout derives from the contract.
+const liveTools = [...status.mcp.tools].sort().join(" ");
+const expectedTools = [...MCP_TOOL_NAMES].sort().join(" ");
+if (liveTools !== expectedTools) {
+  throw new Error(
+    `MCP tools differ from the contract: live "${liveTools}", expected "${expectedTools}"`,
+  );
+}
+say(`OK MCP tools match the contract (${MCP_TOOL_NAMES.length})`);
+
+// The legacy REST face still answers, marked deprecated (step 12 of plans/scopes.md removes it).
+const meRes = await fetch(`${base}/api/me`);
+if (!meRes.ok || meRes.headers.get("deprecation") !== "true") {
+  throw new Error(
+    `GET /api/me must still answer, with Deprecation: true (got ${meRes.status}, ${meRes.headers.get("deprecation")})`,
+  );
+}
+say("OK legacy GET /api/me answers (Deprecation: true)");
+
 for (const item of status.readiness) {
   say(`   [${item.done ? "x" : " "}] (${item.tier}) ${item.label} — ${item.detail}`);
 }
@@ -86,13 +206,7 @@ const prmRes = await fetch(`${base}/.well-known/oauth-protected-resource`);
 if (!prmRes.ok) {
   throw new Error(`/.well-known/oauth-protected-resource failed: ${prmRes.status}`);
 }
-const prm = (await prmRes.json()) as {
-  resource?: string;
-  authorization_servers?: Array<string>;
-};
-if (!prm.resource || !prm.authorization_servers?.length) {
-  throw new Error(`Invalid protected resource metadata: ${JSON.stringify(prm)}`);
-}
+const prm = await readJson(prmRes, ProtectedResourceSchema, "Invalid protected resource metadata");
 say(`OK /.well-known/oauth-protected-resource: ${prm.resource}`);
 
 const mcpRes = await fetch(`${base}/api/mcp`, {
@@ -115,4 +229,7 @@ const wwwAuth = mcpRes.headers.get("www-authenticate") ?? "";
 if (!wwwAuth.includes("resource_metadata=")) {
   throw new Error(`/api/mcp 401 missing WWW-Authenticate resource_metadata header: ${wwwAuth}`);
 }
-say("OK /api/mcp locked down (401 + WWW-Authenticate OAuth challenge)");
+if (!wwwAuth.includes("scope=")) {
+  throw new Error(`/api/mcp 401 must name the scopes to ask for (scope=): ${wwwAuth}`);
+}
+say("OK /api/mcp locked down (401 + WWW-Authenticate OAuth challenge with scope=)");

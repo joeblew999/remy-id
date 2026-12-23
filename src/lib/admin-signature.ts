@@ -5,6 +5,7 @@
 // grants nothing new. The method and path are signed so one signature can't be replayed against
 // another procedure, and the timestamp must be within 5 minutes.
 // Used by src/routes/api/rpc/[...path].ts (verify) and src/lib/rpc-client.ts (sign, CLI only).
+// The older body-only signature on POST /api/clients (verifyLegacyBodySignature) is the REST face's.
 
 export const ADMIN_TS_HEADER = "x-remy-admin-ts";
 export const ADMIN_SIG_HEADER = "x-remy-admin-sig";
@@ -112,4 +113,56 @@ export async function verifyAdminRequest(
     signedPayload(ts, method, path, body),
   );
   return valid ? { ok: true } : { ok: false, reason: "bad_signature" };
+}
+
+export type LegacySignatureCheck =
+  | { ok: true }
+  | {
+      ok: false;
+      reason:
+        | "missing_headers"
+        | "missing_secret"
+        | "clock_skew"
+        | "bad_sig_encoding"
+        | "signature_mismatch";
+    };
+
+/**
+ * The historical signature `bun run register:client` and other Remy apps send on
+ * POST /api/clients only: HMAC-SHA256 over `${ts}.${rawBody}` (no method or path), same headers.
+ * Reasons are the ones that route always answered with. Used by the REST face
+ * (src/app/rest-face.ts); it grants `clients:write` and nothing else (src/lib/access.ts).
+ */
+export async function verifyLegacyBodySignature(
+  secret: string,
+  headers: Headers,
+  rawBody: string,
+  now: number = Date.now(),
+): Promise<LegacySignatureCheck> {
+  const ts = headers.get(ADMIN_TS_HEADER);
+  const sig = headers.get(ADMIN_SIG_HEADER);
+  if (!ts || !sig) {
+    return { ok: false, reason: "missing_headers" };
+  }
+  if (!secret) {
+    return { ok: false, reason: "missing_secret" };
+  }
+  const when = Number(ts);
+  if (!Number.isFinite(when) || Math.abs(now - when) > ADMIN_SIG_MAX_SKEW_MS) {
+    return { ok: false, reason: "clock_skew" };
+  }
+  const sigBytes = fromBase64Url(sig);
+  if (!sigBytes) {
+    return { ok: false, reason: "bad_sig_encoding" };
+  }
+  const payload = new TextEncoder().encode(`${ts}.${rawBody}`);
+  const bytes = new Uint8Array(new ArrayBuffer(payload.length));
+  bytes.set(payload);
+  const valid = await crypto.subtle.verify(
+    "HMAC",
+    await hmacKey(secret, "verify"),
+    sigBytes,
+    bytes,
+  );
+  return valid ? { ok: true } : { ok: false, reason: "signature_mismatch" };
 }

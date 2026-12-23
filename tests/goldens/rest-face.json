@@ -1,0 +1,1425 @@
+{
+  "clients GET anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "clients GET member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "clients GET admin": {
+    "status": 200,
+    "body": {
+      "clients": [
+        {
+          "clientId": "seed-app",
+          "name": "Seed App",
+          "applicationType": "web",
+          "disabled": false,
+          "skipConsent": true,
+          "staffOnly": false,
+          "redirectUris": ["https://seed.example.test/cb"],
+          "postLogoutRedirectUris": ["https://seed.example.test/"],
+          "scopes": ["openid", "profile", "email", "offline_access"],
+          "clientCredentialsScopes": [],
+          "grantTypes": ["authorization_code", "refresh_token"],
+          "launchUrl": "https://seed.example.test/",
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "eventsUri": null
+        },
+        {
+          "clientId": "staff-app",
+          "name": "Staff App",
+          "applicationType": "web",
+          "disabled": false,
+          "skipConsent": true,
+          "staffOnly": true,
+          "redirectUris": ["https://staff.example.test/cb"],
+          "postLogoutRedirectUris": ["https://staff.example.test/"],
+          "scopes": ["openid", "profile", "email", "offline_access"],
+          "clientCredentialsScopes": [],
+          "grantTypes": ["authorization_code", "refresh_token"],
+          "launchUrl": "https://staff.example.test/",
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "eventsUri": null
+        }
+      ]
+    }
+  },
+  "clients POST admin from another site": {
+    "status": 403,
+    "body": {
+      "error": "Invalid origin"
+    }
+  },
+  "clients POST anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "clients POST member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "clients POST admin bad JSON": {
+    "status": 400,
+    "body": {
+      "error": "Invalid JSON"
+    }
+  },
+  "clients POST admin bad payload": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload",
+      "issues": [
+        {
+          "origin": "string",
+          "code": "too_small",
+          "minimum": 1,
+          "inclusive": true,
+          "path": ["name"],
+          "message": "Too small: expected string to have >=1 characters"
+        }
+      ]
+    }
+  },
+  "clients POST admin creates": {
+    "status": 201,
+    "body": {
+      "client_id": "golden-web",
+      "client_secret": "<secret>"
+    }
+  },
+  "clients POST admin again (already exists)": {
+    "status": 200,
+    "body": {
+      "client_id": "golden-web",
+      "client_secret": null,
+      "already_exists": true
+    }
+  },
+  "clients POST admin rotate": {
+    "status": 200,
+    "body": {
+      "client_id": "golden-web",
+      "client_secret": "<secret>",
+      "rotated": true
+    }
+  },
+  "clients POST HMAC creates": {
+    "status": 201,
+    "body": {
+      "client_id": "golden-cli",
+      "client_secret": "<secret>"
+    }
+  },
+  "clients POST HMAC wrong secret": {
+    "status": 401,
+    "body": {
+      "error": "Invalid admin signature",
+      "reason": "signature_mismatch"
+    }
+  },
+  "clients POST HMAC bad encoding": {
+    "status": 401,
+    "body": {
+      "error": "Invalid admin signature",
+      "reason": "bad_sig_encoding"
+    }
+  },
+  "clients POST HMAC clock skew": {
+    "status": 401,
+    "body": {
+      "error": "Invalid admin signature",
+      "reason": "clock_skew"
+    }
+  },
+  "clients POST HMAC timestamp only": {
+    "status": 401,
+    "body": {
+      "error": "Invalid admin signature",
+      "reason": "missing_headers"
+    }
+  },
+  "clients POST HMAC without a secret on the Worker": {
+    "status": 401,
+    "body": {
+      "error": "Invalid admin signature",
+      "reason": "missing_secret"
+    }
+  },
+  "clients POST HMAC bad payload": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload",
+      "issues": [
+        {
+          "origin": "string",
+          "code": "too_small",
+          "minimum": 1,
+          "inclusive": true,
+          "path": ["name"],
+          "message": "Too small: expected string to have >=1 characters"
+        }
+      ]
+    }
+  },
+  "clients POST HMAC bad JSON": {
+    "status": 400,
+    "body": {
+      "error": "Invalid JSON"
+    }
+  },
+  "clients POST HMAC from another site": {
+    "status": 201,
+    "body": {
+      "client_id": "golden-cli-2",
+      "client_secret": "<secret>"
+    }
+  },
+  "clients PATCH anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "clients PATCH admin from another site": {
+    "status": 403,
+    "body": {
+      "error": "Invalid origin"
+    }
+  },
+  "clients PATCH admin bad JSON": {
+    "status": 400,
+    "body": {
+      "error": "Invalid JSON"
+    }
+  },
+  "clients PATCH admin bad payload": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload",
+      "issues": [
+        {
+          "expected": "string",
+          "code": "invalid_type",
+          "path": ["clientId"],
+          "message": "Invalid input: expected string, received undefined"
+        }
+      ]
+    }
+  },
+  "clients PATCH admin renames": {
+    "status": 200,
+    "body": {
+      "client": {
+        "clientId": "golden-web",
+        "name": "Golden Web 2",
+        "applicationType": "web",
+        "disabled": false,
+        "skipConsent": true,
+        "staffOnly": false,
+        "redirectUris": ["https://golden.example.test/cb"],
+        "postLogoutRedirectUris": ["https://golden.example.test/"],
+        "scopes": ["openid", "profile", "email", "offline_access"],
+        "clientCredentialsScopes": [],
+        "grantTypes": ["authorization_code", "refresh_token"],
+        "launchUrl": "https://golden.example.test/",
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "eventsUri": null
+      },
+      "client_secret": null
+    }
+  },
+  "clients PATCH admin rotates": {
+    "status": 200,
+    "body": {
+      "client": {
+        "clientId": "golden-web",
+        "name": "Golden Web 2",
+        "applicationType": "web",
+        "disabled": false,
+        "skipConsent": true,
+        "staffOnly": false,
+        "redirectUris": ["https://golden.example.test/cb"],
+        "postLogoutRedirectUris": ["https://golden.example.test/"],
+        "scopes": ["openid", "profile", "email", "offline_access"],
+        "clientCredentialsScopes": [],
+        "grantTypes": ["authorization_code", "refresh_token"],
+        "launchUrl": "https://golden.example.test/",
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "eventsUri": null
+      },
+      "client_secret": "<secret>"
+    }
+  },
+  "clients PATCH admin unknown client": {
+    "status": 404,
+    "body": {
+      "error": "Client not found: nope"
+    }
+  },
+  "clients PATCH HMAC (only register takes it)": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "clients GET admin after changes": {
+    "status": 200,
+    "body": {
+      "clients": [
+        {
+          "clientId": "golden-cli",
+          "name": "Golden CLI",
+          "applicationType": "web",
+          "disabled": false,
+          "skipConsent": true,
+          "staffOnly": false,
+          "redirectUris": ["https://golden.example.test/cb"],
+          "postLogoutRedirectUris": ["https://golden.example.test/"],
+          "scopes": ["openid", "profile", "email", "offline_access"],
+          "clientCredentialsScopes": [],
+          "grantTypes": ["authorization_code", "refresh_token"],
+          "launchUrl": "https://golden.example.test/",
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "eventsUri": null
+        },
+        {
+          "clientId": "golden-cli-2",
+          "name": "Golden CLI 2",
+          "applicationType": "web",
+          "disabled": false,
+          "skipConsent": true,
+          "staffOnly": false,
+          "redirectUris": ["https://golden.example.test/cb"],
+          "postLogoutRedirectUris": ["https://golden.example.test/"],
+          "scopes": ["openid", "profile", "email", "offline_access"],
+          "clientCredentialsScopes": [],
+          "grantTypes": ["authorization_code", "refresh_token"],
+          "launchUrl": "https://golden.example.test/",
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "eventsUri": null
+        },
+        {
+          "clientId": "golden-web",
+          "name": "Golden Web 2",
+          "applicationType": "web",
+          "disabled": false,
+          "skipConsent": true,
+          "staffOnly": false,
+          "redirectUris": ["https://golden.example.test/cb"],
+          "postLogoutRedirectUris": ["https://golden.example.test/"],
+          "scopes": ["openid", "profile", "email", "offline_access"],
+          "clientCredentialsScopes": [],
+          "grantTypes": ["authorization_code", "refresh_token"],
+          "launchUrl": "https://golden.example.test/",
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "eventsUri": null
+        },
+        {
+          "clientId": "seed-app",
+          "name": "Seed App",
+          "applicationType": "web",
+          "disabled": false,
+          "skipConsent": true,
+          "staffOnly": false,
+          "redirectUris": ["https://seed.example.test/cb"],
+          "postLogoutRedirectUris": ["https://seed.example.test/"],
+          "scopes": ["openid", "profile", "email", "offline_access"],
+          "clientCredentialsScopes": [],
+          "grantTypes": ["authorization_code", "refresh_token"],
+          "launchUrl": "https://seed.example.test/",
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "eventsUri": null
+        },
+        {
+          "clientId": "staff-app",
+          "name": "Staff App",
+          "applicationType": "web",
+          "disabled": false,
+          "skipConsent": true,
+          "staffOnly": true,
+          "redirectUris": ["https://staff.example.test/cb"],
+          "postLogoutRedirectUris": ["https://staff.example.test/"],
+          "scopes": ["openid", "profile", "email", "offline_access"],
+          "clientCredentialsScopes": [],
+          "grantTypes": ["authorization_code", "refresh_token"],
+          "launchUrl": "https://staff.example.test/",
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "eventsUri": null
+        }
+      ]
+    }
+  },
+  "users GET anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "users GET member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "users GET admin": {
+    "status": 200,
+    "body": {
+      "users": [
+        {
+          "id": "u-admin",
+          "name": "Admin",
+          "email": "admin@remy-id.test",
+          "emailVerified": true,
+          "isAdmin": true,
+          "activeSessions": 1,
+          "appTokens": 0,
+          "lastSessionAt": "<time>",
+          "lastSessionPlace": null,
+          "createdAt": "<time>",
+          "disabled": false,
+          "disabledAt": null
+        },
+        {
+          "id": "u-member",
+          "name": "Member",
+          "email": "member@remy-id.test",
+          "emailVerified": true,
+          "isAdmin": false,
+          "activeSessions": 1,
+          "appTokens": 0,
+          "lastSessionAt": "<time>",
+          "lastSessionPlace": null,
+          "createdAt": "<time>",
+          "disabled": false,
+          "disabledAt": null
+        }
+      ],
+      "matched": 2,
+      "summary": {
+        "totalUsers": 2,
+        "adminUsers": 1,
+        "activeSessions": 2,
+        "disabledUsers": 0
+      }
+    }
+  },
+  "users GET admin search + limit": {
+    "status": 200,
+    "body": {
+      "users": [
+        {
+          "id": "u-member",
+          "name": "Member",
+          "email": "member@remy-id.test",
+          "emailVerified": true,
+          "isAdmin": false,
+          "activeSessions": 1,
+          "appTokens": 0,
+          "lastSessionAt": "<time>",
+          "lastSessionPlace": null,
+          "createdAt": "<time>",
+          "disabled": false,
+          "disabledAt": null
+        }
+      ],
+      "matched": 1,
+      "summary": {
+        "totalUsers": 2,
+        "adminUsers": 1,
+        "activeSessions": 2,
+        "disabledUsers": 0
+      }
+    }
+  },
+  "users GET admin junk limit": {
+    "status": 200,
+    "body": {
+      "users": [
+        {
+          "id": "u-admin",
+          "name": "Admin",
+          "email": "admin@remy-id.test",
+          "emailVerified": true,
+          "isAdmin": true,
+          "activeSessions": 1,
+          "appTokens": 0,
+          "lastSessionAt": "<time>",
+          "lastSessionPlace": null,
+          "createdAt": "<time>",
+          "disabled": false,
+          "disabledAt": null
+        },
+        {
+          "id": "u-member",
+          "name": "Member",
+          "email": "member@remy-id.test",
+          "emailVerified": true,
+          "isAdmin": false,
+          "activeSessions": 1,
+          "appTokens": 0,
+          "lastSessionAt": "<time>",
+          "lastSessionPlace": null,
+          "createdAt": "<time>",
+          "disabled": false,
+          "disabledAt": null
+        }
+      ],
+      "matched": 2,
+      "summary": {
+        "totalUsers": 2,
+        "adminUsers": 1,
+        "activeSessions": 2,
+        "disabledUsers": 0
+      }
+    }
+  },
+  "users GET admin huge limit": {
+    "status": 200,
+    "body": {
+      "users": [
+        {
+          "id": "u-admin",
+          "name": "Admin",
+          "email": "admin@remy-id.test",
+          "emailVerified": true,
+          "isAdmin": true,
+          "activeSessions": 1,
+          "appTokens": 0,
+          "lastSessionAt": "<time>",
+          "lastSessionPlace": null,
+          "createdAt": "<time>",
+          "disabled": false,
+          "disabledAt": null
+        },
+        {
+          "id": "u-member",
+          "name": "Member",
+          "email": "member@remy-id.test",
+          "emailVerified": true,
+          "isAdmin": false,
+          "activeSessions": 1,
+          "appTokens": 0,
+          "lastSessionAt": "<time>",
+          "lastSessionPlace": null,
+          "createdAt": "<time>",
+          "disabled": false,
+          "disabledAt": null
+        }
+      ],
+      "matched": 2,
+      "summary": {
+        "totalUsers": 2,
+        "adminUsers": 1,
+        "activeSessions": 2,
+        "disabledUsers": 0
+      }
+    }
+  },
+  "users POST admin from another site": {
+    "status": 403,
+    "body": {
+      "error": "Invalid origin"
+    }
+  },
+  "users POST admin bad JSON": {
+    "status": 400,
+    "body": {
+      "error": "Invalid JSON"
+    }
+  },
+  "users POST admin without action": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload",
+      "issues": [
+        {
+          "code": "invalid_value",
+          "values": ["revoke_sessions"],
+          "path": ["action"],
+          "message": "Invalid input: expected \"revoke_sessions\""
+        }
+      ]
+    }
+  },
+  "users POST anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "users POST member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "users POST HMAC": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "users POST admin unknown user": {
+    "status": 404,
+    "body": {
+      "error": "User not found"
+    }
+  },
+  "users POST admin revokes": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "userId": "u-member",
+      "sessions": 1,
+      "accessTokens": 0,
+      "refreshTokens": 0
+    }
+  },
+  "keys GET anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "keys GET member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "keys GET admin": {
+    "status": 200,
+    "body": {
+      "keys": [
+        {
+          "id": "key-new",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": null,
+          "status": "active",
+          "signing": true
+        },
+        {
+          "id": "key-active",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": null,
+          "status": "active",
+          "signing": false
+        },
+        {
+          "id": "key-old",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": "<time>",
+          "status": "expired",
+          "signing": false
+        }
+      ]
+    }
+  },
+  "keys POST admin from another site": {
+    "status": 403,
+    "body": {
+      "error": "Invalid origin"
+    }
+  },
+  "keys POST admin bad JSON": {
+    "status": 400,
+    "body": {
+      "error": "Invalid JSON"
+    }
+  },
+  "keys POST admin unknown action": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload",
+      "issues": [
+        {
+          "code": "invalid_union",
+          "errors": [],
+          "note": "No matching discriminator",
+          "discriminator": "action",
+          "options": ["retire", "prune"],
+          "path": ["action"],
+          "message": "Invalid discriminator value. Expected 'retire' | 'prune'"
+        }
+      ]
+    }
+  },
+  "keys POST member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "keys POST admin retire unknown key": {
+    "status": 404,
+    "body": {
+      "error": "Signing key not found: nope"
+    }
+  },
+  "keys POST admin retire": {
+    "status": 200,
+    "body": {
+      "keys": [
+        {
+          "id": "key-new",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": null,
+          "status": "active",
+          "signing": true
+        },
+        {
+          "id": "key-active",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": "<time>",
+          "status": "retiring",
+          "signing": false
+        },
+        {
+          "id": "key-old",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": "<time>",
+          "status": "expired",
+          "signing": false
+        }
+      ]
+    }
+  },
+  "keys POST admin retire again": {
+    "status": 400,
+    "body": {
+      "error": "Signing key key-active is already retiring (expires <iso-time>)."
+    }
+  },
+  "keys POST admin prune": {
+    "status": 200,
+    "body": {
+      "keys": [
+        {
+          "id": "key-new",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": null,
+          "status": "active",
+          "signing": true
+        },
+        {
+          "id": "key-active",
+          "alg": "EdDSA",
+          "crv": "Ed25519",
+          "createdAt": "<time>",
+          "expiresAt": "<time>",
+          "status": "retiring",
+          "signing": false
+        }
+      ],
+      "pruned": 1
+    }
+  },
+  "apps GET anonymous": {
+    "status": 200,
+    "body": {
+      "apps": [
+        {
+          "clientId": "golden-cli",
+          "name": "Golden CLI",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "golden-cli-2",
+          "name": "Golden CLI 2",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "golden-web",
+          "name": "Golden Web 2",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "seed-app",
+          "name": "Seed App",
+          "launchUrl": "https://seed.example.test/"
+        }
+      ]
+    }
+  },
+  "apps GET member": {
+    "status": 200,
+    "body": {
+      "apps": [
+        {
+          "clientId": "golden-cli",
+          "name": "Golden CLI",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "golden-cli-2",
+          "name": "Golden CLI 2",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "golden-web",
+          "name": "Golden Web 2",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "seed-app",
+          "name": "Seed App",
+          "launchUrl": "https://seed.example.test/"
+        }
+      ]
+    }
+  },
+  "apps GET admin": {
+    "status": 200,
+    "body": {
+      "apps": [
+        {
+          "clientId": "golden-cli",
+          "name": "Golden CLI",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "golden-cli-2",
+          "name": "Golden CLI 2",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "golden-web",
+          "name": "Golden Web 2",
+          "launchUrl": "https://golden.example.test/"
+        },
+        {
+          "clientId": "seed-app",
+          "name": "Seed App",
+          "launchUrl": "https://seed.example.test/"
+        },
+        {
+          "clientId": "staff-app",
+          "name": "Staff App",
+          "launchUrl": "https://staff.example.test/"
+        }
+      ]
+    }
+  },
+  "grants GET anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "grants GET member": {
+    "status": 200,
+    "body": {
+      "grants": [
+        {
+          "clientId": "seed-app",
+          "name": "Seed App",
+          "scopes": ["openid", "email"],
+          "updatedAt": "<time>"
+        }
+      ]
+    }
+  },
+  "grants DELETE member from another site": {
+    "status": 403,
+    "body": {
+      "error": "Invalid origin"
+    }
+  },
+  "grants DELETE anonymous from another site": {
+    "status": 403,
+    "body": {
+      "error": "Invalid origin"
+    }
+  },
+  "grants DELETE anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "grants DELETE member bad JSON": {
+    "status": 400,
+    "body": {
+      "error": "Invalid JSON"
+    }
+  },
+  "grants DELETE member bad payload": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload"
+    }
+  },
+  "grants DELETE member revokes": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "clientId": "seed-app"
+    }
+  },
+  "grants GET member after": {
+    "status": 200,
+    "body": {
+      "grants": []
+    }
+  },
+  "me GET anonymous": {
+    "status": 200,
+    "body": {
+      "signedIn": false,
+      "isAdmin": false,
+      "user": null,
+      "scopes": []
+    }
+  },
+  "me GET member": {
+    "status": 200,
+    "body": {
+      "signedIn": true,
+      "isAdmin": false,
+      "user": {
+        "id": "u-member",
+        "email": "member@remy-id.test",
+        "name": "Member",
+        "emailVerified": true
+      },
+      "scopes": ["account:read", "account:write"]
+    }
+  },
+  "me GET admin": {
+    "status": 200,
+    "body": {
+      "signedIn": true,
+      "isAdmin": true,
+      "user": {
+        "id": "u-admin",
+        "email": "admin@remy-id.test",
+        "name": "Admin",
+        "emailVerified": true
+      },
+      "scopes": [
+        "account:read",
+        "account:write",
+        "setup:read",
+        "setup:write",
+        "setup:remove",
+        "clients:read",
+        "clients:write",
+        "clients:delete",
+        "users:read",
+        "users:revoke",
+        "users:disable",
+        "users:delete",
+        "audit:read",
+        "audit:prune",
+        "keys:read",
+        "keys:write",
+        "keys:prune"
+      ]
+    }
+  },
+  "config GET": {
+    "status": 200,
+    "body": {
+      "turnstileSiteKey": null,
+      "emailOtpEnabled": true,
+      "googleEnabled": true,
+      "appleEnabled": false
+    }
+  },
+  "audit GET anonymous": {
+    "status": 401,
+    "body": {
+      "error": "Sign in required"
+    }
+  },
+  "audit GET member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "audit GET admin": {
+    "status": 200,
+    "body": {
+      "events": [
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Registered web client Golden Web",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "cli/hmac",
+          "target": "golden-cli",
+          "detail": "Registered web client Golden CLI",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "cli/hmac",
+          "target": "golden-cli-2",
+          "detail": "Registered web client Golden CLI 2",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "seed",
+          "target": "seed-app",
+          "detail": "Registered web client Seed App",
+          "ip": null,
+          "country": null,
+          "userAgent": null,
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "seed",
+          "target": "staff-app",
+          "detail": "Registered web client Staff App (staff only)",
+          "ip": null,
+          "country": null,
+          "userAgent": null,
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.secret_rotated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Rotated secret for Golden Web 2",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.secret_rotated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Rotated secret for Golden Web",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.updated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Golden Web 2",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.updated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Synced web metadata for Golden Web",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "grant.revoked",
+          "actorEmail": "member@remy-id.test",
+          "target": "seed-app",
+          "detail": "Revoked consent and active OAuth tokens",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "keys.pruned",
+          "actorEmail": "admin@remy-id.test",
+          "target": "jwks",
+          "detail": "Removed 1 expired signing key",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "keys.retired",
+          "actorEmail": "admin@remy-id.test",
+          "target": "key-active",
+          "detail": "Scheduled 25h grace-period retirement",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "user.sessions_revoked",
+          "actorEmail": "admin@remy-id.test",
+          "target": "member@remy-id.test",
+          "detail": "Revoked 1 session, 0 access tokens and 0 refresh tokens for member@remy-id.test",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        }
+      ],
+      "matched": 13,
+      "summary24h": {
+        "total": 13,
+        "succeeded": 13,
+        "failed": 0,
+        "auth": 0,
+        "admin": 13
+      }
+    }
+  },
+  "audit GET admin filtered": {
+    "status": 200,
+    "body": {
+      "events": [
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "cli/hmac",
+          "target": "golden-cli-2",
+          "detail": "Registered web client Golden CLI 2",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        }
+      ],
+      "matched": 1,
+      "summary24h": {
+        "total": 13,
+        "succeeded": 13,
+        "failed": 0,
+        "auth": 0,
+        "admin": 13
+      }
+    }
+  },
+  "audit GET admin junk filters": {
+    "status": 200,
+    "body": {
+      "events": [
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Registered web client Golden Web",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "cli/hmac",
+          "target": "golden-cli",
+          "detail": "Registered web client Golden CLI",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "cli/hmac",
+          "target": "golden-cli-2",
+          "detail": "Registered web client Golden CLI 2",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "seed",
+          "target": "seed-app",
+          "detail": "Registered web client Seed App",
+          "ip": null,
+          "country": null,
+          "userAgent": null,
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.created",
+          "actorEmail": "seed",
+          "target": "staff-app",
+          "detail": "Registered web client Staff App (staff only)",
+          "ip": null,
+          "country": null,
+          "userAgent": null,
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.secret_rotated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Rotated secret for Golden Web 2",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.secret_rotated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Rotated secret for Golden Web",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.updated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Golden Web 2",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "client.updated",
+          "actorEmail": "admin@remy-id.test",
+          "target": "golden-web",
+          "detail": "Synced web metadata for Golden Web",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "grant.revoked",
+          "actorEmail": "member@remy-id.test",
+          "target": "seed-app",
+          "detail": "Revoked consent and active OAuth tokens",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "keys.pruned",
+          "actorEmail": "admin@remy-id.test",
+          "target": "jwks",
+          "detail": "Removed 1 expired signing key",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "keys.retired",
+          "actorEmail": "admin@remy-id.test",
+          "target": "key-active",
+          "detail": "Scheduled 25h grace-period retirement",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        },
+        {
+          "id": "<id>",
+          "action": "user.sessions_revoked",
+          "actorEmail": "admin@remy-id.test",
+          "target": "member@remy-id.test",
+          "detail": "Revoked 1 session, 0 access tokens and 0 refresh tokens for member@remy-id.test",
+          "ip": null,
+          "country": null,
+          "userAgent": "golden-test",
+          "createdAt": "<time>",
+          "category": "admin",
+          "outcome": "success"
+        }
+      ],
+      "matched": 13,
+      "summary24h": {
+        "total": 13,
+        "succeeded": 13,
+        "failed": 0,
+        "auth": 0,
+        "admin": 13
+      }
+    }
+  },
+  "audit POST admin from another site": {
+    "status": 403,
+    "body": {
+      "error": "Invalid origin"
+    }
+  },
+  "audit POST admin bad JSON": {
+    "status": 400,
+    "body": {
+      "error": "Invalid JSON"
+    }
+  },
+  "audit POST admin days out of range": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload",
+      "issues": [
+        {
+          "origin": "number",
+          "code": "too_small",
+          "minimum": 1,
+          "inclusive": true,
+          "path": ["days"],
+          "message": "Too small: expected number to be >=1"
+        }
+      ]
+    }
+  },
+  "audit POST admin without action": {
+    "status": 400,
+    "body": {
+      "error": "Invalid payload",
+      "issues": [
+        {
+          "code": "invalid_value",
+          "values": ["prune"],
+          "path": ["action"],
+          "message": "Invalid input: expected \"prune\""
+        }
+      ]
+    }
+  },
+  "audit POST member": {
+    "status": 403,
+    "body": {
+      "error": "Admin access required"
+    }
+  },
+  "audit POST admin prunes": {
+    "status": 200,
+    "body": {
+      "deleted": 0,
+      "days": 90
+    }
+  }
+}

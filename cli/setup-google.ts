@@ -9,6 +9,7 @@
 import { existsSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { z } from "zod";
 import {
   GOOGLE_PROJECT_ID_DEFAULT,
   googleGuide,
@@ -35,8 +36,9 @@ import {
   waitEnter,
   workerSecretNames,
 } from "./_lib";
+import { readLiveConfig } from "./live-config";
 
-const LIVE_CONFIG_URL = `https://${REMY_ID_PRIMARY_HOST}/api/config`;
+const LIVE_ORIGIN = `https://${REMY_ID_PRIMARY_HOST}`;
 const ORIGINS = [...REMY_ID_ORIGINS];
 const REDIRECT_URIS = providerRedirectUris("google");
 
@@ -134,16 +136,20 @@ interface GoogleClientFile {
   projectId: string | null;
 }
 
-function prop(obj: unknown, key: string): unknown {
-  if (typeof obj !== "object" || obj === null || !(key in obj)) {
-    return undefined;
-  }
-  return Object.entries(obj).find(([k]) => k === key)?.[1];
-}
+/** The top level of the JSON: `web` for a Web application client, `installed` for a Desktop one. */
+const GoogleClientJsonSchema = z.object({
+  installed: z.unknown().optional(),
+  web: z.unknown().optional(),
+});
 
-function strings(value: unknown): Array<string> {
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
-}
+/** The `web` block Remy ID needs; the lists and project are only checked, so a bad one is dropped. */
+const GoogleWebClientSchema = z.object({
+  client_id: z.string(),
+  client_secret: z.string().min(1),
+  redirect_uris: z.array(z.string()).catch([]),
+  javascript_origins: z.array(z.string()).catch([]),
+  project_id: z.string().nullable().catch(null),
+});
 
 function latestDownloadedClientJson(): string | null {
   const dir = join(homedir(), "Downloads");
@@ -169,31 +175,29 @@ function readClientJson(rawPath: string): GoogleClientFile {
   } catch {
     stop(`${path} is not valid JSON.`);
   }
-  if (prop(data, "installed") !== undefined) {
+  const file = GoogleClientJsonSchema.safeParse(data);
+  if (file.success && file.data.installed !== undefined) {
     stop(
       "This JSON is for a Desktop app client. Remy ID needs a Web application client: create one with Application type 'Web application'.",
     );
   }
-  const web = prop(data, "web");
-  const clientId = prop(web, "client_id");
-  const clientSecret = prop(web, "client_secret");
-  if (typeof clientId !== "string" || typeof clientSecret !== "string" || !clientSecret) {
+  const web = GoogleWebClientSchema.safeParse(file.success ? file.data.web : undefined);
+  if (!web.success) {
     stop(`${path} has no web.client_id / web.client_secret — is it Google's OAuth client JSON?`);
   }
-  const redirects = strings(prop(web, "redirect_uris"));
-  const origins = strings(prop(web, "javascript_origins"));
+  const redirects = web.data.redirect_uris;
+  const origins = web.data.javascript_origins;
   for (const uri of REDIRECT_URIS.filter((u) => !redirects.includes(u))) {
     say(`warn client is missing redirect URI ${uri} (add it in Google Cloud)`);
   }
   for (const origin of ORIGINS.filter((o) => !origins.includes(o))) {
     say(`warn client is missing JavaScript origin ${origin} (add it in Google Cloud)`);
   }
-  const projectId = prop(web, "project_id");
   return {
     path,
-    clientId,
-    clientSecret,
-    projectId: typeof projectId === "string" ? projectId : null,
+    clientId: web.data.client_id,
+    clientSecret: web.data.client_secret,
+    projectId: web.data.project_id,
   };
 }
 
@@ -308,24 +312,22 @@ async function verifyGoogleAccepts(clientId: string, clientSecret: string) {
   }
 }
 
+/** New Worker secrets take a few seconds to reach every edge location: poll before warning. */
 async function verifyLiveGoogleEnabled() {
-  try {
-    const res = await fetch(LIVE_CONFIG_URL);
-    if (!res.ok) {
-      say(`warn could not check ${LIVE_CONFIG_URL} (HTTP ${res.status})`);
+  const attempts = 6;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const live = await readLiveConfig(LIVE_ORIGIN);
+    if (live.ok && live.config.googleEnabled) {
+      say(`ok   live ${LIVE_ORIGIN} reports googleEnabled: true`);
       return;
     }
-    const cfg = (await res.json()) as { googleEnabled?: boolean };
-    if (cfg.googleEnabled) {
-      say(`ok   live ${LIVE_CONFIG_URL} reports googleEnabled: true`);
-    } else {
-      say(
-        `warn live ${LIVE_CONFIG_URL} still reports googleEnabled: false (try: bun run deploy && bun run smoke)`,
-      );
+    if (attempt < attempts) {
+      await Bun.sleep(5000);
     }
-  } catch {
-    say(`warn could not reach ${LIVE_CONFIG_URL} — run 'bun run smoke' manually.`);
   }
+  say(
+    `warn live ${LIVE_ORIGIN} still reports googleEnabled: false after 30s — run 'bun run doctor'.`,
+  );
 }
 
 async function main() {

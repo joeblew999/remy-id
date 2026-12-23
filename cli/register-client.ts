@@ -1,23 +1,18 @@
 // `bun run register:client`: register or update a first-party OAuth client on remy-id
-// without any copy-paste. Signs the request with BETTER_AUTH_SECRET (from fnox/NodeWarden),
-// stores REMY_ID_CLIENT_ID and REMY_ID_CLIENT_SECRET into the target app's NodeWarden folder,
-// and pipes both straight into `void secret put` on the target Worker. Never prints the secret.
-// For day-to-day client admin (list/update/disable/staff-only/rotate) use `bun run admin clients …`,
-// which goes through the same src/lib/clients.ts logic as this endpoint (plans/alignment.md).
+// without any copy-paste. Calls oRPC `clients.register` signed with BETTER_AUTH_SECRET (from
+// fnox/NodeWarden; the same signed client as `bun run admin`), stores REMY_ID_CLIENT_ID and
+// REMY_ID_CLIENT_SECRET into the target app's NodeWarden folder, and pipes both straight into
+// `void secret put` on the target Worker. Never prints the secret. Target: --issuer, else
+// REMY_ID_URL, else production. For day-to-day client admin (list/update/disable/staff-only/rotate)
+// use `bun run admin clients …`, the same procedures.
 // Scopes, skipConsent and the staff-only policy are deliberately NOT sent: a new client gets the
 // server defaults (REGISTER_CLIENT_DEFAULTS in src/contract/admin.ts) and an existing one keeps what an
 // admin set (plans/alignment.md D2), so re-running this never re-opens a staff-only client.
 import { resolve } from "node:path";
+import { rpcErrorMessage } from "../src/lib/rpc-errors";
+import { adminRpc, remyIdOrigin, repoRoot as root, say, stop } from "./_lib";
 
-const DEFAULT_ISSUER_HOST = "remy-id.ubuntusoftware.net";
-const DEFAULT_ISSUER = `https://${DEFAULT_ISSUER_HOST}`;
 const DEFAULT_WORKERS_DOMAIN = "gedw99.workers.dev";
-const root = resolve(import.meta.dir, "..");
-
-function stop(message: string): never {
-  console.log(`\n${message}`);
-  process.exit(1);
-}
 
 function flagValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);
@@ -36,26 +31,6 @@ function flagValues(flag: string): Array<string> {
 
 function hasFlag(flag: string): boolean {
   return process.argv.includes(flag);
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-  return Buffer.from(bytes)
-    .toString("base64")
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-}
-
-async function signBody(ts: string, rawBody: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${ts}.${rawBody}`));
-  return toBase64Url(new Uint8Array(sig));
 }
 
 async function vaultSet(folder: string, name: string, value: string) {
@@ -84,7 +59,7 @@ function putSecret(targetDir: string, name: string, value: string) {
       `void secret put ${name} failed in ${targetDir}:\n${done.stderr.toString().trim()}${done.stdout.toString().trim()}`,
     );
   }
-  console.log(`ok   ${name} put on the Worker`);
+  say(`ok   ${name} put on the Worker`);
 }
 
 function hasWorkerSecrets(targetDir: string): { id: boolean; secret: boolean } {
@@ -104,15 +79,14 @@ function hasWorkerSecrets(targetDir: string): { id: boolean; secret: boolean } {
 }
 
 async function main() {
-  const authSecret = process.env.BETTER_AUTH_SECRET?.trim();
-  if (!authSecret) {
+  if (!process.env.BETTER_AUTH_SECRET?.trim()) {
     stop("BETTER_AUTH_SECRET is missing. Run `bun run setup:secrets` in remy-id first.");
   }
 
   const clientId = flagValue("--client-id")?.trim();
   const name = flagValue("--name")?.trim() || clientId;
   const redirectPath = flagValue("--redirect-path")?.trim();
-  const issuer = (flagValue("--issuer")?.trim() || DEFAULT_ISSUER).replace(/\/$/, "");
+  const issuer = (flagValue("--issuer")?.trim() || remyIdOrigin()).replace(/\/$/, "");
   const derivedRedirect =
     clientId && redirectPath
       ? `https://${clientId}.${DEFAULT_WORKERS_DOMAIN}${redirectPath.startsWith("/") ? "" : "/"}${redirectPath}`
@@ -129,32 +103,24 @@ async function main() {
     );
   }
 
+  say(`Target: ${issuer}`);
+  const rpc = adminRpc(issuer);
   const requestRegister = async (forceRotate: boolean) => {
-    const body = JSON.stringify({
-      ...(clientId ? { clientId } : {}),
-      name,
-      redirectUris,
-      rotate: forceRotate,
-    });
-    const ts = String(Date.now());
-    const sig = await signBody(ts, body, authSecret);
-    const res = await fetch(`${issuer}/api/clients`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-remy-admin-ts": ts,
-        "x-remy-admin-sig": sig,
-      },
-      body,
-    });
-    if (!res.ok) {
-      stop(`POST ${issuer}/api/clients returned ${res.status}:\n${await res.text()}`);
-    }
-    return (await res.json()) as {
-      client_id: string;
-      client_secret: string | null;
-      already_exists?: boolean;
-      rotated?: boolean;
+    const saved = await rpc.clients
+      .register({
+        ...(clientId ? { clientId } : null),
+        name,
+        redirectUris,
+        rotate: forceRotate,
+      })
+      .catch((error: unknown) =>
+        stop(`clients.register on ${issuer} failed: ${rpcErrorMessage(error)}`),
+      );
+    return {
+      client_id: saved.clientId,
+      client_secret: saved.clientSecret,
+      already_exists: saved.outcome === "updated",
+      rotated: saved.outcome === "rotated",
     };
   };
 
@@ -164,18 +130,14 @@ async function main() {
   if (result.already_exists && !result.client_secret && targetDir) {
     const present = hasWorkerSecrets(targetDir);
     if (!present.id || !present.secret) {
-      console.log(
-        `info ${result.client_id} already exists but Worker is missing secrets; rotating secret`,
-      );
+      say(`info ${result.client_id} already exists but Worker is missing secrets; rotating secret`);
       result = await requestRegister(true);
     } else {
-      console.log(
-        `ok   ${result.client_id} already registered and Worker already has both secrets`,
-      );
+      say(`ok   ${result.client_id} already registered and Worker already has both secrets`);
       return;
     }
   } else if (result.already_exists && !result.client_secret) {
-    console.log(
+    say(
       `ok   ${result.client_id} redirect URIs re-synced; scopes, consent and staff-only policy kept (pass --rotate to issue a new client secret)`,
     );
     return;
@@ -188,9 +150,7 @@ async function main() {
   if (targetFolder) {
     await vaultSet(targetFolder, "REMY_ID_CLIENT_ID", result.client_id);
     await vaultSet(targetFolder, "REMY_ID_CLIENT_SECRET", result.client_secret);
-    console.log(
-      `ok   stored REMY_ID_CLIENT_ID and REMY_ID_CLIENT_SECRET in NodeWarden (${targetFolder})`,
-    );
+    say(`ok   stored REMY_ID_CLIENT_ID and REMY_ID_CLIENT_SECRET in NodeWarden (${targetFolder})`);
   }
 
   if (targetDir) {

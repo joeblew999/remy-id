@@ -17,6 +17,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
+import { capabilityAccess } from "../src/lib/capability-access";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
 import { REMY_ID_PRIMARY_HOST } from "../src/lib/setup-spec";
@@ -120,7 +121,8 @@ function printHelp() {
   for (const area of ADMIN_AREAS) {
     say(`${area.label} — ${area.description}`);
     for (const cap of ADMIN_CAPABILITIES.filter((c) => c.area === area.id)) {
-      const mcp = cap.mcp ? `  [MCP: ${cap.mcp}]` : "";
+      const tool = capabilityAccess(cap).mcp;
+      const mcp = tool ? `  [MCP: ${tool}]` : "";
       say(`  ${cap.cli}${cap.args ? ` ${cap.args}` : ""}`);
       say(`      ${cap.label}${mcp}`);
     }
@@ -193,26 +195,35 @@ async function login() {
   await whoami();
 }
 
-async function whoami() {
+/** The typed client this run uses: the stored session, else signed with BETTER_AUTH_SECRET. */
+function adminClient() {
   const cookie = sessionCookie();
-  const res = await fetch(`${origin}/api/me`, { headers: cookie ? { cookie } : {} });
-  const me: unknown = await res.json();
-  if (
-    typeof me !== "object" ||
-    me === null ||
-    !("signedIn" in me) ||
-    me.signedIn !== true ||
-    !("user" in me) ||
-    typeof me.user !== "object" ||
-    me.user === null ||
-    !("email" in me.user)
-  ) {
-    stop(`Not signed in to ${origin}. Run: ${LOGIN_COMMAND}`);
-  }
-  const isAdmin = "isAdmin" in me && me.isAdmin === true;
-  say(
-    `${String(me.user.email)} on ${origin} — ${isAdmin ? "[Staff] in ADMIN_EMAILS" : "not in ADMIN_EMAILS"}`,
+  const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  return createRpcClient(
+    origin,
+    cookie ? { headers: { cookie } } : secret ? { signWith: secret } : {},
   );
+}
+
+async function whoami() {
+  const me = await adminClient()
+    .account.me({})
+    .catch((error: unknown) =>
+      stop(`Could not ask ${origin} who you are: ${rpcErrorMessage(error)}`),
+    );
+  if (me.signedIn && me.user) {
+    say(
+      `${me.user.email} on ${origin} — ${me.isAdmin ? "[Staff] in ADMIN_EMAILS" : "not in ADMIN_EMAILS"}`,
+    );
+    return;
+  }
+  if (me.scopes.length > 0) {
+    say(
+      `No session on ${origin}: requests are signed with BETTER_AUTH_SECRET and act as the first ADMIN_EMAILS entry (${me.scopes.length} scopes).`,
+    );
+    return;
+  }
+  stop(`Not signed in to ${origin}. Run: ${LOGIN_COMMAND}`);
 }
 
 async function logout() {
@@ -251,12 +262,7 @@ async function main() {
   }
   // Always say which deployment is being changed (stderr, so --json output stays clean).
   process.stderr.write(`→ ${origin}\n`);
-  const cookie = sessionCookie();
-  const secret = process.env.BETTER_AUTH_SECRET?.trim();
-  const rpc = createRpcClient(
-    origin,
-    cookie ? { headers: { cookie } } : secret ? { signWith: secret } : {},
-  );
+  const rpc = adminClient();
   try {
     await command.run({ rpc, args, flags, json: flags.has("json"), print: say });
   } catch (error) {

@@ -2,7 +2,6 @@
 // Shared by the Admin Setup Guide UI (/admin/setup), MCP server (/api/mcp), smoke checks, and CLI tools.
 // Secret *values* never cross this contract — only booleans, key names, public hints, URLs, and specs.
 import { oc } from "@orpc/contract";
-import { mcp } from "@orpc/mcp";
 import { z } from "zod";
 import {
   SETUP_ITEM_IDS,
@@ -12,8 +11,14 @@ import {
   SETUP_TIERS,
 } from "../lib/setup-checklist";
 import { MCP_CLIENT_STATES } from "../lib/setup-spec";
+// Who may call each procedure (scopes in src/lib/scopes.ts) — see src/contract/access.ts.
+import { anonymous, requires } from "./access";
 // Admin capabilities (clients, users, audit, keys) — see src/contract/admin.ts.
 import { adminContract } from "./admin";
+// Self-service /account procedures (the caller's own data) — see src/contract/account.ts.
+import { accountContract } from "./account";
+// What anyone may read (the sign-in page's config) — see src/contract/public.ts.
+import { publicContract } from "./public";
 
 export const ProviderIdSchema = z.enum(["google", "apple"]);
 export const ProviderStateSchema = z.enum(["enabled", "partial", "not_configured", "planned"]);
@@ -140,33 +145,24 @@ export const SetupRestoreResultSchema = z.object({
   command: z.string().nullable(),
 });
 
-export const MeUserSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  name: z.string().nullable(),
-  emailVerified: z.boolean(),
-});
-
-export const MeResponseSchema = z.object({
-  signedIn: z.boolean(),
-  isAdmin: z.boolean(),
-  user: MeUserSchema.nullable(),
-});
+/** Who is calling (`account.me`, legacy GET /api/me) — defined in src/contract/account.ts. */
+export { MeResponseSchema, MeUserSchema } from "./account";
+export type { MeResponse, MeUser } from "./account";
 
 export const contract = {
   ...adminContract,
+  account: accountContract,
+  public: publicContract,
   setup: {
     status: oc
       .meta(
-        mcp.tool({
-          name: "setup_status",
-          title: "Remy ID setup status",
-          description:
-            "Return live read-only setup readiness for Remy ID (required vs optional progress, Google/Apple provider state, public GCP project prefix, Apple JWT expiry, and next recommended CLI command). Each readiness row says how to tear it down and set it up again: `removeVia` (server: call setup_remove · terminal: run `removeCommand`) and `restoreVia` (server: call setup_restore · terminal: run `command`). Never exposes secret values.",
-          annotations: {
-            readOnlyHint: true,
-            idempotentHint: true,
-            openWorldHint: false,
+        anonymous({
+          fullView: "setup:read",
+          tool: {
+            name: "setup_status",
+            title: "Remy ID setup status",
+            description:
+              "Return live read-only setup readiness for Remy ID (required vs optional progress, Google/Apple provider state, public GCP project prefix, the Apple key's public thumbprint, whether Google and Apple accept the values (staff), and next recommended CLI command). Each readiness row says how to tear it down and set it up again: `removeVia` (server: call setup_remove · terminal: run `removeCommand`) and `restoreVia` (server: call setup_restore · terminal: run `command`). Never exposes secret values.",
           },
         }),
       )
@@ -174,34 +170,22 @@ export const contract = {
       .output(SetupStatusSchema),
     remove: oc
       .meta(
-        mcp.tool({
+        requires("setup:remove", {
           name: "setup_remove",
           title: "Remove one Remy ID setup item",
           description:
             "Undo one setup item so it can be set up again from a clean slate (admins only, audited). The MCP connector client is removed by the server itself. Items stored as Worker secrets and in NodeWarden (turnstile, google, apple) can only be removed from an admin's terminal: the result's `command` says what to run, or what to ask a person to run. For google and apple, `steps` also lists what to undo in the provider's console (delete the Google OAuth client; remove the Apple Services ID and revoke its key): an agent with a signed-in browser can do the browser steps, then the terminal command confirms with Google that the client is gone before removing the secrets. `email-otp` is turned off by the server (setup_restore turns it back on; the web admin is unreachable meanwhile unless Google/Apple sign-in works for an admin). `core-secrets` only returns its terminal command: running it takes the whole Worker down (everyone signed out, MCP included) until `bun run setup secrets -- --sync`. Check setup_status first; removing `mcp` signs out connected MCP clients, this one included.",
-          annotations: {
-            readOnlyHint: false,
-            destructiveHint: true,
-            idempotentHint: true,
-            openWorldHint: false,
-          },
         }),
       )
       .input(z.object({ id: SetupItemIdSchema }))
       .output(SetupRemoveResultSchema),
     restore: oc
       .meta(
-        mcp.tool({
+        requires("setup:write", {
           name: "setup_restore",
           title: "Set one Remy ID setup item up again",
           description:
             "Undo setup_remove (admins only, audited). Items with restoreVia server are restored by the server itself: email-otp turns 6-digit email sign-in codes back on. Items that need secrets saved in NodeWarden (core-secrets, turnstile, google, apple, mcp) return `outcome: terminal` and the `command` to run in an admin's terminal (or to ask a person to run). Safe to call again: email-otp answers `already` when codes are already on.",
-          annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: false,
-          },
         }),
       )
       .input(z.object({ id: SetupItemIdSchema }))
@@ -217,5 +201,3 @@ export type ProviderSetup = z.infer<typeof ProviderSetupSchema>;
 export type SetupStatus = z.infer<typeof SetupStatusSchema>;
 export type SetupRemoveResult = z.infer<typeof SetupRemoveResultSchema>;
 export type SetupRestoreResult = z.infer<typeof SetupRestoreResultSchema>;
-export type MeUser = z.infer<typeof MeUserSchema>;
-export type MeResponse = z.infer<typeof MeResponseSchema>;

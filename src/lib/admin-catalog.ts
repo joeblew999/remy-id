@@ -1,11 +1,14 @@
 // Single source of truth for every admin capability and the words used to describe it, shared by:
 //   - Web:  /admin/* pages (nav labels, page titles, action buttons, status badges)
 //   - CLI:  `bun run admin <area> <action>` (cli/admin.ts help, dispatch and [badges])
-//   - MCP:  read-only tools plus the write tools in MCP_WRITE_TOOLS (names below must match
-//           `mcp.tool({ name })` in src/contract/*)
-//   - oRPC: procedure paths (src/contract/admin.ts, src/app/routers/*)
+//   - MCP:  tool names (src/lib/capability-access.ts reads them from the contract)
+//   - oRPC: procedure paths (src/contract/*, src/app/routers/*)
 // Pure data + tiny helpers only (imported by the browser bundle, the Worker, the CLI and tests).
-// tests/admin-alignment.test.ts keeps this table, the contract, MCP and package.json in lockstep.
+// Who may call each one (scope, read-only, MCP tool) is NOT kept here: it is the procedure's access
+// rule in the contract, read through src/lib/capability-access.ts, so it can't drift.
+// tests/admin-alignment.test.ts and tests/unity.test.ts keep this table, the contract, MCP and
+// package.json in lockstep: every procedure has exactly one row here or in SELF_CAPABILITIES.
+import { removeCommand } from "./setup-checklist";
 
 export const ADMIN_AREAS = [
   {
@@ -63,8 +66,8 @@ export function adminArea(id: AdminAreaId) {
 /**
  * Every admin capability, one row per user-visible action.
  * - `rpc`: oRPC procedure path (several actions may share one procedure, e.g. clients.update).
- * - `mcp`: MCP tool name; set for read-only capabilities and the few write tools agents may call
- *   (src/lib/mcp-tools.ts MCP_WRITE_TOOL_RULES: admin-only, audited, each with its destructiveHint).
+ *   Its scope, whether it only reads and its MCP tool come from the contract
+ *   (capabilityAccess() in src/lib/capability-access.ts).
  * - `cli`: the exact command a human types; `args` documents positional args/flags.
  * - `rest`: legacy REST route kept for other Remy apps (null when there is none).
  */
@@ -73,9 +76,7 @@ export const ADMIN_CAPABILITIES = [
     id: "setup.status",
     area: "setup",
     label: "Setup status",
-    readOnly: true,
     rpc: "setup.status",
-    mcp: "setup_status",
     cli: "bun run doctor",
     args: "",
     rest: null,
@@ -84,9 +85,7 @@ export const ADMIN_CAPABILITIES = [
     id: "setup.remove",
     area: "setup",
     label: "Remove",
-    readOnly: false,
     rpc: "setup.remove",
-    mcp: "setup_remove",
     cli: "bun run setup",
     args: "<email-otp|secrets|turnstile|google|apple|mcp> -- --remove [--yes] [--keep-vault] [--keep-provider]",
     rest: null,
@@ -95,9 +94,7 @@ export const ADMIN_CAPABILITIES = [
     id: "setup.restore",
     area: "setup",
     label: "Turn back on",
-    readOnly: false,
     rpc: "setup.restore",
-    mcp: "setup_restore",
     cli: "bun run setup",
     args: "email-otp   (items kept in NodeWarden: their wizard, e.g. bun run setup secrets -- --sync)",
     rest: null,
@@ -106,42 +103,34 @@ export const ADMIN_CAPABILITIES = [
     id: "clients.list",
     area: "clients",
     label: "List clients",
-    readOnly: true,
     rpc: "clients.list",
-    mcp: "clients_list",
     cli: "bun run admin clients list",
-    args: "",
+    args: "[--details]",
     rest: "GET /api/clients",
   },
   {
     id: "clients.register",
     area: "clients",
     label: "Register client",
-    readOnly: false,
     rpc: "clients.register",
-    mcp: null,
     cli: "bun run admin clients register",
-    args: "--name <name> [--type web|native|service] [--client-id <id>] [--redirect <uri>]... [--logout-redirect <uri>]... [--scope <scope>]... [--staff-only]",
+    args: "--name <name> [--type web|native|service] [--client-id <id>] [--redirect <uri>]... [--logout-redirect <uri>]... [--scope <scope>]... [--staff-only] [--skip-consent true|false] [--test-sign-in true|false] [--events-uri <url>]",
     rest: "POST /api/clients",
   },
   {
     id: "clients.update",
     area: "clients",
     label: "Update client",
-    readOnly: false,
     rpc: "clients.update",
-    mcp: null,
     cli: "bun run admin clients update",
-    args: "<clientId> [--name <name>] [--redirect <uri>]... [--logout-redirect <uri>]... [--scope <scope>]... [--skip-consent true|false]",
+    args: '<clientId> [--name <name>] [--redirect <uri>]... [--logout-redirect <uri>]... [--scope <scope>]... [--skip-consent true|false] [--test-sign-in true|false] [--events-uri <url>|""]',
     rest: "PATCH /api/clients",
   },
   {
     id: "clients.disable",
     area: "clients",
     label: "Disable",
-    readOnly: false,
     rpc: "clients.update",
-    mcp: null,
     cli: "bun run admin clients disable",
     args: "<clientId>",
     rest: "PATCH /api/clients",
@@ -150,9 +139,7 @@ export const ADMIN_CAPABILITIES = [
     id: "clients.enable",
     area: "clients",
     label: "Enable",
-    readOnly: false,
     rpc: "clients.update",
-    mcp: null,
     cli: "bun run admin clients enable",
     args: "<clientId>",
     rest: "PATCH /api/clients",
@@ -161,9 +148,7 @@ export const ADMIN_CAPABILITIES = [
     id: "clients.staff-only",
     area: "clients",
     label: "Staff only",
-    readOnly: false,
     rpc: "clients.update",
-    mcp: null,
     cli: "bun run admin clients staff-only",
     args: "<clientId>",
     rest: "PATCH /api/clients",
@@ -172,9 +157,7 @@ export const ADMIN_CAPABILITIES = [
     id: "clients.open",
     area: "clients",
     label: "Open to all",
-    readOnly: false,
     rpc: "clients.update",
-    mcp: null,
     cli: "bun run admin clients open",
     args: "<clientId>",
     rest: "PATCH /api/clients",
@@ -183,20 +166,26 @@ export const ADMIN_CAPABILITIES = [
     id: "clients.rotate",
     area: "clients",
     label: "Rotate secret",
-    readOnly: false,
     rpc: "clients.update",
-    mcp: null,
     cli: "bun run admin clients rotate",
     args: "<clientId>",
     rest: "PATCH /api/clients",
   },
   {
+    // D12: disabled clients only; also the MCP write tool clients_delete (destructive).
+    id: "clients.delete",
+    area: "clients",
+    label: "Delete",
+    rpc: "clients.delete",
+    cli: "bun run admin clients delete",
+    args: "<clientId> --yes   (disabled clients only: disable first)",
+    rest: null,
+  },
+  {
     id: "users.list",
     area: "users",
     label: "List users",
-    readOnly: true,
     rpc: "users.list",
-    mcp: "users_list",
     cli: "bun run admin users list",
     args: "[--search <text>] [--limit <n>]",
     rest: "GET /api/users",
@@ -205,20 +194,44 @@ export const ADMIN_CAPABILITIES = [
     id: "users.revoke-sessions",
     area: "users",
     label: "Revoke sessions & app tokens",
-    readOnly: false,
     rpc: "users.revokeSessions",
-    mcp: null,
     cli: "bun run admin users revoke-sessions",
     args: "<userId>",
     rest: "POST /api/users",
   },
   {
+    // plans/identity-lifecycle.md: no sign-in anywhere, apps told; never ADMIN_EMAILS.
+    id: "users.disable",
+    area: "users",
+    label: "Disable",
+    rpc: "users.disable",
+    cli: "bun run admin users disable",
+    args: "<email|userId> [--reason <text>] --yes",
+    rest: null,
+  },
+  {
+    id: "users.enable",
+    area: "users",
+    label: "Enable",
+    rpc: "users.enable",
+    cli: "bun run admin users enable",
+    args: "<email|userId>",
+    rest: null,
+  },
+  {
+    id: "users.delete",
+    area: "users",
+    label: "Delete",
+    rpc: "users.delete",
+    cli: "bun run admin users delete",
+    args: "<email|userId> --yes   (disabled users only: disable first)",
+    rest: null,
+  },
+  {
     id: "audit.list",
     area: "audit",
     label: "List events",
-    readOnly: true,
     rpc: "audit.list",
-    mcp: "audit_list",
     cli: "bun run admin audit list",
     args: "[--category auth|admin] [--outcome success|failure] [--search <text>] [--limit <n>]",
     rest: "GET /api/audit",
@@ -227,20 +240,26 @@ export const ADMIN_CAPABILITIES = [
     id: "audit.prune",
     area: "audit",
     label: "Prune",
-    readOnly: false,
     rpc: "audit.prune",
-    mcp: null,
     cli: "bun run admin audit prune",
     args: "[--days <n>]",
     rest: "POST /api/audit",
   },
   {
+    // Notices to apps about people (src/lib/security-events.ts): pending, delivered, failed.
+    id: "audit.notices",
+    area: "audit",
+    label: "Notices to apps",
+    rpc: "audit.notices",
+    cli: "bun run admin audit notices",
+    args: "[--status pending|delivered|failed|superseded] [--limit <n>]",
+    rest: null,
+  },
+  {
     id: "keys.list",
     area: "keys",
     label: "List keys",
-    readOnly: true,
     rpc: "keys.list",
-    mcp: "keys_list",
     cli: "bun run admin keys list",
     args: "",
     rest: "GET /api/keys",
@@ -249,9 +268,7 @@ export const ADMIN_CAPABILITIES = [
     id: "keys.retire",
     area: "keys",
     label: "Retire (25h grace)",
-    readOnly: false,
     rpc: "keys.retire",
-    mcp: null,
     cli: "bun run admin keys retire",
     args: "<keyId>",
     rest: "POST /api/keys",
@@ -260,9 +277,7 @@ export const ADMIN_CAPABILITIES = [
     id: "keys.prune",
     area: "keys",
     label: "Prune expired",
-    readOnly: false,
     rpc: "keys.prune",
-    mcp: null,
     cli: "bun run admin keys prune",
     args: "",
     rest: "POST /api/keys",
@@ -271,9 +286,7 @@ export const ADMIN_CAPABILITIES = [
   id: string;
   area: AdminAreaId;
   label: string;
-  readOnly: boolean;
   rpc: string;
-  mcp: string | null;
   cli: string;
   args: string;
   rest: string | null;
@@ -294,10 +307,154 @@ export function capabilityLabel(id: AdminCapabilityId): string {
   return capability(id).label;
 }
 
-/** Read-only MCP tool names, in catalog order. */
-export const ADMIN_MCP_TOOLS: Array<string> = ADMIN_CAPABILITIES.flatMap((c) =>
-  c.mcp ? [c.mcp] : [],
-);
+/**
+ * Areas outside /admin: the signed-in person's own account, and what anyone may ask. Their
+ * procedures act on the caller (self scopes) or answer anyone, so they are not admin capabilities.
+ */
+export const SELF_AREAS = [
+  {
+    id: "account",
+    label: "Your account",
+    title: "Your account",
+    page: "/account",
+    description:
+      "Your profile, the Remy apps you can open, the apps you've allowed, and where you're signed in.",
+  },
+  {
+    id: "public",
+    label: "Public",
+    title: "Public",
+    page: "/sign-in",
+    description: "What anyone may ask, such as which sign-in methods are on.",
+  },
+] as const;
+
+export type SelfAreaId = (typeof SELF_AREAS)[number]["id"];
+
+/**
+ * Self-service and public capabilities, same columns as ADMIN_CAPABILITIES. `cli` is null where
+ * only the Web page offers it (the account procedures need a browser session).
+ */
+export const SELF_CAPABILITIES = [
+  {
+    id: "account.me",
+    area: "account",
+    label: "Who am I",
+    rpc: "account.me",
+    cli: "bun run admin whoami",
+    args: "",
+    rest: "GET /api/me",
+  },
+  {
+    id: "account.profile.update",
+    area: "account",
+    label: "Save display name",
+    rpc: "account.profile.update",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.set-locale",
+    area: "account",
+    label: "Save language",
+    rpc: "account.setLocale",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.apps",
+    area: "account",
+    label: "Remy apps",
+    rpc: "account.apps",
+    cli: null,
+    args: "",
+    rest: "GET /api/apps",
+  },
+  {
+    id: "account.grants.list",
+    area: "account",
+    label: "Connected apps",
+    rpc: "account.grants.list",
+    cli: null,
+    args: "",
+    rest: "GET /api/grants",
+  },
+  {
+    id: "account.grants.revoke",
+    area: "account",
+    label: "Revoke access",
+    rpc: "account.grants.revoke",
+    cli: null,
+    args: "",
+    rest: "DELETE /api/grants",
+  },
+  {
+    id: "account.sessions.list",
+    area: "account",
+    label: "Active sessions",
+    rpc: "account.sessions.list",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.sessions.revoke",
+    area: "account",
+    label: "Revoke session",
+    rpc: "account.sessions.revoke",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.sessions.revoke-others",
+    area: "account",
+    label: "Sign out other sessions",
+    rpc: "account.sessions.revokeOthers",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.delete",
+    area: "account",
+    label: "Delete my Remy ID",
+    rpc: "account.delete",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "public.config",
+    area: "public",
+    label: "Sign-in methods",
+    rpc: "public.config",
+    cli: "bun run smoke",
+    args: "",
+    rest: "GET /api/config",
+  },
+] as const satisfies ReadonlyArray<{
+  id: string;
+  area: SelfAreaId;
+  label: string;
+  rpc: string;
+  cli: string | null;
+  args: string;
+  rest: string | null;
+}>;
+
+/** Every capability, admin and self-service: each contract procedure has at least one row. */
+export const ALL_CAPABILITIES: ReadonlyArray<{
+  id: string;
+  area: AdminAreaId | SelfAreaId;
+  label: string;
+  rpc: string;
+  cli: string | null;
+  args: string;
+  rest: string | null;
+}> = [...ADMIN_CAPABILITIES, ...SELF_CAPABILITIES];
 
 // ---------------------------------------------------------------------------------------------
 // Status words and labels. Each surface shows the label (CLI as [Label] badges, Web as badges);
@@ -355,6 +512,93 @@ export const CLIENT_SAVE_OUTCOME_LABEL: Record<ClientSaveOutcome, string> = {
 /** Badge for clients with skipConsent (first-party apps skip the consent screen). */
 export const FIRST_PARTY_LABEL = "First-party";
 
+/** Badge for a client with test sign-in on (N2), Web and CLI. */
+export const TEST_SIGN_IN_LABEL = "Test sign-in";
+
+/** What test sign-in does (Web Manage panel and confirm, CLI details). */
+export const TEST_SIGN_IN_EFFECT =
+  "Test identities (.test addresses, never staff) can sign in to this app with the published test code 424242, without email or Turnstile, on a production Remy ID. For staging and demo apps only. A local Remy ID emails every code to Void's inbox instead.";
+
+/** A client's test sign-in setting in words (Web Manage panel, CLI details). */
+export function clientTestSignInText(client: { testSignIn: boolean }): string {
+  return client.testSignIn
+    ? `On. ${TEST_SIGN_IN_EFFECT}`
+    : "Off: test identities (.test addresses) are refused on a production Remy ID.";
+}
+
+/**
+ * A client's consent setting in words, the same under Manage on /admin/clients and in
+ * `bun run admin clients list --details`. New native clients ask (plans/native-apps.md "Consent").
+ */
+export function clientConsentText(client: { skipConsent: boolean }): string {
+  return client.skipConsent
+    ? "Skipped (first-party: no consent screen)"
+    : "Asked once per set of scopes (the consent screen)";
+}
+
+/** Host of an absolute http(s) URI; anything else (a native scheme, a relative path) as written. */
+function redirectTarget(uri: string): string {
+  try {
+    const url = new URL(uri);
+    if (url.protocol === "https:" || url.protocol === "http:") {
+      return url.host;
+    }
+  } catch {
+    // Not an absolute URL: show it as written.
+  }
+  return uri;
+}
+
+/**
+ * Where a client sends people, in one line (plans/alignment.md D11): the muted host line under each
+ * row on /admin/clients and under each client in `bun run admin clients list`.
+ * Web → its distinct redirect host(s) · native → its redirect URI(s) · service → its scopes.
+ * Empty when there is nothing to show.
+ */
+export function clientSummary(client: {
+  applicationType: ClientType;
+  redirectUris: ReadonlyArray<string>;
+  clientCredentialsScopes: ReadonlyArray<string>;
+}): string {
+  if (client.applicationType === "service") {
+    return client.clientCredentialsScopes.join(" ");
+  }
+  const targets =
+    client.applicationType === "web"
+      ? client.redirectUris.map(redirectTarget)
+      : client.redirectUris;
+  return [...new Set(targets)].join(", ");
+}
+
+/**
+ * The MCP connector's own client (REMY_ID_MCP_CLIENT_ID in src/lib/setup-spec.ts; kept equal by
+ * tests/admin-decisions.test.ts). Setup owns it: `clients.delete` refuses it and points to
+ * `bun run setup mcp -- --remove`, which also clears its NodeWarden copy.
+ */
+export const MCP_CONNECTOR_CLIENT_ID = "remy-id-mcp";
+
+/** What "Delete" does to a client (Web confirmation, CLI output, MCP tool description; D12). */
+export const CLIENT_DELETE_EFFECT =
+  "Deletes the client with its tokens and consents, so everyone signed in to that app through Remy ID is signed out of it. This can't be undone: to bring the app back, it registers again (e.g. `bun run setup:client` in its repo) and gets a new client secret.";
+
+/**
+ * Why `clients.delete` refuses a client, or null when it may be deleted (D12). Only a disabled
+ * client can be deleted, and never the MCP connector's client. The Web shows Delete only when this
+ * is null; oRPC, CLI and MCP refuse with this exact message.
+ */
+export function clientDeleteBlocker(client: {
+  clientId: string;
+  disabled: boolean;
+}): string | null {
+  if (client.clientId === MCP_CONNECTOR_CLIENT_ID) {
+    return `${MCP_CONNECTOR_CLIENT_ID} is the MCP connector's client: remove it with \`${removeCommand("mcp") ?? "bun run setup mcp -- --remove"}\`, which also clears its NodeWarden copy.`;
+  }
+  if (!client.disabled) {
+    return `Disable ${client.clientId} first — Disable is the reversible off switch; Delete is the cleanup.`;
+  }
+  return null;
+}
+
 /** Default user scopes for web/native clients (REST, oRPC, Web form and register:client). */
 export const DEFAULT_USER_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 
@@ -373,6 +617,59 @@ export const KEY_RETIRE_GRACE_HOURS = 25;
 export const KEY_SIGNING_LABEL = "Signing";
 export const KEY_SIGNING_HINT =
   "This key keeps signing new tokens until it expires; Remy ID then mints a new signing key automatically.";
+
+/** What "Disable" does to a user (Web confirmation, CLI output; plans/identity-lifecycle.md). */
+export const USER_DISABLE_EFFECT =
+  "Stops this person signing in to Remy ID and every Remy app (email code, Google, Apple), signs them out everywhere and deletes their apps' tokens. Each app they used is told and decides what to do. Enable undoes it.";
+
+/** What "Enable" does to a disabled user. */
+export const USER_ENABLE_EFFECT =
+  "Lets this person sign in again. Each app they used is told; an app's own suspensions stay as they are.";
+
+/** What "Delete" does to a (disabled) user. */
+export const USER_DELETE_EFFECT =
+  "Deletes this Remy ID with its sessions, linked Google and Apple sign-ins, app tokens and consents. This can't be undone. Each app they used is told and decides whether to delete or keep its own data. Audit entries are kept. The email address is freed: signing in with it again creates a new Remy ID, so keep someone disabled to keep them out.";
+
+/** Why `users.delete` refuses a user, or null when an admin may delete them (same as the server). */
+export function userDeleteBlockerText(user: {
+  email: string;
+  isAdmin: boolean;
+  disabled: boolean;
+}): string | null {
+  if (user.isAdmin) {
+    return `${user.email} is in ADMIN_EMAILS and can't be deleted by an admin. Remove it from ADMIN_EMAILS first.`;
+  }
+  if (!user.disabled) {
+    return `Disable ${user.email} first — Disable is the reversible off switch; Delete is the cleanup.`;
+  }
+  return null;
+}
+
+/** Why `users.disable` refuses a user, or null when they may be disabled (same as the server). */
+export function userDisableBlockerText(user: {
+  email: string;
+  isAdmin: boolean;
+  disabled: boolean;
+}): string | null {
+  if (user.isAdmin) {
+    return `${user.email} is in ADMIN_EMAILS and can't be disabled (that could lock every admin out). Remove it from ADMIN_EMAILS first.`;
+  }
+  if (user.disabled) {
+    return `${user.email} is already disabled.`;
+  }
+  return null;
+}
+
+/** Badge for a disabled user (Web and CLI). */
+export const USER_DISABLED_LABEL = "Disabled";
+
+/**
+ * Badge for a test identity (a `.test` address that isn't staff; plans/remy-sport-on-remy-id.md N2),
+ * and the hint that says what it means (Web title, CLI legend).
+ */
+export const TEST_IDENTITY_LABEL = "Test";
+export const TEST_IDENTITY_HINT =
+  "A .test address: on a production Remy ID it signs in with the published test code, and only to apps with test sign-in on.";
 
 /** What "Revoke sessions & app tokens" does (Web confirmation, CLI output; plans/alignment.md D5). */
 export const USER_REVOKE_EFFECT =
@@ -429,6 +726,11 @@ export const AUDIT_ACTIONS = {
   clientPolicyUpdated: "client.policy_updated",
   clientDeleted: "client.deleted",
   userSessionsRevoked: "user.sessions_revoked",
+  userDisabled: "user.disabled",
+  userEnabled: "user.enabled",
+  userDeleted: "user.deleted",
+  signInBlocked: "auth.sign_in_blocked",
+  noticeDeliveryFailed: "event.delivery_failed",
   grantRevoked: "grant.revoked",
   keysRetired: "keys.retired",
   keysPruned: "keys.pruned",

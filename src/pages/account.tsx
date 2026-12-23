@@ -1,80 +1,56 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
+import { ConfirmAction } from "../components/ConfirmAction";
+import { LanguagePicker } from "../components/LanguagePicker";
+import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
 import { Card } from "../components/ui/card";
-import type { MeResponse, MeUser } from "../contract";
-import { USER_ROLE_LABEL } from "../lib/admin-catalog";
+import { DISPLAY_NAME_MAX } from "../contract/account";
+import type { AccountSession, Grant, LauncherAppItem, MeUser } from "../contract/account";
+import type { UserDeleteResult } from "../contract/identity";
 import { authClient } from "../lib/auth-client";
+import { deviceParts } from "../lib/device";
+import {
+  around,
+  formatCount,
+  formatDateTime,
+  formatSince,
+  intlLocale,
+  m,
+  pageLocale,
+  serverOr,
+} from "../lib/i18n";
+import type { Locale } from "../lib/locale";
+import { placeLabel } from "../lib/place";
+import { rpc } from "../lib/rpc-client";
+import { rpcAccessProblem, rpcErrorMessage } from "../lib/rpc-errors";
+import { useViewer } from "../lib/use-viewer";
+import { can, loadViewer } from "../lib/viewer";
 
-interface LauncherApp {
-  clientId: string;
-  name: string;
-  launchUrl: string;
+/** An oRPC failure in words: the server's own on an English page, the page's language otherwise. */
+function failure(error: unknown, translated: string): string {
+  return serverOr(rpcErrorMessage(error, ""), translated);
 }
 
-interface GrantItem {
-  clientId: string;
-  name: string;
-  scopes: Array<string>;
-  updatedAt: number | null;
-}
-
-interface SessionItem {
-  id: string;
-  token: string;
-  userAgent?: string | null;
-  ipAddress?: string | null;
-  updatedAt?: string | Date | null;
-  createdAt?: string | Date | null;
-}
-
-async function getJson<T>(url: string, fallback?: T): Promise<T> {
-  const res = await fetch(url, { headers: { accept: "application/json" } });
-  if (!res.ok && fallback !== undefined) {
-    return fallback;
+/** "Chrome on macOS" in the page's language; the browser and system names stay as they are. */
+function deviceText(userAgent: string | null): string {
+  const { browser, system } = deviceParts(userAgent);
+  if (browser && system) {
+    return m.device_on_os({ browser, os: system });
   }
-  const body: T = await res.json();
-  return body;
+  return browser ?? system ?? m.device_unknown();
 }
 
-function summarizeDevice(ua: string | null | undefined): string {
-  if (!ua) {
-    return "Browser session";
-  }
-  const os = /Mac OS X|Macintosh/i.test(ua)
-    ? "macOS"
-    : /iPhone|iPad/i.test(ua)
-      ? "iOS"
-      : /Android/i.test(ua)
-        ? "Android"
-        : /Windows/i.test(ua)
-          ? "Windows"
-          : /Linux/i.test(ua)
-            ? "Linux"
-            : "Device";
-  const browser = /Edg\//i.test(ua)
-    ? "Edge"
-    : /Chrome\//i.test(ua)
-      ? "Chrome"
-      : /Firefox\//i.test(ua)
-        ? "Firefox"
-        : /Safari\//i.test(ua)
-          ? "Safari"
-          : "Browser";
-  return `${browser} on ${os}`;
+/** Where a session started, with the country in the page's language; null when unknown. */
+function placeText(session: AccountSession): string | null {
+  return placeLabel(session.place, intlLocale(pageLocale()), m.tor_network());
 }
 
-function formatWhen(value: string | number | Date | null | undefined): string {
-  if (!value) {
-    return "";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+/** The account's language, saved through oRPC (the `locale` claim apps get). */
+async function saveLocale(locale: Locale): Promise<void> {
+  await rpc.account.setLocale({ locale });
 }
 
 /** Muted "a · b · c" line that skips empty parts. */
@@ -124,56 +100,52 @@ function Row({ children, action }: { children: ReactNode; action?: ReactNode }) 
 export default function AccountPage() {
   const [user, setUser] = useState<MeUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [apps, setApps] = useState<Array<LauncherApp>>([]);
-  const [grants, setGrants] = useState<Array<GrantItem>>([]);
-  const [sessions, setSessions] = useState<Array<SessionItem>>([]);
-  const [currentToken, setCurrentToken] = useState<string | null>(null);
+  const [apps, setApps] = useState<Array<LauncherAppItem>>([]);
+  const [grants, setGrants] = useState<Array<Grant>>([]);
+  const [sessions, setSessions] = useState<Array<AccountSession>>([]);
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
   const [loading, setLoading] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<UserDeleteResult | null>(null);
+  // Load failures show under the header; each action's outcome shows in its own section.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const feedback = useFeedback();
+  // Changes show only for a viewer who may make them (every session may); the server decides.
+  const canWrite = can(useViewer(), "account:write");
 
   useEffect(() => {
     let active = true;
     async function loadAll() {
       try {
-        const [me, appsRes, sessionRes] = await Promise.all([
-          getJson<MeResponse>("/api/me"),
-          getJson<{ apps?: Array<LauncherApp> }>("/api/apps"),
-          authClient.getSession(),
+        // account.me says who is looking (signed out is the signed-out page, not an error); the
+        // lists answer for the signed-in session only, so they are asked only then. One list
+        // failing still shows the rest.
+        const me = await loadViewer();
+        if (!active || !me.user || !can(me, "account:read")) {
+          return;
+        }
+        const [appsRes, grantsRes, sessionsRes] = await Promise.all([
+          rpc.account.apps({}).catch(() => null),
+          rpc.account.grants.list({}).catch(() => null),
+          rpc.account.sessions.list({}).catch(() => null),
         ]);
         if (!active) {
           return;
         }
-        setApps(appsRes.apps ?? []);
-        setIsAdmin(Boolean(me.isAdmin));
-        setCurrentToken(sessionRes.data?.session?.token ?? null);
-
-        if (me.signedIn && me.user) {
-          setUser(me.user);
-          setNameDraft(me.user.name ?? "");
-          const [listRes, grantsRes] = await Promise.all([
-            authClient.listSessions(),
-            getJson<{ grants?: Array<GrantItem> }>("/api/grants", { grants: [] }),
-          ]);
-          if (!active) {
-            return;
-          }
-          if (Array.isArray(listRes.data)) {
-            setSessions(listRes.data);
-          }
-          setGrants(grantsRes.grants ?? []);
-        } else {
-          setUser(null);
-          setSessions([]);
-          setGrants([]);
+        setUser(me.user);
+        setNameDraft(me.user.name ?? "");
+        setIsAdmin(me.isAdmin);
+        setApps(appsRes?.apps ?? []);
+        setGrants(grantsRes?.grants ?? []);
+        setSessions(sessionsRes?.sessions ?? []);
+        if (!appsRes || !grantsRes || !sessionsRes) {
+          setLoadError(m.account_partial_load_failed());
         }
-      } catch {
-        if (active) {
-          setError("Could not load your account details.");
+      } catch (error_) {
+        if (active && rpcAccessProblem(error_) !== "signed_out") {
+          setLoadError(m.account_load_failed());
         }
       } finally {
         if (active) {
@@ -191,66 +163,72 @@ export default function AccountPage() {
     e.preventDefault();
     const trimmed = nameDraft.trim();
     if (!trimmed) {
-      setError("Display name cannot be empty.");
+      feedback.error("profile", m.name_empty());
       return;
     }
     setSavingName(true);
-    setError(null);
-    setNotice(null);
-    const res = await authClient.updateUser({ name: trimmed });
-    setSavingName(false);
-    if (res.error) {
-      setError(res.error.message ?? "Could not update display name.");
-      return;
+    feedback.clear();
+    try {
+      const saved = await rpc.account.profile.update({ name: trimmed });
+      setUser((prev) => (prev ? { ...prev, name: saved.name } : prev));
+      setNameDraft(saved.name);
+      feedback.success("profile", m.name_saved());
+    } catch (error_) {
+      feedback.error("profile", failure(error_, m.name_save_failed()));
+    } finally {
+      setSavingName(false);
     }
-    setUser((prev) => (prev ? { ...prev, name: trimmed } : prev));
-    setNotice("Display name saved.");
   }
 
   async function revokeGrant(clientId: string, name: string) {
     setRevokingId(`grant:${clientId}`);
-    setError(null);
-    setNotice(null);
-    const res = await fetch("/api/grants", {
-      method: "DELETE",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ clientId }),
-    });
-    setRevokingId(null);
-    if (!res.ok) {
-      setError(await res.text());
-      return;
+    feedback.clear();
+    try {
+      await rpc.account.grants.revoke({ clientId });
+      setGrants((prev) => prev.filter((g) => g.clientId !== clientId));
+      feedback.success("grants", m.access_revoked({ name }));
+    } catch (error_) {
+      feedback.error("grants", failure(error_, m.revoke_failed()));
+    } finally {
+      setRevokingId(null);
     }
-    setGrants((prev) => prev.filter((g) => g.clientId !== clientId));
-    setNotice(`Revoked access for ${name}.`);
   }
 
-  async function revokeSession(token: string, id: string) {
+  async function revokeSession(id: string) {
     setRevokingId(id);
-    setError(null);
-    setNotice(null);
-    const res = await authClient.revokeSession({ token });
-    setRevokingId(null);
-    if (res.error) {
-      setError(res.error.message ?? "Could not revoke session.");
-      return;
+    feedback.clear();
+    try {
+      await rpc.account.sessions.revoke({ sessionId: id });
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      feedback.success("sessions", m.session_revoked());
+    } catch (error_) {
+      feedback.error("sessions", failure(error_, m.session_revoke_failed()));
+    } finally {
+      setRevokingId(null);
     }
-    setSessions((prev) => prev.filter((s) => s.id !== id));
-    setNotice("Session revoked.");
   }
 
   async function revokeOthers() {
     setRevokingId("others");
-    setError(null);
-    setNotice(null);
-    const res = await authClient.revokeOtherSessions();
-    setRevokingId(null);
-    if (res.error) {
-      setError(res.error.message ?? "Could not sign out other devices.");
-      return;
+    feedback.clear();
+    try {
+      await rpc.account.sessions.revokeOthers({});
+      setSessions((prev) => prev.filter((s) => s.current));
+      feedback.success("sessions", m.signed_out_others());
+    } catch (error_) {
+      feedback.error("sessions", failure(error_, m.sign_out_others_failed()));
+    } finally {
+      setRevokingId(null);
     }
-    setSessions((prev) => prev.filter((s) => s.token === currentToken));
-    setNotice("Signed out all other devices.");
+  }
+
+  async function deleteAccount(email: string) {
+    feedback.clear();
+    try {
+      setDeleted(await rpc.account.delete({ confirm: email }));
+    } catch (error_) {
+      feedback.error("delete", failure(error_, m.delete_failed()));
+    }
   }
 
   async function signOut() {
@@ -259,26 +237,7 @@ export default function AccountPage() {
     window.location.assign("/sign-in");
   }
 
-  const banners = (
-    <>
-      {notice ? (
-        <p
-          role="status"
-          className="rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800"
-        >
-          {notice}
-        </p>
-      ) : null}
-      {error ? (
-        <p
-          role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-        >
-          {error}
-        </p>
-      ) : null}
-    </>
-  );
+  const banners = loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null;
 
   if (loading) {
     // Same shape as the signed-in header, so nothing jumps when the details arrive.
@@ -290,7 +249,34 @@ export default function AccountPage() {
             <div className="h-5 w-48 max-w-full animate-pulse rounded bg-muted" />
             <div className="h-4 w-32 max-w-full animate-pulse rounded bg-muted" />
           </div>
-          <span className="sr-only">Loading your account</span>
+          <span className="sr-only">{m.loading_account()}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (deleted) {
+    // The session went with the identity: nothing else on this page applies any more.
+    const told = deleted.notified.map((app) => app.name);
+    const apps = new Intl.ListFormat(intlLocale(), { type: "conjunction" }).format(told);
+    return (
+      <div className="mx-auto flex w-full max-w-md flex-col gap-6 sm:mt-4">
+        <header className="flex flex-col gap-1.5">
+          <h1 className="text-2xl font-semibold tracking-tight">{m.deleted_title()}</h1>
+          <p className="text-sm text-muted-foreground">
+            {[
+              m.deleted_body({ email: deleted.email }),
+              told.length > 0 ? m.deleted_apps_told({ apps }) : null,
+              m.deleted_new_account(),
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          </p>
+        </header>
+        <div>
+          <a href="/sign-in" className={buttonVariants({ variant: "outline" })}>
+            {m.back_to_sign_in()}
+          </a>
         </div>
       </div>
     );
@@ -300,15 +286,13 @@ export default function AccountPage() {
     return (
       <div className="mx-auto flex w-full max-w-md flex-col gap-6 sm:mt-4">
         <header className="flex flex-col gap-1.5">
-          <h1 className="text-2xl font-semibold tracking-tight">{"You're not signed in"}</h1>
-          <p className="text-sm text-muted-foreground">
-            Sign in to manage your profile, connected apps and devices.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight">{m.not_signed_in()}</h1>
+          <p className="text-sm text-muted-foreground">{m.not_signed_in_hint()}</p>
         </header>
         {banners}
         <div>
           <a href="/sign-in" className={buttonVariants({ size: "lg" })}>
-            Sign in
+            {m.sign_in()}
           </a>
         </div>
       </div>
@@ -317,11 +301,8 @@ export default function AccountPage() {
 
   const displayName = user.name?.trim() || null;
   const initial = (displayName?.[0] ?? user.email[0] ?? "R").toUpperCase();
-  const otherSessionsCount = sessions.filter((s) => s.token !== currentToken).length;
-  // The device you're on first, then the rest in the order the server gave them.
-  const orderedSessions = [...sessions].sort(
-    (a, b) => Number(b.token === currentToken) - Number(a.token === currentToken),
-  );
+  // The server lists this device first, then the most recently active.
+  const otherSessionsCount = sessions.filter((s) => !s.current).length;
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-10">
@@ -340,41 +321,52 @@ export default function AccountPage() {
             <p className="text-sm text-muted-foreground">
               {metaLine([
                 displayName ? user.email : null,
-                user.emailVerified && "Verified email",
-                isAdmin && USER_ROLE_LABEL.staff,
+                user.emailVerified && m.verified_email(),
+                isAdmin && m.role_staff(),
               ])}
             </p>
           </div>
           <Button variant="outline" size="sm" disabled={signingOut} onClick={() => void signOut()}>
-            {signingOut ? "Signing out..." : "Sign out"}
+            {signingOut ? m.signing_out() : m.sign_out()}
           </Button>
         </header>
         {banners}
       </div>
 
-      <Section title="Profile" hint="Shared with the apps you sign in to.">
+      <Section title={m.profile()} hint={m.profile_hint()}>
         <form onSubmit={(e) => void saveName(e)} className="flex items-end gap-2">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <label htmlFor="display-name" className="text-sm font-medium">
-              Display name
+              {m.display_name()}
             </label>
             <input
               id="display-name"
               type="text"
               autoComplete="name"
+              maxLength={DISPLAY_NAME_MAX}
+              readOnly={!canWrite}
               className="h-9 w-full rounded-md border border-input bg-background px-3 text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 sm:text-sm"
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
-              placeholder="Your name"
+              placeholder={m.your_name()}
             />
           </div>
-          <Button type="submit" variant="outline" disabled={savingName}>
-            {savingName ? "Saving..." : "Save"}
-          </Button>
+          {canWrite ? (
+            <Button type="submit" variant="outline" disabled={savingName}>
+              {savingName ? m.saving() : m.save()}
+            </Button>
+          ) : null}
         </form>
+        <FeedbackNotice feedback={feedback.at("profile")} onDismiss={feedback.clear} />
+        {canWrite ? (
+          <div className="flex flex-col gap-1.5">
+            <LanguagePicker save={saveLocale} />
+            <p className="text-xs text-muted-foreground">{m.language_hint()}</p>
+          </div>
+        ) : null}
       </Section>
 
-      <Section title="Remy apps">
+      <Section title={m.remy_apps()}>
         {apps.length > 0 ? (
           <Card className="overflow-hidden">
             <ul className="divide-y divide-border">
@@ -386,12 +378,15 @@ export default function AccountPage() {
                   >
                     <span className="min-w-0">
                       <span className="block text-sm font-medium">{app.name}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
+                      <span
+                        dir="ltr"
+                        className="block truncate text-start text-xs text-muted-foreground"
+                      >
                         {app.launchUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}
                       </span>
                     </span>
                     <ArrowUpRight
-                      className="h-4 w-4 shrink-0 text-muted-foreground"
+                      className="h-4 w-4 shrink-0 text-muted-foreground rtl:-scale-x-100"
                       aria-hidden="true"
                     />
                   </a>
@@ -400,11 +395,12 @@ export default function AccountPage() {
             </ul>
           </Card>
         ) : (
-          <Empty>No enabled apps are registered yet.</Empty>
+          <Empty>{m.no_apps()}</Empty>
         )}
       </Section>
 
-      <Section title="Connected apps" hint="Apps you've allowed to use your Remy ID.">
+      <Section title={m.connected_apps()} hint={m.connected_apps_hint()}>
+        <FeedbackNotice feedback={feedback.at("grants")} onDismiss={feedback.clear} />
         {grants.length > 0 ? (
           <Card>
             <ul className="divide-y divide-border">
@@ -414,14 +410,16 @@ export default function AccountPage() {
                   <Row
                     key={g.clientId}
                     action={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void revokeGrant(g.clientId, g.name)}
-                      >
-                        {busy ? "Revoking..." : "Revoke access"}
-                      </Button>
+                      canWrite ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void revokeGrant(g.clientId, g.name)}
+                        >
+                          {busy ? m.revoking() : m.revoke_access()}
+                        </Button>
+                      ) : null
                     }
                   >
                     <p className="truncate text-sm font-medium">{g.name}</p>
@@ -429,7 +427,7 @@ export default function AccountPage() {
                       {metaLine([
                         g.clientId !== g.name && g.clientId,
                         g.scopes.join(", ") || "openid",
-                        g.updatedAt ? formatWhen(g.updatedAt) : null,
+                        g.updatedAt ? formatDateTime(g.updatedAt) : null,
                       ])}
                     </p>
                   </Row>
@@ -438,15 +436,15 @@ export default function AccountPage() {
             </ul>
           </Card>
         ) : (
-          <Empty>No apps have been given access yet.</Empty>
+          <Empty>{m.no_grants()}</Empty>
         )}
       </Section>
 
       <Section
-        title="Active sessions"
-        hint="Where you're signed in."
+        title={m.active_sessions()}
+        hint={m.sessions_hint()}
         action={
-          otherSessionsCount > 0 ? (
+          otherSessionsCount > 0 && canWrite ? (
             <Button
               variant="outline"
               size="sm"
@@ -454,49 +452,94 @@ export default function AccountPage() {
               onClick={() => void revokeOthers()}
             >
               {revokingId === "others"
-                ? "Signing out..."
-                : `Sign out ${otherSessionsCount} other${otherSessionsCount === 1 ? "" : "s"}`}
+                ? m.signing_out()
+                : m.sign_out_others({ shown: formatCount(otherSessionsCount) })}
             </Button>
           ) : null
         }
       >
-        {orderedSessions.length > 0 ? (
+        <FeedbackNotice feedback={feedback.at("sessions")} onDismiss={feedback.clear} />
+        {sessions.length > 0 ? (
           <Card>
             <ul className="divide-y divide-border">
-              {orderedSessions.map((s) => {
-                const isCurrent = currentToken !== null && s.token === currentToken;
-                return (
-                  <Row
-                    key={s.id}
-                    action={
-                      isCurrent ? null : (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={revokingId === s.id}
-                          onClick={() => void revokeSession(s.token, s.id)}
-                        >
-                          {revokingId === s.id ? "Revoking..." : "Revoke"}
-                        </Button>
-                      )
-                    }
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">{summarizeDevice(s.userAgent)}</span>
-                      {isCurrent ? <Badge variant="secondary">This device</Badge> : null}
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {metaLine([formatWhen(s.updatedAt ?? s.createdAt), s.ipAddress])}
+              {sessions.map((s) => (
+                <Row
+                  key={s.id}
+                  action={
+                    s.current || !canWrite ? null : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={revokingId === s.id}
+                        onClick={() => void revokeSession(s.id)}
+                      >
+                        {revokingId === s.id ? m.revoking() : m.revoke()}
+                      </Button>
+                    )
+                  }
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">{deviceText(s.userAgent)}</span>
+                    {s.current ? <Badge variant="secondary">{m.this_device_badge()}</Badge> : null}
+                  </div>
+                  {/* Where it started answers "was that me?"; an IP address does not, so the
+                      address is only the fallback (and the tooltip). Nothing known: no line. */}
+                  {placeText(s) || s.ipAddress ? (
+                    <p
+                      className="text-xs break-words text-foreground/80"
+                      title={
+                        placeText(s) && s.ipAddress ? m.ip_address({ ip: s.ipAddress }) : undefined
+                      }
+                    >
+                      {placeText(s) ?? m.ip_address({ ip: s.ipAddress ?? "" })}
                     </p>
-                  </Row>
-                );
-              })}
+                  ) : null}
+                  <p className="text-xs text-muted-foreground">
+                    {metaLine([
+                      m.session_signed_in({ when: formatDateTime(s.createdAt) }),
+                      s.current
+                        ? m.session_active_now()
+                        : m.session_last_active({ when: formatSince(s.updatedAt) }),
+                    ])}
+                  </p>
+                </Row>
+              ))}
             </ul>
           </Card>
         ) : (
-          <Empty>No session details available.</Empty>
+          <Empty>{m.no_sessions()}</Empty>
         )}
       </Section>
+
+      {canWrite ? (
+        <Section title={m.delete_account()} hint={m.delete_account_hint()}>
+          <FeedbackNotice feedback={feedback.at("delete")} onDismiss={feedback.clear} />
+          <Card className="flex flex-col gap-3 p-4">
+            <div className="space-y-2 text-sm">
+              <p>{m.delete_removes()}</p>
+              <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
+                <li>{m.delete_removes_identity()}</li>
+                <li>{m.delete_removes_sessions()}</li>
+                <li>{m.delete_removes_tokens()}</li>
+              </ul>
+              <p className="text-muted-foreground">{m.delete_apps_told()}</p>
+            </div>
+            <ConfirmAction
+              icon={Trash2}
+              label={m.delete_account()}
+              question={m.delete_question()}
+              effect={m.delete_effect()}
+              confirmText={user.email}
+              confirmLabel={m.delete_account()}
+              busyLabel={m.deleting()}
+              cancelLabel={m.cancel()}
+              typeToConfirm={around((text) => m.type_to_confirm({ text }))}
+              onConfirm={() => deleteAccount(user.email)}
+              className="self-start"
+            />
+          </Card>
+        </Section>
+      ) : null}
     </div>
   );
 }

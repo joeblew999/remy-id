@@ -1,7 +1,26 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
+import { LanguagePicker } from "../components/LanguagePicker";
 import { Button } from "../components/ui/button";
 import { authClient } from "../lib/auth-client";
+import {
+  around,
+  authErrorText,
+  formatCount,
+  handOverSignInLocale,
+  m,
+  serverOr,
+  turnstileLanguage,
+} from "../lib/i18n";
+import type { PublicConfig } from "../lib/public-config";
+import { rpc } from "../lib/rpc-client";
+import {
+  autoStartProvider,
+  focusedMethod,
+  isTestAddress,
+  readIdpHint,
+  readLoginHint,
+} from "../lib/sign-in-hints";
 import { cn } from "../lib/utils";
 
 const KNOWN_APPS: Record<string, string> = {
@@ -18,6 +37,8 @@ interface TurnstileApi {
       sitekey: string;
       theme?: "light" | "dark" | "auto";
       size?: "normal" | "compact" | "flexible";
+      /** Cloudflare's language code for the check's own words (src/lib/i18n.ts). */
+      language?: string;
       callback?: (token: string) => void;
       "expired-callback"?: () => void;
       "error-callback"?: () => void;
@@ -33,21 +54,9 @@ declare global {
   }
 }
 
-interface PublicConfig {
-  turnstileSiteKey?: string | null;
-  /** False when an admin turned 6-digit email codes off (setup.remove "email-otp"). */
-  emailOtpEnabled?: boolean;
-  googleEnabled?: boolean;
-  appleEnabled?: boolean;
-}
-
+/** oRPC `public.config` (emailOtpEnabled is false when an admin turned email codes off). */
 async function loadPublicConfig(): Promise<PublicConfig> {
-  const res = await fetch("/api/config");
-  if (!res.ok) {
-    return {};
-  }
-  const cfg: PublicConfig = await res.json();
-  return cfg;
+  return rpc.public.config({}).catch(() => ({}));
 }
 
 const noopSubscribe = () => () => {};
@@ -61,6 +70,25 @@ function readAppName(): string | null {
     return null;
   }
   return KNOWN_APPS[clientId] ?? clientId;
+}
+
+/** The app's `login_hint` (an email address to fill in), from the signed authorize query. */
+function readLoginHintFromUrl(): string | null {
+  return typeof window === "undefined" ? null : readLoginHint(window.location.search);
+}
+
+/** The app's `idp_hint` (google, apple or email), from the signed authorize query. */
+function readIdpHintFromUrl() {
+  return typeof window === "undefined" ? null : readIdpHint(window.location.search);
+}
+
+/** Plain words for ?error=<code> when Google/Apple (or Better Auth) sends someone back here. */
+function readSocialError(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const code = new URLSearchParams(window.location.search).get("error");
+  return code ? socialErrorMessage(code) : null;
 }
 
 function loadTurnstileScript(): Promise<void> {
@@ -90,24 +118,39 @@ function loadTurnstileScript(): Promise<void> {
 /** Plain words for the error codes social sign-in can come back with. */
 function socialErrorMessage(code: string): string {
   if (code === "access_denied") {
-    return "Sign-in was cancelled. Try again, or use a 6-digit email code.";
+    return m.sign_in_cancelled();
+  }
+  if (code === "account_disabled") {
+    return m.account_disabled();
   }
   if (code === "state_mismatch" || code === "please_restart_the_process") {
-    return "That sign-in took too long or was opened in another tab. Please start again.";
+    return m.sign_in_restart();
   }
-  return `Sign-in didn't complete (${code.replaceAll("_", " ")}). Try again, or use a 6-digit email code.`;
+  return m.sign_in_incomplete({ reason: code.replaceAll("_", " ") });
 }
+
+const PROVIDER_NAME = { google: "Google", apple: "Apple" } as const;
 
 export default function SignInPage() {
   const [step, setStep] = useState<"email" | "code">("email");
-  const [email, setEmail] = useState("");
+  // What the person typed; until then the app's login_hint (N3), so the address is filled in.
+  const [typedEmail, setEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
   const [socialBusy, setSocialBusy] = useState<"google" | "apple" | null>(null);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<string | null>(null);
+  // Coming back from Google/Apple with ?error=<code>: shown until the person does something else
+  // (every action sets or clears the error). Read from the URL, so no effect is needed.
+  const socialError = useSyncExternalStore(noopSubscribe, readSocialError, () => null);
+  const [socialErrorSeen, setSocialErrorSeen] = useState(false);
+  const error = errorState ?? (socialErrorSeen ? null : socialError);
+  function setError(message: string | null) {
+    setSocialErrorSeen(true);
+    setErrorState(message);
+  }
   // The OAuth request's client_id (from the URL); null during server render.
   const appName = useSyncExternalStore(noopSubscribe, readAppName, () => null);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
@@ -115,20 +158,27 @@ export default function SignInPage() {
   const [appleEnabled, setAppleEnabled] = useState(false);
   // On until /api/config says otherwise, so the usual form never flickers away.
   const [emailOtpEnabled, setEmailOtpEnabled] = useState(true);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  // What the app asked for (N3): an address to fill in, and a method to go straight to.
+  const loginHint = useSyncExternalStore(noopSubscribe, readLoginHintFromUrl, () => null);
+  const idpHint = useSyncExternalStore(noopSubscribe, readIdpHintFromUrl, () => null);
+  const [showAllMethods, setShowAllMethods] = useState(false);
+  const email = typedEmail ?? loginHint ?? "";
+  // Test identities (`.test`) sign in with the published test code and no Turnstile (src/auth.ts).
+  const turnstileNeeded = Boolean(turnstileSiteKey) && !isTestAddress(email);
   const [turnstileToken, setTurnstileToken] = useState<string>("");
   const codeInputRef = useRef<HTMLInputElement>(null);
   const turnstileBoxRef = useRef<HTMLDivElement>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
 
+  const enabled = { google: googleEnabled, apple: appleEnabled, email: emailOtpEnabled };
+  // Until the config is in, nothing is focused, so a hinted method never hides the others early.
+  const focus = configLoaded && !showAllMethods ? focusedMethod(idpHint, enabled) : null;
+  const showGoogle = googleEnabled && (!focus || focus === "google");
+  const showApple = appleEnabled && (!focus || focus === "apple");
+  const showEmailForm = emailOtpEnabled && (!focus || focus === "email");
   const hasSocial = googleEnabled || appleEnabled;
-
-  // Coming back from Google/Apple (or Better Auth) with ?error=<code>: say what happened plainly.
-  useEffect(() => {
-    const code = new URLSearchParams(window.location.search).get("error");
-    if (code) {
-      setError(socialErrorMessage(code));
-    }
-  }, []);
+  const showsSocial = showGoogle || showApple;
 
   useEffect(() => {
     void loadPublicConfig()
@@ -145,10 +195,25 @@ export default function SignInPage() {
         if (cfg.emailOtpEnabled === false) {
           setEmailOtpEnabled(false);
         }
+        // idp_hint=google|apple: start that provider at once (not when it just sent the person
+        // back with an error: then they choose). The other methods stay one tap away.
+        const provider = autoStartProvider(
+          readIdpHint(window.location.search),
+          {
+            google: Boolean(cfg.googleEnabled),
+            apple: Boolean(cfg.appleEnabled),
+            email: cfg.emailOtpEnabled !== false,
+          },
+          window.location.search,
+        );
+        if (provider) {
+          void signInWithProvider(provider);
+        }
       })
       .catch(() => {
         // Optional providers.
-      });
+      })
+      .finally(() => setConfigLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -167,6 +232,7 @@ export default function SignInPage() {
         sitekey: turnstileSiteKey,
         theme: "light",
         size: "flexible",
+        language: turnstileLanguage(),
         callback: (tok) => setTurnstileToken(tok),
         "expired-callback": () => setTurnstileToken(""),
         "error-callback": () => setTurnstileToken(""),
@@ -213,16 +279,20 @@ export default function SignInPage() {
     // OAuth request parameters, so the person can pick another way to sign in.
     const errorUrl = new URL(window.location.href);
     errorUrl.searchParams.delete("error");
+    // A new account takes this page's language (src/auth.ts), also across Google's or Apple's pages.
+    handOverSignInLocale();
+    // The app's login_hint (N3) goes on to Google / Apple, so the right account comes up first.
+    const hint = readLoginHint(window.location.search);
     const res = await authClient.signIn.social({
       provider,
       callbackURL: window.location.search.includes("sig=") ? callbackURL : "/account",
       errorCallbackURL: `${errorUrl.pathname}${errorUrl.search}`,
+      ...(hint ? { loginHint: hint } : null),
     });
     if (res?.error) {
       setSocialBusy(null);
       setError(
-        res.error.message ??
-          `Could not start ${provider === "apple" ? "Apple" : "Google"} sign-in.`,
+        serverOr(res.error.message, m.social_start_failed({ provider: PROVIDER_NAME[provider] })),
       );
     }
   }
@@ -233,13 +303,15 @@ export default function SignInPage() {
     if (!cleanEmail) {
       return;
     }
-    if (turnstileSiteKey && !turnstileToken) {
-      setError("Please complete the verification check first.");
+    if (turnstileNeeded && !turnstileToken) {
+      setError(m.turnstile_first());
       return;
     }
     setBusy(true);
     setError(null);
     setNotice(null);
+    // The code email (and a new account) in this page's language (src/auth.ts).
+    handOverSignInLocale();
     const res = await authClient.emailOtp.sendVerificationOtp(
       {
         email: cleanEmail,
@@ -250,7 +322,7 @@ export default function SignInPage() {
     setBusy(false);
     if (res.error) {
       resetTurnstile();
-      setError(res.error.message ?? "Could not send a sign-in code. Please try again.");
+      setError(authErrorText(res.error, m.code_send_failed()));
       return;
     }
     setTurnstileToken("");
@@ -263,13 +335,14 @@ export default function SignInPage() {
     if (cooldown > 0 || resending) {
       return;
     }
-    if (turnstileSiteKey && !turnstileToken) {
-      setError("Please complete the verification check below to resend a code.");
+    if (turnstileNeeded && !turnstileToken) {
+      setError(m.turnstile_to_resend());
       return;
     }
     setResending(true);
     setError(null);
     setNotice(null);
+    handOverSignInLocale();
     const res = await authClient.emailOtp.sendVerificationOtp(
       {
         email: email.trim(),
@@ -280,32 +353,31 @@ export default function SignInPage() {
     setResending(false);
     resetTurnstile();
     if (res.error) {
-      setError(res.error.message ?? "Could not resend the code.");
+      setError(authErrorText(res.error, m.code_resend_failed()));
       return;
     }
     setCooldown(30);
-    setNotice("A new 6-digit code has been sent.");
+    setNotice(m.code_resent());
     codeInputRef.current?.focus();
   }
 
   async function verifyCode(e: FormEvent) {
     e.preventDefault();
     if (otp.length !== 6) {
-      setError("Enter all 6 digits from your email.");
+      setError(m.code_enter_all());
       return;
     }
     setBusy(true);
     setError(null);
     setNotice(null);
+    handOverSignInLocale();
     const res = await authClient.signIn.emailOtp({
       email: email.trim(),
       otp: otp.trim(),
     });
     setBusy(false);
     if (res.error) {
-      setError(
-        res.error.message ?? "Invalid or expired code. Check the latest email and try again.",
-      );
+      setError(authErrorText(res.error, m.code_invalid()));
       return;
     }
     if (window.location.pathname === "/sign-in" && !window.location.search.includes("sig=")) {
@@ -322,6 +394,9 @@ export default function SignInPage() {
   }
 
   const activeIndex = Math.min(otp.length, 5);
+  // Each message split around its value, so the value can be bold in any word order.
+  const codeSentTo = around((value) => m.code_sent_to({ email: value }));
+  const continueTo = around((value) => m.continue_to_app({ app: value }));
   const inputClass =
     "h-10 w-full rounded-md border border-input bg-background px-3 text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 sm:text-sm";
   const textButtonClass =
@@ -331,7 +406,7 @@ export default function SignInPage() {
       <div
         ref={turnstileBoxRef}
         className="flex w-full justify-center"
-        aria-label="Verification check"
+        aria-label={m.turnstile_label()}
       />
     </div>
   ) : null;
@@ -355,16 +430,21 @@ export default function SignInPage() {
     <div className="mx-auto flex w-full max-w-md flex-col gap-6 sm:mt-4 sm:rounded-xl sm:border sm:border-border sm:bg-card sm:p-8 sm:shadow-xs">
       <header className="flex flex-col gap-1.5">
         <h1 className="text-2xl font-semibold tracking-tight">
-          {step === "email" ? "Sign in to Remy" : "Check your email"}
+          {step === "email" ? m.sign_in_title() : m.check_email()}
         </h1>
         {step === "code" ? (
           <p className="text-sm text-muted-foreground">
-            We sent a 6-digit code to{" "}
-            <span className="font-medium break-all text-foreground">{email.trim()}</span>.
+            {codeSentTo[0]}
+            <bdi dir="ltr" className="font-medium break-all text-foreground">
+              {email.trim()}
+            </bdi>
+            {codeSentTo[1]}
           </p>
         ) : appName ? (
           <p className="text-sm text-muted-foreground">
-            to continue to <span className="font-medium text-foreground">{appName}</span>
+            {continueTo[0]}
+            <bdi className="font-medium text-foreground">{appName}</bdi>
+            {continueTo[1]}
           </p>
         ) : null}
       </header>
@@ -391,16 +471,14 @@ export default function SignInPage() {
           role="status"
           className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 px-3.5 py-3 text-sm"
         >
-          <p className="font-medium text-foreground">Sign-in is temporarily unavailable</p>
-          <p className="text-muted-foreground">
-            Please try again later, or contact the Remy team if you need access now.
-          </p>
+          <p className="font-medium text-foreground">{m.sign_in_unavailable_title()}</p>
+          <p className="text-muted-foreground">{m.sign_in_unavailable_body()}</p>
         </section>
       ) : step === "email" ? (
-        <section className="flex flex-col gap-4" aria-label="Sign in options">
-          {hasSocial ? (
+        <section className="flex flex-col gap-4" aria-label={m.sign_in_options()}>
+          {showsSocial ? (
             <>
-              {googleEnabled ? (
+              {showGoogle ? (
                 <Button
                   variant="outline"
                   size="lg"
@@ -426,10 +504,12 @@ export default function SignInPage() {
                       d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.61l4 3.11C6.23 6.87 8.88 4.76 12 4.76z"
                     />
                   </svg>
-                  {socialBusy === "google" ? "Redirecting to Google..." : "Continue with Google"}
+                  {socialBusy === "google"
+                    ? m.redirecting_to({ provider: "Google" })
+                    : m.continue_with({ provider: "Google" })}
                 </Button>
               ) : null}
-              {appleEnabled ? (
+              {showApple ? (
                 <Button
                   variant="outline"
                   size="lg"
@@ -443,41 +523,44 @@ export default function SignInPage() {
                       d="M17.05 20.28c-.98.95-2.05.88-3.08.4-1.09-.5-2.08-.48-3.24 0-1.44.62-2.2.44-3.06-.4C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.53 4.08zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
                     />
                   </svg>
-                  {socialBusy === "apple" ? "Redirecting to Apple..." : "Continue with Apple"}
+                  {socialBusy === "apple"
+                    ? m.redirecting_to({ provider: "Apple" })
+                    : m.continue_with({ provider: "Apple" })}
                 </Button>
               ) : null}
-              {emailOtpEnabled ? (
+              {showEmailForm ? (
                 <div
                   className="flex items-center gap-3 text-xs text-muted-foreground"
                   role="separator"
                 >
                   <span className="h-px flex-1 bg-border" />
-                  <span>or</span>
+                  <span>{m.or()}</span>
                   <span className="h-px flex-1 bg-border" />
                 </div>
               ) : null}
             </>
           ) : null}
-          {emailOtpEnabled ? (
+          {showEmailForm ? (
             <form onSubmit={(e) => void sendCode(e)} className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="email" className="text-sm font-medium">
-                  Email
+                  {m.email_label()}
                 </label>
                 <input
                   id="email"
                   type="email"
                   required
-                  autoFocus={!hasSocial}
+                  autoFocus={!showsSocial}
                   autoComplete="email"
+                  dir="ltr"
                   aria-describedby="email-hint"
                   className={inputClass}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
+                  placeholder={m.email_placeholder()}
                 />
                 <p id="email-hint" className="text-xs text-muted-foreground">
-                  {"We'll email you a 6-digit code. No password needed."}
+                  {m.sign_in_sub()}
                 </p>
               </div>
               {turnstileBox}
@@ -485,20 +568,30 @@ export default function SignInPage() {
                 type="submit"
                 size="lg"
                 className="w-full"
-                disabled={busy || Boolean(turnstileSiteKey && !turnstileToken)}
+                disabled={busy || (turnstileNeeded && !turnstileToken)}
               >
-                {busy ? "Sending code..." : "Send sign-in code"}
+                {busy ? m.sending_code() : m.send_code()}
               </Button>
             </form>
           ) : null}
+          {focus ? (
+            <button
+              type="button"
+              className={cn(textButtonClass, "self-center")}
+              onClick={() => setShowAllMethods(true)}
+            >
+              {m.other_ways_to_sign_in()}
+            </button>
+          ) : null}
         </section>
       ) : (
-        <section className="flex flex-col gap-4" aria-label="Verification code">
+        <section className="flex flex-col gap-4" aria-label={m.verification_code()}>
           <form onSubmit={(e) => void verifyCode(e)} className="flex flex-col gap-4">
             <label htmlFor="otp" className="sr-only">
-              6-digit sign-in code
+              {m.six_digit_code()}
             </label>
             <div
+              dir="ltr"
               className="relative grid grid-cols-[repeat(3,minmax(0,1fr))_10px_repeat(3,minmax(0,1fr))] gap-1.5 sm:gap-2"
               onClick={() => codeInputRef.current?.focus()}
             >
@@ -521,7 +614,7 @@ export default function SignInPage() {
             </div>
 
             <Button type="submit" size="lg" className="w-full" disabled={busy || otp.length !== 6}>
-              {busy ? "Verifying..." : "Verify and sign in"}
+              {busy ? m.signing_in() : m.verify_and_sign_in()}
             </Button>
 
             <div className="flex items-center justify-between gap-3">
@@ -535,7 +628,7 @@ export default function SignInPage() {
                   setNotice(null);
                 }}
               >
-                Use a different email
+                {m.use_different_email()}
               </button>
               <button
                 type="button"
@@ -543,7 +636,11 @@ export default function SignInPage() {
                 disabled={cooldown > 0 || resending}
                 onClick={() => void resendCode()}
               >
-                {resending ? "Sending..." : cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
+                {resending
+                  ? m.sending()
+                  : cooldown > 0
+                    ? m.resend_in({ seconds: formatCount(cooldown) })
+                    : m.resend_code()}
               </button>
             </div>
 
@@ -551,6 +648,8 @@ export default function SignInPage() {
           </form>
         </section>
       )}
+
+      <LanguagePicker variant="compact" className="self-start" />
     </div>
   );
 }

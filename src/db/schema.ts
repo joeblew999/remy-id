@@ -4,3 +4,9 @@
 export { auditLog } from "./schema/audit";
 export { clientPolicy } from "./schema/policy";
 export { runtimeSetting } from "./schema/settings";
+export {
+  clientEventReceiver,
+  disabledUser,
+  securityEventDelivery,
+  userClientLink,
+} from "./schema/identity-lifecycle";

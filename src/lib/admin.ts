@@ -1,15 +1,27 @@
-export interface D1PreparedResult<T = Record<string, unknown>> {
+import { REMY_ID_MCP_CLIENT_ID, REMY_ID_MCP_REDIRECT_URIS } from "./setup-spec";
+
+/** One column value as D1 returns it (SQLite NULL, INTEGER/REAL, TEXT or BLOB). */
+export type D1Value = null | number | string | ArrayBuffer;
+
+/** A row before it is read as a named row type; callers pass theirs to `first<Row>()` / `all<Row>()`. */
+export type D1Row = Record<string, D1Value>;
+
+export interface D1PreparedResult<T = D1Row> {
   results?: Array<T>;
 }
 
+/**
+ * The slice of Cloudflare's D1Database remy-id uses; the real binding and the node:sqlite test
+ * adapter both satisfy it. `run()` resolves to D1's result object, which remy-id never reads.
+ */
 export interface D1DatabaseLike {
   prepare(query: string): {
     bind(...values: Array<unknown>): {
-      first<T = Record<string, unknown>>(): Promise<T | null>;
-      all<T = Record<string, unknown>>(): Promise<D1PreparedResult<T>>;
-      run(): Promise<unknown>;
+      first<T = D1Row>(): Promise<T | null>;
+      all<T = D1Row>(): Promise<D1PreparedResult<T>>;
+      run(): Promise<object>;
     };
-    all<T = Record<string, unknown>>(): Promise<D1PreparedResult<T>>;
+    all<T = D1Row>(): Promise<D1PreparedResult<T>>;
   };
 }
 
@@ -46,7 +58,7 @@ export function safeParseStringArray(raw: unknown): Array<string> {
     return [];
   }
   try {
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
   } catch {
     return [];
@@ -81,15 +93,78 @@ const M2M_SCOPE_RE = /^[a-z][a-z0-9_:-]{1,63}$/;
 const USER_ONLY_SCOPES = new Set(["openid", "profile", "email", "offline_access"]);
 
 /**
+ * Where a redirect URI is being registered (plans/native-apps.md, "Redirects for web clients").
+ * `local`: this Remy ID is a dev server on an http://localhost issuer (`isLocalRemyId`), where web
+ * clients may redirect to http loopback so apps can develop against it. Production (https) refuses
+ * those, except Claude Code's callbacks on the MCP connector's client (`clientId`).
+ */
+export interface RedirectContext {
+  local: boolean;
+  clientId?: string;
+}
+
+/** Production rules: what a caller without a request (tests, scripts) gets. */
+export const PRODUCTION_REDIRECTS: RedirectContext = { local: false };
+
+/** True for an http URL on localhost, 127.0.0.1 or [::1]: a local Remy ID (a dev server). */
+export function isLocalRemyId(url: string | null | undefined): boolean {
+  if (!url || !URL.canParse(url)) {
+    return false;
+  }
+  const parsed = new URL(url);
+  return parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+/**
+ * Claude Code's fixed callbacks (`claude mcp add --callback-port 33418`): the only http redirects a
+ * web client may use on a production Remy ID, and only on remy-id-mcp, which keeps its secret.
+ */
+export const MCP_LOOPBACK_REDIRECT_URIS: ReadonlyArray<string> = REMY_ID_MCP_REDIRECT_URIS.filter(
+  (uri) => uri.startsWith("http:"),
+);
+
+/**
+ * Whether a web client may redirect to this http:// URL. @better-auth/oauth-provider refuses http
+ * for web clients unless `allowInsecureRedirectUri` says yes (src/auth.ts passes this without a
+ * clientId; the authorize hook then keeps the MCP callbacks to remy-id-mcp), and registration asks
+ * the same through `validateRedirectUri`.
+ */
+export function webHttpRedirectAllowed(uri: string, context: RedirectContext): boolean {
+  if (!URL.canParse(uri)) {
+    return false;
+  }
+  const parsed = new URL(uri);
+  if (parsed.protocol !== "http:" || !LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return false;
+  }
+  if (context.local) {
+    return true;
+  }
+  return (
+    (context.clientId === undefined || context.clientId === REMY_ID_MCP_CLIENT_ID) &&
+    MCP_LOOPBACK_REDIRECT_URIS.includes(uri)
+  );
+}
+
+/** The registration refusal for an http loopback redirect on a web client of a production Remy ID. */
+export function webLoopbackRefusal(uri: string): string {
+  return `http://localhost redirect URIs work for web clients only on a local Remy ID (http://localhost). On this Remy ID use https://, or register the app as native (public PKCE): native apps may use http://127.0.0.1/<path>, where any port matches (RFC 8252 loopback rules, plans/native-apps.md): ${uri}`;
+}
+
+/**
  * RFC 8252 redirect URI validation (inspired by Authflared):
  * - Rejects fragments (#) and wildcards (*).
- * - Web (confidential) clients: https:// only (plus loopback http:// for local dev).
+ * - Web (confidential) clients: https:// only; http loopback only on a local Remy ID, plus Claude
+ *   Code's callbacks on remy-id-mcp (`webHttpRedirectAllowed`, the same rule sign-in applies).
  * - Native (public PKCE) clients: also allows lowercase reverse-DNS schemes with a path and no host
- *   (e.g. `net.ubuntusoftware.remy:/oauth-callback`).
+ *   (e.g. `net.ubuntusoftware.remysport:/oauth/callback`), and http loopback, where
+ *   @better-auth/oauth-provider lets the port vary at /oauth2/authorize; https loopback is refused.
+ *   plans/native-apps.md.
  */
 export function validateRedirectUri(
   raw: string,
   applicationType: AppClientType,
+  context: RedirectContext = PRODUCTION_REDIRECTS,
 ): { ok: true; uri: string } | { ok: false; reason: string } {
   const uri = raw.trim();
   if (!uri) {
@@ -115,11 +190,23 @@ export function validateRedirectUri(
   }
 
   if (scheme === "https:") {
+    // Native loopback is plain http on any port (RFC 8252 §7.3, §8.3); @better-auth/oauth-provider
+    // refuses https loopback for native clients too.
+    if (applicationType === "native" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return {
+        ok: false,
+        reason: `Native loopback redirect URIs use http://127.0.0.1/<path> (any port matches), not https: ${uri}`,
+      };
+    }
     return { ok: true, uri };
   }
 
   if (scheme === "http:") {
     if (LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+      // Native loopback: any port matches at sign-in. Web: only where sign-in would accept it.
+      if (applicationType !== "native" && !webHttpRedirectAllowed(uri, context)) {
+        return { ok: false, reason: webLoopbackRefusal(uri) };
+      }
       return { ok: true, uri };
     }
     return {
@@ -161,7 +248,13 @@ export function validateRedirectUri(
 export function validateClientCredentialsScopes(
   scopes: Array<string>,
 ): { ok: true; scopes: Array<string> } | { ok: false; reason: string } {
-  const unique = [...new Set(scopes.map((s) => s.trim()).filter(Boolean))];
+  const unique: Array<string> = [];
+  for (const raw of scopes) {
+    const scope = raw.trim();
+    if (scope && !unique.includes(scope)) {
+      unique.push(scope);
+    }
+  }
   if (unique.length === 0) {
     return { ok: false, reason: "Service clients must declare at least one narrow scope." };
   }

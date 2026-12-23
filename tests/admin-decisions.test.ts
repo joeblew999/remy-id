@@ -1,116 +1,41 @@
-// Behaviour tests for the admin decisions D2, D4, D5, D6 and D7 in plans/alignment.md, run against
+// Behaviour tests for the admin decisions D2, D4-D7, D11 and D12 in plans/alignment.md, run against
 // a real SQLite database built from the D1 migrations (node:sqlite behind a D1-shaped adapter), so
 // the SQL that runs on Cloudflare D1 is the SQL under test.
-import { readFileSync, readdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { call } from "@orpc/server";
+import { call, createRouterClient } from "@orpc/server";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import type { z } from "zod";
+import { ADMIN_CLI_ACTIONS, isUsageError } from "../cli/admin-commands";
+import type { CommandContext } from "../cli/admin-commands";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import { isAdminError } from "../src/lib/admin";
 import type { D1DatabaseLike } from "../src/lib/admin";
 import { listLauncherApps } from "../src/lib/apps";
 import { classifyAuditEvent, listAudit } from "../src/lib/audit";
-import { listClients, registerClient } from "../src/lib/clients";
+import {
+  CLIENT_DELETE_EFFECT,
+  MCP_CONNECTOR_CLIENT_ID,
+  clientDeleteBlocker,
+  clientSummary,
+} from "../src/lib/admin-catalog";
+import {
+  deleteClient,
+  deleteDisabledClient,
+  listClients,
+  registerClient,
+} from "../src/lib/clients";
 import { listKeys, pruneKeys, retireKey, serializeKeys } from "../src/lib/keys";
 import { setClientStaffOnly } from "../src/lib/policy";
+import { removeCommand } from "../src/lib/setup-checklist";
+import { REMY_ID_MCP_CLIENT_ID } from "../src/lib/setup-spec";
 import { listUsers, revokeUserSessions } from "../src/lib/users";
+import { asSession } from "./_callers";
+import { freshDb } from "./_d1";
+import type { SqlValue, SqliteDatabase } from "./_d1";
 
 const ADMIN = "admin@remy-id.test";
 const META = { ip: null, country: null, userAgent: null };
 const HOUR = 60 * 60 * 1000;
-
-const MIGRATIONS = new URL("../src/db/migrations/", import.meta.url);
-
-type SqlValue = null | number | bigint | string;
-type SqlRow = Record<string, SqlValue | Uint8Array>;
-
-// The type-aware linter does not load Node's types for tests/ (outside tsconfig "include"), so
-// node:fs and node:sqlite are error types there; these few lines are the only place they are touched.
-
-/** The slice of node:sqlite these tests use. */
-interface SqliteStatement {
-  get(...values: Array<SqlValue>): SqlRow | undefined;
-  all(...values: Array<SqlValue>): Array<SqlRow>;
-  run(...values: Array<SqlValue>): { changes: number | bigint };
-}
-interface SqliteDatabase {
-  exec(sql: string): void;
-  prepare(sql: string): SqliteStatement;
-}
-
-function openSqlite(): SqliteDatabase {
-  // oxlint-disable-next-line typescript/no-unsafe-call, typescript/no-unsafe-return -- see above
-  return new DatabaseSync(":memory:");
-}
-
-/** Every D1 migration's SQL, oldest first. */
-function migrationSql(): Array<string> {
-  // oxlint-disable-next-line typescript/no-unsafe-call -- see above
-  const names: Array<string> = readdirSync(MIGRATIONS);
-  return names
-    .filter((name) => name.endsWith(".sql"))
-    .sort()
-    .map((name): string => {
-      // oxlint-disable-next-line typescript/no-unsafe-call, typescript/no-unsafe-return -- see above
-      return readFileSync(new URL(name, MIGRATIONS), "utf8");
-    });
-}
-
-/** Fresh in-memory database with the production schema (every D1 migration, in order). */
-function freshDb(): { sqlite: SqliteDatabase; db: D1DatabaseLike } {
-  const sqlite = openSqlite();
-  sqlite.exec("PRAGMA foreign_keys = ON");
-  for (const sql of migrationSql()) {
-    for (const statement of sql.split("--> statement-breakpoint")) {
-      if (statement.trim()) {
-        sqlite.exec(statement);
-      }
-    }
-  }
-  return { sqlite, db: d1(sqlite) };
-}
-
-function toSqlValues(values: Array<unknown>): Array<SqlValue> {
-  return values.map((v) => {
-    if (v === null || typeof v === "number" || typeof v === "bigint" || typeof v === "string") {
-      return v;
-    }
-    if (typeof v === "boolean") {
-      return v ? 1 : 0;
-    }
-    throw new Error(`Unsupported bind value: ${String(v)}`);
-  });
-}
-
-/** The subset of the D1 API remy-id uses (prepare/bind/first/all/run), over node:sqlite. */
-function d1(sqlite: SqliteDatabase): D1DatabaseLike {
-  const bound = (query: string, raw: Array<unknown>) => {
-    const values = toSqlValues(raw);
-    return {
-      async first<T>(): Promise<T | null> {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test adapter, row shape is the caller's
-        return (sqlite.prepare(query).get(...values) ?? null) as T | null;
-      },
-      async all<T>(): Promise<{ results: Array<T> }> {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test adapter, row shape is the caller's
-        return { results: sqlite.prepare(query).all(...values) as Array<T> };
-      },
-      async run(): Promise<{ changes: number | bigint }> {
-        return sqlite.prepare(query).run(...values);
-      },
-    };
-  };
-  return {
-    prepare(query: string) {
-      return {
-        bind: (...values: Array<unknown>) => bound(query, values),
-        all: <T>() => bound(query, []).all<T>(),
-      };
-    },
-  };
-}
 
 function insertUser(sqlite: SqliteDatabase, id: string, email: string, createdAt = Date.now()) {
   sqlite
@@ -508,14 +433,312 @@ describe("D7: summaries and search are exact beyond the old 250/500-row windows"
   });
 });
 
+describe("D12: clients.delete over oRPC (Web, CLI and MCP clients_delete call this)", () => {
+  it("refuses active (BAD_REQUEST), unknown (NOT_FOUND) and the MCP client; deletes a disabled one", async () => {
+    insertUser(sqlite, "u1", "one@example.test");
+    insertUser(sqlite, "u2", "two@example.test");
+    await clientWithGrants("app");
+    await clientWithGrants(REMY_ID_MCP_CLIENT_ID);
+    const context = asSession(ADMIN, { ADMIN_EMAILS: ADMIN, DB: db });
+    const del = (clientId: string) => call(router.clients.delete, { clientId }, { context });
+
+    await expect(del("app")).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: clientDeleteBlocker({ clientId: "app", disabled: false }),
+    });
+    await expect(del("nope")).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Client not found: nope",
+    });
+
+    for (const clientId of ["app", REMY_ID_MCP_CLIENT_ID]) {
+      await call(router.clients.update, { clientId, disabled: true }, { context });
+    }
+    await expect(del(REMY_ID_MCP_CLIENT_ID)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(clientRows(REMY_ID_MCP_CLIENT_ID).oauthClient).toBe(1);
+
+    expect(await del("app")).toEqual({
+      ok: true,
+      clientId: "app",
+      name: "App app",
+      accessTokens: 2,
+      refreshTokens: 2,
+      consents: 1,
+    });
+    expect(clientRows("app")).toEqual(NONE_LEFT);
+    expect((await listClients(db)).clients.map((c) => c.clientId)).toEqual([REMY_ID_MCP_CLIENT_ID]);
+  });
+});
+
+/**
+ * Runs `bun run admin clients delete <clientId> [--yes]` through a real oRPC client over the
+ * in-memory database (the CLI's own procedures, no HTTP).
+ */
+async function runCliDelete(clientId: string, flagNames: Array<string>) {
+  const lines: Array<string> = [];
+  const ctx: CommandContext = {
+    rpc: createRouterClient(router, {
+      context: asSession(ADMIN, { ADMIN_EMAILS: ADMIN, DB: db }),
+    }),
+    args: [clientId],
+    flags: new Map(flagNames.map((name) => [name, ["true"]])),
+    json: false,
+    print: (line) => lines.push(line),
+  };
+  const error: unknown = await ADMIN_CLI_ACTIONS["clients delete"].run(ctx).then(
+    () => null,
+    (error_: unknown) => error_,
+  );
+  return { lines, error };
+}
+
+describe("D12: bun run admin clients delete", () => {
+  beforeEach(() => {
+    insertUser(sqlite, "u1", "one@example.test");
+    insertUser(sqlite, "u2", "two@example.test");
+  });
+
+  it("refuses an active client and points to Disable, even with --yes", async () => {
+    await clientWithGrants("app");
+    const { error } = await runCliDelete("app", ["yes"]);
+    expect(isUsageError(error)).toBe(true);
+    expect(String(error)).toContain("Disable app first");
+    expect(String(error)).toContain("bun run admin clients disable app");
+    expect(clientRows("app").oauthClient).toBe(1);
+  });
+
+  it("refuses without --yes, printing what Delete does; deletes with --yes", async () => {
+    await clientWithGrants("app");
+    sqlite.prepare("UPDATE oauthClient SET disabled = 1 WHERE clientId = 'app'").run();
+
+    const dry = await runCliDelete("app", []);
+    expect(isUsageError(dry.error)).toBe(true);
+    expect(String(dry.error)).toContain(CLIENT_DELETE_EFFECT);
+    expect(String(dry.error)).toContain("bun run admin clients delete app --yes");
+    expect(clientRows("app").oauthClient).toBe(1);
+
+    const done = await runCliDelete("app", ["yes"]);
+    expect(done.error).toBeNull();
+    expect(done.lines[0]).toBe(
+      "ok   Delete: App app (app) — removed 2 access tokens, 2 refresh tokens and 1 consent.",
+    );
+    expect(done.lines[1]).toContain(CLIENT_DELETE_EFFECT);
+    expect(clientRows("app")).toEqual(NONE_LEFT);
+  });
+
+  it("refuses the MCP connector's client and unknown ids", async () => {
+    await clientWithGrants(REMY_ID_MCP_CLIENT_ID);
+    sqlite.prepare("UPDATE oauthClient SET disabled = 1").run();
+    const mcp = await runCliDelete(REMY_ID_MCP_CLIENT_ID, ["yes"]);
+    expect(String(mcp.error)).toContain("bun run setup mcp -- --remove");
+    expect(clientRows(REMY_ID_MCP_CLIENT_ID).oauthClient).toBe(1);
+    // Active, it is still refused for being setup's, never with a hint to disable it.
+    sqlite.prepare("UPDATE oauthClient SET disabled = 0").run();
+    const active = await runCliDelete(REMY_ID_MCP_CLIENT_ID, ["yes"]);
+    expect(String(active.error)).toContain("bun run setup mcp -- --remove");
+    expect(String(active.error)).not.toContain("clients disable");
+    expect(String((await runCliDelete("nope", ["yes"])).error)).toContain("Client not found: nope");
+  });
+});
+
 describe("oRPC procedures surface the new errors with the right codes", () => {
   it("keys.retire on an unknown key is NOT_FOUND", async () => {
     await expect(
       call(
         router.keys.retire,
         { keyId: "missing" },
-        { context: { userEmail: ADMIN, env: { ADMIN_EMAILS: ADMIN, DB: db } } },
+        { context: asSession(ADMIN, { ADMIN_EMAILS: ADMIN, DB: db }) },
       ),
     ).rejects.toMatchObject({ code: "NOT_FOUND", message: "Signing key not found: missing" });
+  });
+});
+
+describe("D11: each client row says where it sends people", () => {
+  const web = { applicationType: "web" as const, clientCredentialsScopes: [] };
+  it("web: distinct redirect hosts (with port), comma-separated", () => {
+    expect(
+      clientSummary({
+        ...web,
+        redirectUris: [
+          "https://remy-workforce.gedw99.workers.dev/api/auth/callback/remy-id",
+          "https://remy-workforce.gedw99.workers.dev/other",
+          "http://localhost:5173/api/auth/callback/remy-id",
+        ],
+      }),
+    ).toBe("remy-workforce.gedw99.workers.dev, localhost:5173");
+    expect(clientSummary({ ...web, redirectUris: [] })).toBe("");
+  });
+
+  it("native: the redirect URI itself; service: its scopes", () => {
+    expect(
+      clientSummary({
+        applicationType: "native",
+        redirectUris: ["net.ubuntusoftware.remy:/oauth/callback"],
+        clientCredentialsScopes: [],
+      }),
+    ).toBe("net.ubuntusoftware.remy:/oauth/callback");
+    expect(
+      clientSummary({
+        applicationType: "service",
+        redirectUris: [],
+        clientCredentialsScopes: ["audit:read", "users:read"],
+      }),
+    ).toBe("audit:read users:read");
+  });
+});
+
+/** A client with one user's tokens, a consent, a resource link and a staff-only policy. */
+async function clientWithGrants(clientId: string) {
+  await register(db, {
+    clientId,
+    name: `App ${clientId}`,
+    redirectUris: [`https://${clientId}.example.test/cb`],
+    staffOnly: true,
+  });
+  insertTokens(sqlite, `${clientId}-1`, "u1", clientId);
+  insertTokens(sqlite, `${clientId}-2`, "u2", clientId);
+  sqlite
+    .prepare(
+      "INSERT INTO oauthConsent (id, clientId, userId, scopes, createdAt, updatedAt) VALUES (?, ?, 'u1', '[]', 0, 0)",
+    )
+    .run(`consent-${clientId}`, clientId);
+  sqlite
+    .prepare(
+      "INSERT OR IGNORE INTO oauthResource (id, identifier, name) VALUES ('res', 'https://api.example.test', 'API')",
+    )
+    .run();
+  sqlite
+    .prepare(
+      "INSERT INTO oauthClientResource (id, clientId, resourceId) VALUES (?, ?, 'https://api.example.test')",
+    )
+    .run(`link-${clientId}`, clientId);
+}
+
+/** Rows left in every table that holds rows for this client. */
+function clientRows(clientId: string): Record<string, number> {
+  const tables = [
+    "oauthAccessToken",
+    "oauthRefreshToken",
+    "oauthConsent",
+    "oauthClientResource",
+    "client_policy",
+    "oauthClient",
+  ];
+  return Object.fromEntries(
+    tables.map((table) => [
+      table,
+      countRows(sqlite, `SELECT COUNT(*) AS n FROM ${table} WHERE clientId = ?`, clientId),
+    ]),
+  );
+}
+
+const NONE_LEFT = {
+  oauthAccessToken: 0,
+  oauthRefreshToken: 0,
+  oauthConsent: 0,
+  oauthClientResource: 0,
+  client_policy: 0,
+  oauthClient: 0,
+};
+
+describe("D12: Delete removes a disabled client and everything hanging off it", () => {
+  beforeEach(() => {
+    insertUser(sqlite, "u1", "one@example.test");
+    insertUser(sqlite, "u2", "two@example.test");
+  });
+
+  it("deleteClient removes the client's rows in every table, only for that client, and audits", async () => {
+    await clientWithGrants("gone");
+    await clientWithGrants("kept");
+    expect(clientRows("gone")).toEqual({
+      oauthAccessToken: 2,
+      oauthRefreshToken: 2,
+      oauthConsent: 1,
+      oauthClientResource: 1,
+      client_policy: 1,
+      oauthClient: 1,
+    });
+    const removed = await deleteClient(db, "gone", ADMIN, META, "test detail");
+    expect(removed).toEqual({ accessTokens: 2, refreshTokens: 2, consents: 1 });
+    expect(clientRows("gone")).toEqual(NONE_LEFT);
+    expect(clientRows("kept").oauthAccessToken).toBe(2);
+    expect(clientRows("kept").oauthClient).toBe(1);
+    expect(await deleteClient(db, "gone", ADMIN, META, "again")).toBeNull();
+
+    const { events } = await listAudit(db, { search: "test detail" });
+    expect(events[0]).toMatchObject({
+      action: "client.deleted",
+      actorEmail: ADMIN,
+      target: "gone",
+      detail: "test detail",
+    });
+  });
+
+  it("refuses an active client with the shared message, then deletes it once disabled", async () => {
+    await clientWithGrants("app");
+    const active = await adminError(deleteDisabledClient(db, "app", ADMIN, META));
+    expect(active).toMatchObject({
+      adminStatus: 400,
+      message: "Disable app first — Disable is the reversible off switch; Delete is the cleanup.",
+    });
+    expect(clientRows("app").oauthClient).toBe(1);
+
+    sqlite.prepare("UPDATE oauthClient SET disabled = 1 WHERE clientId = 'app'").run();
+    const result = await deleteDisabledClient(db, "app", ADMIN, META);
+    expect(result).toEqual({
+      ok: true,
+      clientId: "app",
+      name: "App app",
+      accessTokens: 2,
+      refreshTokens: 2,
+      consents: 1,
+    });
+    expect(clientRows("app")).toEqual(NONE_LEFT);
+    const { events } = await listAudit(db, { search: "Deleted web client" });
+    expect(events[0].detail).toBe(
+      "Deleted web client App app: 2 access tokens, 2 refresh tokens and 1 consent removed",
+    );
+    expect(await adminError(deleteDisabledClient(db, "app", ADMIN, META))).toMatchObject({
+      adminStatus: 404,
+      message: "Client not found: app",
+    });
+  });
+
+  it("refuses the MCP connector's client, even disabled, and points to setup", async () => {
+    expect(MCP_CONNECTOR_CLIENT_ID).toBe(REMY_ID_MCP_CLIENT_ID);
+    await clientWithGrants(REMY_ID_MCP_CLIENT_ID);
+    sqlite.prepare("UPDATE oauthClient SET disabled = 1").run();
+    const error = await adminError(deleteDisabledClient(db, REMY_ID_MCP_CLIENT_ID, ADMIN, META));
+    expect(error).toMatchObject({ adminStatus: 400 });
+    expect(String(error)).toContain(removeCommand("mcp") ?? "missing");
+    expect(clientDeleteBlocker({ clientId: REMY_ID_MCP_CLIENT_ID, disabled: true })).toContain(
+      "bun run setup mcp -- --remove",
+    );
+    expect(clientRows(REMY_ID_MCP_CLIENT_ID).oauthClient).toBe(1);
+  });
+
+  it("setup.remove mcp still deletes the MCP client with its rows (same deleteClient)", async () => {
+    await clientWithGrants(REMY_ID_MCP_CLIENT_ID);
+    const context = asSession(ADMIN, { ADMIN_EMAILS: ADMIN, DB: db });
+    const removed = await call(router.setup.remove, { id: "mcp" }, { context });
+    expect(removed).toMatchObject({
+      id: "mcp",
+      outcome: "removed",
+      command: "bun run setup mcp -- --remove",
+    });
+    expect(clientRows(REMY_ID_MCP_CLIENT_ID)).toEqual(NONE_LEFT);
+    const { events } = await listAudit(db, { search: REMY_ID_MCP_CLIENT_ID });
+    expect(events[0]).toMatchObject({
+      action: "client.deleted",
+      detail: "Removed the MCP connector client (setup remove)",
+    });
+    expect((await call(router.setup.remove, { id: "mcp" }, { context })).outcome).toBe("absent");
+  });
+
+  it("says what Delete does in one shared sentence", () => {
+    expect(CLIENT_DELETE_EFFECT).toContain("tokens and consents");
+    expect(CLIENT_DELETE_EFFECT).toContain("signed out");
+    expect(CLIENT_DELETE_EFFECT).toContain("can't be undone");
+    expect(CLIENT_DELETE_EFFECT).toContain("new client secret");
   });
 });

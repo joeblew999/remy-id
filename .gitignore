@@ -8,3 +8,7 @@ dist/
 .wrangler/
 .void/
 .cloudflare/
+# Compiled by Paraglide from messages/*.json (`bun run messages`, also run by postinstall/build/check).
+src/paraglide/
+# The inlang SDK's plugin and compiler cache, written beside the project.
+project.inlang/cache/

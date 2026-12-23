@@ -84,11 +84,11 @@ export const SETUP_ITEMS = [
     removeKeys: ["BETTER_AUTH_SECRET", "ADMIN_EMAILS"],
     removeLabel: "Remove",
     removeNote:
-      "Deletes BETTER_AUTH_SECRET and ADMIN_EMAILS from the Worker (and NodeWarden, unless --keep-vault). The Worker then refuses every request: everyone is signed out, and sign-in, the admin pages, MCP and the signed CLI are down until they are back. With --keep-vault, bun run setup secrets -- --sync restores the same values (sessions survive); otherwise bun run setup secrets makes a new secret and asks for ADMIN_EMAILS.",
+      "Deletes BETTER_AUTH_SECRET and ADMIN_EMAILS from the Worker (and NodeWarden, unless --keep-vault). Until they are back the Worker refuses every request: sign-in, the admin pages, MCP and the signed CLI are down. With --keep-vault, bun run setup secrets -- --sync restores the same values and nothing else changes. Otherwise bun run setup secrets makes a NEW secret and asks for ADMIN_EMAILS: everyone is signed out, and every signing key is expired first (they are encrypted with the old secret), so new tokens get a new key while /jwks keeps the old public keys for 30 days. OAuth clients keep working (their secrets are stored as hashes): no app needs a new client secret.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Run bun run setup secrets -- --sync if NodeWarden kept the values (--keep-vault), otherwise bun run setup secrets.",
+      "Run bun run setup secrets -- --sync if NodeWarden kept the values (--keep-vault): nothing else changes. Otherwise bun run setup secrets: a new secret signs everyone out and expires every signing key first; OAuth clients keep working.",
   },
   {
     id: "turnstile",
@@ -128,14 +128,15 @@ export const SETUP_ITEMS = [
     command: "bun run setup apple",
     nextTitle: "Connect Sign in with Apple (optional)",
     removeVia: "terminal",
-    removeKeys: ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
+    removeKeys: ["APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"],
+    optionalKeys: ["APPLE_BUNDLE_IDS"],
     removeLabel: "Remove",
     removeNote:
-      "Removes the Services ID and revokes the Sign in with Apple key in Apple Developer, then removes both values from the Worker and NodeWarden; the Apple button disappears.",
+      "Removes the Services ID and revokes the Sign in with Apple key in Apple Developer (the terminal waits until Apple refuses the Services ID), then removes the Services ID, Team ID, Key ID, key and any app bundle IDs from the Worker and NodeWarden; the Apple button disappears.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Its Services ID and signed secret go to Worker secrets and NodeWarden: run the wizard in a terminal.",
+      "Its Services ID, Team ID, Key ID and .p8 key go to Worker secrets and NodeWarden: run the wizard in a terminal (with NodeWarden's copy kept, --sync puts them back).",
   },
   {
     id: "mcp",
@@ -163,8 +164,10 @@ interface SetupItemSpec<Id extends string> {
   command: string | null;
   nextTitle: string | null;
   removeVia: SetupRemoveVia;
-  /** Worker secret / NodeWarden names the terminal removes. */
+  /** Worker secret / NodeWarden names the terminal removes (all needed for the item to work). */
   removeKeys: ReadonlyArray<string>;
+  /** Names the item may also have set (removed with it, but not needed to restore it). */
+  optionalKeys?: ReadonlyArray<string>;
   /** Web button label for removal ("Turn off" for a switch). */
   removeLabel: string;
   removeNote: string;

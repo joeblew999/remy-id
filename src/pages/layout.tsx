@@ -2,8 +2,13 @@ import "./app.css";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
-import type { MeResponse } from "../contract";
+import { LanguagePicker } from "../components/LanguagePicker";
+import type { AccountMe } from "../contract/account";
+import { m } from "../lib/i18n";
+import type { Locale } from "../lib/locale";
+import { rpc } from "../lib/rpc-client";
 import { cn } from "../lib/utils";
+import { loadViewer } from "../lib/viewer";
 
 export function BrandMark() {
   return (
@@ -14,16 +19,11 @@ export function BrandMark() {
 }
 
 // "loading" renders no links (the bar keeps its height, so nothing jumps); "unknown" means
-// /api/me failed, so fall back to showing every link rather than hiding any.
+// account.me failed, so fall back to showing every link rather than hiding any.
 type Viewer = "loading" | "unknown" | "signed-out" | "member" | "admin";
 
-async function loadMe(): Promise<MeResponse | null> {
-  const res = await fetch("/api/me", { headers: { accept: "application/json" } });
-  if (!res.ok) {
-    return null;
-  }
-  const me: MeResponse = await res.json();
-  return me;
+async function loadMe(): Promise<AccountMe | null> {
+  return loadViewer().catch(() => null);
 }
 
 function useViewer(): Viewer {
@@ -88,12 +88,28 @@ function NavLink({
   );
 }
 
+/** Signed in, a language picked here becomes the account's too (the `locale` claim apps get). */
+async function saveAccountLocale(locale: Locale): Promise<void> {
+  await rpc.account.setLocale({ locale });
+}
+
 export default function Layout({ children }: { children: ReactNode }) {
   const viewer = useViewer();
   const path = usePathname();
   const showSignIn = viewer === "signed-out" && path !== "/sign-in";
   const showAccount = viewer === "member" || viewer === "admin" || viewer === "unknown";
   const showAdmin = viewer === "admin" || viewer === "unknown";
+  // Staff pages stay in English (plans/languages.md), so no picker there; /sign-in and /account
+  // have their own. Not before the path is known (server render), so it never flashes up there.
+  const showPicker =
+    path !== "" &&
+    !(
+      path === "/admin" ||
+      path.startsWith("/admin/") ||
+      path === "/sign-in" ||
+      path === "/account"
+    );
+  const signedIn = viewer === "member" || viewer === "admin";
 
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
@@ -105,29 +121,38 @@ export default function Layout({ children }: { children: ReactNode }) {
           <BrandMark />
           <span className="text-sm font-semibold tracking-tight">Remy ID</span>
         </a>
-        <nav className="flex items-center gap-1" aria-label="Primary">
-          {showSignIn ? (
-            <NavLink href="/sign-in" current={false}>
-              Sign in
-            </NavLink>
+        <div className="flex min-w-0 items-center gap-1">
+          {showPicker ? (
+            <LanguagePicker
+              variant="compact"
+              save={signedIn ? saveAccountLocale : undefined}
+              className="hidden sm:inline-flex"
+            />
           ) : null}
-          {showAccount ? (
-            <NavLink href="/account" current={path === "/account"}>
-              Account
-            </NavLink>
-          ) : null}
-          {showAdmin ? (
-            <NavLink href="/admin/setup" current={path.startsWith("/admin")}>
-              Admin
-            </NavLink>
-          ) : null}
-        </nav>
+          <nav className="flex items-center gap-1" aria-label={m.nav_main()}>
+            {showSignIn ? (
+              <NavLink href="/sign-in" current={false}>
+                {m.sign_in()}
+              </NavLink>
+            ) : null}
+            {showAccount ? (
+              <NavLink href="/account" current={path === "/account"}>
+                {m.nav_account()}
+              </NavLink>
+            ) : null}
+            {showAdmin ? (
+              <NavLink href="/admin/setup" current={path.startsWith("/admin")}>
+                {m.nav_admin()}
+              </NavLink>
+            ) : null}
+          </nav>
+        </div>
       </header>
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
         {children}
       </main>
       <footer className="border-t border-border px-4 py-4 text-xs text-muted-foreground sm:px-6">
-        Remy ID · Shared OIDC sign-in
+        Remy ID · {m.footer_tagline()}
       </footer>
     </div>
   );

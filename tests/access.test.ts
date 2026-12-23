@@ -1,0 +1,339 @@
+// Every procedure × every kind of caller (plans/scopes.md): the access rule each procedure declares
+// on the contract (src/contract/access.ts), the scopes each caller holds (src/lib/access.ts) and the
+// `authorize` middleware every router runs (src/app/rpc.ts), checked end to end with `call()`.
+import { oc } from "@orpc/contract";
+import { call, implement } from "@orpc/server";
+import { describe, expect, it } from "vite-plus/test";
+import { z } from "zod";
+import { router } from "../src/app/router";
+import { authorize } from "../src/app/rpc";
+import type { RpcContext } from "../src/app/rpc";
+import { getAccessRule } from "../src/contract/access";
+import type { AccessRule } from "../src/contract/access";
+import { contractProcedures } from "../src/lib/mcp-tools";
+import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../src/lib/scopes";
+import type { Scope } from "../src/lib/scopes";
+import { asAnonymous, asLegacyHmac, asSession, asSignedCli, asToken } from "./_callers";
+
+const ADMIN = "admin@remy-id.test";
+const MEMBER = "member@example.test";
+/** No DB: a caller that gets past authorize stops at "Database binding unavailable". */
+const ENV = { ADMIN_EMAILS: ADMIN, BETTER_AUTH_SECRET: "test-only" };
+
+/** plans/scopes.md's table, pinned: a rule that changes must change here too. */
+const PLAN_RULES: Record<string, string> = {
+  "account.me": "anonymous",
+  "account.profile.update": "account:write",
+  "account.setLocale": "account:write",
+  "public.config": "anonymous",
+  "account.apps": "account:read",
+  "account.grants.list": "account:read",
+  "account.grants.revoke": "account:write",
+  "account.sessions.list": "account:read",
+  "account.sessions.revoke": "account:write",
+  "account.sessions.revokeOthers": "account:write",
+  "account.delete": "account:write",
+  "setup.status": "anonymous (full view: setup:read)",
+  "setup.remove": "setup:remove",
+  "setup.restore": "setup:write",
+  "clients.list": "clients:read",
+  "clients.register": "clients:write",
+  "clients.update": "clients:write",
+  "clients.delete": "clients:delete",
+  "users.list": "users:read",
+  "users.revokeSessions": "users:revoke",
+  "users.disable": "users:disable",
+  "users.enable": "users:disable",
+  "users.delete": "users:delete",
+  "audit.list": "audit:read",
+  "audit.prune": "audit:prune",
+  "audit.notices": "audit:read",
+  "keys.list": "keys:read",
+  "keys.retire": "keys:write",
+  "keys.prune": "keys:prune",
+};
+
+function describeRule(rule: AccessRule | undefined): string {
+  if (!rule) {
+    return "none";
+  }
+  if (rule.kind === "scope") {
+    return rule.scope;
+  }
+  return rule.fullView ? `anonymous (full view: ${rule.fullView})` : "anonymous";
+}
+
+/** Valid input for every procedure, so access (not validation) is what gets exercised. */
+const SAMPLE_INPUT: Record<string, Readonly<Record<string, string | ReadonlyArray<string>>>> = {
+  "account.me": {},
+  "account.profile.update": { name: "Somchai" },
+  "account.setLocale": { locale: "th" },
+  "public.config": {},
+  "account.apps": {},
+  "account.grants.list": {},
+  "account.grants.revoke": { clientId: "x" },
+  "account.sessions.list": {},
+  "account.sessions.revoke": { sessionId: "s" },
+  "account.sessions.revokeOthers": {},
+  "account.delete": { confirm: "someone@example.test" },
+  "setup.status": {},
+  "setup.remove": { id: "mcp" },
+  "setup.restore": { id: "email-otp" },
+  "clients.list": {},
+  "clients.register": { name: "x", redirectUris: ["https://x.example.test/cb"] },
+  "clients.update": { clientId: "x" },
+  "clients.delete": { clientId: "x" },
+  "users.list": {},
+  "users.revokeSessions": { userId: "u" },
+  "users.disable": { userId: "u" },
+  "users.enable": { userId: "u" },
+  "users.delete": { userId: "u" },
+  "audit.list": {},
+  "audit.prune": {},
+  "audit.notices": {},
+  "keys.list": {},
+  "keys.retire": { keyId: "k" },
+  "keys.prune": {},
+};
+
+type CallableProcedure = Parameters<typeof call>[0];
+
+/** Router procedures by dotted path, walked from the assembled router. */
+function routerProcedures(node: unknown, path: Array<string> = []): Map<string, CallableProcedure> {
+  const out = new Map<string, CallableProcedure>();
+  if (typeof node !== "object" || node === null) {
+    return out;
+  }
+  if ("~orpc" in node) {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- walked from the typed router
+    out.set(path.join("."), node as CallableProcedure);
+    return out;
+  }
+  const entries: Array<[string, unknown]> = Object.entries(node);
+  for (const [key, child] of entries) {
+    for (const [childPath, found] of routerProcedures(child, [...path, key])) {
+      out.set(childPath, found);
+    }
+  }
+  return out;
+}
+
+const ROUTER_PROCEDURES = routerProcedures(router);
+
+function procedure(path: string): CallableProcedure {
+  const found = ROUTER_PROCEDURES.get(path);
+  if (!found) {
+    throw new Error(`No router procedure at ${path}`);
+  }
+  return found;
+}
+
+type Outcome = "ok" | "UNAUTHORIZED" | "FORBIDDEN";
+
+interface CallerCase {
+  name: string;
+  context: RpcContext;
+  /** The scopes plans/scopes.md says this caller holds. */
+  holds: ReadonlyArray<Scope>;
+  /** What a caller without the scope gets, for an admin scope and an account scope. */
+  deniedAdmin: Outcome;
+  deniedSelf: Outcome;
+}
+
+const CALLERS: ReadonlyArray<CallerCase> = [
+  {
+    name: "anonymous",
+    context: asAnonymous(ENV),
+    holds: [],
+    deniedAdmin: "UNAUTHORIZED",
+    deniedSelf: "UNAUTHORIZED",
+  },
+  {
+    name: "browser session, not staff",
+    context: asSession(MEMBER, ENV),
+    holds: ["account:read", "account:write"],
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "FORBIDDEN",
+  },
+  {
+    name: "browser session, staff",
+    context: asSession(ADMIN, ENV),
+    holds: ["account:read", "account:write", ...ADMIN_SCOPES],
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "FORBIDDEN",
+  },
+  {
+    name: "signed CLI",
+    context: asSignedCli(ENV),
+    holds: ADMIN_SCOPES,
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "UNAUTHORIZED",
+  },
+  {
+    name: "legacy HMAC",
+    context: asLegacyHmac(ENV),
+    holds: ["clients:write"],
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "UNAUTHORIZED",
+  },
+  {
+    name: "MCP token, staff, every token scope",
+    context: asToken(ADMIN, ["openid", ...BEARER_SCOPES], ENV),
+    holds: BEARER_SCOPES,
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "UNAUTHORIZED",
+  },
+  {
+    name: "MCP token, staff, asks for scopes it may not carry",
+    // Never-on-token scopes in the token's scope list grant nothing.
+    context: asToken(ADMIN, ["openid", "clients:write", "keys:prune", "account:read"], ENV),
+    holds: [],
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "UNAUTHORIZED",
+  },
+  {
+    name: "MCP token, user no longer staff",
+    context: asToken(MEMBER, ["openid", ...BEARER_SCOPES], ENV),
+    holds: [],
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "UNAUTHORIZED",
+  },
+];
+
+/** What plans/scopes.md says `caller` gets from a procedure with `rule`. */
+function expected(rule: AccessRule, caller: CallerCase): Outcome {
+  if (rule.kind === "anonymous" || caller.holds.includes(rule.scope)) {
+    return "ok";
+  }
+  return SCOPES[rule.scope].holder === "self" ? caller.deniedSelf : caller.deniedAdmin;
+}
+
+/** "ok" when the caller got past authorize (to the handler, or to the missing database). */
+async function outcome(path: string, context: RpcContext): Promise<string> {
+  try {
+    await call(procedure(path), SAMPLE_INPUT[path], { context });
+    return "ok";
+  } catch (error: unknown) {
+    if (typeof error !== "object" || error === null || !("code" in error)) {
+      throw error;
+    }
+    const message = "message" in error ? String(error.message) : "";
+    if (error.code === "INTERNAL_SERVER_ERROR" && message === "Database binding unavailable") {
+      return "ok";
+    }
+    return String(error.code);
+  }
+}
+
+const PATHS = contractProcedures().map((p) => p.path);
+const RULES = new Map(contractProcedures().map((p) => [p.path, getAccessRule(p.procedure)]));
+
+describe("access rules", () => {
+  it("are plans/scopes.md's table, for every procedure", () => {
+    expect(Object.keys(PLAN_RULES).sort()).toEqual([...PATHS].sort());
+    expect(Object.keys(SAMPLE_INPUT).sort()).toEqual([...PATHS].sort());
+    for (const path of PATHS) {
+      expect(describeRule(RULES.get(path)), path).toBe(PLAN_RULES[path]);
+    }
+  });
+
+  it("let every kind of caller do exactly what its scopes allow", async () => {
+    for (const caller of CALLERS) {
+      for (const path of PATHS) {
+        const rule = RULES.get(path);
+        if (!rule) {
+          throw new Error(`${path} has no rule`);
+        }
+        expect(await outcome(path, caller.context), `${caller.name} → ${path}`).toBe(
+          expected(rule, caller),
+        );
+      }
+    }
+  });
+
+  it("say what is missing to a token, and why to everyone else", async () => {
+    await expect(
+      call(
+        procedure("clients.delete"),
+        { clientId: "x" },
+        {
+          context: asToken(ADMIN, ["clients:read"], ENV),
+        },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Missing scope: clients:delete" });
+    await expect(
+      call(procedure("clients.list"), {}, { context: asToken(MEMBER, ["clients:read"], ENV) }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Admin access required" });
+    await expect(
+      call(procedure("users.list"), {}, { context: asSession(MEMBER, ENV) }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Admin access required" });
+    await expect(
+      call(procedure("users.list"), {}, { context: asAnonymous(ENV) }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED", message: "Sign in required" });
+    await expect(
+      call(procedure("users.list"), {}, { context: asLegacyHmac(ENV) }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Missing scope: users:read" });
+  });
+});
+
+/** A request another site's page makes to the procedure (the browser adds its Origin). */
+function foreign(path: string): Request {
+  return new Request(`http://localhost/api/rpc/${path.replaceAll(".", "/")}`, {
+    method: "POST",
+    headers: { origin: "https://evil.example" },
+  });
+}
+
+describe("CSRF", () => {
+  it("refuses a browser session's writes from another site, never its reads", async () => {
+    for (const path of PATHS) {
+      const rule = RULES.get(path);
+      const write = rule?.kind === "scope" && SCOPES[rule.scope].kind !== "read";
+      const result = await outcome(path, asSession(ADMIN, ENV, { request: foreign(path) }));
+      expect(result, path).toBe(write ? "FORBIDDEN" : "ok");
+    }
+  });
+
+  it("does not apply to callers whose credential a browser can't send by itself", async () => {
+    for (const path of ["setup.remove", "clients.delete", "keys.prune"]) {
+      const signed = asSignedCli(ENV, foreign(path));
+      expect(await outcome(path, signed), path).toBe("ok");
+      const token = { ...asToken(ADMIN, BEARER_SCOPES, ENV), request: foreign(path) };
+      const tokenOutcome = await outcome(path, token);
+      const rule = RULES.get(path);
+      const scope = rule?.kind === "scope" ? rule.scope : null;
+      const carried = BEARER_SCOPES.some((s) => s === scope);
+      expect(tokenOutcome, path).toBe(carried ? "ok" : "FORBIDDEN");
+    }
+  });
+});
+
+describe("authorize", () => {
+  it("refuses a procedure without an access rule (default deny)", async () => {
+    const bare = { probe: oc.input(z.object({})).output(z.object({ ok: z.boolean() })) };
+    const probe = implement(bare)
+      .$context<RpcContext>()
+      .use(authorize)
+      .probe.handler(() => ({ ok: true }));
+    await expect(call(probe, {}, { context: asSignedCli(ENV) })).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "This procedure has no access rule",
+    });
+  });
+
+  it("runs exactly once, first, on every procedure of the assembled router", () => {
+    expect(ROUTER_PROCEDURES.size).toBe(PATHS.length);
+    for (const [path, found] of ROUTER_PROCEDURES) {
+      const internals = found["~orpc"];
+      const middlewares =
+        "orderedMiddlewares" in internals && Array.isArray(internals.orderedMiddlewares)
+          ? internals.orderedMiddlewares.map((entry: { middleware: unknown }) => entry.middleware)
+          : [];
+      expect(
+        middlewares.filter((m) => m === authorize),
+        path,
+      ).toHaveLength(1);
+      expect(middlewares[0], path).toBe(authorize);
+    }
+  });
+});

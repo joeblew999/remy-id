@@ -78,7 +78,20 @@ if (status.nextAction) {
   say(`   Next: ${status.nextAction.title} -> ${status.nextAction.command}`);
 }
 
-// Verify live MCP endpoint (/api/mcp) exposes setup_status as a valid JSON-RPC tool.
+// Verify RFC 9728 OAuth protected resource metadata and that /api/mcp rejects unauthenticated calls.
+const prmRes = await fetch(`${base}/.well-known/oauth-protected-resource`);
+if (!prmRes.ok) {
+  throw new Error(`/.well-known/oauth-protected-resource failed: ${prmRes.status}`);
+}
+const prm = (await prmRes.json()) as {
+  resource?: string;
+  authorization_servers?: Array<string>;
+};
+if (!prm.resource || !prm.authorization_servers?.length) {
+  throw new Error(`Invalid protected resource metadata: ${JSON.stringify(prm)}`);
+}
+say(`OK /.well-known/oauth-protected-resource: ${prm.resource}`);
+
 const mcpRes = await fetch(`${base}/api/mcp`, {
   method: "POST",
   headers: {
@@ -92,14 +105,11 @@ const mcpRes = await fetch(`${base}/api/mcp`, {
     params: {},
   }),
 });
-if (!mcpRes.ok) {
-  throw new Error(`/api/mcp tools/list failed: ${mcpRes.status} ${await mcpRes.text()}`);
+if (mcpRes.status !== 401) {
+  throw new Error(`/api/mcp must return 401 when unauthenticated (got: ${mcpRes.status})`);
 }
-const mcpBody = (await mcpRes.json()) as {
-  result?: { tools?: Array<{ name: string }> };
-};
-const toolNames = (mcpBody.result?.tools ?? []).map((t) => t.name);
-if (!toolNames.includes("setup_status")) {
-  throw new Error(`/api/mcp missing setup_status tool (got: ${toolNames.join(", ")})`);
+const wwwAuth = mcpRes.headers.get("www-authenticate") ?? "";
+if (!wwwAuth.includes("resource_metadata=")) {
+  throw new Error(`/api/mcp 401 missing WWW-Authenticate resource_metadata header: ${wwwAuth}`);
 }
-say(`OK /api/mcp tools: ${toolNames.join(", ")}`);
+say("OK /api/mcp locked down (401 + WWW-Authenticate OAuth challenge)");

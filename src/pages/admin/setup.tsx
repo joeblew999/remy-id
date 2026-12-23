@@ -259,6 +259,33 @@ export default function AdminSetupPage() {
             </section>
           ) : null}
 
+          {setup ? (
+            <section className="hub-section" aria-label="MCP connector">
+              <div className="hub-section-head">
+                <div className="client-title-group">
+                  <h2 className="hub-section-title">MCP connector</h2>
+                  <span className="badge-ok">Admin OAuth 2.1</span>
+                </div>
+                <a href="/admin/clients" className="btn sm">
+                  Register OAuth client
+                </a>
+              </div>
+              <p className="small muted">
+                Protected by Remy ID&apos;s own OAuth 2.1 and restricted to{" "}
+                <code>ADMIN_EMAILS</code>. Create a staff-only OAuth client in{" "}
+                <a href="/admin/clients">OAuth clients</a> before connecting Gemini, Claude, or
+                Cursor.
+              </p>
+              <div className="setup-list" style={{ marginTop: "10px" }}>
+                <CopyRow label="MCP URL" value={`${new URL(setup.issuer).origin}/api/mcp`} />
+                <CopyRow
+                  label="OAuth discovery"
+                  value={`${new URL(setup.issuer).origin}/.well-known/oauth-protected-resource`}
+                />
+              </div>
+            </section>
+          ) : null}
+
           {setup?.providers.map((provider) => {
             const shouldExpand = provider.state !== "enabled" || Boolean(provider.warning);
             return (

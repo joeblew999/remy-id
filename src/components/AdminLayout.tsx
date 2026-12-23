@@ -2,7 +2,8 @@
 // Guarantees the nav, page title, description, and action buttons stay in the
 // exact same pixel positions when switching tabs or while data loads.
 import type { ReactNode } from "react";
-import { AdminNav, type AdminPath } from "./AdminNav";
+import { AdminNav } from "./AdminNav";
+import type { AdminPath } from "./AdminNav";
 
 interface AdminLayoutProps {
   current: AdminPath;
@@ -15,10 +16,7 @@ interface AdminLayoutProps {
 export function AdminLayout({ current, title, description, actions, children }: AdminLayoutProps) {
   return (
     <div className="flex w-full flex-col gap-6 md:flex-row md:items-start md:gap-8">
-      <aside className="w-full shrink-0 border-b border-border pb-4 md:sticky md:top-20 md:w-52 md:border-b-0 md:border-r md:pb-0 md:pr-6">
-        <p className="mb-2 hidden px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground md:block">
-          Admin
-        </p>
+      <aside className="w-full shrink-0 border-b border-border pb-3 md:sticky md:top-20 md:w-52 md:border-b-0 md:border-r md:pb-0 md:pr-6">
         <div className="md:hidden">
           <AdminNav current={current} orientation="horizontal" />
         </div>
@@ -28,13 +26,15 @@ export function AdminLayout({ current, title, description, actions, children }: 
       </aside>
 
       <div className="min-w-0 flex-1 space-y-6">
-        <header className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-1">
-            <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-            <p className="text-sm text-muted-foreground">{description}</p>
-          </div>
+        {/* Title + description on the left; actions on the right, spanning both rows so the
+            header keeps its height whether or not they have loaded (below the text on phones). */}
+        <header className="grid gap-x-6 gap-y-1 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+          <p className="max-w-2xl text-sm text-muted-foreground sm:col-start-1">{description}</p>
           {actions ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+            <div className="mt-2 flex flex-wrap items-center gap-2 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:justify-end">
+              {actions}
+            </div>
           ) : null}
         </header>
 

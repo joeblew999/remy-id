@@ -1,7 +1,7 @@
 import { Check } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Button } from "../components/ui/button";
-import { Card } from "../components/ui/card";
+import type { MeResponse } from "../contract";
 import { authClient } from "../lib/auth-client";
 
 const KNOWN_APPS: Record<string, string> = {
@@ -30,35 +30,115 @@ const SCOPE_LABELS: Record<string, { title: string; desc: string }> = {
   },
 };
 
+const DEFAULT_SCOPES = ["openid", "profile", "email"];
+
+/** Public, non-secret client fields from Better Auth's GET /oauth2/public-client. */
+interface PublicClient {
+  client_name?: string;
+  client_uri?: string;
+  tos_uri?: string;
+  policy_uri?: string;
+}
+
+const noopSubscribe = () => () => {};
+
+function useQueryParam(name: string): string | null {
+  return useSyncExternalStore(
+    noopSubscribe,
+    () => new URLSearchParams(window.location.search).get(name)?.trim() || null,
+    () => null,
+  );
+}
+
+async function loadPublicClient(clientId: string): Promise<PublicClient | null> {
+  const res = await fetch(
+    `/api/auth/oauth2/public-client?client_id=${encodeURIComponent(clientId)}`,
+    { headers: { accept: "application/json" } },
+  );
+  if (!res.ok) {
+    return null;
+  }
+  const client: PublicClient = await res.json();
+  return client;
+}
+
+async function loadSignedInEmail(): Promise<string | null> {
+  const res = await fetch("/api/me", { headers: { accept: "application/json" } });
+  if (!res.ok) {
+    return null;
+  }
+  const me: MeResponse = await res.json();
+  return me.user?.email ?? null;
+}
+
+/** Only http(s) URLs from client metadata are shown; anything else is dropped. */
+function safeUrl(uri: string | undefined): URL | null {
+  if (!uri) {
+    return null;
+  }
+  try {
+    const url = new URL(uri);
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function ConsentPage() {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [appName, setAppName] = useState("This Remy app");
-  const [scopes, setScopes] = useState<Array<string>>(["openid", "profile", "email"]);
+  const [client, setClient] = useState<PublicClient | null>(null);
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const clientId = useQueryParam("client_id");
+  const rawScope = useQueryParam("scope");
+
+  const scopes = useMemo(() => {
+    const parsed = (rawScope ?? "")
+      .split(/\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    return parsed.length > 0 ? parsed : DEFAULT_SCOPES;
+  }, [rawScope]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const clientId = params.get("client_id")?.trim();
+    let active = true;
     if (clientId) {
-      setAppName(KNOWN_APPS[clientId] ?? clientId);
+      void loadPublicClient(clientId)
+        .then((found) => {
+          if (active) {
+            setClient(found);
+          }
+        })
+        .catch(() => {
+          // Fall back to the client_id below.
+        });
     }
-    const rawScope = params.get("scope")?.trim();
-    if (rawScope) {
-      const parsed = rawScope
-        .split(/\s+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      if (parsed.length > 0) {
-        setScopes(parsed);
-      }
-    }
-  }, []);
+    void loadSignedInEmail()
+      .then((email) => {
+        if (active) {
+          setAccountEmail(email);
+        }
+      })
+      .catch(() => {
+        // The account line is informational only.
+      });
+    return () => {
+      active = false;
+    };
+  }, [clientId]);
+
+  const appName =
+    client?.client_name?.trim() ||
+    (clientId ? (KNOWN_APPS[clientId] ?? clientId) : "this Remy app");
+  const appHost = safeUrl(client?.client_uri)?.host ?? null;
+  const policyUrl = safeUrl(client?.policy_uri)?.href ?? null;
+  const termsUrl = safeUrl(client?.tos_uri)?.href ?? null;
 
   async function decide(accept: boolean) {
-    setBusy(true);
+    setBusy(accept ? "allow" : "deny");
     setError(null);
     const res = await authClient.oauth2.consent({ accept });
-    setBusy(false);
+    setBusy(null);
     if (res.error) {
       setError(res.error.message ?? "Could not record your choice.");
       return;
@@ -77,55 +157,100 @@ export default function ConsentPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Authorize access
-        </span>
-        <h1 className="text-3xl font-semibold tracking-tight">{appName}</h1>
-        <p className="text-sm text-foreground/80">
-          {appName} is requesting permission to verify your identity with Remy ID.
-        </p>
+    <div className="mx-auto flex w-full max-w-md flex-col gap-6 sm:mt-4 sm:rounded-xl sm:border sm:border-border sm:bg-card sm:p-8 sm:shadow-xs">
+      <header className="flex flex-col gap-1.5">
+        <h1 className="text-2xl font-semibold tracking-tight text-balance break-words">
+          Allow {appName} to use your Remy ID?
+        </h1>
+        {appHost ? <p className="text-sm text-muted-foreground">{appHost}</p> : null}
+        {accountEmail ? (
+          <p className="text-sm text-muted-foreground">
+            Signed in as{" "}
+            <span className="font-medium break-all text-foreground">{accountEmail}</span>
+          </p>
+        ) : null}
       </header>
-
-      <Card className="divide-y divide-border" aria-label="Requested permissions">
-        {scopes.map((scope) => {
-          const info = SCOPE_LABELS[scope] ?? {
-            title: scope,
-            desc: "Basic identity scope requested by this application.",
-          };
-          return (
-            <div key={scope} className="flex items-start gap-3 p-4">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-primary">
-                <Check className="h-3.5 w-3.5" />
-              </span>
-              <div className="space-y-0.5">
-                <p className="text-sm font-semibold">{info.title}</p>
-                <p className="text-xs text-muted-foreground">{info.desc}</p>
-              </div>
-            </div>
-          );
-        })}
-      </Card>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <Button size="lg" disabled={busy} onClick={() => void decide(true)}>
-          {busy ? "Continuing..." : "Allow access"}
-        </Button>
-        <Button variant="outline" size="lg" disabled={busy} onClick={() => void decide(false)}>
-          Deny
-        </Button>
-      </div>
 
       {error ? (
         <p
           role="alert"
-          className="rounded-sm border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+          className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
         >
           {error}
         </p>
       ) : null}
+
+      <section className="flex flex-col gap-3" aria-labelledby="consent-scopes">
+        <h2 id="consent-scopes" className="text-sm text-muted-foreground">
+          It will be able to:
+        </h2>
+        <ul className="flex flex-col gap-3">
+          {scopes.map((scope) => {
+            const info = SCOPE_LABELS[scope] ?? {
+              title: scope,
+              desc: "Basic identity scope requested by this application.",
+            };
+            return (
+              <li key={scope} className="flex items-start gap-3">
+                <Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-sm font-medium">{info.title}</p>
+                  <p className="text-xs text-muted-foreground">{info.desc}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <div className="flex flex-col gap-3">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={busy !== null}
+            onClick={() => void decide(true)}
+          >
+            {busy === "allow" ? "Continuing..." : "Allow access"}
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            className="w-full"
+            disabled={busy !== null}
+            onClick={() => void decide(false)}
+          >
+            {busy === "deny" ? "Denying..." : "Deny"}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          You can disconnect it later from your Remy ID account.
+          {policyUrl ? (
+            <>
+              {" "}
+              <a
+                href={policyUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                Privacy policy
+              </a>
+            </>
+          ) : null}
+          {policyUrl && termsUrl ? " · " : termsUrl ? " " : null}
+          {termsUrl ? (
+            <a
+              href={termsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              Terms
+            </a>
+          ) : null}
+        </p>
+      </div>
     </div>
   );
 }

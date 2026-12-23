@@ -8,7 +8,7 @@ export default defineConfig({
     htmlAttrs: { lang: "en", "data-theme": "light" },
     meta: [
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { name: "theme-color", content: "#FAF8F4" },
+      { name: "theme-color", content: "#ffffff" },
     ],
     link: [{ rel: "icon", href: "/favicon.svg", type: "image/svg+xml" }],
     bodyAttrs: { class: "root" },

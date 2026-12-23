@@ -27,18 +27,39 @@ function workerSecretNames() {
   return listed.out;
 }
 
+function killTree(pid: number) {
+  const children = Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout.toString();
+  for (const child of children.split("\n").filter(Boolean)) {
+    killTree(Number(child));
+  }
+  try {
+    process.kill(pid);
+  } catch {
+    // already gone
+  }
+}
+
 async function vaultSet(name: string, value: string) {
+  console.log(`...  storing ${name} in NodeWarden (${FOLDER})`);
   const proc = Bun.spawn(["mise", "run", "vault:set", name, "--folder", FOLDER], {
     cwd: root,
-    env: { ...process.env, VAULT_VALUE: value },
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "pipe",
+    env: { ...process.env, VAULT_VALUE: value, FNOX_NON_INTERACTIVE: "1" },
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
   });
-  const err = new Response(proc.stderr).text();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killTree(proc.pid);
+  }, 60_000);
   const code = await proc.exited;
+  clearTimeout(timer);
+  if (timedOut) {
+    stop(`mise run vault:set ${name} timed out after 60s. Check NodeWarden is unlocked with: mise run vault:unlock`);
+  }
   if (code !== 0) {
-    stop(`mise run vault:set ${name} failed:\n${(await err).trim()}`);
+    stop(`mise run vault:set ${name} failed (exit ${code}).`);
   }
 }
 

@@ -1,13 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 
+type AppClientType = "web" | "native" | "service";
+
 interface OAuthClientItem {
   clientId: string;
   name: string;
+  applicationType: AppClientType;
   disabled: boolean;
   skipConsent: boolean;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   scopes: string[];
+  clientCredentialsScopes: string[];
   launchUrl: string | null;
 }
 
@@ -49,10 +53,12 @@ export default function AdminClientsPage() {
   const [copied, setCopied] = useState(false);
 
   const [showCreate, setShowCreate] = useState(false);
+  const [newAppType, setNewAppType] = useState<AppClientType>("web");
   const [newClientId, setNewClientId] = useState("");
   const [newName, setNewName] = useState("");
   const [newRedirectUris, setNewRedirectUris] = useState("");
   const [newLogoutUris, setNewLogoutUris] = useState("");
+  const [newM2mScopes, setNewM2mScopes] = useState("");
   const [creating, setCreating] = useState(false);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -133,9 +139,22 @@ export default function AdminClientsPage() {
       .split(/\n|,/)
       .map((u) => u.trim())
       .filter(Boolean);
+    const clientCredentialsScopes = newM2mScopes
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
 
-    if (!newName.trim() || redirectUris.length === 0) {
-      setError("Name and at least one redirect URI are required.");
+    if (!newName.trim()) {
+      setError("App name is required.");
+      return;
+    }
+    if (newAppType === "service") {
+      if (clientCredentialsScopes.length === 0) {
+        setError("Service clients require at least one narrow scope (e.g. workforce:sync).");
+        return;
+      }
+    } else if (redirectUris.length === 0) {
+      setError("At least one redirect URI is required.");
       return;
     }
 
@@ -149,8 +168,13 @@ export default function AdminClientsPage() {
       body: JSON.stringify({
         ...(newClientId.trim() ? { clientId: newClientId.trim() } : {}),
         name: newName.trim(),
-        redirectUris,
-        ...(postLogoutRedirectUris.length > 0 ? { postLogoutRedirectUris } : {}),
+        applicationType: newAppType,
+        ...(newAppType === "service"
+          ? { clientCredentialsScopes }
+          : {
+              redirectUris,
+              ...(postLogoutRedirectUris.length > 0 ? { postLogoutRedirectUris } : {}),
+            }),
       }),
     });
     setCreating(false);
@@ -162,11 +186,13 @@ export default function AdminClientsPage() {
     if (data.client_secret) {
       setIssuedSecret({ clientId: data.client_id, secret: data.client_secret });
     }
-    setSnippetClientId(data.client_id);
+    setSnippetClientId(newAppType === "web" ? data.client_id : null);
+    setNewAppType("web");
     setNewClientId("");
     setNewName("");
     setNewRedirectUris("");
     setNewLogoutUris("");
+    setNewM2mScopes("");
     setShowCreate(false);
     setNotice(`Saved OAuth client ${data.client_id}.`);
     await loadClients();
@@ -194,8 +220,7 @@ export default function AdminClientsPage() {
         </span>
         <h1 className="auth-h1">OAuth clients</h1>
         <p className="auth-lead">
-          Manage Remy apps allowed to sign in with Remy ID, inspect redirect URLs, rotate secrets, or copy
-          onboarding snippets.
+          Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients allowed on Remy ID.
         </p>
       </div>
 
@@ -253,6 +278,9 @@ export default function AdminClientsPage() {
               <a href="/admin/audit" className="btn sm">
                 Audit log
               </a>
+              <a href="/admin/keys" className="btn sm">
+                Signing keys
+              </a>
               <button type="button" className="btn sm primary" onClick={() => setShowCreate((v) => !v)}>
                 {showCreate ? "Cancel" : "Register client"}
               </button>
@@ -261,6 +289,21 @@ export default function AdminClientsPage() {
 
           {showCreate ? (
             <form onSubmit={createClient} className="client-create-card">
+              <div className="field">
+                <label htmlFor="client-type" className="flabel">
+                  App type
+                </label>
+                <select
+                  id="client-type"
+                  className="input"
+                  value={newAppType}
+                  onChange={(e) => setNewAppType(e.target.value as AppClientType)}
+                >
+                  <option value="web">Web (confidential, https:// redirects)</option>
+                  <option value="native">Native mobile (public PKCE, reverse-DNS scheme:/path)</option>
+                  <option value="service">Service (M2M client_credentials, narrow scopes)</option>
+                </select>
+              </div>
               <div className="field">
                 <label htmlFor="client-name" className="flabel">
                   App name
@@ -271,7 +314,7 @@ export default function AdminClientsPage() {
                   required
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Remy Social"
+                  placeholder={newAppType === "service" ? "Workforce Sync Worker" : "Remy Social"}
                 />
               </div>
               <div className="field">
@@ -286,31 +329,53 @@ export default function AdminClientsPage() {
                   placeholder="remy-social"
                 />
               </div>
-              <div className="field">
-                <label htmlFor="redirect-uris" className="flabel">
-                  Redirect URIs (one per line)
-                </label>
-                <textarea
-                  id="redirect-uris"
-                  className="textarea"
-                  required
-                  value={newRedirectUris}
-                  onChange={(e) => setNewRedirectUris(e.target.value)}
-                  placeholder="/api/auth/callback/remy-id"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="logout-uris" className="flabel">
-                  Post-logout redirect URIs (optional, defaults to origin /)
-                </label>
-                <textarea
-                  id="logout-uris"
-                  className="textarea"
-                  value={newLogoutUris}
-                  onChange={(e) => setNewLogoutUris(e.target.value)}
-                  placeholder="Origin root URL ending with /"
-                />
-              </div>
+              {newAppType === "service" ? (
+                <div className="field">
+                  <label htmlFor="m2m-scopes" className="flabel">
+                    Service scopes (comma or space separated; no wildcards or openid/profile/email)
+                  </label>
+                  <input
+                    id="m2m-scopes"
+                    className="input mono"
+                    required
+                    value={newM2mScopes}
+                    onChange={(e) => setNewM2mScopes(e.target.value)}
+                    placeholder="workforce:read workforce:sync"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="field">
+                    <label htmlFor="redirect-uris" className="flabel">
+                      Redirect URIs (one per line)
+                    </label>
+                    <textarea
+                      id="redirect-uris"
+                      className="textarea"
+                      required
+                      value={newRedirectUris}
+                      onChange={(e) => setNewRedirectUris(e.target.value)}
+                      placeholder={
+                        newAppType === "native"
+                          ? "net.ubuntusoftware.remy:/oauth-callback"
+                          : "/api/auth/callback/remy-id"
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="logout-uris" className="flabel">
+                      Post-logout redirect URIs (optional, defaults to https/http origin /)
+                    </label>
+                    <textarea
+                      id="logout-uris"
+                      className="textarea"
+                      value={newLogoutUris}
+                      onChange={(e) => setNewLogoutUris(e.target.value)}
+                      placeholder="Origin root URL ending with /"
+                    />
+                  </div>
+                </>
+              )}
               <div className="row-actions">
                 <button type="submit" disabled={creating} className="btn primary">
                   {creating ? "Creating..." : "Create client"}
@@ -329,32 +394,39 @@ export default function AdminClientsPage() {
                     <div className="client-title-group">
                       <span className="client-name">{client.name}</span>
                       <span className="mono muted">{client.clientId}</span>
+                      <span className="badge-muted">{client.applicationType}</span>
                       {client.disabled ? (
                         <span className="badge-danger">Disabled</span>
                       ) : (
                         <span className="badge-ok">Active</span>
                       )}
-                      {client.skipConsent ? <span className="badge-muted">First-party</span> : null}
+                      {client.skipConsent && client.applicationType !== "service" ? (
+                        <span className="badge-muted">First-party</span>
+                      ) : null}
                     </div>
                     <div className="row-actions">
-                      <button
-                        type="button"
-                        className="btn sm"
-                        onClick={() => {
-                          setSnippetCopied(false);
-                          setSnippetClientId(showSnippet ? null : client.clientId);
-                        }}
-                      >
-                        {showSnippet ? "Hide snippet" : "Setup snippet"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn sm"
-                        disabled={busyId === `rotate:${client.clientId}`}
-                        onClick={() => rotateSecret(client)}
-                      >
-                        {busyId === `rotate:${client.clientId}` ? "Rotating..." : "Rotate secret"}
-                      </button>
+                      {client.applicationType === "web" ? (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => {
+                            setSnippetCopied(false);
+                            setSnippetClientId(showSnippet ? null : client.clientId);
+                          }}
+                        >
+                          {showSnippet ? "Hide snippet" : "Setup snippet"}
+                        </button>
+                      ) : null}
+                      {client.applicationType !== "native" ? (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busyId === `rotate:${client.clientId}`}
+                          onClick={() => rotateSecret(client)}
+                        >
+                          {busyId === `rotate:${client.clientId}` ? "Rotating..." : "Rotate secret"}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className={`btn sm${client.disabled ? "" : " danger-outline"}`}
@@ -366,12 +438,21 @@ export default function AdminClientsPage() {
                     </div>
                   </div>
                   <dl className="client-meta-list">
-                    <dt>Redirect URIs</dt>
-                    <dd>{client.redirectUris.join(", ") || "—"}</dd>
-                    <dt>Logout URIs</dt>
-                    <dd>{client.postLogoutRedirectUris.join(", ") || "—"}</dd>
-                    <dt>Scopes</dt>
-                    <dd>{client.scopes.join(" ") || "—"}</dd>
+                    {client.applicationType === "service" ? (
+                      <>
+                        <dt>Service scopes</dt>
+                        <dd className="mono">{client.clientCredentialsScopes.join(" ") || "—"}</dd>
+                      </>
+                    ) : (
+                      <>
+                        <dt>Redirect URIs</dt>
+                        <dd>{client.redirectUris.join(", ") || "—"}</dd>
+                        <dt>Logout URIs</dt>
+                        <dd>{client.postLogoutRedirectUris.join(", ") || "—"}</dd>
+                        <dt>Scopes</dt>
+                        <dd>{client.scopes.join(" ") || "—"}</dd>
+                      </>
+                    )}
                   </dl>
                   {showSnippet ? (
                     <div className="client-create-card">

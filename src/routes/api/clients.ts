@@ -3,6 +3,8 @@
 //   1. Browser admin session (`getSession()` + `ADMIN_EMAILS`).
 //   2. HMAC-SHA256 signed CLI request (`x-remy-admin-ts` + `x-remy-admin-sig` signed with BETTER_AUTH_SECRET)
 //      on POST for automated zero-copy-paste client registration (`bun run register:client`).
+// Supports web (confidential), native (public PKCE, RFC 8252 reverse-DNS redirects), and
+// service (narrow client_credentials M2M) clients.
 // All writes persist to D1 with the same SHA-256 base64url secret hashing used by @better-auth/oauth-provider.
 import { defineHandler } from "void";
 import { getSession } from "void/auth";
@@ -11,19 +13,25 @@ import {
   deriveLaunchUrl,
   isAdminEmail,
   safeParseStringArray,
+  validateClientCredentialsScopes,
+  validateRedirectUri,
+  type AppClientType,
   type D1DatabaseLike,
   type RemyIdEnv,
 } from "../../lib/admin";
 import { logAudit } from "../../lib/audit";
 
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const AppClientTypeSchema = z.enum(["web", "native", "service"]);
 
 const CreateClientSchema = z.object({
   clientId: z.string().min(1).optional(),
   name: z.string().min(1),
-  redirectUris: z.array(z.url()).min(1),
-  postLogoutRedirectUris: z.array(z.url()).optional(),
+  applicationType: AppClientTypeSchema.default("web"),
+  redirectUris: z.array(z.string().min(1)).default([]),
+  postLogoutRedirectUris: z.array(z.string().min(1)).optional(),
   scopes: z.array(z.string()).default(["openid", "profile", "email", "offline_access"]),
+  clientCredentialsScopes: z.array(z.string()).default([]),
   skipConsent: z.boolean().default(true),
   rotate: z.boolean().default(false),
 });
@@ -33,9 +41,10 @@ const PatchClientSchema = z.object({
   name: z.string().min(1).optional(),
   disabled: z.boolean().optional(),
   skipConsent: z.boolean().optional(),
-  redirectUris: z.array(z.url()).min(1).optional(),
-  postLogoutRedirectUris: z.array(z.url()).min(1).optional(),
+  redirectUris: z.array(z.string().min(1)).optional(),
+  postLogoutRedirectUris: z.array(z.string().min(1)).optional(),
   scopes: z.array(z.string()).min(1).optional(),
+  clientCredentialsScopes: z.array(z.string()).optional(),
   rotate: z.boolean().optional(),
 });
 
@@ -44,11 +53,24 @@ interface OAuthClientRow {
   name: string | null;
   disabled: number | boolean | null;
   skipConsent: number | boolean | null;
+  applicationType: string | null;
+  grantTypes: string | null;
   redirectUris: string | null;
   postLogoutRedirectUris: string | null;
   scopes: string | null;
+  clientCredentialsScopes: string | null;
   createdAt: number | string | null;
   updatedAt: number | string | null;
+}
+
+function normalizeClientType(raw: string | null | undefined, grantTypes: string[]): AppClientType {
+  if (raw === "native") {
+    return "native";
+  }
+  if (raw === "service" || (grantTypes.length === 1 && grantTypes[0] === "client_credentials")) {
+    return "service";
+  }
+  return "web";
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -140,19 +162,55 @@ async function requireBrowserAdmin(
   return { error: null, email };
 }
 
+function validateUriList(
+  uris: string[],
+  applicationType: AppClientType,
+): { ok: true; uris: string[] } | { ok: false; reason: string } {
+  const validated: string[] = [];
+  for (const raw of uris) {
+    const check = validateRedirectUri(raw, applicationType);
+    if (!check.ok) {
+      return check;
+    }
+    validated.push(check.uri);
+  }
+  return { ok: true, uris: [...new Set(validated)] };
+}
+
+function defaultPostLogoutUris(redirectUris: string[]): string[] {
+  const origins: string[] = [];
+  for (const uri of redirectUris) {
+    try {
+      const parsed = new URL(uri);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        origins.push(`${parsed.origin}/`);
+      }
+    } catch {
+      // Skip non-URL values.
+    }
+  }
+  return [...new Set(origins)];
+}
+
 function serializeClient(row: OAuthClientRow) {
   const redirectUris = safeParseStringArray(row.redirectUris);
   const postLogoutRedirectUris = safeParseStringArray(row.postLogoutRedirectUris);
   const scopes = safeParseStringArray(row.scopes);
+  const grantTypes = safeParseStringArray(row.grantTypes);
+  const clientCredentialsScopes = safeParseStringArray(row.clientCredentialsScopes);
+  const applicationType = normalizeClientType(row.applicationType, grantTypes);
   return {
     clientId: row.clientId,
     name: row.name?.trim() || row.clientId,
+    applicationType,
     disabled: Boolean(row.disabled),
     skipConsent: Boolean(row.skipConsent),
     redirectUris,
     postLogoutRedirectUris,
     scopes,
-    launchUrl: deriveLaunchUrl(postLogoutRedirectUris, redirectUris),
+    clientCredentialsScopes,
+    grantTypes,
+    launchUrl: applicationType === "service" ? null : deriveLaunchUrl(postLogoutRedirectUris, redirectUris),
     createdAt: row.createdAt ? Number(row.createdAt) : null,
     updatedAt: row.updatedAt ? Number(row.updatedAt) : null,
   };
@@ -166,17 +224,65 @@ async function upsertClient(
   const {
     clientId: requestedId,
     name,
-    redirectUris,
+    applicationType,
+    redirectUris: rawRedirectUris,
     postLogoutRedirectUris: requestedLogoutUris,
-    scopes,
+    scopes: requestedScopes,
+    clientCredentialsScopes: rawM2mScopes,
     skipConsent,
     rotate,
   } = input;
 
-  const postLogoutRedirectUris =
-    requestedLogoutUris && requestedLogoutUris.length > 0
-      ? requestedLogoutUris
-      : [...new Set(redirectUris.map((u) => `${new URL(u).origin}/`))];
+  let redirectUris: string[] = [];
+  let postLogoutRedirectUris: string[] = [];
+  let scopes: string[] = [];
+  let clientCredentialsScopes: string[] = [];
+  let grantTypes: string[];
+  let responseTypes: string[];
+  let requirePKCE: number;
+  let tokenEndpointAuthMethod: string;
+  let dbApplicationType: string;
+
+  if (applicationType === "service") {
+    const scopeCheck = validateClientCredentialsScopes(rawM2mScopes);
+    if (!scopeCheck.ok) {
+      return Response.json({ error: scopeCheck.reason }, { status: 400 });
+    }
+    clientCredentialsScopes = scopeCheck.scopes;
+    scopes = scopeCheck.scopes;
+    grantTypes = ["client_credentials"];
+    responseTypes = [];
+    requirePKCE = 0;
+    tokenEndpointAuthMethod = "client_secret_basic";
+    dbApplicationType = "service";
+  } else {
+    if (rawRedirectUris.length === 0) {
+      return Response.json({ error: "At least one redirect URI is required." }, { status: 400 });
+    }
+    const redirectCheck = validateUriList(rawRedirectUris, applicationType);
+    if (!redirectCheck.ok) {
+      return Response.json({ error: redirectCheck.reason }, { status: 400 });
+    }
+    redirectUris = redirectCheck.uris;
+
+    if (requestedLogoutUris && requestedLogoutUris.length > 0) {
+      const logoutCheck = validateUriList(requestedLogoutUris, applicationType);
+      if (!logoutCheck.ok) {
+        return Response.json({ error: logoutCheck.reason }, { status: 400 });
+      }
+      postLogoutRedirectUris = logoutCheck.uris;
+    } else {
+      postLogoutRedirectUris = defaultPostLogoutUris(redirectUris);
+    }
+
+    scopes = requestedScopes.length > 0 ? requestedScopes : ["openid", "profile", "email", "offline_access"];
+    grantTypes = ["authorization_code", "refresh_token"];
+    responseTypes = ["code"];
+    requirePKCE = 1;
+    tokenEndpointAuthMethod = applicationType === "native" ? "none" : "client_secret_basic";
+    dbApplicationType = applicationType;
+  }
+
   const clientId = requestedId ?? randomToken(24);
   const now = Date.now();
 
@@ -185,17 +291,30 @@ async function upsertClient(
     .bind(clientId)
     .first<{ id: string; clientId: string }>();
 
+  const isPublicClient = applicationType === "native";
+
   if (existing && !rotate) {
     await db
       .prepare(
-        "UPDATE oauthClient SET name = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
+        `UPDATE oauthClient
+         SET name = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
+             clientCredentialsScopes = ?, skipConsent = ?, applicationType = ?,
+             grantTypes = ?, responseTypes = ?, requirePKCE = ?, tokenEndpointAuthMethod = ?,
+             updatedAt = ?
+         WHERE clientId = ?`,
       )
       .bind(
         name,
         JSON.stringify(redirectUris),
         JSON.stringify(postLogoutRedirectUris),
         JSON.stringify(scopes),
+        JSON.stringify(clientCredentialsScopes),
         skipConsent ? 1 : 0,
+        dbApplicationType,
+        JSON.stringify(grantTypes),
+        JSON.stringify(responseTypes),
+        requirePKCE,
+        tokenEndpointAuthMethod,
         now,
         clientId,
       )
@@ -204,7 +323,7 @@ async function upsertClient(
       action: "client.updated",
       actorEmail,
       target: clientId,
-      detail: `Synced metadata for ${name}`,
+      detail: `Synced ${applicationType} metadata for ${name}`,
     });
     return Response.json({
       client_id: clientId,
@@ -213,13 +332,24 @@ async function upsertClient(
     });
   }
 
-  const clientSecret = randomToken(32);
-  const secretHash = await hashClientSecret(clientSecret);
+  const clientSecret = isPublicClient ? null : randomToken(32);
+  const secretHash = clientSecret ? await hashClientSecret(clientSecret) : null;
 
   if (existing && rotate) {
+    if (isPublicClient) {
+      return Response.json(
+        { error: "Native public PKCE clients do not use a client secret." },
+        { status: 400 },
+      );
+    }
     await db
       .prepare(
-        "UPDATE oauthClient SET name = ?, clientSecret = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, skipConsent = ?, updatedAt = ? WHERE clientId = ?",
+        `UPDATE oauthClient
+         SET name = ?, clientSecret = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
+             clientCredentialsScopes = ?, skipConsent = ?, applicationType = ?,
+             grantTypes = ?, responseTypes = ?, requirePKCE = ?, tokenEndpointAuthMethod = ?,
+             updatedAt = ?
+         WHERE clientId = ?`,
       )
       .bind(
         name,
@@ -227,7 +357,13 @@ async function upsertClient(
         JSON.stringify(redirectUris),
         JSON.stringify(postLogoutRedirectUris),
         JSON.stringify(scopes),
+        JSON.stringify(clientCredentialsScopes),
         skipConsent ? 1 : 0,
+        dbApplicationType,
+        JSON.stringify(grantTypes),
+        JSON.stringify(responseTypes),
+        requirePKCE,
+        tokenEndpointAuthMethod,
         now,
         clientId,
       )
@@ -252,7 +388,7 @@ async function upsertClient(
         scopes, clientCredentialsScopes, createdAt, updatedAt, name,
         redirectUris, postLogoutRedirectUris, tokenEndpointAuthMethod, applicationType, grantTypes,
         responseTypes, requirePKCE, dpopBoundAccessTokens
-      ) VALUES (?, ?, ?, 0, ?, 1, ?, '[]', ?, ?, ?, ?, ?, 'client_secret_basic', 'web', ?, '["code"]', 1, 0)`,
+      ) VALUES (?, ?, ?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
     )
     .bind(
       crypto.randomUUID(),
@@ -260,12 +396,17 @@ async function upsertClient(
       secretHash,
       skipConsent ? 1 : 0,
       JSON.stringify(scopes),
+      JSON.stringify(clientCredentialsScopes),
       now,
       now,
       name,
       JSON.stringify(redirectUris),
       JSON.stringify(postLogoutRedirectUris),
-      JSON.stringify(["authorization_code", "refresh_token"]),
+      tokenEndpointAuthMethod,
+      dbApplicationType,
+      JSON.stringify(grantTypes),
+      JSON.stringify(responseTypes),
+      requirePKCE,
     )
     .run();
 
@@ -273,7 +414,7 @@ async function upsertClient(
     action: "client.created",
     actorEmail,
     target: clientId,
-    detail: `Registered ${name}`,
+    detail: `Registered ${applicationType} client ${name}`,
   });
 
   return Response.json(
@@ -297,7 +438,11 @@ export const GET = defineHandler(async (c) => {
   }
   const res = await db
     .prepare(
-      "SELECT clientId, name, disabled, skipConsent, redirectUris, postLogoutRedirectUris, scopes, createdAt, updatedAt FROM oauthClient ORDER BY name ASC, createdAt DESC",
+      `SELECT clientId, name, disabled, skipConsent, applicationType, grantTypes,
+              redirectUris, postLogoutRedirectUris, scopes, clientCredentialsScopes,
+              createdAt, updatedAt
+       FROM oauthClient
+       ORDER BY name ASC, createdAt DESC`,
     )
     .all<OAuthClientRow>();
   return Response.json({
@@ -372,11 +517,24 @@ export const PATCH = defineHandler(async (c) => {
     return Response.json({ error: "Invalid payload", issues: parsed.error.issues }, { status: 400 });
   }
 
-  const { clientId, name, disabled, skipConsent, redirectUris, postLogoutRedirectUris, scopes, rotate } =
-    parsed.data;
+  const {
+    clientId,
+    name,
+    disabled,
+    skipConsent,
+    redirectUris,
+    postLogoutRedirectUris,
+    scopes,
+    clientCredentialsScopes,
+    rotate,
+  } = parsed.data;
   const existing = await db
     .prepare(
-      "SELECT clientId, name, disabled, skipConsent, redirectUris, postLogoutRedirectUris, scopes, createdAt, updatedAt FROM oauthClient WHERE clientId = ?",
+      `SELECT clientId, name, disabled, skipConsent, applicationType, grantTypes,
+              redirectUris, postLogoutRedirectUris, scopes, clientCredentialsScopes,
+              createdAt, updatedAt
+       FROM oauthClient
+       WHERE clientId = ?`,
     )
     .bind(clientId)
     .first<OAuthClientRow>();
@@ -385,12 +543,65 @@ export const PATCH = defineHandler(async (c) => {
     return Response.json({ error: `Client not found: ${clientId}` }, { status: 404 });
   }
 
+  const existingGrantTypes = safeParseStringArray(existing.grantTypes);
+  const applicationType = normalizeClientType(existing.applicationType, existingGrantTypes);
+
+  if (rotate && applicationType === "native") {
+    return Response.json(
+      { error: "Native public PKCE clients do not use a client secret." },
+      { status: 400 },
+    );
+  }
+
+  let nextRedirectUris = safeParseStringArray(existing.redirectUris);
+  if (redirectUris !== undefined) {
+    if (applicationType !== "service") {
+      if (redirectUris.length === 0) {
+        return Response.json({ error: "At least one redirect URI is required." }, { status: 400 });
+      }
+      const check = validateUriList(redirectUris, applicationType);
+      if (!check.ok) {
+        return Response.json({ error: check.reason }, { status: 400 });
+      }
+      nextRedirectUris = check.uris;
+    } else {
+      nextRedirectUris = [];
+    }
+  }
+
+  let nextLogoutUris = safeParseStringArray(existing.postLogoutRedirectUris);
+  if (postLogoutRedirectUris !== undefined) {
+    if (applicationType !== "service") {
+      const check = validateUriList(postLogoutRedirectUris, applicationType);
+      if (!check.ok) {
+        return Response.json({ error: check.reason }, { status: 400 });
+      }
+      nextLogoutUris = check.uris;
+    } else {
+      nextLogoutUris = [];
+    }
+  }
+
+  let nextM2mScopes = safeParseStringArray(existing.clientCredentialsScopes);
+  let nextScopes = scopes ?? safeParseStringArray(existing.scopes);
+  if (clientCredentialsScopes !== undefined) {
+    if (applicationType !== "service") {
+      return Response.json(
+        { error: "clientCredentialsScopes can only be set on service clients." },
+        { status: 400 },
+      );
+    }
+    const scopeCheck = validateClientCredentialsScopes(clientCredentialsScopes);
+    if (!scopeCheck.ok) {
+      return Response.json({ error: scopeCheck.reason }, { status: 400 });
+    }
+    nextM2mScopes = scopeCheck.scopes;
+    nextScopes = scopeCheck.scopes;
+  }
+
   const nextName = name ?? (existing.name?.trim() || existing.clientId);
   const nextDisabled = disabled !== undefined ? (disabled ? 1 : 0) : existing.disabled ? 1 : 0;
   const nextSkipConsent = skipConsent !== undefined ? (skipConsent ? 1 : 0) : existing.skipConsent ? 1 : 0;
-  const nextRedirectUris = redirectUris ?? safeParseStringArray(existing.redirectUris);
-  const nextLogoutUris = postLogoutRedirectUris ?? safeParseStringArray(existing.postLogoutRedirectUris);
-  const nextScopes = scopes ?? safeParseStringArray(existing.scopes);
   const now = Date.now();
 
   let newSecret: string | null = null;
@@ -399,7 +610,11 @@ export const PATCH = defineHandler(async (c) => {
     const secretHash = await hashClientSecret(newSecret);
     await db
       .prepare(
-        "UPDATE oauthClient SET name = ?, clientSecret = ?, disabled = ?, skipConsent = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, updatedAt = ? WHERE clientId = ?",
+        `UPDATE oauthClient
+         SET name = ?, clientSecret = ?, disabled = ?, skipConsent = ?,
+             redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
+             clientCredentialsScopes = ?, updatedAt = ?
+         WHERE clientId = ?`,
       )
       .bind(
         nextName,
@@ -409,6 +624,7 @@ export const PATCH = defineHandler(async (c) => {
         JSON.stringify(nextRedirectUris),
         JSON.stringify(nextLogoutUris),
         JSON.stringify(nextScopes),
+        JSON.stringify(nextM2mScopes),
         now,
         clientId,
       )
@@ -422,7 +638,11 @@ export const PATCH = defineHandler(async (c) => {
   } else {
     await db
       .prepare(
-        "UPDATE oauthClient SET name = ?, disabled = ?, skipConsent = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?, updatedAt = ? WHERE clientId = ?",
+        `UPDATE oauthClient
+         SET name = ?, disabled = ?, skipConsent = ?,
+             redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
+             clientCredentialsScopes = ?, updatedAt = ?
+         WHERE clientId = ?`,
       )
       .bind(
         nextName,
@@ -431,6 +651,7 @@ export const PATCH = defineHandler(async (c) => {
         JSON.stringify(nextRedirectUris),
         JSON.stringify(nextLogoutUris),
         JSON.stringify(nextScopes),
+        JSON.stringify(nextM2mScopes),
         now,
         clientId,
       )
@@ -454,9 +675,12 @@ export const PATCH = defineHandler(async (c) => {
       name: nextName,
       disabled: nextDisabled,
       skipConsent: nextSkipConsent,
+      applicationType: existing.applicationType,
+      grantTypes: existing.grantTypes,
       redirectUris: JSON.stringify(nextRedirectUris),
       postLogoutRedirectUris: JSON.stringify(nextLogoutUris),
       scopes: JSON.stringify(nextScopes),
+      clientCredentialsScopes: JSON.stringify(nextM2mScopes),
       createdAt: existing.createdAt,
       updatedAt: now,
     }),

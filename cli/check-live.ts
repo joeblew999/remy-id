@@ -30,6 +30,7 @@ const routes = [
   "/account",
   "/admin/clients",
   "/admin/audit",
+  "/admin/keys",
   "/brand/tokens.css",
   "/brand/logo.svg",
   "/favicon.svg",

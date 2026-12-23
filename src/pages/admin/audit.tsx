@@ -1,12 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+
+type CategoryFilter = "all" | "auth" | "admin";
+type OutcomeFilter = "all" | "success" | "failure";
 
 interface AuditEvent {
   id: string;
   action: string;
+  category?: "auth" | "admin";
+  outcome?: "success" | "failure";
   actorEmail: string | null;
   target: string | null;
   detail: string | null;
   createdAt: number;
+}
+
+interface AuditSummary24h {
+  total: number;
+  succeeded: number;
+  failed: number;
+  auth: number;
+  admin: number;
 }
 
 function formatWhen(ms: number): string {
@@ -20,11 +33,32 @@ function formatWhen(ms: number): string {
 export default function AdminAuditPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [summary, setSummary] = useState<AuditSummary24h>({
+    total: 0,
+    succeeded: 0,
+    failed: 0,
+    auth: 0,
+    admin: 0,
+  });
+  const [category, setCategory] = useState<CategoryFilter>("all");
+  const [outcome, setOutcome] = useState<OutcomeFilter>("all");
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  async function load() {
+  async function load(nextCategory = category, nextOutcome = outcome, nextQuery = searchQuery) {
     setError(null);
-    const res = await fetch("/api/audit?limit=100");
+    const params = new URLSearchParams({ limit: "100" });
+    if (nextCategory !== "all") {
+      params.set("category", nextCategory);
+    }
+    if (nextOutcome !== "all") {
+      params.set("outcome", nextOutcome);
+    }
+    if (nextQuery.trim()) {
+      params.set("q", nextQuery.trim());
+    }
+    const res = await fetch(`/api/audit?${params.toString()}`);
     if (res.status === 401) {
       setStatus("signed_out");
       return;
@@ -38,14 +72,25 @@ export default function AdminAuditPage() {
       setStatus("ready");
       return;
     }
-    const data = (await res.json()) as { events?: AuditEvent[] };
+    const data = (await res.json()) as {
+      events?: AuditEvent[];
+      summary24h?: AuditSummary24h;
+    };
     setEvents(data.events ?? []);
+    if (data.summary24h) {
+      setSummary(data.summary24h);
+    }
     setStatus("ready");
   }
 
   useEffect(() => {
-    void load();
-  }, []);
+    void load(category, outcome, searchQuery);
+  }, [category, outcome, searchQuery]);
+
+  function onSearchSubmit(e: FormEvent) {
+    e.preventDefault();
+    setSearchQuery(searchInput.trim());
+  }
 
   return (
     <div className="hub-page">
@@ -56,7 +101,7 @@ export default function AdminAuditPage() {
         </span>
         <h1 className="auth-h1">Audit log</h1>
         <p className="auth-lead">
-          Recent OAuth client changes, secret rotations, and revoked app grants across Remy ID.
+          Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants across Remy ID.
         </p>
       </div>
 
@@ -79,6 +124,33 @@ export default function AdminAuditPage() {
               {error}
             </p>
           )}
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
+              gap: "8px",
+              marginBottom: "16px",
+            }}
+          >
+            <div className="client-row" style={{ padding: "12px" }}>
+              <span className="small muted">24h total</span>
+              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.total}</div>
+            </div>
+            <div className="client-row" style={{ padding: "12px" }}>
+              <span className="small muted">Succeeded</span>
+              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.succeeded}</div>
+            </div>
+            <div className="client-row" style={{ padding: "12px" }}>
+              <span className="small muted">Failed</span>
+              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.failed}</div>
+            </div>
+            <div className="client-row" style={{ padding: "12px" }}>
+              <span className="small muted">Admin</span>
+              <div style={{ fontSize: "22px", fontWeight: 600 }}>{summary.admin}</div>
+            </div>
+          </div>
+
           <div className="hub-section-head">
             <span className="small muted">
               {events.length} {events.length === 1 ? "event" : "events"} shown
@@ -87,10 +159,73 @@ export default function AdminAuditPage() {
               <a href="/admin/clients" className="btn sm">
                 OAuth clients
               </a>
+              <a href="/admin/keys" className="btn sm">
+                Signing keys
+              </a>
               <button type="button" className="btn sm" onClick={() => void load()}>
                 Refresh
               </button>
             </div>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "12px",
+              alignItems: "center",
+              marginBottom: "14px",
+            }}
+          >
+            <div className="row-actions">
+              {(["all", "auth", "admin"] as const).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={`btn sm${category === item ? " primary" : ""}`}
+                  onClick={() => setCategory(item)}
+                >
+                  {item === "all" ? "All" : item === "auth" ? "Auth" : "Admin"}
+                </button>
+              ))}
+            </div>
+            <div className="row-actions">
+              {(["all", "success", "failure"] as const).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={`btn sm${outcome === item ? " primary" : ""}`}
+                  onClick={() => setOutcome(item)}
+                >
+                  {item === "all" ? "All outcomes" : item === "success" ? "Success" : "Failure"}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={onSearchSubmit} className="row-actions" style={{ marginLeft: "auto" }}>
+              <input
+                type="search"
+                className="input"
+                style={{ width: "200px", padding: "6px 10px" }}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search actor, target, action..."
+              />
+              <button type="submit" className="btn sm">
+                Filter
+              </button>
+              {searchQuery ? (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    setSearchInput("");
+                    setSearchQuery("");
+                  }}
+                >
+                  Clear
+                </button>
+              ) : null}
+            </form>
           </div>
 
           {events.length > 0 ? (
@@ -100,6 +235,11 @@ export default function AdminAuditPage() {
                   <div className="list-body">
                     <div className="row-actions">
                       <span className="badge-muted mono">{ev.action}</span>
+                      {ev.outcome === "failure" ? (
+                        <span className="badge-danger">Failed</span>
+                      ) : ev.outcome === "success" ? (
+                        <span className="badge-ok">OK</span>
+                      ) : null}
                       {ev.target ? <span className="mono small">{ev.target}</span> : null}
                     </div>
                     <span className="list-desc">
@@ -112,7 +252,7 @@ export default function AdminAuditPage() {
               ))}
             </div>
           ) : (
-            <p className="small muted">No audit events recorded yet.</p>
+            <p className="small muted">No audit events match the current filters.</p>
           )}
         </>
       )}

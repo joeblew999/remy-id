@@ -65,8 +65,116 @@ export function deriveLaunchUrl(postLogoutRedirectUris: string[], redirectUris: 
     return null;
   }
   try {
-    return `${new URL(first).origin}/`;
+    const parsed = new URL(first);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return `${parsed.origin}/`;
   } catch {
     return null;
   }
+}
+
+export type AppClientType = "web" | "native" | "service";
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const DISALLOWED_SCHEMES = new Set(["javascript:", "data:", "file:", "vbscript:", "blob:"]);
+const REVERSE_DNS_SCHEME_RE = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
+const M2M_SCOPE_RE = /^[a-z][a-z0-9_:-]{1,63}$/;
+const USER_ONLY_SCOPES = new Set(["openid", "profile", "email", "offline_access"]);
+
+/**
+ * RFC 8252 redirect URI validation (inspired by Authflared):
+ * - Rejects fragments (#) and wildcards (*).
+ * - Web (confidential) clients: https:// only (plus loopback http:// for local dev).
+ * - Native (public PKCE) clients: also allows lowercase reverse-DNS schemes with a path and no host
+ *   (e.g. `net.ubuntusoftware.remy:/oauth-callback`).
+ */
+export function validateRedirectUri(
+  raw: string,
+  applicationType: AppClientType,
+): { ok: true; uri: string } | { ok: false; reason: string } {
+  const uri = raw.trim();
+  if (!uri) {
+    return { ok: false, reason: "Redirect URI cannot be empty." };
+  }
+  if (uri.includes("#")) {
+    return { ok: false, reason: `Redirect URI must not contain a fragment (#): ${uri}` };
+  }
+  if (uri.includes("*")) {
+    return { ok: false, reason: `Redirect URI must not contain a wildcard (*): ${uri}` };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return { ok: false, reason: `Invalid redirect URI: ${uri}` };
+  }
+
+  const scheme = parsed.protocol.toLowerCase();
+  if (DISALLOWED_SCHEMES.has(scheme)) {
+    return { ok: false, reason: `Disallowed redirect URI scheme: ${scheme}` };
+  }
+
+  if (scheme === "https:") {
+    return { ok: true, uri };
+  }
+
+  if (scheme === "http:") {
+    if (LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return { ok: true, uri };
+    }
+    return { ok: false, reason: `http:// redirect URIs are only allowed for localhost/127.0.0.1: ${uri}` };
+  }
+
+  // Private-use reverse-DNS scheme (RFC 8252 section 7.1): public/native PKCE clients only.
+  if (applicationType !== "native") {
+    return {
+      ok: false,
+      reason: `Custom scheme redirect URIs are only allowed on native (public PKCE) clients: ${uri}`,
+    };
+  }
+
+  const rawScheme = uri.slice(0, uri.indexOf(":"));
+  if (!REVERSE_DNS_SCHEME_RE.test(rawScheme)) {
+    return {
+      ok: false,
+      reason: `Native redirect URI scheme must be a lowercase reverse-DNS name with at least 2 labels: ${uri}`,
+    };
+  }
+  const afterScheme = uri.slice(rawScheme.length + 1);
+  if (afterScheme.startsWith("//") || !afterScheme.startsWith("/")) {
+    return {
+      ok: false,
+      reason: `Native redirect URI must use path form scheme:/path with no host: ${uri}`,
+    };
+  }
+
+  return { ok: true, uri };
+}
+
+/**
+ * Validates narrow machine-to-machine client_credentials scopes:
+ * lowercase alphanumeric/colon/dash/underscore, no wildcards, no user OIDC scopes.
+ */
+export function validateClientCredentialsScopes(
+  scopes: string[],
+): { ok: true; scopes: string[] } | { ok: false; reason: string } {
+  const unique = [...new Set(scopes.map((s) => s.trim()).filter(Boolean))];
+  if (unique.length === 0) {
+    return { ok: false, reason: "Service clients must declare at least one narrow scope." };
+  }
+  for (const scope of unique) {
+    if (USER_ONLY_SCOPES.has(scope)) {
+      return { ok: false, reason: `User OIDC scope "${scope}" is not allowed on client_credentials clients.` };
+    }
+    if (!M2M_SCOPE_RE.test(scope)) {
+      return {
+        ok: false,
+        reason: `Invalid service scope "${scope}" (use lowercase letters, digits, :, _, -; no wildcards).`,
+      };
+    }
+  }
+  return { ok: true, scopes: unique };
 }

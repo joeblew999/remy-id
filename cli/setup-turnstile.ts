@@ -43,10 +43,11 @@ function killTree(pid: number) {
 
 async function vaultSet(name: string, value: string) {
   console.log(`...  storing ${name} in NodeWarden (${FOLDER})`);
+  const cleanEnv = { ...process.env, VAULT_VALUE: value, FNOX_NON_INTERACTIVE: "1" };
   const proc = Bun.spawn(["mise", "run", "vault:set", name, "--folder", FOLDER], {
     cwd: root,
-    env: { ...process.env, VAULT_VALUE: value },
-    stdin: "ignore",
+    env: cleanEnv,
+    stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
   });

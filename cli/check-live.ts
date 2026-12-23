@@ -22,7 +22,10 @@ const configRes = await fetch(`${base}/api/config`);
 if (!configRes.ok) {
   throw new Error(`/api/config failed: ${configRes.status}`);
 }
-const cfg = (await configRes.json()) as { turnstileSiteKey?: string | null; googleEnabled?: boolean };
+const cfg = (await configRes.json()) as {
+  turnstileSiteKey?: string | null;
+  googleEnabled?: boolean;
+};
 console.log("OK /api/config turnstile:", cfg.turnstileSiteKey ? "enabled" : "disabled");
 console.log("OK /api/config google:", cfg.googleEnabled ? "enabled" : "disabled");
 
@@ -33,6 +36,7 @@ const routes = [
   "/admin/users",
   "/admin/audit",
   "/admin/keys",
+  "/admin/setup",
   "/brand/tokens.css",
   "/brand/logo.svg",
   "/favicon.svg",
@@ -44,3 +48,20 @@ for (const path of routes) {
   }
   console.log(`OK ${path}: ${res.status}`);
 }
+
+const rpcRes = await fetch(`${base}/api/rpc/setup/status`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ json: {} }),
+});
+if (!rpcRes.ok) {
+  throw new Error(`/api/rpc/setup/status failed: ${rpcRes.status}`);
+}
+const rpcData = (await rpcRes.json()) as {
+  json?: { providers?: Array<{ id: string; state: string }> };
+};
+const providers = rpcData.json?.providers ?? [];
+console.log(
+  "OK /api/rpc/setup/status providers:",
+  providers.map((p) => `${p.id}=${p.state}`).join(", "),
+);

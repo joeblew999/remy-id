@@ -22,7 +22,7 @@ function formatWhen(ms: number | null): string {
 
 export default function AdminKeysPage() {
   const [status, setStatus] = useState<"loading" | "signed_out" | "forbidden" | "ready">("loading");
-  const [keys, setKeys] = useState<JwksKeyItem[]>([]);
+  const [keys, setKeys] = useState<Array<JwksKeyItem>>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,7 +43,7 @@ export default function AdminKeysPage() {
       setStatus("ready");
       return;
     }
-    const data = (await res.json()) as { keys?: JwksKeyItem[] };
+    const data = (await res.json()) as { keys?: Array<JwksKeyItem> };
     setKeys(data.keys ?? []);
     setStatus("ready");
   }
@@ -66,7 +66,7 @@ export default function AdminKeysPage() {
       setError(await res.text());
       return;
     }
-    const data = (await res.json()) as { keys?: JwksKeyItem[] };
+    const data = (await res.json()) as { keys?: Array<JwksKeyItem> };
     setKeys(data.keys ?? []);
     setNotice(`Scheduled 25h grace-period retirement for key ${keyId}.`);
   }
@@ -85,7 +85,7 @@ export default function AdminKeysPage() {
       setError(await res.text());
       return;
     }
-    const data = (await res.json()) as { keys?: JwksKeyItem[] };
+    const data = (await res.json()) as { keys?: Array<JwksKeyItem> };
     setKeys(data.keys ?? []);
     setNotice("Pruned expired signing keys from JWKS.");
   }
@@ -101,8 +101,8 @@ export default function AdminKeysPage() {
         </span>
         <h1 className="auth-h1">Signing keys</h1>
         <p className="auth-lead">
-          Inspect JWKS key status, retire old keys with a 25-hour grace period so in-flight tokens stay valid, and
-          prune expired entries.
+          Inspect JWKS key status, retire old keys with a 25-hour grace period so in-flight tokens
+          stay valid, and prune expired entries.
         </p>
       </div>
 
@@ -140,6 +140,9 @@ export default function AdminKeysPage() {
               </a>
               <a href="/admin/audit" className="btn sm">
                 Audit log
+              </a>
+              <a href="/admin/setup" className="btn sm">
+                Setup guide
               </a>
               <button
                 type="button"

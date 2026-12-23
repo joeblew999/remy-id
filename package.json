@@ -29,6 +29,9 @@
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",
+    "@orpc/client": "2.0.0-beta.55",
+    "@orpc/contract": "2.0.0-beta.55",
+    "@orpc/server": "2.0.0-beta.55",
     "better-auth": "^1.7.0",
     "hono": "^4.11.9",
     "react": "^19.2.4",

@@ -1,6 +1,7 @@
 // `bun run setup:google`: interactive Google OAuth setup via fnox + NodeWarden + Void secrets.
 // No secrets are passed as CLI args or printed.
-// - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already exist in NodeWarden (Projects/remy-id),
+// - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET resolve via fnox (currently from NodeWarden
+//   Unused/UBUNTU_WEBSITE_GOOGLE_CLIENT_ID and Unused/UBUNTU_WEBSITE_GOOGLE_CLIENT_SECRET),
 //   syncs them straight to the Worker (pass `--sync` to force overwrite).
 // - Otherwise prints the exact redirect URIs, prompts securely on stdin (secret masked),
 //   stores both in NodeWarden, and pipes them to `void secret put`.

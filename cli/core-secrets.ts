@@ -24,11 +24,10 @@ import {
   readLine,
   removeFromVault,
   remyIdOrigin,
-  repoRoot,
-  run,
   say,
   stop,
   targetCmd,
+  voidRun,
 } from "./_lib";
 import {
   NEW_SECRET_EFFECTS,
@@ -79,7 +78,11 @@ export function promptAdminEmails(): string | undefined {
     return undefined;
   }
   for (let attempt = 0; attempt < 3; attempt++) {
-    const answer = readLine("     ADMIN_EMAILS (comma-separated admin emails): ");
+    const answer = readLine(
+      "     ADMIN_EMAILS (comma-separated admin emails): ",
+      false,
+      "--admin <emails>",
+    );
     const parsed = parseAdminEmails(answer);
     if (parsed) {
       return parsed;
@@ -102,15 +105,12 @@ export function sayBullet(text: string, indent = "       ") {
  * CLOUDFLARE_API_TOKEN (fnox), so it works while the Worker refuses every request. Otherwise this
  * checkout's local dev database.
  */
-export function voidD1(remote: boolean, cwd = repoRoot): D1DatabaseLike {
+export function voidD1(remote: boolean): D1DatabaseLike {
   async function exec<T>(query: string, values: ReadonlyArray<unknown>) {
     const where = remote ? ["--remote", "--yes"] : [];
-    const done = run(
-      ["bunx", "void", "db", "execute", ...where, "--json", inlineSql(query, values)],
-      {
-        cwd,
-      },
-    );
+    const done = voidRun(["db", "execute", ...where, "--json", inlineSql(query, values)], {
+      what: "Expiring the signing keys (`void db execute`)",
+    });
     if (!done.ok) {
       throw new Error((done.err || done.out).trim() || "void db execute failed");
     }
@@ -239,7 +239,11 @@ export async function expireKeysCommand(options: { local: boolean; yes: boolean 
     `     clients and app tokens don't change; /jwks keeps the old public keys ${JWKS_GRACE_DAYS} days.`,
   );
   if (!options.yes) {
-    const answer = readLine(`     Type the ${cliTarget().name} host (${host}) to confirm: `);
+    const answer = readLine(
+      `     Type the ${cliTarget().name} host (${host}) to confirm: `,
+      false,
+      "--yes",
+    );
     if (answer !== host) {
       stop("Cancelled: nothing changed.");
     }
@@ -340,7 +344,11 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
     say("--   neither is on the Worker right now");
   }
   if (!options.yes) {
-    const answer = readLine(`     Type the ${target.name} host (${target.host}) to confirm: `);
+    const answer = readLine(
+      `     Type the ${target.name} host (${target.host}) to confirm: `,
+      false,
+      "--yes",
+    );
     if (answer !== target.host) {
       stop("Cancelled: nothing removed.");
     }

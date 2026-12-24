@@ -1,0 +1,45 @@
+# The gate on every push and pull request: `bun run check` (format, lint, typecheck, tests), with
+# Bun and Node at the versions mise.toml names (the gate needs both). Then the remy-id binary for
+# this runner, run with no Bun on PATH: it must answer --version and --help, and a bare `setup`
+# must print help, never start the walk.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    env:
+      # Only what the gate needs from mise.toml (not fnox, the vault tools or cloudflared).
+      MISE_ENABLE_TOOLS: bun,node
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v5
+        with:
+          cache_key_prefix: mise-v0-bun-node
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - name: Build the remy-id binary for this runner
+        run: bun run build:cli -- --only host
+      - name: Run it without Bun, outside the checkout
+        run: |
+          bin="$GITHUB_WORKSPACE/build/cli/remy-id-linux-x64"
+          cd "$RUNNER_TEMP"
+          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" --version
+          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" --help
+          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" admin --help > /dev/null
+          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" setup < /dev/null | head -1 | grep -q '^Usage: remy-id setup'
+          if env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" setup --with none < /dev/null; then
+            echo "::error::setup without --target and without a terminal must refuse the walk"
+            exit 1
+          fi

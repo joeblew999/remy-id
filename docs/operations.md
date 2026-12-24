@@ -33,10 +33,22 @@ procedure_).
 
 ## Commands
 
+**The `remy-id` command** carries the operator commands without a checkout, Bun or Node: one binary per OS on every
+GitHub release (`mise use github:joeblew999/remy-id`, or download `remy-id-<os>-<cpu>` and check it against
+`SHA256SUMS`). `remy-id setup`, `doctor`, `admin`, `smoke`, `logs` and `deploy` are the `bun run` scripts of the same
+name, through the same target runner: `remy-id doctor --target staging` is `bun run doctor -- --target staging`. Each
+takes `--help` and `--version`. `deploy`, and the setup steps that still run Void from source (`void secret`,
+`void email`, `void db execute`), need a Remy ID checkout: run `remy-id` inside one, or set `REMY_ID_CHECKOUT`.
+`bun run build:cli` builds the binaries into `build/cli/` (`-- --only host` for this machine). A `vX.Y.Z` tag (the
+owner's) makes a release: `.github/workflows/release.yml` checks the tag against `package.json`'s `version`, runs the
+gate and publishes the binaries, `SHA256SUMS` and the tag's [CHANGELOG.md](../CHANGELOG.md) section. Versions and
+upgrade notes: [CHANGELOG.md](../CHANGELOG.md).
+
 Three command-line tools, called the same everywhere:
 
 - **Setup CLI**: `bun run setup <item>` (and `bun run doctor`) sets Remy ID up and takes each item down again (secrets,
-  Turnstile, Google, Apple, MCP, Cloudflare Access, email codes, apps). Also called the setup wizard.
+  Turnstile, Google, Apple, MCP, Cloudflare Access, email codes, apps). Also called the setup wizard. With no
+  terminal, a question no flag answered stops the run at once and names the flag (`--with`, `--without`, `--yes`, …).
 - **Admin CLI**: `bun run admin <area> <action>`, day-to-day staff work on clients, users, audit and keys.
 - **Void CLI**: `void …`, Void's own tool for deploys, the database, email and Worker secrets; the scripts below call it.
 
@@ -49,7 +61,7 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 | `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after                                                   |
 | `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                 |
 | `bun run deploy`                   | D1/KV ids by name → `check` → migrations → deploy to Cloudflare → `smoke` (`-- --target staging` first: prove it there)                                             |
-| `bun run setup`                    | The walk: the target from nothing to fully set up (vault → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke)                            |
+| `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (vault → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke); bare `setup` prints help  |
 | `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`)                                                           |
 | `bun run void <args>`              | Any `void` command on the target, with its secrets: `secret list`, `project logs`, `db execute --remote …`                                                          |
 | `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                 |

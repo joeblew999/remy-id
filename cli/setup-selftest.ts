@@ -24,11 +24,14 @@
 // If a step fails, it puts that item back at once (restore / --sync) before going on, and exits 1.
 // Never prints secret values. Rules: cli/setup-selftest-plan.ts.
 //
-//   bun run setup:selftest -- --from-nothing --target staging [--yes]
-//       the whole environment (never a protected one): remove-all, the nothing-left check, the walk from
-//       nothing, smoke. Pauses only where a person must act.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+//   bun run setup:selftest -- --from-nothing --target staging [--yes] [--admin <emails>]
+//                           [--with <steps> | --without <steps>] [--delete-empty-worker]
+//       the whole environment (never a protected one): remove-all, the nothing-left check, the
+//       walk from nothing, smoke. Pauses only where a person must act; the walk's flags answer its
+//       questions up front, and with no terminal an unanswered one stops the run at once.
+//
+// Each script it runs is its own process (scriptCommand: `bun cli/<script>.ts`, or the remy-id
+// binary itself).
 import { setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId, SetupStatusWord } from "../src/lib/setup-checklist";
 import {
@@ -52,13 +55,23 @@ import {
   stop,
   targetCmd,
   throwOnStop,
+  walkCmd,
 } from "./_lib";
 import { waitForHealth } from "./core-secrets";
+import { FNOX_TOML } from "./fnox-file";
+import { scriptCommand } from "./runtime";
+import type { CliScript } from "./runtime";
 import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
-import { isSkip, parseSelftestArgs, planSelftest, targetError } from "./setup-selftest-plan";
+import {
+  isSkip,
+  parseSelftestArgs,
+  planSelftest,
+  targetError,
+  walkArgsOf,
+} from "./setup-selftest-plan";
 import type { SelftestEntry, SelftestStep } from "./setup-selftest-plan";
-import { fnoxProjectNames } from "./target-args";
+import { TARGET_NAMED_ENV, fnoxProjectNames } from "./target-args";
 import { liveTurnstileSiteKey, probeTurnstileSecret } from "./turnstile";
 
 type SetupStatus = Awaited<ReturnType<ReturnType<typeof adminRpc>["setup"]["status"]>>;
@@ -136,10 +149,10 @@ async function waitReady(step: SelftestStep): Promise<{ seen: boolean; last: str
   return waitForStatus(step.id, "ok");
 }
 
-/** `bun <script> --sync`: pushes NodeWarden's values (this process's fnox env) to the Worker. */
-async function runSync(script: string) {
-  say(`...  bun ${script} --sync`);
-  const proc = Bun.spawn(["bun", script, "--sync"], {
+/** `<script> --sync`: pushes NodeWarden's values (this process's fnox env) to the Worker. */
+async function runSync(script: CliScript) {
+  say(`...  ${script} --sync`);
+  const proc = Bun.spawn(scriptCommand(script, ["--sync"]), {
     cwd: repoRoot,
     env: { ...process.env, REMY_ID_BROWSER: "none" },
     stdin: "ignore",
@@ -154,10 +167,10 @@ async function runSync(script: string) {
   const code = await proc.exited;
   clearTimeout(timer);
   if (timedOut) {
-    throw new Error(`bun ${script} --sync timed out`);
+    throw new Error(`${script} --sync timed out`);
   }
   if (code !== 0) {
-    throw new Error(`bun ${script} --sync exited ${code}`);
+    throw new Error(`${script} --sync exited ${code}`);
   }
 }
 
@@ -373,7 +386,7 @@ function printTable(results: ReadonlyArray<SelftestResult>) {
 /** `bun run prove:exchange` against the local server: passed when every check passed. */
 function appsRoundTrip(origin: string): { outcome: "passed" | "failed"; detail: string } {
   say("\napps: adding a throwaway app, signing in through the token exchange, removing it…");
-  const done = Bun.spawnSync(["bun", "cli/prove-exchange.ts", "--url", origin], {
+  const done = Bun.spawnSync(scriptCommand("prove-exchange", ["--url", origin]), {
     cwd: repoRoot,
     env: process.env,
     stdout: "pipe",
@@ -391,10 +404,10 @@ function appsRoundTrip(origin: string): { outcome: "passed" | "failed"; detail: 
       };
 }
 
-/** `bun cli/setup.ts <args>` on this target, in the terminal; its exit code. */
+/** The Setup CLI (`bun cli/setup.ts <args>`) on this target, in the terminal; its exit code. */
 function runSetup(args: ReadonlyArray<string>, env: Record<string, string | undefined>): number {
   return (
-    Bun.spawnSync(["bun", "cli/setup.ts", ...args], {
+    Bun.spawnSync(scriptCommand("setup", args), {
       cwd: repoRoot,
       env,
       stdin: "inherit",
@@ -422,10 +435,12 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   }
   say(`\n=== Remy ID from nothing — ${target.name} (${target.host}) ===`);
   say("     1. remove-all (every item's remove, newest first) and the nothing-left check");
-  say("     2. the walk from nothing (bun run setup), ending with smoke");
+  say(`     2. the walk from nothing (${walkCmd()}), ending with smoke`);
   if (!flags.yes) {
     const answer = readLine(
       `Type the environment's address (${target.host}) to remove and rebuild it: `,
+      false,
+      "--yes",
     );
     if (answer.trim().toLowerCase() !== target.host) {
       stop("Cancelled: nothing removed.");
@@ -436,11 +451,13 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
     stop("FAIL remove-all left something (listed above): fix it, then run --from-nothing again.");
   }
   const fresh: Record<string, string | undefined> = { ...process.env };
-  for (const name of fnoxProjectNames(readFileSync(join(repoRoot, "fnox.toml"), "utf8"))) {
+  for (const name of fnoxProjectNames(FNOX_TOML)) {
     delete fresh[name];
   }
+  // The target was named (a protected one never gets here) and confirmed above: the walk starts on it.
+  fresh[TARGET_NAMED_ENV] = "1";
   if (runSetup(walkArgs, fresh) !== 0) {
-    stop("FAIL the walk from nothing stopped (see above): run it again with bun run setup.");
+    stop(`FAIL the walk from nothing stopped (see above): run it again with ${walkCmd()}.`);
   }
   const minutes = Math.round((performance.now() - started) / 6000) / 10;
   say(
@@ -448,17 +465,14 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   );
 }
 
-async function main() {
-  const argv = process.argv.slice(2);
+/** `bun run setup:selftest` (`remy-id setup selftest`). */
+export async function selftestMain(argv: ReadonlyArray<string> = process.argv.slice(2)) {
   const flags = parseSelftestArgs(argv);
   if ("error" in flags) {
     stop(flags.error);
   }
   if (flags.fromNothing) {
-    const walkArgs = argv.flatMap((arg, i) =>
-      (arg === "--admin" || arg === "--with") && argv[i + 1] ? [arg, argv[i + 1] ?? ""] : [],
-    );
-    await fromNothing(flags, walkArgs);
+    await fromNothing(flags, walkArgsOf(argv));
     return;
   }
   if (flags.json) {
@@ -512,7 +526,11 @@ async function main() {
         `The MCP client gets a new secret (${cliVault().name} keeps it): connected MCP clients reconnect.`,
       );
     }
-    const answer = readLine(`Type the ${target.name} host (${target.host}) to run it: `);
+    const answer = readLine(
+      `Type the ${target.name} host (${target.host}) to run it: `,
+      false,
+      "--yes",
+    );
     if (answer !== target.host) {
       stop("Cancelled: nothing changed.");
     }
@@ -594,5 +612,5 @@ async function main() {
 }
 
 if (import.meta.main) {
-  await main();
+  await selftestMain();
 }

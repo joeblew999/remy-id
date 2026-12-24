@@ -14,6 +14,11 @@ import { createRpcClient } from "../src/lib/rpc-client";
 import { accessHeaders, cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
 import { readLiveConfig } from "./live-config";
 import { askEdge, askStaffCall } from "./admin-access";
+import { answerHelpOrVersion } from "./remy-id-commands";
+
+if (answerHelpOrVersion("smoke", process.argv.slice(2))) {
+  process.exit(0);
+}
 
 const base = remyIdOrigin();
 say(`Smoke: ${base}`);

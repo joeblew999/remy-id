@@ -1,0 +1,187 @@
+// `remy-id`: the one Remy ID command, built into a standalone binary per OS (cli/build-cli.ts;
+// releases carry it) and runnable from the checkout as `bun cli/remy-id.ts`. Its commands are the
+// operator scripts package.json runs (cli/remy-id-commands.ts): setup, doctor, admin, smoke, logs,
+// deploy.
+//
+//   remy-id                         help (so does --help, and `<command> --help`)
+//   remy-id --version               the version and the commit it was built from
+//   remy-id <command> [args] [--target <name>]
+//
+// A command goes through the target runner (cli/target.ts) exactly as its package.json script
+// does: `--target` picks the target, the shell's target values are dropped, and the target's
+// secrets come from Sigillo or fnox. The runner then runs this program again as `remy-id internal
+// <script> …`, which loads the script in this process: the binary carries every module, and never
+// needs Bun or a checkout to run one. The few steps that still run Void from source (deploy, `void
+// secret`, `void email`, `void db execute`) look for a checkout and say exactly what they need.
+//
+// Help and the version never reach a vault. Neither does a bare `setup`: it prints help, and the
+// walk refuses to start, before the runner, when no target was named and no terminal can ask.
+import {
+  COMMANDS,
+  commandHelp,
+  isCommandName,
+  isWalk,
+  mainHelp,
+  walkGate,
+} from "./remy-id-commands";
+import type { CommandName } from "./remy-id-commands";
+import {
+  BINARY_NAME,
+  COMPILED,
+  INTERNAL_COMMAND,
+  checkoutProblem,
+  checkoutRoot,
+  interactive,
+  isCliScript,
+  selfCommand,
+  versionLine,
+} from "./runtime";
+import type { CliScript } from "./runtime";
+import { asksForHelp, pickTarget } from "./target-args";
+
+/**
+ * Each script, loaded and run in this process. Most run on import (top-level `await main()`); the
+ * ones other modules import for their functions export a main instead.
+ */
+const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
+  admin: async () => {
+    await import("./admin");
+  },
+  "check-live": async () => {
+    await import("./check-live");
+  },
+  deploy: async () => (await import("./deploy")).deployMain(),
+  "email-setup": async () => {
+    await import("./email-setup");
+  },
+  logs: async () => {
+    await import("./logs");
+  },
+  "prove-exchange": async () => {
+    await import("./prove-exchange");
+  },
+  setup: async () => {
+    await import("./setup");
+  },
+  "setup-access": async () => (await import("./setup-access")).setupAccessMain(),
+  "setup-app": async () => {
+    await import("./setup-app");
+  },
+  "setup-apple": async () => {
+    await import("./setup-apple");
+  },
+  "setup-google": async () => {
+    await import("./setup-google");
+  },
+  "setup-secrets": async () => {
+    await import("./setup-secrets");
+  },
+  "setup-selftest": async () => (await import("./setup-selftest")).selftestMain(),
+  "setup-turnstile": async () => {
+    await import("./setup-turnstile");
+  },
+};
+
+function out(text: string) {
+  process.stdout.write(`${text}\n`);
+}
+
+function fail(message: string, code = 2): never {
+  process.stderr.write(`\n${message}\n`);
+  process.exit(code);
+}
+
+/** `remy-id internal <script> [args]`: the script in this process, with `args` as its own. */
+async function runScript(script: string | undefined, args: ReadonlyArray<string>) {
+  if (script === undefined || !isCliScript(script)) {
+    fail(`${BINARY_NAME} ${INTERNAL_COMMAND} runs one of: ${Object.keys(SCRIPTS).join(", ")}`);
+  }
+  // Scripts read their arguments from process.argv after the program and its file.
+  process.argv.splice(2, process.argv.length - 2, ...args);
+  await SCRIPTS[script]();
+}
+
+/** `<command> --help`: printed here, without the runner (no vault, no secret). */
+async function printHelp(name: CommandName, args: ReadonlyArray<string>) {
+  if (name !== "admin") {
+    out(commandHelp(name));
+    return;
+  }
+  // The admin CLI's help is its capability table, for the target --target names (no secret).
+  const pick = pickTarget(args);
+  if ("error" in pick) {
+    fail(pick.error);
+  }
+  process.env.REMY_ID_TARGET = pick.target.name;
+  await runScript("admin", [
+    "help",
+    ...pick.rest.filter((arg) => arg !== "--help" && arg !== "-h"),
+  ]);
+}
+
+/** Refuses what can't run before anything reaches a vault: no checkout, or a walk nobody named. */
+function preflight(name: CommandName, args: ReadonlyArray<string>) {
+  const spec = COMMANDS[name];
+  if (spec.checkout && !checkoutRoot()) {
+    fail(checkoutProblem(spec.checkout));
+  }
+  if (name === "setup") {
+    const pick = pickTarget(args);
+    if ("error" in pick) {
+      fail(pick.error);
+    }
+    if (isWalk(pick.rest)) {
+      const gate = walkGate(pick.rest, pick.explicit, interactive(), pick.target.name);
+      if (gate.kind === "help") {
+        out(commandHelp("setup"));
+        process.exit(0);
+      }
+      if (gate.kind === "refuse") {
+        fail(gate.message);
+      }
+    }
+  }
+}
+
+async function main() {
+  const [first, ...rest] = process.argv.slice(2);
+  if (first === INTERNAL_COMMAND) {
+    await runScript(rest[0], rest.slice(1));
+    return;
+  }
+  if (first === undefined || first === "help" || first === "--help" || first === "-h") {
+    out(mainHelp());
+    return;
+  }
+  if (first === "--version" || first === "-v" || first === "version") {
+    out(versionLine());
+    return;
+  }
+  if (!isCommandName(first)) {
+    process.stderr.write(`${mainHelp()}\n`);
+    fail(`Unknown command: ${first}. Run ${COMPILED ? BINARY_NAME : "bun cli/remy-id.ts"} --help.`);
+  }
+  if (asksForHelp(rest)) {
+    await printHelp(first, rest);
+    return;
+  }
+  if (rest.includes("--version")) {
+    out(versionLine());
+    return;
+  }
+  preflight(first, rest);
+  const spec = COMMANDS[first];
+  // The target runner, as package.json's scripts use it (cli/target.ts).
+  const { runTarget } = await import("./target");
+  const code = await runTarget([
+    ...(spec.vault ? [] : ["--no-vault"]),
+    ...selfCommand(),
+    INTERNAL_COMMAND,
+    spec.script,
+    ...spec.prefix,
+    ...rest,
+  ]);
+  process.exit(code);
+}
+
+await main();

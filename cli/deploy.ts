@@ -18,14 +18,16 @@
 //   4. `void deploy --platform cloudflare --require-email`. On failure it names the known causes:
 //      code 10222 (the half-created Worker) and "identity changed" (a D1 id the build didn't keep).
 //   5. Smoke (cli/check-live.ts) against the target.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+//
+// It builds the Worker from this checkout's source, so the remy-id binary runs it only inside a
+// checkout with Bun (`remy-id deploy` says so elsewhere; stage 5 of plans/product.md deploys a
+// prebuilt release instead).
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import {
   cliTarget,
   cliVault,
   readLine,
-  repoRoot,
+  requireCheckout,
   say,
   stop,
   targetCmd,
@@ -34,6 +36,9 @@ import {
 import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import { findWorkersDevSubdomain, resolveStorage } from "./environment";
+import { FNOX_TOML } from "./fnox-file";
+import { answerHelpOrVersion } from "./remy-id-commands";
+import { scriptCommand } from "./runtime";
 import { fnoxManagedNames, runnerEnv } from "./target-args";
 import { deleteEmptyWorker, workerState } from "./worker-state";
 
@@ -42,22 +47,24 @@ export interface DeployOptions {
   gate: boolean;
   /** Run smoke after (the Setup CLI runs smoke as its last step instead). */
   smoke: boolean;
+  /**
+   * `--delete-empty-worker`: a Worker a failed first deploy left with no versions is deleted
+   * without asking (it serves nothing, and every deploy fails until it is gone).
+   */
+  deleteEmptyWorker?: boolean;
 }
+
+/** What needs the checkout, in the words requireCheckout() stops with. */
+const DEPLOY_NEEDS = "Deploying (it builds the Worker from source with Void and runs the gate)";
 
 /** The environment of a step that must not see what fnox handed over (the gate). */
 function withoutFnox(): Record<string, string | undefined> {
-  const env = runnerEnv(
-    process.env,
-    cliTarget(),
-    true,
-    fnoxManagedNames(readFileSync(join(repoRoot, "fnox.toml"), "utf8")),
-  );
-  return env;
+  return runnerEnv(process.env, cliTarget(), true, fnoxManagedNames(FNOX_TOML));
 }
 
 function runInherit(cmd: Array<string>, env: Record<string, string | undefined>): number {
   const done = Bun.spawnSync(cmd, {
-    cwd: repoRoot,
+    cwd: requireCheckout(DEPLOY_NEEDS),
     env,
     stdin: "inherit",
     stdout: "inherit",
@@ -71,7 +78,7 @@ async function voidDeploy(): Promise<{ code: number; stderr: string }> {
   const proc = Bun.spawn(
     ["bunx", "void", "deploy", "--platform", "cloudflare", "--require-email"],
     {
-      cwd: repoRoot,
+      cwd: requireCheckout(DEPLOY_NEEDS),
       env: process.env,
       stdin: "inherit",
       stdout: "inherit",
@@ -102,15 +109,19 @@ export function explainDeployFailure(stderr: string, target: DeployTarget): stri
  * Before deploying: an empty Worker is deleted (with a yes from a person), and a deployed Worker
  * must still hold BETTER_AUTH_SECRET. Returns false to stop.
  */
-async function preflight(target: DeployTarget): Promise<boolean> {
+async function preflight(target: DeployTarget, options: DeployOptions): Promise<boolean> {
   const state = await workerState(target);
   if (state.kind === "empty") {
     say(
       `\n!!   The Worker ${target.worker} exists but has no versions (a first deploy that failed half-way): every deploy fails with code 10222 until it is deleted. It serves nothing.`,
     );
-    const answer = process.stdin.isTTY
-      ? readLine(`     Type the Worker's name (${target.worker}) to delete it and deploy: `)
-      : "";
+    const answer = options.deleteEmptyWorker
+      ? target.worker
+      : readLine(
+          `     Type the Worker's name (${target.worker}) to delete it and deploy: `,
+          false,
+          "--delete-empty-worker",
+        );
     if (answer !== target.worker) {
       say(
         `     Not deleted. Delete it in the dashboard (Workers & Pages → ${target.worker} → Settings → Delete), then deploy again.`,
@@ -178,8 +189,9 @@ export async function recordStorageIds(target: DeployTarget): Promise<boolean> {
 /** The pipeline; returns true when every step passed. */
 export async function runDeploy(options: DeployOptions): Promise<boolean> {
   const target = cliTarget();
+  requireCheckout(DEPLOY_NEEDS);
   say(`\n=== Deploy ${target.name}: Worker ${target.worker} at https://${target.host} ===`);
-  if (!(await preflight(target))) {
+  if (!(await preflight(target, options))) {
     return false;
   }
   if (!(await recordStorageIds(target))) {
@@ -203,7 +215,7 @@ export async function runDeploy(options: DeployOptions): Promise<boolean> {
   }
   if (options.smoke) {
     say(`\n...  smoke (${target.host})`);
-    if (runInherit(["bun", "cli/check-live.ts"], process.env) !== 0) {
+    if (runInherit(scriptCommand("check-live"), process.env) !== 0) {
       say(`\nSmoke failed on ${target.name}: see above.`);
       return false;
     }
@@ -211,9 +223,27 @@ export async function runDeploy(options: DeployOptions): Promise<boolean> {
   return true;
 }
 
-if (import.meta.main) {
-  const ok = await runDeploy({ gate: true, smoke: true });
+/** `bun run deploy [-- --delete-empty-worker]` (and `remy-id deploy` inside a checkout). */
+export async function deployMain(args: ReadonlyArray<string> = process.argv.slice(2)) {
+  if (answerHelpOrVersion("deploy", args)) {
+    return;
+  }
+  const unknown = args.filter((arg) => arg !== "--delete-empty-worker");
+  if (unknown.length > 0) {
+    stop(
+      `Unknown deploy option: ${unknown.join(" ")}. See ${targetCmd("bun run deploy -- --help")}.`,
+    );
+  }
+  const ok = await runDeploy({
+    gate: true,
+    smoke: true,
+    deleteEmptyWorker: args.includes("--delete-empty-worker"),
+  });
   if (!ok) {
     stop(`Deploy to ${cliTarget().name} did not finish.`);
   }
+}
+
+if (import.meta.main) {
+  await deployMain();
 }

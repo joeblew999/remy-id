@@ -48,6 +48,14 @@ Remy ID runs on your own Cloudflare account (Workers Paid plan) and domain. Read
 `/docs/run-your-own` ([source](src/pages/docs/run-your-own.md)) for what it needs today, what the setup command does
 and which steps need a person. A one-command install from a release is planned.
 
+## Install the remy-id command
+
+The operator commands (`setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`) come as one `remy-id` program for
+macOS, Linux and Windows, attached to each [GitHub release](https://github.com/joeblew999/remy-id/releases) from
+0.1.0, with no Bun or Node.js needed. Install it with `mise use github:joeblew999/remy-id`, or download the file for
+your system and check it against the release's `SHA256SUMS`. Run `remy-id --help` to start; what changed in each
+release, and how to upgrade, is in [CHANGELOG.md](CHANGELOG.md).
+
 ## For maintainers
 
 How we build, deploy and operate Remy ID (live addresses, every command, setup, staging, upgrades) is in

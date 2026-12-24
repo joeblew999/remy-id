@@ -448,7 +448,7 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   }
   if (!options.yes) {
     const word = item.removeLabel.toLowerCase();
-    const answer = readLine(`     Type "${word}" to confirm: `);
+    const answer = readLine(`     Type "${word}" to confirm: `, false, "--yes");
     if (answer !== word) {
       stop("Cancelled: nothing removed.");
     }

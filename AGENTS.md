@@ -13,7 +13,17 @@ Remy ID is a Void app: **Void's docs, issues and PRs are the reference**, not ot
 - **Plans always say what state they're in.** Each file in `plans/` starts with `Status: **proposed|agreed|building|parked|done**` and a line on what's left; `plans/README.md` lists every plan with the same state. Close a plan in the change that finishes it: every open item is done or moved to a named active plan, never left dangling. A replaced plan is deleted. `tests/plans.test.ts` fails on drift.
 - **Identity only.** Never put ReBAC, org hierarchies, team roles, or app-specific business logic in `remy-id`.
 - **Never copy the old `remy-auth` prototype.** Keep this repo single-purpose and small: the screens people see are `/sign-in`, `/consent` and `/account`; staff manage Remy ID at `/admin/*` (setup, apps, clients, users, audit, keys).
-- **Every command is a `package.json` script.** Run everything via `bun run <script>`.
+- **Every command is a `package.json` script.** Run everything via `bun run <script>`. The operator scripts are also
+  **the `remy-id` binary**'s commands (`cli/remy-id-commands.ts`; a new one gets a row there): it runs them through
+  the same target runner, so the two never differ. A script runs another script with `scriptCommand()`
+  (`cli/runtime.ts`), never `bun cli/…` from PATH, and writes commands in messages as `bun run …` (the binary prints
+  them as `remy-id …`). Only steps that run Void from source spawn `bunx void` (`voidRun`, `requireCheckout`).
+- **Never wait on a question unattended.** Every question the CLIs ask takes a flag that answers it up front, named in
+  `readLine(label, hidden, flag)`; with no terminal the question stops the run at once with that flag. Bare
+  `bun run setup` prints help: the walk starts only on a target named with `--target` (or one a person types).
+- **Versions:** `version` in `package.json` (semver) is what `/health`, the MCP server and `remy-id --version`
+  report; `CHANGELOG.md` gets an entry with **Upgrade notes** in the change that needs one. Release tags `vX.Y.Z`
+  (`.github/workflows/release.yml` builds and publishes the binaries) are the owner's.
 - **Use the names in _Names we use_ below,** in docs, code comments, plans and when talking with the owner.
 - **Secrets come through `fnox exec --`** from NodeWarden (`Projects/remy-id` and `Shared`), or from **Sigillo** when this Mac's keychain holds its tokens (service `sigillo-token`, accounts `remy-id` and `shared`; the target runner picks, [`plans/secrets.md`](plans/secrets.md)). `fnox.toml` lists the names either way until the cut-over. Never commit `.env` or `.dev.vars`.
 - **Deploy straight to Cloudflare** (`bun run deploy` → `void deploy --platform cloudflare`), **after proving the change on staging** (`bun run deploy -- --target staging`, _Staging: deploy there first_ below).
@@ -51,11 +61,15 @@ The owner and agents talk in these names; use them, and add a name here before u
 - **The target runner**: `cli/target.ts`, which every script that reaches a target goes through: it takes `--target`
   out, drops what the shell had, and runs the command with that target's secrets: from Sigillo when the keychain
   holds its tokens, else under the target's fnox profile.
-- **Setup CLI**: `bun run setup <item>` and `bun run doctor` (also "the setup wizard"). Bare `bun run setup` is **the
-  walk**: from nothing to fully set up on its target. **Remove-all**: `bun run setup -- --remove-all`, every item's
+- **Setup CLI**: `bun run setup <item>` and `bun run doctor` (also "the setup wizard"). `bun run setup -- --target
+  <name>` is **the walk**: from nothing to fully set up on that target (bare `bun run setup` prints help). **Remove-all**: `bun run setup -- --remove-all`, every item's
   remove, newest first, then the **nothing-left check**. **From nothing**: the whole cycle, remove-all then the walk
   (`bun run setup:selftest -- --from-nothing`). **Admin CLI**: `bun run admin`.
   **Void CLI**: `void …`, Void's own. Every other `bun run` command is a **script**, not a CLI.
+- **The `remy-id` binary** (also "the binary"): `cli/remy-id.ts` compiled per OS by `bun run build:cli`, with the
+  operator commands (`setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`) and no checkout needed, except where Void
+  still runs from source. **A release**: a `vX.Y.Z` tag, whose GitHub Release carries the binaries, `SHA256SUMS` and
+  its `CHANGELOG.md` section.
 - **The contract**: the oRPC procedures in `src/contract/`; every capability is one. **Surfaces**: the three ways to call
   it, the Web pages, the CLIs and MCP. **Scope**: a procedure's access rule (`src/lib/scopes.ts`).
 - **The gate**: `bun run check` (format, lint, typecheck, tests); every deploy runs it first. **Smoke**: `bun run smoke`
@@ -122,7 +136,7 @@ A second Remy ID: Worker `remy-id-staging` at `https://remy-id-staging.ubuntusof
 
 - **Prove a change there first:** `bun run deploy -- --target staging` (ids by name → the gate → deploy → smoke), then `bun run deploy`.
 - **`--target` picks the target, nothing else.** Every script and CLI works on either: `bun run <script> -- --target staging` (`setup`, `doctor`, `setup:selftest`, `admin`, `smoke`, `logs`, `register:client`, `email:*`, `secret:*`, `deploy`, `void`). The target runner (`cli/target.ts`) runs the command under the target's fnox profile, always named (`fnox -P default` for production), or with the target's values from Sigillo when the keychain holds its tokens (it stops naming any required value that is missing), and drops any `REMY_ID_TARGET`, `FNOX_PROFILE`, `REMY_ID_VAULT` or fnox-managed value the shell had; the profile (or the runner, from `fnox.toml`'s defaults) sets `REMY_ID_TARGET`, which `void.config.ts` and every CLI read. So one target's secrets never go with the other. Never set `REMY_ID_TARGET` by hand, and never add a staging-only script. `tests/deploy-targets.test.ts` fails on drift (a staging-only script, a script that skips the runner, a CLI that hard-codes a host or vault folder, a fact written by hand).
-- **From nothing:** bare `bun run setup -- --target <name>` walks vault → core secrets in the vault → email sending subdomain → first deploy → core secrets on the Worker → Turnstile → Google → Apple → MCP → Cloudflare Access (optional) → smoke, pausing only where a person must act. `bun run setup -- --remove-all --target <name> [--keep-data]` takes it all down again (refuses a protected environment such as production, asks for the address of any other; vault items go to NodeWarden's Trash, or from Sigillo into this Mac's keychain; staging's data is deleted unless `--keep-data`); Analytics Engine data can't be deleted and is reported as left.
+- **From nothing:** `bun run setup -- --target <name>` walks vault → core secrets in the vault → email sending subdomain → first deploy → core secrets on the Worker → Turnstile → Google → Apple → MCP → Cloudflare Access (optional) → smoke, pausing only where a person must act. `bun run setup -- --remove-all --target <name> [--keep-data]` takes it all down again (refuses a protected environment such as production, asks for the address of any other; vault items go to NodeWarden's Trash, or from Sigillo into this Mac's keychain; staging's data is deleted unless `--keep-data`); Analytics Engine data can't be deleted and is reported as left.
 - **Ids by name:** the deploy looks the target's D1 and KV up by name on Cloudflare (creating them for an unprotected environment, and for a protected one only from nothing: no ids recorded and no Worker), records the ids in the instance state (`instance-state/<service>.<domain>.json`, commit it when it changes) and only then runs `void deploy`. Every command needs them, not only a deploy: Void keeps an id it recorded in `void.lock.json` unless `void.config.ts` names one, so without them one target could carry the other's D1 id. A protected environment's deploy stops if its D1 resolves to another id, or is missing while its ids are recorded or its Worker exists.
 - **`void.lock.json` holds whichever target ran last.** Both targets set every per-Worker key in `void.config.ts`, so neither can pick up the other's from the lock. The next production command (`bun run check`, `dev`, `deploy`) writes production back. Commit the lock only in its production state (run `bun run check` first). It stays at the root, outside the instance state: Void 1.20 reads it from there only, and it carries the email binding and sender `void email setup` wrote.
 - **One deploy at a time per checkout,** with no `bun run dev` or tests running in it: Void writes one generated Cloudflare config (`.void-wrangler.jsonc`) for whichever target runs.

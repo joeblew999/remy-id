@@ -6,13 +6,14 @@
 // lock is committed in) the lock goes back exactly as it was.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cliTarget, repoRoot, say } from "./_lib";
+import { cliTarget, requireCheckout, say } from "./_lib";
 
 const target = cliTarget();
-const lockPath = join(repoRoot, "void.lock.json");
+const root = requireCheckout("Setting up the email sending subdomain (`void email setup`)");
+const lockPath = join(root, "void.lock.json");
 const before = target.isDefault ? null : readFileSync(lockPath, "utf8");
 const run = Bun.spawnSync(["bunx", "void", "email", "setup", "--platform", "cloudflare"], {
-  cwd: repoRoot,
+  cwd: root,
   stdio: ["inherit", "inherit", "inherit"],
 });
 if (before !== null && readFileSync(lockPath, "utf8") !== before) {

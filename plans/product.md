@@ -2,7 +2,7 @@
 
 Status: **building** — reviewed 2026-12-24 (install and operate, app developers, people and staff); the open
 client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
-docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4 in progress;
+docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built (left: Windows and Linux prompts, stage 3; the first tag is the owner's);
 waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -97,16 +97,31 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 4. The `remy-id` binary and releases
 
-- [ ] One `remy-id` command: setup, doctor, admin, deploy, smoke, logs as subcommands, `--help` and `--version`
-      on each; a bare run prints help (today a compiled Setup CLI run bare starts the walk on production).
-- [ ] `bun build --compile` per OS and arch (macOS arm64/x64, Linux x64/arm64, Windows x64; ~140 MB each, the
-      runtime inside), the version stamped in.
-- [ ] A version in `package.json`, `CHANGELOG.md` with upgrade notes, the version and commit in `/health`, the MCP
-      server and the admin footer.
-- [ ] GitHub Actions: the gate on every push; on a `vX.Y.Z` tag the binaries, `SHA256SUMS` and the changelog entry
-      on a GitHub Release; installable with `mise use github:joeblew999/remy-id`.
-- [ ] Unattended runs: `--with` / `--without` for every optional step (today `setup:selftest -- --from-nothing`
-      stops at "Set up Sign in with Google now?"), and a question in a non-interactive run fails at once.
+- [x] One `remy-id` command (`cli/remy-id.ts`, table in `cli/remy-id-commands.ts`): setup, doctor, admin, deploy,
+      smoke, logs, each with `--help` and `--version`, through the same target runner as the scripts; a bare run
+      prints help. A bare `setup` prints help too, and the walk starts only on a target named with `--target` (or
+      one a person types in a terminal); with no terminal it is refused before anything runs. Scripts run their own
+      scripts with `scriptCommand()` (the binary runs itself, never `bun`), messages say `remy-id …` in the binary,
+      fnox.toml is embedded. Still needing a checkout until stage 5, and saying so: `deploy`, and the setup steps
+      that run `void secret`, `void email` and `void db execute` (so the walk and the doctor).
+- [x] `bun build --compile` per OS and arch (`bun run build:cli`: macOS arm64/x64, Linux x64/arm64, Windows x64;
+      ~134 MB each, the runtime inside) into `build/cli/` with `SHA256SUMS`, the version, commit and binary flag
+      stamped in. Proven standalone on macOS arm64 (no Bun on PATH, outside the checkout); the others build in CI.
+- [x] A version in `package.json` (0.1.0), `CHANGELOG.md` with upgrade notes, the version and commit in `/health`,
+      the MCP server and the admin footer (Vite `define` for the Worker, `src/lib/version.ts`).
+- [x] GitHub Actions: the gate on every push and pull request (`.github/workflows/ci.yml`, plus the binary run
+      without Bun); on a `vX.Y.Z` tag the binaries, `SHA256SUMS` and the changelog entry on a GitHub Release
+      (`release.yml`; it checks the tag is `package.json`'s version, and attests the binaries once the repo is
+      public); asset names `remy-id-<os>-<cpu>` as `mise use github:joeblew999/remy-id` matches them. Waits on
+      the owner for the first tag (rename `[Unreleased]` to `[0.1.0]` first).
+- [x] Unattended runs: `--with` / `--without` for every optional step of the walk (passed through by
+      `setup:selftest -- --from-nothing`, with `--admin` and `--delete-empty-worker`), every question names the
+      flag that answers it (`--yes`, `--email`, `--otp`, `--from-json`, …), and with no terminal a question stops
+      the run at once. The Google and Apple console steps need a person (Google also takes `--from-json`).
+- [ ] Prompts and openers that work on Windows and Linux (`readLine` still uses `sh` and `stty`): stage 3.
+- [ ] The binary reads the operator's own `remy-id.instance.json` (in the checkout, or named by a flag) instead of
+      the one compiled into it: a release built from our checkout carries our instance (`src/lib/instance.ts`
+      imports the file), so today another instance needs a binary built from its own checkout.
 
 ### 5. Self-host from a release
 
@@ -135,8 +150,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       skips it).
 - [ ] The docs' markdown served as text (`/docs/<page>.md`) and an `llms-full.txt`: Void serves no raw markdown, and
       a route of our own would sit outside the contract (`tests/unity.test.ts`); look for a build-time way.
-- [ ] The README's "Try it" and `docs/operations.md` updated when the `remy-id` binary (stage 4) and self-host from a
-      release (stage 5) land, and `run-your-own.md` when environment-variable secrets (stage 3) do.
+- [ ] The README's "Try it" and `docs/operations.md` updated when self-host from a release (stage 5) lands, and
+      `run-your-own.md` when environment-variable secrets (stage 3) do. (The `remy-id` binary, stage 4: the README's
+      install note and `docs/operations.md`'s commands, done.)
 
 ### 7. App developers
 

@@ -9,6 +9,7 @@
 //     --include-core-secrets, and last.
 import { SETUP_ITEMS, setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId } from "../src/lib/setup-checklist";
+import type { CliScript } from "./runtime";
 import type { RemoveOptions } from "./setup-remove";
 
 /** How an item is set up again after removal. */
@@ -17,8 +18,8 @@ export type SelftestRestore =
   | { kind: "rpc" }
   /** `bun run setup mcp`: registers the client again and stores its new secret in NodeWarden. */
   | { kind: "mcp" }
-  /** `bun <script> --sync`: pushes NodeWarden's kept values back to the Worker. */
-  | { kind: "sync"; script: string };
+  /** `bun cli/<script>.ts --sync`: pushes NodeWarden's kept values back to the Worker. */
+  | { kind: "sync"; script: CliScript };
 
 export interface SelftestStep {
   id: SetupItemId;
@@ -72,15 +73,35 @@ const SERVER_REMOVE: Readonly<RemoveOptions> = Object.freeze({
 });
 
 /** `--sync` scripts for items whose values NodeWarden keeps. */
-const SYNC_SCRIPTS: Partial<Record<SetupItemId, string>> = {
-  "core-secrets": "cli/setup-secrets.ts",
-  turnstile: "cli/setup-turnstile.ts",
-  google: "cli/setup-google.ts",
-  apple: "cli/setup-apple.ts",
+const SYNC_SCRIPTS: Partial<Record<SetupItemId, CliScript>> = {
+  "core-secrets": "setup-secrets",
+  turnstile: "setup-turnstile",
+  google: "setup-google",
+  apple: "setup-apple",
 };
 
 export const SELFTEST_USAGE =
-  "Usage: bun run setup:selftest [-- --live [--yes] [--include-core-secrets]] [--only <items>] [--json] [--target staging]\n       bun run setup:selftest -- --from-nothing --target staging [--yes] [--admin <emails>] [--with google,apple]";
+  "Usage: bun run setup:selftest -- [--live [--yes] [--include-core-secrets]] [--only <items>] [--json] [--target staging]\n       bun run setup:selftest -- --from-nothing --target staging [--yes] [--admin <emails>] [--with <steps> | --without <steps>] [--delete-empty-worker]";
+
+/** The walk's own flags --from-nothing hands it as they are: with a value, and switches. */
+export const WALK_VALUE_FLAGS = ["--admin", "--with", "--without"] as const;
+export const WALK_SWITCHES = ["--delete-empty-worker"] as const;
+
+/** The walk's flags in `argv`, in order, for --from-nothing to hand to the walk. */
+export function walkArgsOf(argv: ReadonlyArray<string>): Array<string> {
+  const out: Array<string> = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    const value = argv[i + 1];
+    if ((WALK_VALUE_FLAGS as ReadonlyArray<string>).includes(arg) && value !== undefined) {
+      out.push(arg, value);
+      i++;
+    } else if ((WALK_SWITCHES as ReadonlyArray<string>).includes(arg)) {
+      out.push(arg);
+    }
+  }
+  return out;
+}
 
 /** Parses the selftest's flags; unknown flags are an error (a typo must not change the target). */
 export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | { error: string } {
@@ -92,6 +113,7 @@ export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | 
     includeCoreSecrets: false,
     only: null,
   };
+  let walkFlag: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--") {
@@ -100,9 +122,12 @@ export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | 
       flags.live = true;
     } else if (arg === "--from-nothing") {
       flags.fromNothing = true;
-    } else if (flags.fromNothing && (arg === "--admin" || arg === "--with")) {
-      // The walk's own flags, handed to it as they are.
+    } else if ((WALK_VALUE_FLAGS as ReadonlyArray<string>).includes(arg)) {
+      // The walk's own flags (--from-nothing hands them to it as they are: walkArgsOf).
+      walkFlag ??= arg;
       i++;
+    } else if ((WALK_SWITCHES as ReadonlyArray<string>).includes(arg)) {
+      walkFlag ??= arg;
     } else if (arg === "--yes") {
       flags.yes = true;
     } else if (arg === "--json") {
@@ -131,9 +156,15 @@ export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | 
   if (flags.includeCoreSecrets && !flags.live) {
     return { error: "--include-core-secrets only applies with --live" };
   }
+  if (walkFlag && !flags.fromNothing) {
+    return {
+      error: `${walkFlag} is the walk's: it applies only with --from-nothing\n${SELFTEST_USAGE}`,
+    };
+  }
   if (flags.fromNothing && (flags.live || flags.only || flags.includeCoreSecrets || flags.json)) {
     return {
-      error: "--from-nothing runs the whole cycle: it takes only --yes, --admin and --with",
+      error:
+        "--from-nothing runs the whole cycle: it takes only --yes and the walk's --admin, --with, --without and --delete-empty-worker",
     };
   }
   return flags;

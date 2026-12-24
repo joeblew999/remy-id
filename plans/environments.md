@@ -20,7 +20,7 @@ nothing and smoke passed; nothing left.
   (the gate's build too, offline) must name the active target's ids or one target could carry the other's D1 id.
   A protected environment's deploy (production) stops when its D1 resolves to another id, or is missing while its
   ids are recorded or its Worker exists.
-- **From nothing.** Bare `bun run setup` walks vault → core secrets in the vault → email sending subdomain → first
+- **From nothing.** `bun run setup -- --target <name>` walks vault → core secrets in the vault → email sending subdomain → first
   deploy → core secrets on the Worker → Turnstile → Google → Apple → MCP → smoke (`cli/setup-walk.ts`).
 - **Back to nothing.** `bun run setup -- --remove-all` runs every item's own remove in the walk's reverse order
   (`cli/environment-plan.ts`, `cli/remove-all.ts`), then the nothing-left check. Refuses a protected environment

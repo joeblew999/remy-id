@@ -17,8 +17,6 @@
 // can be run again.
 // `bun run setup deploy -- --remove` and `bun run setup email -- --remove` run one of the two new
 // items alone.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId } from "../src/lib/setup-checklist";
 import type { DeployTarget } from "../src/lib/deploy-targets";
@@ -28,14 +26,15 @@ import {
   cliTarget,
   cliVault,
   readLine,
-  repoRoot,
-  run,
+  requireAnswerable,
   say,
   stop,
   targetCmd,
   throwOnStop,
   tryWorkerSecretNames,
   vaultRemove,
+  voidRun,
+  walkCmd,
 } from "./_lib";
 import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
@@ -52,6 +51,7 @@ import {
 import type { EnvironmentEffects, Leftover, StepReport } from "./environment";
 import { removeAll } from "./environment-plan";
 import type { RemovableStep } from "./environment-plan";
+import { FNOX_TOML } from "./fnox-file";
 import { removeItem } from "./setup-remove";
 import { fnoxProjectNames } from "./target-args";
 
@@ -68,14 +68,14 @@ function requireApi(): CfApi {
 function environmentEffects(api: CfApi): EnvironmentEffects {
   return {
     api,
-    runVoid: (args) => run(["bunx", "void", ...args]),
+    runVoid: (args) => voidRun(args),
     say,
   };
 }
 
 /** The names the target's NodeWarden folder holds for Remy ID (fnox.toml's `project` secrets). */
 function projectNames(): Array<string> {
-  return fnoxProjectNames(readFileSync(join(repoRoot, "fnox.toml"), "utf8"));
+  return fnoxProjectNames(FNOX_TOML);
 }
 
 const done = (what: string, detail = "see above"): Array<StepReport> => [
@@ -243,7 +243,11 @@ export async function environmentLeftovers(
 
 /** A person typed the environment's address (what remy-id.instance.json derives for it). */
 function confirmedHost(target: DeployTarget): boolean {
-  const answer = readLine(`     Type the environment's address (${target.host}) to confirm: `);
+  const answer = readLine(
+    `     Type the environment's address (${target.host}) to confirm: `,
+    false,
+    "--yes",
+  );
   return answer.trim().toLowerCase() === target.host;
 }
 
@@ -256,13 +260,16 @@ export interface RemoveAllFlags {
 export async function runRemoveAll(flags: RemoveAllFlags): Promise<boolean> {
   const target = cliTarget();
   const api = target.protected ? null : requireApi();
+  if (!flags.yes && !target.protected) {
+    requireAnswerable(`Type the environment's address (${target.host}) to remove it`, "--yes");
+  }
   // One item's stop() must not end the run: it is reported and the next item runs.
   throwOnStop();
   const result = await removeAll(
     target,
     {
       say,
-      ask: (prompt) => (process.stdin.isTTY ? readLine(prompt) : ""),
+      ask: (prompt) => readLine(prompt, false, "--yes"),
       removeItem: (id) => (api ? removeOne(id, target, api, flags.keepData) : Promise.resolve([])),
       leftovers: () =>
         api ? environmentLeftovers(api, target, flags.keepData) : Promise.resolve([]),
@@ -270,7 +277,7 @@ export async function runRemoveAll(flags: RemoveAllFlags): Promise<boolean> {
     { ...flags, vault: cliVault() },
   );
   if (result.ok) {
-    say(`\nSet it up again from nothing: ${targetCmd("bun run setup")}`);
+    say(`\nSet it up again from nothing: ${walkCmd()}`);
   }
   return result.ok;
 }
@@ -300,7 +307,7 @@ export async function removeDeploymentItem(flags: RemoveAllFlags): Promise<boole
   if (recordIds(target.name, result.ids)) {
     say(`ok   cleared ${target.name}'s ids in ${CLOUDFLARE_IDS_FILE}: commit it`);
   }
-  say(`\nTo set it up again: ${targetCmd("bun run setup")}`);
+  say(`\nTo set it up again: ${walkCmd()}`);
   return result.steps.every((step) => step.outcome !== "failed");
 }
 
@@ -319,6 +326,6 @@ export async function removeEmailItem(flags: Pick<RemoveAllFlags, "yes">): Promi
     stop("Cancelled: nothing removed.");
   }
   const step = await removeEmailSending(target, { api: requireApi(), say });
-  say(`\nTo set it up again: ${targetCmd("bun run setup")} (its "email" step)`);
+  say(`\nTo set it up again: ${targetCmd("bun run setup email")}`);
   return step.outcome !== "failed";
 }

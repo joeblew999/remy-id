@@ -5,7 +5,6 @@
 // have formatted.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { DeployTargetName } from "../src/lib/deploy-targets";
 import {
   EMPTY_INSTANCE_STATE,
@@ -15,17 +14,21 @@ import {
   withEnvironmentIds,
 } from "../src/lib/instance-state";
 import type { CloudflareIds, InstanceState } from "../src/lib/instance-state";
+import { checkoutRoot } from "./runtime";
 
 /** This instance's state file, repo-relative (for messages: "recorded … in <this>: commit it"). */
 export const CLOUDFLARE_IDS_FILE = instanceStateFile();
 
-/** The checkout (this module loads in tests too, so not cli/_lib.ts's Bun-only repoRoot). */
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
+/**
+ * The checkout (cli/runtime.ts, which loads in tests too, unlike cli/_lib.ts's Bun-only repoRoot).
+ * Null for the remy-id binary outside one: it has no state file, and keeps ids for this run only.
+ */
+const ROOT = checkoutRoot();
 
-/** The instance's state as the file holds it (empty when there is no file yet). */
+/** The instance's state as the file holds it (empty when there is no file, or no checkout). */
 export function readInstanceState(root = ROOT): InstanceState {
-  const path = join(root, CLOUDFLARE_IDS_FILE);
-  return existsSync(path)
+  const path = root === null ? null : join(root, CLOUDFLARE_IDS_FILE);
+  return path !== null && existsSync(path)
     ? parseInstanceState(readFileSync(path, "utf8"), CLOUDFLARE_IDS_FILE)
     : EMPTY_INSTANCE_STATE;
 }
@@ -37,13 +40,13 @@ export function recordedIds(name: DeployTargetName): CloudflareIds {
   return current.cloudflareIds[name] ?? {};
 }
 
-/** Records one environment's ids; returns true when the file changed. */
+/** Records one environment's ids; returns true when the file changed (never without a checkout). */
 export function recordIds(name: DeployTargetName, ids: CloudflareIds, root = ROOT): boolean {
   const next = withEnvironmentIds(current, name, ids);
   const before = renderInstanceState(current);
   const after = renderInstanceState(next);
   current = next;
-  if (before === after) {
+  if (before === after || root === null) {
     return false;
   }
   const path = join(root, CLOUDFLARE_IDS_FILE);

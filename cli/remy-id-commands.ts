@@ -1,0 +1,266 @@
+// The remy-id command table (cli/remy-id.ts runs it): one entry per operator command, with the
+// script it runs, how the target runner hands it secrets, what it needs a checkout for, and its
+// help. Help is written once, in `bun run …` form; cliCommand turns it into `remy-id …` in the
+// binary. The scripts print the same help for `bun run <script> -- --help` (answerHelpOrVersion).
+//
+// Also the walk's gate: the walk (`setup` with no item) starts only on a target someone named with
+// --target, or after a person types the target's name; a bare `setup` prints help. It never starts
+// on the default environment because nothing said otherwise. Target names in the help come from
+// the instance (remy-id.instance.json). No Bun-only APIs: tests load it.
+import { DEFAULT_TARGET, DEPLOY_TARGETS, DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
+import { OPTIONAL_STEPS } from "./setup-walk-plan";
+import { BINARY_NAME, COMPILED, cliCommand, cliVersion, versionLine } from "./runtime";
+import type { CliScript } from "./runtime";
+import { asksForHelp } from "./target-args";
+
+export const COMMAND_NAMES = ["setup", "doctor", "admin", "smoke", "logs", "deploy"] as const;
+export type CommandName = (typeof COMMAND_NAMES)[number];
+
+export interface CommandSpec {
+  readonly name: CommandName;
+  /** One line for the command list. */
+  readonly summary: string;
+  /** The script it runs (cli/<script>.ts), with these arguments first. */
+  readonly script: CliScript;
+  readonly prefix: ReadonlyArray<string>;
+  /**
+   * How the target runner (cli/target.ts) runs it: with the target's secrets from the vault, or
+   * without any (`bun run smoke`). Every command goes through the runner: `--target` picks.
+   */
+  readonly vault: boolean;
+  /** Set when the command still needs a Remy ID checkout (it runs Void from source). */
+  readonly checkout?: string;
+  /** Its help, in `bun run …` form. */
+  readonly help: ReadonlyArray<string>;
+}
+
+const TARGETS = DEPLOY_TARGET_NAMES.join(" or ");
+const TARGET_OPTION = `  --target <name>        ${TARGETS} (${DEFAULT_TARGET.name} when absent)`;
+/** Where a change is proven before the default environment: the instance's first other one. */
+const TRIAL = DEPLOY_TARGET_NAMES.find((name) => !DEPLOY_TARGETS[name].isDefault);
+
+export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
+  setup: {
+    name: "setup",
+    summary: "Take a target from nothing to fully set up, or set up and remove one item",
+    script: "setup",
+    prefix: [],
+    vault: true,
+    help: [
+      "Usage: bun run setup [<item>] -- [options] --target <name>",
+      "",
+      "Sets up a Remy ID target, from nothing to fully set up, one item at a time. Each step looks",
+      "first and skips what is done. Every item has an equally complete remove.",
+      "",
+      "The walk, every step in order (it pauses only where a person must act):",
+      "  bun run setup -- --target <name> [--admin <emails>] [--with <steps> | --without <steps>]",
+      "      Starts only on a target named with --target. Without it, a terminal asks you to type",
+      "      the target's name, and a run with no terminal stops.",
+      "",
+      "One item:",
+      "  bun run setup <item> -- [--wizard | --sync]",
+      "      email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app,",
+      "      smoke, selftest (status: the same as bun run doctor)",
+      "  bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]",
+      "  bun run setup -- --remove-all --target <name> [--yes] [--keep-data]",
+      "      Every item's remove, newest first, then a check that nothing is left. Never a protected",
+      "      environment.",
+      "",
+      "Options:",
+      TARGET_OPTION,
+      "  --admin <emails>       the staff list, comma-separated (the walk asks for it otherwise)",
+      `  --with <steps>         the optional steps to set up, without asking: ${OPTIONAL_STEPS.join(", ")},`,
+      "                         all or none (the ones not named are skipped)",
+      "  --without <steps>      the optional steps to skip; the others are still asked",
+      "  --delete-empty-worker  delete a Worker that a failed first deploy left empty, without asking",
+      "  --yes                  skip a remove's typed confirmation",
+      "  --help, --version",
+      "",
+      "With no terminal (CI, an agent), a question no flag answered stops the run at once and names",
+      "the flag that answers it.",
+    ],
+  },
+  doctor: {
+    name: "doctor",
+    summary: "Report what is set up on a target, and the next command to run",
+    script: "setup",
+    prefix: ["status"],
+    vault: true,
+    help: [
+      "Usage: bun run doctor -- --target <name>",
+      "",
+      "Compares the target's vault, its Worker and the live site, item by item, and names the next",
+      "command to run. It changes nothing. It exits 1 while a required item is not ready.",
+      "",
+      "Options:",
+      TARGET_OPTION,
+      "  --help, --version",
+    ],
+  },
+  admin: {
+    name: "admin",
+    summary: "Manage apps, OAuth clients, users, the audit log and signing keys (as /admin does)",
+    script: "admin",
+    prefix: [],
+    vault: true,
+    // The full list comes from the capability table (cli/admin.ts prints it).
+    help: [],
+  },
+  smoke: {
+    name: "smoke",
+    summary: "Check a live target from outside, as an app and a person would",
+    script: "check-live",
+    prefix: [],
+    vault: false,
+    help: [
+      "Usage: bun run smoke -- --target <name>",
+      "",
+      "Checks the live target from outside: /health, discovery, the public config, the pages, the",
+      "typed client, the closed doors and the MCP lock. It needs no secret and changes nothing.",
+      "REMY_ID_URL=<origin> points it at a local dev server instead.",
+      "",
+      "Options:",
+      TARGET_OPTION,
+      "  --help, --version",
+    ],
+  },
+  logs: {
+    name: "logs",
+    summary: "Read the target's logs (Cloudflare Workers Logs, the last 7 days)",
+    script: "logs",
+    prefix: [],
+    vault: true,
+    help: [
+      "Usage: bun run logs -- [options] --target <name>",
+      "",
+      "Reads the target's logs from Cloudflare Workers Logs, newest first. Logs are kept 7 days.",
+      "",
+      "Options:",
+      TARGET_OPTION,
+      "  --since <time>         how far back: 30m, 6h, 2d (default 1h, at most 7d)",
+      "  --event <name>         one event; a trailing * matches every event it starts",
+      "  --level <level>        only lines of this level (log, warn, error)",
+      "  --outcome <outcome>    only procedure calls with this outcome (success, failed)",
+      "  --procedure <path>     only calls of this procedure (clients.update)",
+      "  --limit <n>            at most n rows, 1 to 1000 (default 100)",
+      "  --counts               how many of each event, instead of the lines",
+      "  --all                  also Cloudflare's own invocation logs (they carry IPs and URLs)",
+      "  --json                 rows as JSON",
+      "  --help, --version",
+    ],
+  },
+  deploy: {
+    name: "deploy",
+    summary: "Build and deploy the Worker, after the gate (in a Remy ID checkout)",
+    script: "deploy",
+    prefix: [],
+    vault: true,
+    checkout: "Deploying (it builds the Worker from source with Void and runs the gate)",
+    help: [
+      "Usage: bun run deploy -- [options] --target <name>",
+      "",
+      "Looks up the target's D1 and KV by name, runs the gate (bun run check), deploys with",
+      `\`void deploy\`, then runs smoke.${TRIAL ? ` Prove a change on ${TRIAL} first.` : ""}`,
+      "It builds the Worker from source, so it runs in a Remy ID checkout with Bun installed.",
+      "",
+      "Options:",
+      TARGET_OPTION,
+      "  --delete-empty-worker  delete a Worker that a failed first deploy left empty, without asking",
+      "  --help, --version",
+    ],
+  },
+};
+
+export function isCommandName(name: string): name is CommandName {
+  return (COMMAND_NAMES as ReadonlyArray<string>).includes(name);
+}
+
+/** `--version` asked for anywhere before a `--`. */
+export function wantsVersion(args: ReadonlyArray<string>): boolean {
+  const end = args.indexOf("--");
+  return (end >= 0 ? args.slice(0, end) : args).includes("--version");
+}
+
+/** One command's help, as the person running this CLI types its commands. */
+export function commandHelp(name: Exclude<CommandName, "admin">): string {
+  return COMMANDS[name].help.map((line) => cliCommand(line)).join("\n");
+}
+
+/**
+ * Prints a script's help (or the version) when its arguments ask for it, and says so: a script
+ * calls it first, so `bun run logs -- --help` and `remy-id logs --help` print the same.
+ */
+export function answerHelpOrVersion(
+  name: Exclude<CommandName, "admin">,
+  args: ReadonlyArray<string>,
+): boolean {
+  if (asksForHelp(args)) {
+    process.stdout.write(`${commandHelp(name)}\n`);
+    return true;
+  }
+  if (wantsVersion(args)) {
+    process.stdout.write(`${versionLine()}\n`);
+    return true;
+  }
+  return false;
+}
+
+/** `remy-id` with no command, `remy-id --help`: the commands and how to pick a target. */
+export function mainHelp(): string {
+  const width = Math.max(...COMMAND_NAMES.map((name) => name.length));
+  const usage = COMPILED
+    ? `Usage: ${BINARY_NAME} <command> [options] [--target <name>]`
+    : "Usage: bun run <command> -- [options] --target <name>   (or: bun cli/remy-id.ts <command> …)";
+  return [
+    `Remy ID ${cliVersion()}: set up, check and run a Remy ID identity provider.`,
+    "",
+    usage,
+    "",
+    "Commands:",
+    ...COMMAND_NAMES.map((name) => `  ${name.padEnd(width)}  ${COMMANDS[name].summary}`),
+    "",
+    `Every command takes --target <name> (${TARGETS}; ${DEFAULT_TARGET.name} when absent) and --help.`,
+    `${COMPILED ? `${BINARY_NAME} --version` : "--version"} prints the version and the commit it was built from.`,
+  ].join("\n");
+}
+
+/** What a `setup` run with no item (the walk's shape) may do. */
+export type WalkGate =
+  | { readonly kind: "walk" }
+  | { readonly kind: "help" }
+  | { readonly kind: "ask" }
+  | { readonly kind: "refuse"; readonly message: string };
+
+/** True when `setup`'s arguments (with --target taken out) start the walk: no item, no remove-all. */
+export function isWalk(args: ReadonlyArray<string>): boolean {
+  const first = args[0];
+  return (first === undefined || first.startsWith("--")) && !args.includes("--remove-all");
+}
+
+/**
+ * The walk's gate. `named`: --target named the target. `canAsk`: a terminal to ask in. Bare (no
+ * argument at all, no target named): help. A named target: the walk. Otherwise a person types the
+ * target's name first, and a run with no terminal is refused at once, naming the flag.
+ */
+export function walkGate(
+  args: ReadonlyArray<string>,
+  named: boolean,
+  canAsk: boolean,
+  target: string,
+): WalkGate {
+  if (named) {
+    return { kind: "walk" };
+  }
+  if (args.length === 0) {
+    return { kind: "help" };
+  }
+  if (canAsk) {
+    return { kind: "ask" };
+  }
+  return {
+    kind: "refuse",
+    message: cliCommand(
+      `The walk sets up a whole target, so it starts only on a target you name. Nothing ran. Name it with --target, for example: bun run setup -- --target ${target}`,
+    ),
+  };
+}

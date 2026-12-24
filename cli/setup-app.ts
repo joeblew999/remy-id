@@ -153,6 +153,7 @@ async function main() {
     const typed = readLine(
       `Type the app id to remove ${command.id} (its clients, tokens and Apple grants): `,
       false,
+      "--yes",
     );
     if (typed !== command.id) {
       stop("Nothing removed.");

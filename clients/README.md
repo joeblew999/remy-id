@@ -140,7 +140,7 @@ issuer, `https://remy-id.ubuntusoftware.net/api/auth`), `sub` (the person: Remy 
 same in every app, so link your records by it), `aud` (your resource, plus Remy ID's userinfo URL
 when `openid` was granted), `client_id` and `azp` (which of your app's clients), `scope`, `sid`
 (the Remy ID session), `iat`, `exp` (15 minutes) and `jti`. There is no email or name: those come
-from userinfo, or from the id_token at sign-in.
+from userinfo (the id_token carries neither).
 
 Rust (on a server, use the core without the keychain:
 `remy-id-client = { git = "https://github.com/joeblew999/remy-id", tag = "clients-vX.Y.Z", default-features = false }`):

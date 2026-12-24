@@ -1,7 +1,8 @@
 # Remy ID as a product other people can use
 
 Status: **building** — reviewed 2026-12-24 (install and operate, app developers, people and staff); the open
-client endpoints are closed and deployed; stages 1–4 in progress; waits on the owner for the three decisions below.
+client endpoints are closed and deployed; stages 1–4 in progress; stage 6's docs, README, llms.txt and skill are
+written (left there: `/docs/try`, translation, raw markdown); waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
 Bun. A product works for someone who has never met us: they find it, install it, set it up, use it, update it and
@@ -108,13 +109,21 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 6. Docs for strangers
 
-- [ ] README rewritten for strangers (what it is, try it, self-host, add an app, licence); our operations notes move
+- [x] README rewritten for strangers (what it is, try it, self-host, add an app, licence); our operations notes move
       to `docs/operations.md`.
-- [ ] `/docs` pages through `@void/md` (already wired): quick start, add an app with any OIDC library (the issuer
+- [x] `/docs` pages through `@void/md` (already wired): quick start, add an app with any OIDC library (the issuer
       is `…/api/auth`, exactly; discovery, scopes, claims, lifetimes, PKCE, logout, `idp_hint` / `login_hint`,
-      errors, EdDSA), notices (all five events), staff guide, MCP, security model, FAQ.
-- [ ] `public/llms.txt` and a `skills/remy-id` agent skill (add sign-in to an app).
+      errors, EdDSA), notices (all five events), staff guide, MCP, security model, FAQ. Every fact checked against
+      the code and a local sign-in with openid-client, jose, go-oidc and Authlib; `tests/docs.test.ts` renders each
+      page and fails when discovery, the notice events or a lifetime drift from what the pages say.
+- [x] `public/llms.txt` and a `skills/remy-id` agent skill (add sign-in to an app).
 - [ ] `/docs/try`: a public PKCE client that runs the whole sign-in against the live site and shows the tokens.
+- [ ] The docs in Paraglide (27 languages): today `/docs` is English, with English page chrome (the locale middleware
+      skips it).
+- [ ] The docs' markdown served as text (`/docs/<page>.md`) and an `llms-full.txt`: Void serves no raw markdown, and
+      a route of our own would sit outside the contract (`tests/unity.test.ts`); look for a build-time way.
+- [ ] The README's "Try it" and `docs/operations.md` updated when the `remy-id` binary (stage 4) and self-host from a
+      release (stage 5) land, and `run-your-own.md` when environment-variable secrets (stage 3) do.
 
 ### 7. App developers
 

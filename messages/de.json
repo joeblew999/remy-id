@@ -59,6 +59,7 @@
   "error_title": "Etwas ist schiefgelaufen",
   "footer_tagline": "Anmeldung und Konten für Remy-Apps",
   "go_home": "Zur Startseite",
+  "home_developers": "Für Entwickler",
   "home_go_to_account": "Zu deinem Konto",
   "home_identity_only": "Apps erhalten nur deine bestätigte E-Mail-Adresse, deinen Anzeigenamen, deine Sprache und deine Konto-ID. Jede App verwaltet ihre Berechtigungen selbst.",
   "home_intro": "Melde dich mit deinem Google-Konto oder mit einem Code an, den wir dir per E-Mail senden. Du musst dir kein Passwort merken.",

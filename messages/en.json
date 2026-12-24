@@ -59,6 +59,7 @@
   "error_title": "Something went wrong",
   "footer_tagline": "Sign-in and accounts for Remy apps",
   "go_home": "Go to the home page",
+  "home_developers": "For developers",
   "home_go_to_account": "Go to your account",
   "home_identity_only": "Apps receive only your verified email address, display name, language and account ID. Each app manages its own permissions.",
   "home_intro": "Sign in with your Google account or a code sent to your email. There's no password to remember.",

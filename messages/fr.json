@@ -59,6 +59,7 @@
   "error_title": "Un problème est survenu",
   "footer_tagline": "Connexion et comptes pour les applications Remy",
   "go_home": "Aller à la page d’accueil",
+  "home_developers": "Pour les développeurs",
   "home_go_to_account": "Accéder à votre compte",
   "home_identity_only": "Les applications reçoivent uniquement votre adresse e-mail vérifiée, votre nom affiché, votre langue et l’identifiant de votre compte. Chaque application gère ses propres autorisations.",
   "home_intro": "Connectez-vous avec votre compte Google ou avec un code envoyé par e-mail. Aucun mot de passe à retenir.",

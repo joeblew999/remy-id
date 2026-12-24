@@ -59,6 +59,7 @@
   "error_title": "Si è verificato un problema",
   "footer_tagline": "Accesso e account per le app Remy",
   "go_home": "Vai alla home page",
+  "home_developers": "Per gli sviluppatori",
   "home_go_to_account": "Vai al tuo account",
   "home_identity_only": "Le app ricevono solo il tuo indirizzo email verificato, il nome visualizzato, la lingua e l'ID dell'account. Ogni app gestisce i propri permessi.",
   "home_intro": "Accedi con il tuo account Google o con un codice inviato alla tua email. Non devi ricordare nessuna password.",

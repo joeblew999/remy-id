@@ -59,6 +59,7 @@
   "error_title": "Algo deu errado",
   "footer_tagline": "Acesso e contas para os aplicativos Remy",
   "go_home": "Ir para a página inicial",
+  "home_developers": "Para desenvolvedores",
   "home_go_to_account": "Ir para sua conta",
   "home_identity_only": "Os aplicativos recebem apenas seu endereço de e-mail verificado, nome de exibição, idioma e ID da conta. Cada aplicativo gerencia as próprias permissões.",
   "home_intro": "Entre com sua conta Google ou com um código enviado para seu e-mail. Não há senha para lembrar.",

@@ -59,6 +59,7 @@
   "error_title": "Algo ha fallado",
   "footer_tagline": "Inicio de sesión y cuentas para las aplicaciones de Remy",
   "go_home": "Ir a la página de inicio",
+  "home_developers": "Para desarrolladores",
   "home_go_to_account": "Ir a tu cuenta",
   "home_identity_only": "Las aplicaciones solo reciben tu dirección de correo verificada, tu nombre visible, tu idioma y el ID de tu cuenta. Cada aplicación gestiona sus propios permisos.",
   "home_intro": "Inicia sesión con tu cuenta de Google o con un código que te enviamos por correo. No tienes que recordar ninguna contraseña.",

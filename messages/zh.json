@@ -59,6 +59,7 @@
   "error_title": "出了点问题",
   "footer_tagline": "Remy 应用的登录与账户服务",
   "go_home": "前往首页",
+  "home_developers": "面向开发者",
   "home_go_to_account": "前往你的账户",
   "home_identity_only": "应用只会收到你已验证的邮箱地址、显示名称、语言和账户 ID。权限由各应用自行管理。",
   "home_intro": "使用 Google 账户或发送到你邮箱的验证码登录。无需记住密码。",

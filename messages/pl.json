@@ -59,6 +59,7 @@
   "error_title": "Coś poszło nie tak",
   "footer_tagline": "Logowanie i konta dla aplikacji Remy",
   "go_home": "Przejdź do strony głównej",
+  "home_developers": "Dla programistów",
   "home_go_to_account": "Przejdź do konta",
   "home_identity_only": "Aplikacje otrzymują tylko twój zweryfikowany adres e-mail, nazwę wyświetlaną, język i identyfikator konta. Każda aplikacja sama zarządza swoimi uprawnieniami.",
   "home_intro": "Zaloguj się kontem Google albo kodem wysłanym na twój adres e-mail. Nie musisz pamiętać żadnego hasła.",

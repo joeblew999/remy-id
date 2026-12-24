@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { alignLockSender } from "../cli/lock-sender";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
-const PRODUCTION = DEPLOY_TARGETS.production;
-const STAGING = DEPLOY_TARGETS.staging;
+// Another operator's instance (tests/_instance.ts).
+const PRODUCTION = ACME_PRODUCTION;
+const STAGING = ACME_STAGING;
 
 function lockWith(sender: string) {
   return {

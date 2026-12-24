@@ -85,7 +85,7 @@ async function waitFor(
 async function prove(): Promise<boolean> {
   const site = cliSite();
   const origin = remyIdOrigin();
-  const [, workersDev] = site.origins;
+  const workersDev = site.origins[1];
   let ok = true;
   const check = (passed: boolean, good: string, bad: string) => {
     say(passed ? `ok   ${good}` : `FAIL ${bad}`);
@@ -129,16 +129,19 @@ async function prove(): Promise<boolean> {
     `a CLI call with the service token did not reach a ready Access row (${row ? `${row.status}: ${row.detail}` : "no answer"}); check again with ${targetCmd("bun run doctor")}`,
   );
 
-  // No Access on the workers.dev host (D6): the Worker's own check must refuse it there.
-  const bare = await waitFor(
-    () => askEdge(`${workersDev}/admin`),
-    (answer) => answer === "refused",
-  );
-  check(
-    bare === "refused",
-    `${workersDev}/admin (no Access there) is refused by the Worker`,
-    `${workersDev}/admin answered "${bare}", not a refusal: the Worker is not checking Access tokens yet`,
-  );
+  // No Access on the workers.dev host (D6): the Worker's own check must refuse it there. Only
+  // when the instance names its workers.dev subdomain (remy-id.instance.json).
+  if (workersDev) {
+    const bare = await waitFor(
+      () => askEdge(`${workersDev}/admin`),
+      (answer) => answer === "refused",
+    );
+    check(
+      bare === "refused",
+      `${workersDev}/admin (no Access there) is refused by the Worker`,
+      `${workersDev}/admin answered "${bare}", not a refusal: the Worker is not checking Access tokens yet`,
+    );
+  }
   return ok;
 }
 

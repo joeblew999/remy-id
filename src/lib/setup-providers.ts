@@ -109,7 +109,12 @@ export function googleGuide(
       actionUrl: `https://console.cloud.google.com/auth/branding?project=${project}`,
       fields: [
         { label: "Home page", value: site.origin },
-        { label: "Privacy policy", value: REMY_ID_PRIVACY_URL },
+        {
+          label: "Privacy policy",
+          value:
+            REMY_ID_PRIVACY_URL ??
+            "your privacy policy's address (set privacyUrl in remy-id.instance.json)",
+        },
         ...authorizedDomains(site).map((value, i) => ({
           label: `Authorised domain ${i + 1}`,
           value,

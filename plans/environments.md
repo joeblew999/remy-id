@@ -13,15 +13,18 @@ nothing and smoke passed; nothing left.
   KV, queues, dataset, sender, vault folder, fnox profile, rate-limit offset (1000 × position). Production's derived
   names equal the live ones (checked against `void.lock.json` and Cloudflare on 2026-12-24; staging's too).
 - **Ids looked up by name.** The deploy (`cli/deploy.ts`) looks the target's D1 and KV up by name on Cloudflare,
-  creates them for a new environment (never for production), records the ids in `src/lib/cloudflare-ids.ts` and only
+  creates them for a new environment (a protected one only from nothing), records the ids in the instance state
+  (`instance-state/<service>.<domain>.json`, out of `src/` since plans/product.md stage 2) and only
   then runs `void deploy`. Why a recorded file and not only the lookup: Void keeps an id it recorded in
   `void.lock.json` unless `void.config.ts` names one, and the lock holds whichever target ran last, so every command
   (the gate's build too, offline) must name the active target's ids or one target could carry the other's D1 id.
-  Production's deploy stops when `remy-id-db` resolves to another id, or is missing.
+  A protected environment's deploy (production) stops when its D1 resolves to another id, or is missing while its
+  ids are recorded or its Worker exists.
 - **From nothing.** Bare `bun run setup` walks vault → core secrets in the vault → email sending subdomain → first
   deploy → core secrets on the Worker → Turnstile → Google → Apple → MCP → smoke (`cli/setup-walk.ts`).
 - **Back to nothing.** `bun run setup -- --remove-all` runs every item's own remove in the walk's reverse order
-  (`cli/environment-plan.ts`, `cli/remove-all.ts`), then the nothing-left check. Refuses production with no override.
+  (`cli/environment-plan.ts`, `cli/remove-all.ts`), then the nothing-left check. Refuses a protected environment
+  (production) with no override.
   Worker secrets go with `void secret delete`, the domain with `void domain delete`; the Worker, queues, KV, D1 and
   email sending subdomain through Cloudflare's API, each checked to be the target's by exact name (and recorded id).
 

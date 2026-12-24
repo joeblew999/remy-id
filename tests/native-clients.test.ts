@@ -195,7 +195,7 @@ describe("native redirect URIs (RFC 8252)", () => {
     ["http://127.0.0.1/callback", true],
     ["http://127.0.0.1:8765/callback", true],
     ["http://[::1]/callback", true],
-    ["https://remy.ubuntusoftware.net/app/callback", true],
+    ["https://remy.example.com/app/callback", true],
     ["https://127.0.0.1/callback", false],
     ["https://localhost:8443/callback", false],
     ["remysport:/oauth/callback", false],

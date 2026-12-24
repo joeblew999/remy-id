@@ -19,8 +19,8 @@ import { remyIdEnv } from "../lib/env";
 import { MCP_TOOLS, isExposedMcpTool } from "../lib/mcp-tools";
 import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { mcpRegisteredScopes } from "../lib/setup-mcp";
-import { siteForUrl } from "../lib/setup-spec";
 import type { RemyIdSite } from "../lib/setup-spec";
+import { requestSite } from "../lib/worker-site";
 import { router } from "./router";
 
 // One registry for every request (@orpc/mcp caches routes; plans/scopes.md R8): each request's
@@ -85,7 +85,7 @@ export interface McpDoorDeps {
 
 export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps) {
   const env = remyIdEnv(rawEnv);
-  const site = siteForUrl(req.url);
+  const site = requestSite(req.url, rawEnv);
   const scopesSupported = await mcpRegisteredScopes();
   const authHeader = req.headers.get("authorization")?.trim() ?? "";
   const bearer = /^bearer\s+(.+)$/i.exec(authHeader)?.[1]?.trim();

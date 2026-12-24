@@ -25,9 +25,9 @@ import {
   REMY_ID_MCP_REDIRECT_URIS,
   remyIdSite,
 } from "../src/lib/setup-spec";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
 
-const REMY_ID_MCP_URL = remyIdSite(DEPLOY_TARGETS.production).mcpUrl;
+const REMY_ID_MCP_URL = remyIdSite(DEFAULT_TARGET).mcpUrl;
 import { exec, row, setupTestEnv } from "./_env";
 
 vi.mock("void/auth", () => ({ getSession: () => null }));

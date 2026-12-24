@@ -10,12 +10,27 @@
 // server defaults (REGISTER_CLIENT_DEFAULTS in src/contract/admin.ts) and an existing one keeps what an
 // admin set (plans/alignment.md D2), so re-running this never re-opens a staff-only client.
 import { resolve } from "node:path";
-import { WORKERS_DEV_SUBDOMAIN } from "../src/lib/deploy-targets";
+import { INSTANCE } from "../src/lib/instance";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import { adminRpc, remyIdOrigin, repoRoot as root, say, stop } from "./_lib";
+import { cloudflareApi } from "./cloudflare-api";
+import { findWorkersDevSubdomain } from "./environment";
 
-/** The app's own workers.dev domain (the same Cloudflare account as Remy ID). */
-const DEFAULT_WORKERS_DOMAIN = `${WORKERS_DEV_SUBDOMAIN}.workers.dev`;
+/**
+ * The app's own workers.dev domain (the same Cloudflare account as Remy ID): the instance's
+ * workers.dev subdomain (remy-id.instance.json), else the one Cloudflare says the account has.
+ */
+async function workersDomain(): Promise<string> {
+  const api = INSTANCE.workersDevSubdomain ? null : cloudflareApi();
+  const subdomain =
+    INSTANCE.workersDevSubdomain ?? (api ? await findWorkersDevSubdomain(api) : null);
+  if (!subdomain) {
+    stop(
+      "--redirect-path needs the account's workers.dev subdomain: set workersDevSubdomain in remy-id.instance.json (or give the whole address with --redirect <url>).",
+    );
+  }
+  return `${subdomain}.workers.dev`;
+}
 
 function flagValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);
@@ -92,7 +107,7 @@ async function main() {
   const issuer = (flagValue("--issuer")?.trim() || remyIdOrigin()).replace(/\/$/, "");
   const derivedRedirect =
     clientId && redirectPath
-      ? `https://${clientId}.${DEFAULT_WORKERS_DOMAIN}${redirectPath.startsWith("/") ? "" : "/"}${redirectPath}`
+      ? `https://${clientId}.${await workersDomain()}${redirectPath.startsWith("/") ? "" : "/"}${redirectPath}`
       : undefined;
   const redirectUris = [...flagValues("--redirect"), ...(derivedRedirect ? [derivedRedirect] : [])];
   const targetFolder = flagValue("--target-folder")?.trim();

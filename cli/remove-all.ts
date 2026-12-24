@@ -12,7 +12,9 @@
 //                             delete`, then the Worker, queues, KV and D1 through Cloudflare's API)
 //   email sending             cli/environment.ts removeEmailSending
 //
-// Refuses production outright. Already-gone items are reported as gone, so it can be run again.
+// Refuses a protected environment outright (remy-id.instance.json; ours: production), and asks for
+// the environment's address before anything else. Already-gone items are reported as gone, so it
+// can be run again.
 // `bun run setup deploy -- --remove` and `bun run setup email -- --remove` run one of the two new
 // items alone.
 import { readFileSync } from "node:fs";
@@ -35,7 +37,7 @@ import {
   tryWorkerSecretNames,
   vaultRemove,
 } from "./_lib";
-import { recordIds, recordedIds } from "./cloudflare-ids";
+import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
 import { accessLeftovers } from "./admin-access";
@@ -210,7 +212,7 @@ async function removeOne(
         },
       );
       if (recordIds(target.name, result.ids)) {
-        say(`ok   cleared ${target.name}'s ids in src/lib/cloudflare-ids.ts: commit it`);
+        say(`ok   cleared ${target.name}'s ids in ${CLOUDFLARE_IDS_FILE}: commit it`);
       }
       return result.steps;
     }
@@ -239,6 +241,12 @@ export async function environmentLeftovers(
   return left;
 }
 
+/** A person typed the environment's address (what remy-id.instance.json derives for it). */
+function confirmedHost(target: DeployTarget): boolean {
+  const answer = readLine(`     Type the environment's address (${target.host}) to confirm: `);
+  return answer.trim().toLowerCase() === target.host;
+}
+
 export interface RemoveAllFlags {
   yes: boolean;
   keepData: boolean;
@@ -247,7 +255,7 @@ export interface RemoveAllFlags {
 /** Runs remove-all on the runner's target; returns true when nothing (unexpected) is left. */
 export async function runRemoveAll(flags: RemoveAllFlags): Promise<boolean> {
   const target = cliTarget();
-  const api = target.name === "production" ? null : requireApi();
+  const api = target.protected ? null : requireApi();
   // One item's stop() must not end the run: it is reported and the next item runs.
   throwOnStop();
   const result = await removeAll(
@@ -270,17 +278,16 @@ export async function runRemoveAll(flags: RemoveAllFlags): Promise<boolean> {
 /** `bun run setup deploy -- --remove [--keep-data] [--yes]`: the first deploy's remove alone. */
 export async function removeDeploymentItem(flags: RemoveAllFlags): Promise<boolean> {
   const target = cliTarget();
-  if (target.name === "production") {
-    stop("production's Worker, D1 and KV are never removed by a script.");
+  if (target.protected) {
+    stop(
+      `${target.name} is protected (remy-id.instance.json): its Worker, D1 and KV are never removed by a script.`,
+    );
   }
   say(`\nRemove ${target.name}'s deployment: Worker ${target.worker}, domain ${target.host},`);
   say(
     `     queues, KV ${target.kvTitle}${flags.keepData ? "" : ` and D1 ${target.database.name} with every row`}.`,
   );
-  if (
-    !flags.yes &&
-    readLine(`     Type the environment's name (${target.name}) to confirm: `) !== target.name
-  ) {
+  if (!flags.yes && !confirmedHost(target)) {
     stop("Cancelled: nothing removed.");
   }
   const api = requireApi();
@@ -291,7 +298,7 @@ export async function removeDeploymentItem(flags: RemoveAllFlags): Promise<boole
     flags,
   );
   if (recordIds(target.name, result.ids)) {
-    say(`ok   cleared ${target.name}'s ids in src/lib/cloudflare-ids.ts: commit it`);
+    say(`ok   cleared ${target.name}'s ids in ${CLOUDFLARE_IDS_FILE}: commit it`);
   }
   say(`\nTo set it up again: ${targetCmd("bun run setup")}`);
   return result.steps.every((step) => step.outcome !== "failed");
@@ -300,16 +307,15 @@ export async function removeDeploymentItem(flags: RemoveAllFlags): Promise<boole
 /** `bun run setup email -- --remove [--yes]`: the email sending subdomain's remove alone. */
 export async function removeEmailItem(flags: Pick<RemoveAllFlags, "yes">): Promise<boolean> {
   const target = cliTarget();
-  if (target.name === "production") {
-    stop("production's email sending subdomain is never removed by a script.");
+  if (target.protected) {
+    stop(
+      `${target.name} is protected (remy-id.instance.json): its email sending subdomain is never removed by a script.`,
+    );
   }
   say(
     `\nRemove ${target.host} from Cloudflare Email Sending (sending off, its DNS records deleted).`,
   );
-  if (
-    !flags.yes &&
-    readLine(`     Type the environment's name (${target.name}) to confirm: `) !== target.name
-  ) {
+  if (!flags.yes && !confirmedHost(target)) {
     stop("Cancelled: nothing removed.");
   }
   const step = await removeEmailSending(target, { api: requireApi(), say });

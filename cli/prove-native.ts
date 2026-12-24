@@ -423,10 +423,11 @@ async function main() {
   const throwaway = !existingClientId;
   const admin = throwaway ? adminRpc(origin) : null;
   if (admin) {
-    // Staging is where throwaway clients belong; production only proves an existing client.
-    if (isDeployedTarget(origin) && cliTarget().name === "production") {
+    // Staging is where throwaway clients belong; a protected target (production) only proves an
+    // existing client.
+    if (isDeployedTarget(origin) && cliTarget().protected) {
       stop(
-        "This registers a throwaway client; on production pass --client-id <existing native client>.",
+        `This registers a throwaway client; on ${cliTarget().name} (protected) pass --client-id <existing native client>.`,
       );
     }
     say("\nRegistration (oRPC clients.register)");

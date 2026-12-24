@@ -1,14 +1,18 @@
 // A whole environment, removed and checked on fakes (cli/environment.ts, cli/environment-plan.ts):
-// remove-all refuses production, runs every item's remove in the walk's reverse order, takes Worker
-// secrets and the custom domain off the Void way (`void secret delete`, `void domain delete`, never
-// the raw API), refuses anything that isn't the target's, can be run twice, and the nothing-left
-// check names what is still there. The D1 and KV ids are looked up by name before a deploy, and
-// production never switches or gets created.
+// remove-all refuses a protected environment (remy-id.instance.json), asks for the address of an
+// unprotected one, runs every item's remove in the walk's reverse order, takes Worker secrets and
+// the custom domain off the Void way (`void secret delete`, `void domain delete`, never the raw
+// API), refuses anything that isn't the target's, can be run twice, and the nothing-left check
+// names what is still there. The D1 and KV ids are looked up by name before a deploy; a protected
+// environment never switches, and is created only from nothing. Targets come from another
+// operator's instance (tests/_instance.ts), and the rules hold by `protected`, never by name.
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import type { CfApi, CfMethod } from "../cli/cloudflare-api";
 import {
   cloudflareLeftovers,
+  findSendingSubdomain,
+  findWorkersDevSubdomain,
   removeDeployment,
   removeEmailSending,
   resolveStorage,
@@ -21,13 +25,14 @@ import {
   removeAll,
 } from "../cli/environment-plan";
 import type { RemovableStep } from "../cli/environment-plan";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { accessAnswer, accessWorld } from "./_fake-access";
 import type { AccessWorld } from "./_fake-access";
+import { ACME_PRODUCTION, ACME_STAGING, ODD_LIVE, ODD_PRODUCTION } from "./_instance";
 
-const STAGING = DEPLOY_TARGETS.staging;
-const PRODUCTION = DEPLOY_TARGETS.production;
+// Another operator's instance (tests/_instance.ts): production protected, staging not.
+const STAGING = ACME_STAGING;
+const PRODUCTION = ACME_PRODUCTION;
 const ACCOUNT = "acct";
 const ZONE = "zone-1";
 
@@ -264,27 +269,49 @@ describe("remove-all (cli/environment-plan.ts)", () => {
     expect(ENVIRONMENT_REMOVE_ORDER.at(-1)).toBe("email");
   });
 
-  it("refuses production outright, before asking or removing anything", async () => {
+  it("refuses a protected environment outright, before asking or removing anything", async () => {
+    for (const target of [PRODUCTION, ODD_LIVE]) {
+      const ran: Array<string> = [];
+      const result = await removeAll(
+        target,
+        {
+          say: () => {},
+          ask: () => target.host,
+          removeItem: async (id) => {
+            ran.push(id);
+            return [];
+          },
+          leftovers: async () => [],
+        },
+        { yes: true, keepData: false },
+      );
+      expect(result.ok, target.name).toBe(false);
+      expect(result.refused).toContain(`${target.name}`);
+      expect(result.refused).toContain("protected");
+      expect(ran).toEqual([]);
+    }
+  });
+
+  it("removes an unprotected environment whatever its name (one called production too)", async () => {
     const ran: Array<string> = [];
     const result = await removeAll(
-      PRODUCTION,
+      ODD_PRODUCTION,
       {
         say: () => {},
-        ask: () => "production",
+        ask: () => ODD_PRODUCTION.host,
         removeItem: async (id) => {
           ran.push(id);
           return [];
         },
         leftovers: async () => [],
       },
-      { yes: true, keepData: false },
+      { yes: false, keepData: false },
     );
-    expect(result.ok).toBe(false);
-    expect(result.refused).toMatch(/production/);
-    expect(ran).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(ran).toEqual([...ENVIRONMENT_REMOVE_ORDER]);
   });
 
-  it("shows the list, needs the target's name typed (--yes skips only that), then runs in order", async () => {
+  it("shows the list, needs the target's address typed (--yes skips only that), then runs in order", async () => {
     const log: Array<string> = [];
     const ran: Array<RemovableStep> = [];
     const plan = {
@@ -295,21 +322,32 @@ describe("remove-all (cli/environment-plan.ts)", () => {
       },
       leftovers: async () => [],
     };
-    const cancelled = await removeAll(
-      STAGING,
-      { ...plan, ask: () => "stagin" },
-      {
-        yes: false,
-        keepData: false,
-      },
-    );
-    expect(cancelled.ok).toBe(false);
+    // Its name is not enough: the address it would take down.
+    const asked: Array<string> = [];
+    for (const answer of ["staging", STAGING.name, `${STAGING.host}x`, ""]) {
+      const cancelled = await removeAll(
+        STAGING,
+        {
+          ...plan,
+          ask: (question: string) => {
+            asked.push(question);
+            return answer;
+          },
+        },
+        {
+          yes: false,
+          keepData: false,
+        },
+      );
+      expect(cancelled.ok, answer).toBe(false);
+    }
     expect(ran).toEqual([]);
     expect(log.join("\n")).toContain(STAGING.kvTitle);
+    expect(asked[0]).toContain(`Type the environment's address (${STAGING.host})`);
 
     const done = await removeAll(
       STAGING,
-      { ...plan, ask: () => "staging" },
+      { ...plan, ask: () => ` ${STAGING.host.toUpperCase()} ` },
       {
         yes: false,
         keepData: false,
@@ -332,7 +370,7 @@ describe("remove-all (cli/environment-plan.ts)", () => {
           return [];
         },
         leftovers: async () => [
-          { where: "Cloudflare", what: "queue remy-id-staging-notices" },
+          { where: "Cloudflare", what: "queue acme-id-staging-notices" },
           { where: "Cloudflare", what: "Analytics Engine dataset", expected: true },
         ],
       },
@@ -455,12 +493,13 @@ describe("the first deploy's remove (removeDeployment)", () => {
     expect(result.ids).toEqual({ database: "stg-db" });
   });
 
-  it("refuses production", async () => {
+  it("refuses a protected environment", async () => {
     const world = stagingWorld();
     const calls: Array<Call> = [];
     const { effects: fx, voidCalls } = effects(world, PRODUCTION, [], calls);
     const result = await removeDeployment(PRODUCTION, {}, fx, { keepData: false });
     expect(result.steps[0]?.outcome).toBe("failed");
+    expect(result.steps[0]?.detail).toContain("protected");
     expect(calls).toEqual([]);
     expect(voidCalls).toEqual([]);
   });
@@ -513,7 +552,7 @@ describe("the nothing-left check", () => {
         .filter((l) => l.expected)
         .map((l) => l.what)
         .join("\n"),
-    ).toContain("remy_id_auth_staging");
+    ).toContain("acme_id_auth_staging");
   });
 
   it("names the target's Cloudflare Access pieces, and none of production's", async () => {
@@ -572,7 +611,7 @@ describe("ids by name before a deploy (resolveStorage)", () => {
     });
   });
 
-  it("never switches or creates production's", async () => {
+  it("never switches a protected environment's, or creates them over the data it had", async () => {
     const world = stagingWorld();
     const switched = await resolveStorage(fakeApi(world), PRODUCTION, {
       database: "some-other-db",
@@ -580,10 +619,14 @@ describe("ids by name before a deploy (resolveStorage)", () => {
     });
     expect(switched.ok).toBe(false);
     world.d1 = world.d1.filter((db) => db.name !== PRODUCTION.database.name);
-    const calls: Array<Call> = [];
-    const missing = await resolveStorage(fakeApi(world, calls), PRODUCTION, {});
-    expect(missing.ok).toBe(false);
-    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    // Missing, with its ids recorded (ours today), or with its Worker still on Cloudflare.
+    for (const recorded of [{ database: "prod-db", kv: "prod-kv" }, {}]) {
+      const calls: Array<Call> = [];
+      const missing = await resolveStorage(fakeApi(world, calls), PRODUCTION, recorded);
+      expect(missing.ok).toBe(false);
+      expect(missing).toMatchObject({ problem: expect.stringContaining("protected") });
+      expect(calls.some((c) => c.method === "POST")).toBe(false);
+    }
     expect(
       await resolveStorage(fakeApi(stagingWorld()), PRODUCTION, {
         database: "prod-db",
@@ -592,10 +635,66 @@ describe("ids by name before a deploy (resolveStorage)", () => {
     ).toMatchObject({ ok: true, ids: { database: "prod-db", kv: "prod-kv" } });
   });
 
+  it("creates a protected environment from nothing: its first deploy, nothing recorded, no Worker", async () => {
+    const world = stagingWorld();
+    world.workers.delete(PRODUCTION.worker);
+    world.d1 = world.d1.filter((db) => db.name !== PRODUCTION.database.name);
+    world.kv = world.kv.filter((ns) => ns.title !== PRODUCTION.kvTitle);
+    const created = await resolveStorage(fakeApi(world), PRODUCTION, {});
+    expect(created).toMatchObject({
+      ok: true,
+      ids: { database: `new-${PRODUCTION.database.name}`, kv: `new-${PRODUCTION.kvTitle}` },
+    });
+    // By `protected`, not by name: ODD's protected "live" the same, its unprotected
+    // "production" like any staging.
+    expect(ODD_LIVE.protected && !ODD_PRODUCTION.protected).toBe(true);
+  });
+
   it("refuses two resources with the same name", async () => {
     const world = stagingWorld();
     world.d1.push({ uuid: "stray", name: STAGING.database.name });
     expect((await resolveStorage(fakeApi(world), STAGING, {})).ok).toBe(false);
+  });
+});
+
+/** A Cloudflare API that gives every request the same answer. */
+function answeringApi(result: unknown, okay = true): CfApi {
+  return {
+    account: ACCOUNT,
+    request: async () => ({
+      ok: okay,
+      status: okay ? 200 : 403,
+      result,
+      errors: "",
+      totalPages: 1,
+    }),
+  };
+}
+
+describe("the instance's zone and workers.dev subdomain", () => {
+  it("looks the email sending subdomain up in the instance's zone, not the address's parent", async () => {
+    const inner = fakeApi(stagingWorld());
+    const zonesAsked: Array<unknown> = [];
+    const api: CfApi = {
+      account: inner.account,
+      request: (method, path, options) => {
+        if (path === "/zones") {
+          zonesAsked.push(options?.query?.name);
+        }
+        return inner.request(method, path, options);
+      },
+    };
+    const found = await findSendingSubdomain(api, STAGING);
+    expect(found.items).toEqual([{ id: "s-stg", name: STAGING.host }]);
+    expect(STAGING.host).toBe("acme-id-staging.id.example.com");
+    expect(zonesAsked).toEqual(["example.com"]);
+  });
+
+  it("asks Cloudflare for the account's workers.dev subdomain", async () => {
+    const answer = answeringApi;
+    expect(await findWorkersDevSubdomain(answer({ subdomain: "acme" }))).toBe("acme");
+    expect(await findWorkersDevSubdomain(answer({ subdomain: "" }))).toBeNull();
+    expect(await findWorkersDevSubdomain(answer(null, false))).toBeNull();
   });
 });
 

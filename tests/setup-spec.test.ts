@@ -1,7 +1,7 @@
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
 import {
   decodeJwtExp,
   hasNonEmptyStringProp,
@@ -48,7 +48,7 @@ function removeNoteOf(id: string): string {
   return SETUP_ITEMS.find((i) => i.id === id)?.removeNote ?? "";
 }
 
-const SITE = remyIdSite(DEPLOY_TARGETS.production);
+const SITE = remyIdSite(DEFAULT_TARGET);
 
 describe("setup-spec SSOT", () => {
   it("builds Google and Apple callback URLs and domains from canonical origins", () => {
@@ -345,7 +345,7 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
     expect(guide[2].actionUrl).toBe(appIdStep?.actionUrl);
     expect(appIdStep?.fields).toContainEqual({
       label: "Server-to-Server Notification Endpoint",
-      value: "https://remy-id.ubuntusoftware.net/api/auth/apple/notifications",
+      value: `https://${DEFAULT_TARGET.host}/api/auth/apple/notifications`,
     });
     expect(guide[3].fields).toContainEqual({ label: "Run", value: removeCommand("apple") });
   });

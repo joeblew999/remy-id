@@ -83,7 +83,7 @@ export function run(cmd: Array<string>, options?: { cwd?: string; input?: string
   };
 }
 
-/** The target this command runs on (REMY_ID_TARGET from the target runner; unset = production). */
+/** The target this command runs on (REMY_ID_TARGET from the target runner; unset = the default one). */
 export function cliTarget(): DeployTarget {
   try {
     return deployTarget(process.env.REMY_ID_TARGET);

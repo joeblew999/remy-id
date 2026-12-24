@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import type { SendEmailErrorCode, SendEmailResult } from "void/email";
 import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { INSTANCE } from "../src/lib/instance";
 import {
   CODE_RETRY_DELAYS_S,
   classifySendResult,
@@ -267,10 +268,10 @@ describe("the sender", () => {
   it("is each target's own, carries the service name, and is what void.config.ts sends from", () => {
     const config = readFileSync(join(import.meta.dirname, "..", "void.config.ts"), "utf8");
     expect(config).toContain("email: { from: target.sender }");
-    const { production, staging } = DEPLOY_TARGETS;
-    // Production moves to its sending subdomain (remy-id.ubuntusoftware.net) once that reads
-    // ready in `email:status`; never id.ubuntusoftware.net, another identity provider's.
-    expect(production.sender).toMatch(/^remy-id <remy-id@(remy-id\.)?ubuntusoftware\.net>$/);
-    expect(staging.sender).toBe(`remy-id <remy-id@${staging.host}>`);
+    // Each target sends from its own address (its sending subdomain), as the service; our
+    // instance's exact senders are pinned in tests/instance.test.ts.
+    for (const target of Object.values(DEPLOY_TARGETS)) {
+      expect(target.sender).toBe(`${INSTANCE.senderName} <${INSTANCE.service}@${target.host}>`);
+    }
   });
 });

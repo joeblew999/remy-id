@@ -114,7 +114,7 @@ describe("setup selftest flags and target", () => {
   });
 
   it("touches a deployed target only with --live, and never with a local REMY_ID_URL", () => {
-    const prod = "https://remy-id.ubuntusoftware.net";
+    const prod = "https://remy-id.example.com";
     expect(targetError({ live: false }, prod, true, "production")).toContain("--live");
     expect(targetError({ live: false }, prod, true, "production")).toContain("production");
     expect(targetError({ live: true }, prod, true, "production")).toBeNull();

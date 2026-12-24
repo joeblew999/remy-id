@@ -89,7 +89,7 @@ describe("email codes switch (D1)", () => {
 
 describe("core secrets fail closed", () => {
   it("never signs with a default secret outside localhost", () => {
-    const remote = "https://remy-id.ubuntusoftware.net/api/auth/get-session";
+    const remote = "https://remy-id.example.com/api/auth/get-session";
     expect(() => assertAuthSecret({ BETTER_AUTH_SECRET: "s" }, remote)).not.toThrow();
     expect(() => assertAuthSecret({}, remote)).toThrow(/BETTER_AUTH_SECRET is not set/);
     expect(() =>

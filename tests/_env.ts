@@ -19,7 +19,7 @@ import { afterAll, aroundEach, beforeAll, beforeEach } from "vite-plus/test";
 import { createTestEnv } from "void/testing";
 import type { TestEnv } from "void/testing";
 import type { D1DatabaseLike, D1Row } from "../cli/d1";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
 
 /** BETTER_AUTH_SECRET in every test env: long enough for Better Auth, never a real one. */
 export const TEST_SECRET = "remy-id-test-secret-0123456789abcdefghijklmnopqrst";
@@ -29,7 +29,7 @@ export const TEST_SECRET = "remy-id-test-secret-0123456789abcdefghijklmnopqrst";
  * __VOID_EMAIL_FROM; Void 1.20's createTestEnv() does not, so without it every send fails with
  * INVALID_FROM before void/email/testing can capture it.
  */
-const EMAIL_FROM = DEPLOY_TARGETS.production.sender;
+const EMAIL_FROM = DEFAULT_TARGET.sender;
 
 /** Env values a test sets (secrets and vars are strings in a Worker too). */
 export type TestVars = Readonly<Record<string, string>>;

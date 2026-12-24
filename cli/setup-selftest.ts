@@ -25,7 +25,7 @@
 // Never prints secret values. Rules: cli/setup-selftest-plan.ts.
 //
 //   bun run setup:selftest -- --from-nothing --target staging [--yes]
-//       the whole environment (never production): remove-all, the nothing-left check, the walk from
+//       the whole environment (never a protected one): remove-all, the nothing-left check, the walk from
 //       nothing, smoke. Pauses only where a person must act.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -405,16 +405,16 @@ function runSetup(args: ReadonlyArray<string>, env: Record<string, string | unde
 }
 
 /**
- * `-- --from-nothing` (not production): remove-all, the nothing-left check, then the walk from
+ * `-- --from-nothing` (not a protected target): remove-all, the nothing-left check, then the walk from
  * nothing and smoke, each as its own `bun cli/setup.ts` run on this target. The walk starts with
  * none of the vault values remove-all removed (this process read them before). Pauses
  * only where a person must act.
  */
 async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<string>) {
   const target = cliSite().target;
-  if (target.name === "production") {
+  if (target.protected) {
     stop(
-      "--from-nothing removes the whole environment first: production is never removed by a script.",
+      `--from-nothing removes the whole environment first: ${target.name} is protected (remy-id.instance.json), so it is never removed by a script.`,
     );
   }
   if (process.env.REMY_ID_URL?.trim()) {
@@ -425,9 +425,9 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   say("     2. the walk from nothing (bun run setup), ending with smoke");
   if (!flags.yes) {
     const answer = readLine(
-      `Type the environment's name (${target.name}) to remove and rebuild it: `,
+      `Type the environment's address (${target.host}) to remove and rebuild it: `,
     );
-    if (answer !== target.name) {
+    if (answer.trim().toLowerCase() !== target.host) {
       stop("Cancelled: nothing removed.");
     }
   }

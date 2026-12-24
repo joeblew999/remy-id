@@ -1,14 +1,17 @@
 // Single source of truth for Remy ID's origins, vault folder, MCP endpoint and provider URLs, per
 // target (src/lib/deploy-targets.ts): remyIdSite(target) for the CLIs, which know their target from
-// the target runner (cli/target.ts), and siteForUrl(request URL) for the Worker, which answers for
-// the target it was built for. Imported by the oRPC router (src/app/router.ts), auth config
-// (src/auth.ts), the MCP door and metadata route, and the CLI.
+// the target runner (cli/target.ts), and siteForUrl(request URL, the Worker's own target) for the
+// Worker, which answers for the target it was deployed as (src/lib/worker-site.ts requestSite).
+// Imported by the oRPC router (src/app/router.ts), auth config (src/auth.ts), the MCP door and
+// metadata route, and the CLI.
 import { z } from "zod";
 import { deployTargetForUrl, targetCommand, targetOrigins } from "./deploy-targets";
 import type { DeployTarget } from "./deploy-targets";
+import { INSTANCE } from "./instance";
 
 export const REMY_ID_APP_NAME = "Remy ID";
-export const REMY_ID_PRIVACY_URL = "https://ubuntusoftware.net/privacy-policy";
+/** The privacy policy Google's consent screen links to: the instance's (remy-id.instance.json). */
+export const REMY_ID_PRIVACY_URL: string | null = INSTANCE.privacyUrl;
 /**
  * The one OAuth client MCP connectors sign in with (Remy ID has no dynamic client registration).
  * Staff-only: only ADMIN_EMAILS can finish its sign-in. `bun run setup mcp` registers it and keeps
@@ -41,8 +44,8 @@ export const REMY_ID_MCP_SECRET_NAMES = ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"] a
 /** One target's public facts: where it answers, its issuer and MCP endpoint, its vault folder. */
 export interface RemyIdSite {
   readonly target: DeployTarget;
-  /** The custom domain first (canonical), then the workers.dev host. */
-  readonly origins: readonly [string, string];
+  /** The custom domain first (canonical), then the workers.dev host when the instance names it. */
+  readonly origins: readonly [string, ...Array<string>];
   /** The canonical origin (custom domain): the home page, the issuer's and MCP's base. */
   readonly origin: string;
   readonly issuer: string;
@@ -80,9 +83,13 @@ export function remyIdSite(target: DeployTarget): RemyIdSite {
   };
 }
 
-/** The facts of the target a request reached (the Worker): see deployTargetForUrl. */
-export function siteForUrl(url: string | undefined): RemyIdSite {
-  return remyIdSite(deployTargetForUrl(url));
+/**
+ * The facts of the target a request reached (the Worker: src/lib/worker-site.ts requestSite).
+ * `configured` is the target the Worker was deployed as (its WORKER_TARGET_VAR); see
+ * deployTargetForUrl.
+ */
+export function siteForUrl(url: string | undefined, configured: string | undefined): RemyIdSite {
+  return remyIdSite(deployTargetForUrl(url, configured));
 }
 
 /** A `bun run` command for this site's target (`-- --target staging` on staging). */

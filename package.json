@@ -11,6 +11,7 @@
     "check": "bun cli/lock-sender.ts && bun run messages && vp check --continue-on-error && bun run typecheck && bun run test",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p cli && tsc --noEmit -p tests && bun run client:typecheck",
     "test": "bun run messages && vp build --logLevel warn && vp test run && bun test clients/js",
+    "examples:check": "bun run build && tsc --noEmit -p examples && vp test run --config examples/vitest.config.ts --reporter verbose",
     "lint": "vp lint",
     "format": "vp fmt",
     "postinstall": "bun run messages && void prepare && void prepare",

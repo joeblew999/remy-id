@@ -64,6 +64,22 @@ The connector sees only the tools its token's scopes unlock. Its redirect URIs i
 application client, origins and redirect URIs for both addresses above), imports the downloaded client JSON (then moves
 it to the Trash), and checks with Google that the redirect URI and the client secret are accepted.
 
+## Upgrading Void and Vite+
+
+Void and Vite+ ship often; a release can change how this app must be written (Void 1.19 builds the Better Auth
+instance once per origin, so `src/auth.ts` may not read the request). Upgrade on a branch:
+
+1. `bun run upgrade:check` lists what is behind and links every skipped release's notes. Read each one: "Breaking",
+   "Upgrade Guide", and fixes that touch Better Auth, D1, middleware or deploys.
+2. Bump the pins together: `void`, `@void/react` and `@void/md` share one version; `vite` and its `overrides` entry are
+   the `@voidzero-dev/vite-plus-core` build that the new `vite-plus` depends on. Then `bun install` (Void's postinstall
+   checks `src/auth.ts`).
+3. Change the code the notes require, with a test that fails on the old behaviour.
+4. `bunx vp check --fix --continue-on-error` (newer Oxlint/Oxfmt), then `bun run check`.
+5. On the dev server: an email-code sign-in, `/account`, `/admin/*`, and `bun run prove:exchange` with
+   `bun run fake:providers`.
+6. Deploy (`bun run deploy`, which checks and smoke-tests), then `bun run doctor`.
+
 ## Where Things Go
 
 - [`AGENTS.md`](AGENTS.md) — Repo rules (oRPC contract for everything, setup round-trips, identity only).

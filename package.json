@@ -31,6 +31,7 @@
     "register:client": "fnox exec -- bun cli/register-client.ts",
     "admin": "bun cli/admin.ts",
     "smoke": "bun cli/check-live.ts",
+    "upgrade:check": "bun cli/upgrade-check.ts",
     "prove:native": "fnox exec -- bun cli/prove-native.ts",
     "prove:exchange": "fnox exec -- bun cli/prove-exchange.ts",
     "fake:providers": "bun cli/fake-providers.ts",
@@ -76,17 +77,17 @@
     "@types/bun": "^1.5.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@void/md": "1.18.1",
-    "@void/react": "1.18.1",
+    "@void/md": "1.20.0",
+    "@void/react": "1.20.0",
     "oxc-transform-react": ">=0.152.0 <0.157.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
-    "vite-plus": "1.11.0",
-    "void": "1.18.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0",
+    "void": "1.20.0"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
   },
   "devEngines": {
     "packageManager": {

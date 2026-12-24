@@ -10,7 +10,12 @@ import { defineAuth } from "void/auth";
 import { PROVIDER_NAME, refuseLinkConflict } from "./lib/account-methods";
 import { isAdminEmail, isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin";
 import { AUDIT_ACTIONS } from "./lib/admin-catalog";
-import { appleAudiences, appleClientSecret, readAppleSettings } from "./lib/apple";
+import {
+  appleAudiences,
+  appleClientSecret,
+  currentAppleClientSecret,
+  readAppleSettings,
+} from "./lib/apple";
 import { registryAppleBundleIds } from "./lib/app-registry";
 import { appleNotifications } from "./lib/apple-notifications";
 import { devSocialSignIn } from "./lib/dev-social";
@@ -140,13 +145,15 @@ function requestEmail(body: unknown): string | null {
     : null;
 }
 
-export default defineAuth(({ defaults, env, request }) => {
-  // Typed as always present; widened in case a tool loads this config without a request.
-  assertAuthSecret(env, (request as Request | undefined)?.url);
+// Void builds one Better Auth instance per origin and reuses it (Void 1.19+), so this runs once per
+// origin and gets no request: everything per visitor (the session's place, the language, the gates)
+// is read in hooks from `ctx.request` / `ctx.headers`, never here.
+export default defineAuth(({ defaults, env, origin }) => {
+  assertAuthSecret(env, origin);
   const db = (env as { DB?: D1DatabaseLike } | undefined)?.DB;
   // A dev server on http://localhost: web clients may redirect to http loopback there, so apps can
   // develop against it; production allows only Claude Code's callbacks on remy-id-mcp.
-  const local = isLocalRemyId((request as Request | undefined)?.url);
+  const local = isLocalRemyId(origin);
   const remyEnv = env as RemyIdEnv | undefined;
   // Test sign-in (src/lib/test-sign-in.ts): on a production Remy ID a `.test` address that isn't
   // staff signs in with the published test code, without email or Turnstile, and only apps with
@@ -156,7 +163,6 @@ export default defineAuth(({ defaults, env, request }) => {
   const testSignInOn = readStringProp(env, "TEST_SIGN_IN") === "on";
   const usesTestCode = (email: string | null | undefined) =>
     !local && testSignInOn && isTestIdentity(email, remyEnv);
-  const sessionPlace = sessionPlaceHook(requestPlace(request));
   const googleClientId = readStringProp(env, "GOOGLE_CLIENT_ID");
   const googleClientSecret = readStringProp(env, "GOOGLE_CLIENT_SECRET");
   // Sign in with Apple keeps the key, not a client secret (src/lib/apple.ts): Services ID, Team ID,
@@ -185,9 +191,14 @@ export default defineAuth(({ defaults, env, request }) => {
     // A key that can't sign switches Apple off instead of failing every auth request.
     socialProviders.apple = async () => {
       try {
+        // Mints the first secret (and proves the key signs). Void keeps this instance longer than a
+        // secret lives, so Better Auth gets a getter, read when it calls Apple; hooks.before renews.
+        await appleClientSecret(appleSettings, appleSettings.servicesId);
         return {
           clientId: appleSettings.servicesId,
-          clientSecret: await appleClientSecret(appleSettings, appleSettings.servicesId),
+          get clientSecret() {
+            return currentAppleClientSecret(appleSettings, appleSettings.servicesId);
+          },
           audience: [appleSettings.servicesId],
           disableIdTokenSignIn: true,
         };
@@ -324,7 +335,7 @@ export default defineAuth(({ defaults, env, request }) => {
     databaseHooks: {
       session: {
         // Captured once, at creation: where the session was started is the question /account
-        // asks. Void builds this config per request, so `request` is the one signing in.
+        // asks. Read from this hook's own request (the one signing in), never from the config.
         create: {
           // A disabled Remy ID gets no session, so no sign-in by any method (email code, Google,
           // Apple: all create one) works (src/lib/identity-lifecycle.ts); then the place.
@@ -334,7 +345,7 @@ export default defineAuth(({ defaults, env, request }) => {
               env,
               headers: ctx?.headers ?? null,
             });
-            return sessionPlace(session);
+            return sessionPlaceHook(requestPlace(ctx?.request))(session);
           },
           // An account without a language yet (new, or from before languages) takes the sign-in
           // screen's, which the page hands over (src/lib/locale.ts authRequestLocale).
@@ -360,6 +371,11 @@ export default defineAuth(({ defaults, env, request }) => {
       before: createAuthMiddleware(async (ctx) => {
         const targetDb = db ?? getDbFromCtx(ctx);
         const meta = extractRequestMeta(ctx.headers ?? null);
+        // The Apple client secret Better Auth reads (the getter above): renewed here, at half its
+        // life, because this instance outlives it. A cache hit costs a Map lookup.
+        if (appleSettings) {
+          await appleClientSecret(appleSettings, appleSettings.servicesId).catch(() => undefined);
+        }
 
         // A disabled Remy ID gets no code and no tokens (and /oauth2/token records which apps
         // learned who the person is, so they are told later; src/lib/identity-lifecycle.ts).
@@ -614,9 +630,7 @@ export default defineAuth(({ defaults, env, request }) => {
       }),
       // Local dev with `bun run fake:providers`: Google and Apple web sign-in against the fakes
       // (src/lib/dev-social.ts). Never on a deployed Remy ID.
-      ...(local
-        ? [devSocialSignIn({ db, requestUrl: (request as Request | undefined)?.url })]
-        : []),
+      ...(local ? [devSocialSignIn({ db, requestUrl: origin })] : []),
     ],
   };
 });

@@ -127,7 +127,7 @@ type AuthConfigFactory = (ctx: {
   defaults: BetterAuthOptions;
   env: TestEnv;
   dialect: "sqlite";
-  request: Request;
+  origin: string;
 }) => BetterAuthOptions;
 
 function isAuthConfigFactory(value: unknown): value is AuthConfigFactory {
@@ -160,7 +160,7 @@ async function world() {
     defaults: { secret: SECRET, baseURL: BASE, database: drizzleOver(sqlite) },
     env,
     dialect: "sqlite",
-    request: new Request(BASE),
+    origin: BASE,
   });
   const auth = betterAuth({
     ...options,

@@ -249,7 +249,7 @@ type AuthConfigFactory = (ctx: {
   defaults: BetterAuthOptions;
   env: { BETTER_AUTH_SECRET: string; ADMIN_EMAILS: string };
   dialect: "sqlite";
-  request: Request;
+  origin: string;
 }) => BetterAuthOptions;
 
 function isAuthConfigFactory(value: unknown): value is AuthConfigFactory {
@@ -280,39 +280,66 @@ function isPlaceRow(value: unknown): value is PlaceRow {
   return typeof value === "object" && value !== null && "city" in value && "network" in value;
 }
 
-/** Signs in once with remy-id's real config, built for `request` as Void builds it per request. */
-async function signInWith(request: Request): Promise<PlaceRow> {
+/** Where a sign-in comes from: the edge's `cf` and the client's address. */
+interface From {
+  cf: unknown;
+  ip: string;
+}
+
+type World = { sqlite: DatabaseSync; auth: { handler: (request: Request) => Promise<Response> } };
+
+/** One remy-id with its real config, built as Void builds it: once per origin, with no request. */
+async function world(): Promise<World> {
   const sqlite = freshSqlite();
   const options = (await loadAuthConfig())({
     defaults: { secret: SECRET, baseURL: BASE, database: drizzleOver(sqlite) },
     env: { BETTER_AUTH_SECRET: SECRET, ADMIN_EMAILS: "admin@remy-id.test" },
     dialect: "sqlite",
-    request,
+    origin: BASE,
   });
   const auth = betterAuth({
     ...options,
     rateLimit: { enabled: false },
     logger: { disabled: true },
   });
+  return { sqlite, auth };
+}
+
+/** Signs `email` in on `w` from `from` (no `from`: a request without `cf`), and returns the new session's place. */
+async function signInWith(
+  from: From | null,
+  w?: World,
+  email = "someone@remy-id.example",
+): Promise<PlaceRow> {
+  const { sqlite, auth } = w ?? (await world());
   // Not a .test address: on a production request that would be a test identity, which signs in
   // with the published test code and gets no email (src/lib/test-sign-in.ts).
-  const email = "someone@remy-id.example";
-  const post = (path: string, body: object) =>
-    auth.handler(
-      new Request(`${BASE}/api/auth${path}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: BASE },
-        body: JSON.stringify(body),
-      }),
-    );
+  const post = (path: string, body: object) => {
+    const request = new Request(`${BASE}/api/auth${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: BASE,
+        ...(from ? { "cf-connecting-ip": from.ip } : null),
+      },
+      body: JSON.stringify(body),
+    });
+    if (from) {
+      Object.defineProperty(request, "cf", { value: from.cf });
+    }
+    return auth.handler(request);
+  };
   mail.sent.length = 0;
   expect((await post("/email-otp/send-verification-otp", { email, type: "sign-in" })).status).toBe(
     200,
   );
   const otp = /\d{6}/.exec(mail.sent.find((m) => m.to === email)?.text ?? "")?.[0] ?? "";
   expect((await post("/sign-in/email-otp", { email, otp })).status).toBe(200);
-  const rows = sqlite.prepare("SELECT city, region, country, network FROM session").all();
-  expect(rows).toHaveLength(1);
+  const rows = sqlite
+    .prepare(
+      "SELECT s.city, s.region, s.country, s.network FROM session s JOIN user u ON u.id = s.userId WHERE u.email = ? ORDER BY s.createdAt DESC",
+    )
+    .all(email);
   const [row] = rows;
   if (!isPlaceRow(row)) {
     throw new Error("session row has no place columns");
@@ -322,7 +349,7 @@ async function signInWith(request: Request): Promise<PlaceRow> {
 
 describe("src/auth.ts stores where a session started", () => {
   it("captures city, region, country and network from a deployed request's cf", async () => {
-    expect(await signInWith(edgeRequest(BANGKOK_CF))).toEqual({
+    expect(await signInWith({ cf: BANGKOK_CF, ip: "203.0.113.7" })).toEqual({
       city: "Bangkok",
       region: "Bangkok",
       country: "TH",
@@ -332,8 +359,24 @@ describe("src/auth.ts stores where a session started", () => {
 
   it("stores nothing without cf, or in local dev's loopback stand-in", async () => {
     const none = { city: null, region: null, country: null, network: null };
-    expect(await signInWith(new Request(BASE))).toEqual(none);
-    expect(await signInWith(edgeRequest(BANGKOK_CF, "127.0.0.1"))).toEqual(none);
+    expect(await signInWith(null)).toEqual(none);
+    expect(await signInWith({ cf: BANGKOK_CF, ip: "127.0.0.1" })).toEqual(none);
+  });
+
+  it("takes each session's place from its own request, not the first one the instance saw", async () => {
+    // Void reuses one Better Auth instance per origin (Void 1.19+): a place read when the config
+    // was built would label every later session with the first visitor's city.
+    const w = await world();
+    expect(await signInWith({ cf: BANGKOK_CF, ip: "203.0.113.7" }, w, "a@remy-id.example")).toEqual(
+      expect.objectContaining({ city: "Bangkok", country: "TH" }),
+    );
+    const chiangMai = { ...BANGKOK_CF, city: "Chiang Mai", region: "Chiang Mai" };
+    expect(await signInWith({ cf: chiangMai, ip: "203.0.113.8" }, w, "b@remy-id.example")).toEqual(
+      expect.objectContaining({ city: "Chiang Mai", country: "TH" }),
+    );
+    expect(await signInWith(null, w, "c@remy-id.example")).toEqual(
+      expect.objectContaining({ city: null, country: null }),
+    );
   });
 
   it("has no column for anything finer than a city", () => {

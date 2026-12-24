@@ -142,6 +142,27 @@ describe("Sign in with Apple through src/auth.ts", () => {
     expect(t.fake.tokens.get(String(row?.refreshToken))?.kind).toBe("refresh_token");
   });
 
+  it("a day later the same instance still sends Apple a live client secret (Void reuses instances)", async () => {
+    // Void builds one Better Auth instance per origin and keeps it for the isolate's life (Void
+    // 1.19+), longer than a minted secret lives (a day): src/auth.ts must renew what Better Auth reads.
+    const t = await appleWorld();
+    expect((await signInWithApple(t)).done.status).toBe(302);
+    const later = Date.now() + 25 * 60 * 60 * 1000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(later);
+      t.fake.now = later;
+      const { done } = await signInWithApple(t);
+      expect(done.status).toBe(302);
+      expect(location(done).pathname).toBe("/account");
+      const calls = t.fake.calls.filter((c) => c.path === "/auth/token");
+      const secret = claimsOf(calls.at(-1)?.form.client_secret ?? "");
+      expect(Number(secret.exp) * 1000).toBeGreaterThan(later);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("deleting the Remy ID revokes the Apple refresh token first (Apple requires it)", async () => {
     const t = await appleWorld();
     await signInWithApple(t);

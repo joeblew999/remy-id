@@ -1,6 +1,6 @@
 # Remy Sport on Remy ID
 
-Status: **building** — Remy ID side: gaps 1–6 and N1 (hashed sign-in codes) deployed 2026-12-23; N2 (test sign-in per client), N3 (`login_hint` / `idp_hint`) and `http://localhost` redirects for web clients on a local Remy ID built 2026-12-23 (deploy pending). Readiness audit 2026-12-23: **not ready** — Remy Sport moves only when every gate in "Ready to move when" is ticked, and steps 3–4 wait for the owner.
+Status: **building** — Remy ID side: gaps 1–6 and N1 (hashed sign-in codes) deployed 2026-12-23; N2 (test sign-in per client), N3 (`login_hint` / `idp_hint`) and `http://localhost` redirects for web clients on a local Remy ID deployed 2026-12-23 (test sign-in dormant until `TEST_SIGN_IN=on`). Readiness audit 2026-12-23: **not ready** — Remy Sport moves only when every gate in "Ready to move when" is ticked, and steps 3–4 wait for the owner.
 
 Goal: thin out Remy Sport (`../remy-sport`) by moving "who is this person" into Remy ID, so Remy
 Sport keeps only "what may this person do". Remy ID stays identity-only (AGENTS.md).

@@ -357,6 +357,17 @@ export async function appleClientSecret(
   return minted.token;
 }
 
+/**
+ * The secret appleClientSecret last minted for `clientId`, read synchronously ("" before the first
+ * mint). Void reuses one Better Auth instance for an isolate's life (Void 1.19+), longer than a
+ * secret lives, so src/auth.ts hands Better Auth a getter over this and renews the cache in a hook
+ * (appleClientSecret) before each request: Better Auth reads `clientSecret` only when it calls Apple.
+ */
+export function currentAppleClientSecret(key: AppleKey, clientId: string): string {
+  const cached = mintedSecrets.get(`${key.teamId}|${key.keyId}|${clientId}`);
+  return cached && cached.pem === key.privateKeyPem ? cached.token : "";
+}
+
 /** Forgets minted secrets, imported keys and Apple's public keys (tests). */
 export function resetAppleCachesForTests(): void {
   mintedSecrets.clear();

@@ -147,7 +147,7 @@ type AuthConfigFactory = (ctx: {
   defaults: BetterAuthOptions;
   env: TestEnv;
   dialect: "sqlite";
-  request: Request;
+  origin: string;
 }) => BetterAuthOptions;
 
 function isAuthConfigFactory(value: unknown): value is AuthConfigFactory {
@@ -192,7 +192,7 @@ export async function authWorld(
     defaults: { secret: SECRET, baseURL: base, database: drizzleOver(sqlite) },
     env,
     dialect: "sqlite",
-    request: new Request(base),
+    origin: base,
   });
   // Rate limits are production settings, not what is under test here.
   const auth = betterAuth({

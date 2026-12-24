@@ -1,8 +1,8 @@
 // The target runner: every Remy ID script that reaches a target goes through it (package.json),
 // and it is the one way to pick one (AGENTS.md "Staging: deploy there first"):
 //
-//   bun run <script> [args]                      production (the default)
-//   bun run <script> -- [args] --target staging  staging
+//   bun run <script> [args]                      the default environment (production)
+//   bun run <script> -- [args] --target staging  staging (any environment remy-id.instance.json lists)
 //
 // package.json writes each such script as `bun cli/target.ts [--no-vault | --fnox] <command…>`. The
 // runner takes `--target <name>` out of the arguments, drops any REMY_ID_TARGET, FNOX_PROFILE or
@@ -27,7 +27,7 @@
 // Rules: cli/target-args.ts; tests/deploy-targets.test.ts fails when a script skips the runner or a
 // staging-only script comes back.
 import { readFileSync } from "node:fs";
-import { SHARED_SECRETS, targetCommand, workersDevHost } from "../src/lib/deploy-targets";
+import { SECRETS_ORIGIN, SHARED_SECRETS, targetCommand } from "../src/lib/deploy-targets";
 import { macKeychain } from "./keychain";
 import { alignLockSender } from "./lock-sender";
 import { SigilloError, sigilloClient, sigilloToken } from "./sigillo";
@@ -66,7 +66,8 @@ if (stray && stray !== target.name) {
   );
 }
 const projects = { project: target.secrets.project, shared: SHARED_SECRETS.project };
-const looks = options.vault && !options.fnox;
+// Sigillo only when the instance names one (remy-id.instance.json secretsOrigin).
+const looks = options.vault && !options.fnox && SECRETS_ORIGIN !== null;
 const tokens = {
   project: looks ? sigilloToken(macKeychain, projects.project) : null,
   shared: looks ? sigilloToken(macKeychain, projects.shared) : null,
@@ -75,7 +76,7 @@ const vault = pickVault(options, { project: !!tokens.project, shared: !!tokens.s
 if (vault.note) {
   process.stderr.write(`note ${vault.note}\n`);
 }
-if (target.name !== "production") {
+if (!target.isDefault) {
   const from =
     vault.vault === "sigillo"
       ? `, Sigillo ${target.secrets.project}/${target.secrets.environment}`
@@ -83,7 +84,7 @@ if (target.name !== "production") {
         ? `, fnox -P ${target.fnoxProfile}`
         : "";
   process.stderr.write(
-    `==>  ${target.name}: Worker ${target.worker} at https://${target.host} (also ${workersDevHost(target)})${from}\n`,
+    `==>  ${target.name}: Worker ${target.worker} at https://${target.host}${target.workersDev ? ` (also ${target.workersDev})` : ""}${from}\n`,
   );
 }
 

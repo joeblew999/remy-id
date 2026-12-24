@@ -1,4 +1,4 @@
-// `bun run deploy` (production) and `bun run deploy -- --target staging`: the gate, then
+// `bun run deploy` (the default target) and `bun run deploy -- --target staging`: the gate, then
 // `void deploy`, then smoke, on the target the runner picked (cli/target.ts; it runs this under the
 // target's fnox profile, so `void deploy` reads REMY_ID_TARGET in void.config.ts and gets that
 // target's secrets). The Setup CLI's "first deploy" step calls the same runDeploy().
@@ -8,9 +8,11 @@
 //      deletion, as it serves nothing. A deployed Worker without BETTER_AUTH_SECRET stops here:
 //      Void's deploy would make a random one, and NodeWarden's would no longer match.
 //   2. The ids: the target's D1 database and KV namespace looked up by name on Cloudflare (created
-//      for a new environment, never for production) and recorded in src/lib/cloudflare-ids.ts,
-//      which void.config.ts reads (cli/environment.ts resolveStorage). Production's deploy stops
-//      when its names resolve to other ids than the recorded ones.
+//      for a new environment; for a protected one only on its very first deploy) and recorded in
+//      the instance's state (instance-state/, src/lib/instance-state.ts), which void.config.ts
+//      reads (cli/environment.ts resolveStorage). A protected target's deploy stops when its names
+//      resolve to other ids than the recorded ones. When the instance doesn't name its workers.dev
+//      subdomain, the deploy says which one the account has.
 //   3. The gate: `bun run check`, with nothing fnox handed over (no secret, no REMY_ID_TARGET), as
 //      when run by hand.
 //   4. `void deploy --platform cloudflare --require-email`. On failure it names the known causes:
@@ -31,7 +33,7 @@ import {
 } from "./_lib";
 import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
-import { resolveStorage } from "./environment";
+import { findWorkersDevSubdomain, resolveStorage } from "./environment";
 import { fnoxManagedNames, runnerEnv } from "./target-args";
 import { deleteEmptyWorker, workerState } from "./worker-state";
 
@@ -137,7 +139,8 @@ async function preflight(target: DeployTarget): Promise<boolean> {
 
 /**
  * Looks the target's D1 and KV up by name and records their ids where void.config.ts reads them.
- * Returns false to stop (production's names resolving to other ids, or Cloudflare unreachable).
+ * Returns false to stop (a protected target's names resolving to other ids, or Cloudflare
+ * unreachable).
  */
 export async function recordStorageIds(target: DeployTarget): Promise<boolean> {
   const api = cloudflareApi();
@@ -157,6 +160,17 @@ export async function recordStorageIds(target: DeployTarget): Promise<boolean> {
   }
   if (recordIds(target.name, resolved.ids)) {
     say(`ok   recorded ${target.name}'s ids in ${CLOUDFLARE_IDS_FILE}: commit it`);
+  }
+  // The instance's workers.dev subdomain against the account's (a copied instance file names
+  // another account's).
+  const subdomain = await findWorkersDevSubdomain(api);
+  const named = target.workersDev?.split(".")[1] ?? null;
+  if (subdomain && named !== subdomain) {
+    say(
+      named
+        ? `warn remy-id.instance.json names the workers.dev subdomain ${named}, but this account's is ${subdomain}: set "workersDevSubdomain": "${subdomain}"`
+        : `note the account's workers.dev subdomain is ${subdomain}: add "workersDevSubdomain": "${subdomain}" to remy-id.instance.json to register https://${target.worker}.${subdomain}.workers.dev with Google, Apple and Turnstile too`,
+    );
   }
   return true;
 }

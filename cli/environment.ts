@@ -9,11 +9,11 @@
 // `void domain delete`. Void has no command for the rest on direct Cloudflare (`void project
 // delete` refuses: "inferred resources can be shared"; docs/reference/cli/project.md), so they go
 // through Cloudflare's API. Before anything is deleted it is checked to be this target's: its exact
-// name, and for D1 and KV the id src/lib/cloudflare-ids.ts recorded; anything else is refused.
-// Production is never removed. Every function takes its effects (API, Void runner, output) so the
-// tests run it against fakes.
-import { REMY_ID_DATASET, REMY_ID_DOMAIN } from "../src/lib/deploy-targets";
-import type { CloudflareIds, DeployTarget } from "../src/lib/deploy-targets";
+// name, and for D1 and KV the id the instance's state recorded (src/lib/instance-state.ts);
+// anything else is refused. A protected environment (remy-id.instance.json) is never removed.
+// Every function takes its effects (API, Void runner, output) so the tests run it against fakes.
+import type { DeployTarget } from "../src/lib/deploy-targets";
+import type { CloudflareIds } from "../src/lib/instance-state";
 import { accessLeftovers } from "./admin-access";
 import { arr, listAll, str } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
@@ -69,6 +69,21 @@ export async function findWorker(api: CfApi, target: DeployTarget): Promise<Work
     return items.length === 0 ? { kind: "empty" } : { kind: "deployed", versions: items.length };
   } catch (error) {
     return { kind: "unknown", reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * The account's workers.dev subdomain (`<worker>.<this>.workers.dev`), for an instance that doesn't
+ * name it (remy-id.instance.json workersDevSubdomain): null when the account has none or Cloudflare
+ * couldn't be asked.
+ */
+export async function findWorkersDevSubdomain(api: CfApi): Promise<string | null> {
+  try {
+    const res = await api.request("GET", accountPath(api, "/workers/subdomain"));
+    const subdomain = res.ok ? str(res.result, "subdomain") : "";
+    return subdomain || null;
+  } catch {
+    return null;
   }
 }
 
@@ -139,15 +154,15 @@ export function findWidgets(api: CfApi, target: DeployTarget) {
   );
 }
 
-/** The email sending subdomain on the target's address, in the shared zone. */
+/** The email sending subdomain on the target's address, in the instance's zone. */
 export async function findSendingSubdomain(
   api: CfApi,
   target: DeployTarget,
 ): Promise<{ zone: string | null; items: Array<{ id: string; name: string }>; error?: string }> {
-  const zones = await api.request("GET", "/zones", { query: { name: REMY_ID_DOMAIN } });
+  const zones = await api.request("GET", "/zones", { query: { name: target.zone } });
   const zone = Array.isArray(zones.result) ? str(zones.result[0], "id") : "";
   if (!zones.ok || !zone) {
-    return { zone: null, items: [], error: `zone ${REMY_ID_DOMAIN}: HTTP ${zones.status}` };
+    return { zone: null, items: [], error: `zone ${target.zone}: HTTP ${zones.status}` };
   }
   const res = await api.request(
     "GET",
@@ -186,7 +201,7 @@ export function isEmailDnsName(target: DeployTarget, name: string): boolean {
   );
 }
 
-/** Email sending's DNS records under the target's address, in the shared zone. */
+/** Email sending's DNS records under the target's address, in the instance's zone. */
 export async function findEmailDns(
   api: CfApi,
   zone: string,
@@ -212,10 +227,13 @@ export type StorageResolution =
   | { ok: false; problem: string };
 
 /**
- * The D1 and KV ids the target's names resolve to, created when missing (not for production). Each
- * name must match exactly one resource. Production never switches: a recorded id that differs from
- * what its name resolves to stops the deploy, and so does a missing database or namespace (a deploy
- * would make an empty one). Another target re-created since the ids were recorded gets the new ids.
+ * The D1 and KV ids the target's names resolve to, created when missing. Each name must match
+ * exactly one resource. A protected environment (remy-id.instance.json) never switches: a recorded
+ * id that differs from what its name resolves to stops the deploy. And it is created only from
+ * nothing: a missing database or namespace is made only on its very first deploy (no id recorded,
+ * no Worker on Cloudflare); after that a missing one stops the deploy (Void would make an empty one
+ * over the data it had). An unprotected target re-created since the ids were recorded gets the new
+ * ids.
  */
 export async function resolveStorage(
   api: CfApi,
@@ -223,7 +241,24 @@ export async function resolveStorage(
   recorded: CloudflareIds,
 ): Promise<StorageResolution> {
   const notes: Array<string> = [];
-  const production = target.name === "production";
+  const guarded = target.protected;
+  /** Whether a protected target may be created: nothing recorded and no Worker (asked once). */
+  let fromNothing: Promise<string | null> | null = null;
+  const refusalToCreate = (): Promise<string | null> => {
+    fromNothing ??= (async () => {
+      if (recorded.database || recorded.kv) {
+        return "its ids are recorded, so it had data";
+      }
+      const worker = await findWorker(api, target);
+      if (worker.kind === "missing") {
+        return null;
+      }
+      return worker.kind === "unknown"
+        ? `Cloudflare couldn't say whether its Worker exists (${worker.reason})`
+        : `its Worker ${target.worker} is on Cloudflare`;
+    })();
+    return fromNothing;
+  };
   const resolveOne = async (
     label: string,
     name: string,
@@ -242,9 +277,9 @@ export async function resolveStorage(
     const [one] = found.items;
     if (one) {
       if (recordedId && recordedId !== one.id) {
-        if (production) {
+        if (guarded) {
           return {
-            problem: `production's ${label} ${name} is ${one.id} on Cloudflare, but ${recordedId} is recorded: refusing to deploy (production never switches ${label}s). Find out what happened before changing anything.`,
+            problem: `${target.name}'s ${label} ${name} is ${one.id} on Cloudflare, but ${recordedId} is recorded: refusing to deploy (a protected environment never switches ${label}s). Find out what happened before changing anything.`,
           };
         }
         notes.push(`${label} ${name} was re-created: ${recordedId} → ${one.id}`);
@@ -253,9 +288,10 @@ export async function resolveStorage(
       }
       return one.id;
     }
-    if (production) {
+    const refused = guarded ? await refusalToCreate() : null;
+    if (refused) {
       return {
-        problem: `production's ${label} ${name} is not on Cloudflare: refusing to deploy (Void would create an empty one).`,
+        problem: `${target.name}'s ${label} ${name} is not on Cloudflare, and ${refused}: refusing to deploy (${target.name} is protected, and Void would create an empty one). Find out what happened before changing anything.`,
       };
     }
     const created = await create();
@@ -308,12 +344,12 @@ export function secretNamesIn(output: string): Array<string> {
   );
 }
 
-function refuseProduction(target: DeployTarget, what: string): StepReport | null {
-  return target.name === "production"
+function refuseProtected(target: DeployTarget, what: string): StepReport | null {
+  return target.protected
     ? {
         what,
         outcome: "failed",
-        detail: "production is never removed by a script",
+        detail: `${target.name} is protected (remy-id.instance.json): never removed by a script`,
       }
     : null;
 }
@@ -331,7 +367,7 @@ export async function removeDeployment(
   effects: EnvironmentEffects,
   options: { keepData: boolean },
 ): Promise<{ steps: Array<StepReport>; ids: CloudflareIds }> {
-  const refused = refuseProduction(target, `Worker ${target.worker}`);
+  const refused = refuseProtected(target, `Worker ${target.worker}`);
   if (refused) {
     return { steps: [refused], ids: recorded };
   }
@@ -544,7 +580,7 @@ export async function removeEmailSending(
   effects: Pick<EnvironmentEffects, "api" | "say">,
 ): Promise<StepReport> {
   const what = `email sending subdomain ${target.host}`;
-  const refused = refuseProduction(target, what);
+  const refused = refuseProtected(target, what);
   const say = (step: StepReport) => {
     const mark = { removed: "ok  ", gone: "--  ", kept: "--  ", failed: "FAIL" }[step.outcome];
     effects.say(`${mark} ${step.what}: ${step.detail}`);
@@ -663,7 +699,7 @@ export async function cloudflareLeftovers(
   }
   left.push(...(await accessLeftovers(api, target)));
   add(
-    `Analytics Engine dataset ${REMY_ID_DATASET}${target.datasetSuffix} (can't be deleted: counts only, kept 3 months)`,
+    `Analytics Engine dataset ${target.dataset} (can't be deleted: counts only, kept 3 months)`,
     true,
   );
   add(`Workers Logs of ${target.worker} (can't be deleted: kept 7 days)`, true);

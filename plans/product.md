@@ -1,8 +1,9 @@
 # Remy ID as a product other people can use
 
 Status: **building** — reviewed 2026-12-24 (install and operate, app developers, people and staff); the open
-client endpoints are closed and deployed; stages 1–4 in progress; stage 6's docs, README, llms.txt and skill are
-written (left there: `/docs/try`, translation, raw markdown); waits on the owner for the three decisions below.
+client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
+docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4 in progress;
+waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
 Bun. A product works for someone who has never met us: they find it, install it, set it up, use it, update it and
@@ -59,17 +60,29 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 2. Settings, not our constants
 
-- [ ] One instance config (domain, zone, service slug, environments, `protected`, privacy URL, sender name) read by
-      `src/lib/deploy-targets.ts` and `void.config.ts`; ours becomes one instance's file. The workers.dev
-      subdomain read from Cloudflare (`GET /accounts/{a}/workers/subdomain`), not `gedw99`.
-- [ ] The Worker knows its own host from a deploy-time value; `deployTargetForUrl` never falls back to our
-      production (on a stranger's domain the MCP resource identifier says ours today).
-- [ ] Tests derive their expectations from a fixture instance, not ~50 lines pinning our hostnames.
-- [ ] Instance state out of `src/`: the D1/KV ids and `void.lock.json` per instance, so upstream updates never
-      conflict for a fork.
-- [ ] `protected: true` replaces the "production" name checks in `cli/environment.ts` and
-      `cli/environment-plan.ts`: any unprotected instance can be created and removed.
-- [ ] One `AUDIT_RETENTION_DAYS` (today 30 in `src/lib/retention.ts`, 90 in `src/lib/admin-catalog.ts`).
+- [x] One instance config, `remy-id.instance.json` (checked by `src/lib/instance.ts`: service slug, domain, zone,
+      environments with `protected`, optional workers.dev subdomain, secrets origin, privacy URL, sender name),
+      read by `src/lib/deploy-targets.ts` and `void.config.ts`; ours is one instance's file, and every derived name
+      came out byte for byte the same (`tests/instance.test.ts`). Without a workers.dev subdomain the instance has
+      only its custom domain, and the CLI asks Cloudflare (`GET /accounts/{a}/workers/subdomain`) where it needs one
+      (`register:client --redirect-path`; the deploy warns when the instance's differs from the account's).
+- [x] The Worker knows its own target: `void.config.ts` sets the Worker var `REMY_ID_TARGET`; `requestSite`
+      (`src/lib/worker-site.ts`) answers by the request's host among the instance's addresses, else as that target,
+      never ours (the MCP resource identifier, `/.well-known/oauth-protected-resource`, setup status, app checks).
+- [x] Tests derive their expectations from the instance or the fixture instances in `tests/_instance.ts` (another
+      domain in a parent zone; one whose default environment is "live" and whose "production" is unprotected); only
+      `tests/instance.test.ts` pins ours, and it fails if our domain or workers.dev subdomain appears in code.
+- [x] Instance state out of `src/`: the D1/KV ids in `instance-state/<service>.<domain>.json`, keyed per instance
+      so a fork's pulls never conflict. `void.lock.json` stays at the root: Void 1.20 reads it from there only, and
+      it carries the email binding and sender `void email setup` wrote, so a fork commits its own.
+- [x] `protected` replaces the "production" name checks in `cli/environment.ts`, `cli/environment-plan.ts`,
+      remove-all and the selftest: a protected environment is never removed and its storage never created over
+      data it had (only from nothing); an unprotected one is created and removed after typing its address. A test
+      fails on code that picks a target by the name "production" or "staging".
+- [x] One `AUDIT_RETENTION_DAYS` (30, the owner's 2026-12-24 decision) for the nightly job, the Web prune and the
+      contract's default.
+- [ ] The Worker's rate-limit namespace ids per instance: today every instance counts in 1001–1007 (+1000 per
+      environment), which collide when two instances share a Cloudflare account.
 
 ### 3. Secrets without our vault
 

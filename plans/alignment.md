@@ -116,7 +116,8 @@ Behaviour
   and then get 403 at `/oauth2/authorize`.
 - **M18** `setup.status` returns `mcp.tools: ["setup_status"]`, hard-coded in `router.ts` (owned by the
   setup session). It goes stale as soon as more read-only tools are exposed.
-- **M21** The Web prune is fixed at 90 days; the server accepts 1–3650.
+- **M21** The Web prune is fixed at `AUDIT_RETENTION_DAYS` (30 days since 2026-12-24, the nightly job's too); the
+  server accepts 1–3650.
 - **M22** The setup checklist's `mcp` row says "register one in /admin/clients"; there is no CLI
   equivalent (`bun run setup mcp` only prints instructions).
 - **M23** There is no CLI for any admin read (clients/users/audit/keys) and no CLI auth path except the

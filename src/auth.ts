@@ -26,12 +26,7 @@ import { countRefusal, grantKindOf, oauthClientOf, reasonOf, recordMetric } from
 import { authRequestLocale } from "./lib/locale";
 import { requestPlace, sessionPlaceHook } from "./lib/place";
 import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
-import {
-  APPLE_TRUSTED_ORIGIN,
-  REMY_ID_MCP_CLIENT_NAME,
-  readStringProp,
-  siteForUrl,
-} from "./lib/setup-spec";
+import { APPLE_TRUSTED_ORIGIN, REMY_ID_MCP_CLIENT_NAME, readStringProp } from "./lib/setup-spec";
 import { enforceStaffOnlyClients } from "./lib/staff-gate";
 import { TEST_SIGN_IN_CODE, enforceTestSignIn, isTestIdentity } from "./lib/test-sign-in";
 import { isAccountDisabledRefusal } from "./lib/account-disabled";
@@ -39,6 +34,7 @@ import { remyBearer } from "./lib/bearer-plugin";
 import { tokenExchangeGrant } from "./lib/token-exchange-plugin";
 import { refuseForeignMcpCallback } from "./lib/mcp-callback-gate";
 import { BEARER_SCOPES, OIDC_SCOPES } from "./lib/scopes";
+import { requestSite } from "./lib/worker-site";
 import { LINK_CONFLICT_CODE, PROVIDER_NAME } from "./lib/sign-in-method-types";
 import { localeClaim, setUserLocaleIfUnset } from "./lib/user-locale";
 import { m } from "./paraglide/messages.js";
@@ -227,8 +223,10 @@ export default defineAuth(({ defaults, env, origin }) => {
     // /api/mcp's, and src/lib/app-resource-gate.ts applies them to the apps'.
     resources: [
       {
-        // This origin's target's /api/mcp (staging's on staging): src/lib/setup-spec.ts siteForUrl.
-        identifier: siteForUrl(origin).mcpUrl,
+        // This origin's target's /api/mcp (staging's on staging), never another instance's: the
+        // instance's own address for the origin, else the target this Worker was deployed as
+        // (src/lib/worker-site.ts requestSite).
+        identifier: requestSite(origin, env).mcpUrl,
         name: REMY_ID_MCP_CLIENT_NAME,
         allowedScopes: [...OIDC_SCOPES, ...BEARER_SCOPES],
       },

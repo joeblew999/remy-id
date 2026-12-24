@@ -844,8 +844,12 @@ export const AUDIT_OUTCOME_LABEL: Record<AuditOutcomeWord, string> = {
 /** Shown when an audit event has no actor (e.g. a blocked anonymous OTP request). */
 export const AUDIT_NO_ACTOR_LABEL = "Anonymous";
 
-/** Default and bounds for audit pruning (Web button, CLI flag, REST and oRPC input). */
-export const AUDIT_RETENTION_DAYS = 90;
+/**
+ * How long audit rows are kept (owner decision 2026-12-24: 30 days): the nightly cleanup job
+ * (src/lib/retention.ts) and the default of a prune by hand (Web button, CLI flag, oRPC input),
+ * which takes any value within the bounds below.
+ */
+export const AUDIT_RETENTION_DAYS = 30;
 export const AUDIT_RETENTION_MIN_DAYS = 1;
 export const AUDIT_RETENTION_MAX_DAYS = 3650;
 

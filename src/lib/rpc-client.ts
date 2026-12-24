@@ -45,9 +45,11 @@ export function createRpcClient(
   baseUrl?: string,
   options: RpcClientOptions = {},
 ): ContractRouterClient<Contract> {
+  // Without a base URL: the page's own origin. Server rendering imports the pages (and `rpc` below)
+  // but never calls it there (pages call rpc from the browser), so off the browser it gets a name
+  // that can't resolve (RFC 2606 .invalid), never a real Remy ID's address.
   const origin =
-    baseUrl ??
-    (typeof window !== "undefined" ? window.location.origin : "https://remy-id.ubuntusoftware.net");
+    baseUrl ?? (typeof window !== "undefined" ? window.location.origin : "https://remy-id.invalid");
   const bookmarks =
     options.bookmarks ??
     (typeof localStorage !== "undefined" ? browserBookmarks(origin) : memoryBookmarks());

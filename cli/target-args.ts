@@ -2,25 +2,28 @@
 // is read from a script's arguments, where the target's secrets come from (fnox, or Sigillo when
 // this Mac's keychain holds its tokens), the environment a command gets, and the command line
 // itself. No Bun, no subprocesses.
-import { DEPLOY_TARGETS, DEPLOY_TARGET_NAMES, TARGET_FLAG } from "../src/lib/deploy-targets";
-import type { DeployTarget, DeployTargetName } from "../src/lib/deploy-targets";
+import {
+  DEFAULT_TARGET,
+  DEPLOY_TARGETS,
+  DEPLOY_TARGET_NAMES,
+  TARGET_FLAG,
+  isDeployTargetName,
+} from "../src/lib/deploy-targets";
+import type { DeployTarget } from "../src/lib/deploy-targets";
 
 /** What the runner ran with: the target, and the arguments with `--target <name>` taken out. */
 export interface TargetPick {
   target: DeployTarget;
-  /** Whether `--target` was given (production is the default, never a guess). */
+  /** Whether `--target` was given (the instance's first environment is the default, never a guess). */
   explicit: boolean;
   rest: Array<string>;
 }
 
-function isTargetName(name: string): name is DeployTargetName {
-  return (DEPLOY_TARGET_NAMES as ReadonlyArray<string>).includes(name);
-}
-
 /**
  * Reads `--target <name>` or `--target=<name>` anywhere in `args` (only that exact flag: the
- * Setup CLI's `--target-dir` stays where it is). Absent means production. A missing or unknown
- * name, or two different names, is an error: a typo must never pick a target.
+ * Setup CLI's `--target-dir` stays where it is). Absent means the default environment (the
+ * instance's first). A missing or unknown name, or two different names, is an error: a typo must
+ * never pick a target.
  */
 export function pickTarget(args: ReadonlyArray<string>): TargetPick | { error: string } {
   const rest: Array<string> = [];
@@ -46,14 +49,15 @@ export function pickTarget(args: ReadonlyArray<string>): TargetPick | { error: s
   }
   const name = unique[0];
   if (name === undefined) {
-    return { target: DEPLOY_TARGETS.production, explicit: false, rest };
+    return { target: DEFAULT_TARGET, explicit: false, rest };
   }
-  if (!isTargetName(name)) {
+  const target = isDeployTargetName(name) ? DEPLOY_TARGETS[name] : undefined;
+  if (!target) {
     return {
       error: `${TARGET_FLAG} must be ${DEPLOY_TARGET_NAMES.join(" or ")}, not ${JSON.stringify(name)}`,
     };
   }
-  return { target: DEPLOY_TARGETS[name], explicit: true, rest };
+  return { target, explicit: true, rest };
 }
 
 /** The runner's own options, before the command: `--no-vault` or `--fnox`. */
@@ -285,8 +289,9 @@ export function runnerEnv(
 export const VAULT_ENV = "REMY_ID_VAULT";
 
 /**
- * The command line: under the target's fnox profile, always named (`-P default` for production), or
- * the command itself when the runner already has the values (Sigillo) or needs none.
+ * The command line: under the target's fnox profile, always named (`-P default` for the default
+ * environment), or the command itself when the runner already has the values (Sigillo) or needs
+ * none.
  */
 export function runnerCommand(
   target: DeployTarget,

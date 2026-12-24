@@ -11,12 +11,8 @@ import { setupItem, removeCommand } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";
 import { deleteMcpClient } from "../../lib/setup-mcp";
 import { removalGuide, toNumberedSteps } from "../../lib/setup-providers";
-import {
-  REMY_ID_MCP_CLIENT_ID,
-  readStringProp,
-  siteCommand,
-  siteForUrl,
-} from "../../lib/setup-spec";
+import { REMY_ID_MCP_CLIENT_ID, readStringProp, siteCommand } from "../../lib/setup-spec";
+import { requestSite } from "../../lib/worker-site";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const setupRemove = os.setup.remove.handler(({ context, input }) =>
@@ -24,7 +20,7 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
     const admin = adminOf(context);
     const item = setupItem(input.id);
     // The target this Worker answers for: on staging the terminal commands say `--target staging`.
-    const site = siteForUrl(context.request?.url);
+    const site = requestSite(context.request?.url, context.env);
     const remove = removeCommand(input.id);
     const command = remove ? siteCommand(site, remove) : null;
     const itemCommand = item.command ? siteCommand(site, item.command) : null;

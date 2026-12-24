@@ -30,11 +30,24 @@ The owner and agents talk in these names; use them, and add a name here before u
 - **Production**: Worker `remy-id` at `https://remy-id.ubuntusoftware.net`. **Staging**: Worker `remy-id-staging` at
   `https://remy-id-staging.ubuntusoftware.net`, where every change is proven first. Each is a **target** (also an
   **environment**), picked with **`--target <name>`** (`bun run <script> -- --target staging`; production when absent).
-- **The naming convention**: every fact about a target follows from its name (`deriveTarget` in
-  `src/lib/deploy-targets.ts`): Worker `remy-id` or `remy-id-<name>`, address `<worker>.ubuntusoftware.net`, D1
-  `<worker>-db`, KV `<worker>-kv`, queues `<worker>-<queue>`, sender `remy-id@<address>`, vault folder
-  `Projects/<worker>`. Adding an environment is choosing a name (plus its fnox profile). The D1 and KV ids are looked up by
-  name and recorded in `src/lib/cloudflare-ids.ts` by the Setup CLI, never by hand.
+- **The instance**: one Remy ID installation's settings, `remy-id.instance.json` (checked by `src/lib/instance.ts`):
+  service slug (`remy-id`), domain and zone (`ubuntusoftware.net`), its environments in order, each `protected` or
+  not, and optionally the workers.dev subdomain (`gedw99`; looked up on Cloudflare where needed when absent), the
+  secrets origin, the privacy URL and the sender name. Ours is one instance's file; a fork puts its own values there.
+  **The default environment** is the first one listed (ours: production): the target when `--target` is absent, Worker
+  `<service>`, fnox profile `default`. **Protected** (ours: production): never removed by a script and never created
+  over data it had; an unprotected environment is created and removed by the Setup CLI, after typing its address.
+- **The naming convention**: every fact about a target follows from the instance and its name (`deriveTarget` in
+  `src/lib/deploy-targets.ts`): Worker `<service>` or `<service>-<name>`, address `<worker>.<domain>`, D1
+  `<worker>-db`, KV `<worker>-kv`, queues `<worker>-<queue>`, sender `<senderName> <<service>@<address>>`, vault folder
+  `Projects/<worker>`. Adding an environment is adding a name to the instance (plus its fnox profile).
+  `tests/instance.test.ts` pins our instance's derived names, byte for byte.
+- **The instance state**: what Cloudflare gave the instance's names, the D1 and KV ids, looked up by name and recorded
+  in `instance-state/<service>.<domain>.json` by the Setup CLI (`cli/cloudflare-ids.ts`), never by hand. Kept out of
+  `src/` and keyed by instance, so a fork's upstream pulls never conflict on it.
+- **The Worker's own target**: `void.config.ts` sets the Worker var `REMY_ID_TARGET` to the target it was built for;
+  the Worker answers by the request's host when it is one of the instance's addresses, else as that target
+  (`requestSite` in `src/lib/worker-site.ts`), never as another instance's.
 - **The target runner**: `cli/target.ts`, which every script that reaches a target goes through: it takes `--target`
   out, drops what the shell had, and runs the command with that target's secrets: from Sigillo when the keychain
   holds its tokens, else under the target's fnox profile.
@@ -109,9 +122,9 @@ A second Remy ID: Worker `remy-id-staging` at `https://remy-id-staging.ubuntusof
 
 - **Prove a change there first:** `bun run deploy -- --target staging` (ids by name → the gate → deploy → smoke), then `bun run deploy`.
 - **`--target` picks the target, nothing else.** Every script and CLI works on either: `bun run <script> -- --target staging` (`setup`, `doctor`, `setup:selftest`, `admin`, `smoke`, `logs`, `register:client`, `email:*`, `secret:*`, `deploy`, `void`). The target runner (`cli/target.ts`) runs the command under the target's fnox profile, always named (`fnox -P default` for production), or with the target's values from Sigillo when the keychain holds its tokens (it stops naming any required value that is missing), and drops any `REMY_ID_TARGET`, `FNOX_PROFILE`, `REMY_ID_VAULT` or fnox-managed value the shell had; the profile (or the runner, from `fnox.toml`'s defaults) sets `REMY_ID_TARGET`, which `void.config.ts` and every CLI read. So one target's secrets never go with the other. Never set `REMY_ID_TARGET` by hand, and never add a staging-only script. `tests/deploy-targets.test.ts` fails on drift (a staging-only script, a script that skips the runner, a CLI that hard-codes a host or vault folder, a fact written by hand).
-- **From nothing:** bare `bun run setup -- --target <name>` walks vault → core secrets in the vault → email sending subdomain → first deploy → core secrets on the Worker → Turnstile → Google → Apple → MCP → Cloudflare Access (optional) → smoke, pausing only where a person must act. `bun run setup -- --remove-all --target <name> [--keep-data]` takes it all down again (refuses production; vault items go to NodeWarden's Trash, or from Sigillo into this Mac's keychain; staging's data is deleted unless `--keep-data`); Analytics Engine data can't be deleted and is reported as left.
-- **Ids by name:** the deploy looks the target's D1 and KV up by name on Cloudflare (creating them for a new environment, never for production), records the ids in `src/lib/cloudflare-ids.ts` (commit it when it changes) and only then runs `void deploy`. Every command needs them, not only a deploy: Void keeps an id it recorded in `void.lock.json` unless `void.config.ts` names one, so without them one target could carry the other's D1 id. Production's deploy stops if `remy-id-db` resolves to another id.
-- **`void.lock.json` holds whichever target ran last.** Both targets set every per-Worker key in `void.config.ts`, so neither can pick up the other's from the lock. The next production command (`bun run check`, `dev`, `deploy`) writes production back. Commit the lock only in its production state (run `bun run check` first).
+- **From nothing:** bare `bun run setup -- --target <name>` walks vault → core secrets in the vault → email sending subdomain → first deploy → core secrets on the Worker → Turnstile → Google → Apple → MCP → Cloudflare Access (optional) → smoke, pausing only where a person must act. `bun run setup -- --remove-all --target <name> [--keep-data]` takes it all down again (refuses a protected environment such as production, asks for the address of any other; vault items go to NodeWarden's Trash, or from Sigillo into this Mac's keychain; staging's data is deleted unless `--keep-data`); Analytics Engine data can't be deleted and is reported as left.
+- **Ids by name:** the deploy looks the target's D1 and KV up by name on Cloudflare (creating them for an unprotected environment, and for a protected one only from nothing: no ids recorded and no Worker), records the ids in the instance state (`instance-state/<service>.<domain>.json`, commit it when it changes) and only then runs `void deploy`. Every command needs them, not only a deploy: Void keeps an id it recorded in `void.lock.json` unless `void.config.ts` names one, so without them one target could carry the other's D1 id. A protected environment's deploy stops if its D1 resolves to another id, or is missing while its ids are recorded or its Worker exists.
+- **`void.lock.json` holds whichever target ran last.** Both targets set every per-Worker key in `void.config.ts`, so neither can pick up the other's from the lock. The next production command (`bun run check`, `dev`, `deploy`) writes production back. Commit the lock only in its production state (run `bun run check` first). It stays at the root, outside the instance state: Void 1.20 reads it from there only, and it carries the email binding and sender `void email setup` wrote.
 - **One deploy at a time per checkout,** with no `bun run dev` or tests running in it: Void writes one generated Cloudflare config (`.void-wrangler.jsonc`) for whichever target runs.
 
 ## Adding a procedure

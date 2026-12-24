@@ -20,7 +20,7 @@ import { createTestEnv } from "void/testing";
 import type { TestEnv } from "void/testing";
 import { adapterSchema } from "../../.void/better-auth-schema";
 import { router } from "../../src/app/router";
-import { DEPLOY_TARGETS } from "../../src/lib/deploy-targets";
+import { DEFAULT_TARGET } from "../../src/lib/deploy-targets";
 import { storedTokenHash } from "../../src/lib/staff-gate";
 import { asSession, asSignedCli } from "../_callers";
 import { TEST_SECRET } from "../_env";
@@ -33,7 +33,7 @@ import { SCALE_ADMINS, personEmail, plannedRows, seed } from "./seed";
 export { assertThrowawayDir };
 
 const BASE = "http://localhost:5199";
-const EMAIL_FROM = DEPLOY_TARGETS.production.sender;
+const EMAIL_FROM = DEFAULT_TARGET.sender;
 const GOOGLE_CLIENT = "remy-id-web.apps.googleusercontent.com";
 const CLIENT_ID = "remy-sport";
 const CLIENT_REDIRECT = "https://remy-sport.example/callback";

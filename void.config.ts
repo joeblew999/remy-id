@@ -1,19 +1,28 @@
+import { existsSync, readFileSync } from "node:fs";
 import { defineConfig } from "void/config";
-import { CLOUDFLARE_IDS } from "./src/lib/cloudflare-ids";
 import {
-  REMY_ID_DATASET,
+  WORKER_TARGET_VAR,
   cloudflareTargetConfig,
   deployTarget,
-  targetDataset,
   targetRateLimits,
 } from "./src/lib/deploy-targets";
+import {
+  EMPTY_INSTANCE_STATE,
+  instanceStateFile,
+  parseInstanceState,
+} from "./src/lib/instance-state";
 
-// Production or staging (AGENTS.md "Staging: deploy there first"): the fnox profile sets
-// REMY_ID_TARGET, and src/lib/deploy-targets.ts derives each target's Worker, domain, D1, KV,
-// rate-limit namespaces, Analytics Engine dataset and email sender from its name. The D1 and KV ids
-// are the ones those names resolve to on Cloudflare (src/lib/cloudflare-ids.ts, written by the
-// Setup CLI).
+// The target (AGENTS.md "Staging: deploy there first"): the fnox profile sets REMY_ID_TARGET, and
+// src/lib/deploy-targets.ts derives each target's Worker, domain, D1, KV, rate-limit namespaces,
+// Analytics Engine dataset and email sender from the instance (remy-id.instance.json) and its
+// name. The D1 and KV ids are the ones those names resolve to on Cloudflare, from the instance's
+// state (instance-state/, written by the Setup CLI; src/lib/instance-state.ts says why every
+// command needs them).
 const target = deployTarget(process.env.REMY_ID_TARGET);
+const stateFile = new URL(`./${instanceStateFile()}`, import.meta.url);
+const state = existsSync(stateFile)
+  ? parseInstanceState(readFileSync(stateFile, "utf8"))
+  : EMPTY_INSTANCE_STATE;
 
 export default defineConfig({
   sourceDir: "src",
@@ -46,7 +55,12 @@ export default defineConfig({
     link: [{ rel: "icon", href: "/favicon.svg", type: "image/svg+xml" }],
     bodyAttrs: { class: "root" },
   },
-  worker: { compatibility_date: "2026-03-24" },
+  worker: {
+    compatibility_date: "2026-03-24",
+    // The Worker knows which target it is (src/lib/worker-site.ts): for a request to a host that
+    // isn't one of the instance's (a local dev server), it answers as this target.
+    vars: { [WORKER_TARGET_VAR]: target.name },
+  },
   // The target's sender (src/lib/deploy-targets.ts `sender`; AGENTS.md "Email sender"). A new
   // sending domain must read ready in `bun run email:status` before it deploys: until then
   // `bun run deploy` (--require-email) uploads nothing and the live Worker keeps its sender.
@@ -70,13 +84,11 @@ export default defineConfig({
     },
     // Sign-in, token and staff-change counts (src/lib/metrics.ts; guide/analytics-engine.md):
     // Cloudflare creates the dataset on the first write. Queries: plans/metrics-and-keys.md.
-    // Staging writes to remy_id_auth_staging (targetDataset).
-    analytics_engine_datasets: [
-      { binding: "AUTH_EVENTS", dataset: targetDataset(target, REMY_ID_DATASET) },
-    ],
+    // Each target writes to its own dataset (staging: remy_id_auth_staging).
+    analytics_engine_datasets: [{ binding: "AUTH_EVENTS", dataset: target.dataset }],
     // The Worker's name, custom domain, D1 database and KV namespace, all set here so that
     // void.lock.json, which holds whichever target ran last, can't fill one in from the other.
-    ...cloudflareTargetConfig(target, CLOUDFLARE_IDS[target.name]),
+    ...cloudflareTargetConfig(target, state.cloudflareIds[target.name]),
     workers_dev: true,
     preview_urls: true,
     // Rate limits on /api/auth/* (src/middleware/00.auth-rate-limit.ts), keyed by client id, email

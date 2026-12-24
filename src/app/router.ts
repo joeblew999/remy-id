@@ -49,9 +49,9 @@ import {
   providerSecretNames,
   readStringProp,
   siteCommand,
-  siteForUrl,
 } from "../lib/setup-spec";
 import type { RemyIdSite } from "../lib/setup-spec";
+import { requestSite } from "../lib/worker-site";
 
 function readEnvValue(env: unknown, key: string): string {
   return readStringProp(env, key);
@@ -228,7 +228,7 @@ async function appsSummary(env: unknown, requestUrl: string | undefined) {
     return {
       ...summary,
       page: adminArea("apps").page,
-      command: siteCommand(siteForUrl(requestUrl), `${APP_COMMAND} list`),
+      command: siteCommand(requestSite(requestUrl, env), `${APP_COMMAND} list`),
     };
   } catch {
     return null;
@@ -245,7 +245,7 @@ export const router = nameProcedures(
       status: os.setup.status.handler(async ({ context }) => {
         // The target this Worker answers for (production, or staging on staging's hosts): its
         // URLs, vault folder and the `--target` its terminal commands need.
-        const site = siteForUrl(context.request?.url);
+        const site = requestSite(context.request?.url, context.env);
         const turnstileSiteKey = readEnvValue(context.env, "TURNSTILE_SITE_KEY");
         const googleId = readEnvValue(context.env, "GOOGLE_CLIENT_ID");
         const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");

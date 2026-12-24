@@ -27,11 +27,12 @@
 //                              those alone; --yes skips only the typed confirmation.
 //   bun run setup deploy -- --remove [--keep-data] [--yes]
 //   bun run setup email -- --remove [--yes]
-//                           -> the two environment items (not production): the Worker, domain,
+//                           -> the two environment items (not a protected one): the Worker, domain,
 //                              queues, KV and D1; the email sending subdomain (cli/remove-all.ts)
 //   bun run setup -- --remove-all [--yes] [--keep-data]
 //                           -> every item's remove, newest first, then a nothing-left check. Refuses
-//                              production; --yes skips only the typed confirmation.
+//                              a protected environment (remy-id.instance.json); --yes skips only the
+//                              typed confirmation of its address.
 //   bun run setup smoke     -> delegates to cli/check-live.ts
 //   bun run setup selftest  -> delegates to cli/setup-selftest.ts (= bun run setup:selftest): removes
 //                              each item, sees it missing, sets it up again, sees it ready

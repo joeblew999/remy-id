@@ -4,6 +4,7 @@ import { defineConfig } from "vite-plus";
 import { voidPlugin } from "void";
 import { voidMarkdown } from "@void/md/plugin";
 import { voidReact } from "@void/react/plugin";
+import { fate } from "react-fate/vite";
 
 export default defineConfig({
   lint: {
@@ -18,6 +19,8 @@ export default defineConfig({
       "**/.cloudflare/**",
       // Compiled by Paraglide from messages/*.json (`bun run messages`).
       "src/paraglide/**",
+      // Written by fate's Vite plugin from src/fate/server.ts (plans/fate-gui.md).
+      "src/fate/client.generated.d.ts",
     ],
     overrides: [
       {
@@ -35,8 +38,26 @@ export default defineConfig({
       "void.lock.json",
       // Compiled by Paraglide from messages/*.json (`bun run messages`).
       "src/paraglide/**",
+      // Written by fate's Vite plugin from src/fate/server.ts (plans/fate-gui.md).
+      "src/fate/client.generated.d.ts",
     ],
   },
   test: { include: ["tests/**/*.test.ts"], testTimeout: 30_000, hookTimeout: 60_000 },
-  plugins: [tailwindcss(), voidPlugin(), voidReact({ react: { compiler: true } }), voidMarkdown()],
+  // fate's client imports a module its plugin generates; Vite must not pre-bundle void-fate for the
+  // Worker, or it bundles fate's stub instead (plans/fate-gui.md).
+  environments: { void_worker: { optimizeDeps: { exclude: ["void-fate"] } } },
+  plugins: [
+    tailwindcss(),
+    voidPlugin(),
+    voidReact({ react: { compiler: true } }),
+    voidMarkdown(),
+    // The fate GUI prototype (plans/fate-gui.md): generates src/fate/client.generated.d.ts from
+    // src/fate/server.ts. A .d.ts so tsc's skipLibCheck skips it (as .ts it fails on Bun's fetch type).
+    fate({
+      module: "./src/fate/server",
+      transport: "void",
+      generatedFile: "src/fate/client.generated.d.ts",
+      tsconfigFile: false,
+    }),
+  ],
 });

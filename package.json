@@ -55,6 +55,7 @@
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",
     "@modelcontextprotocol/server": "^2.6.0",
+    "@nkzw/fate": "3.5.0",
     "@orpc/client": "2.0.0-beta.55",
     "@orpc/contract": "2.0.0-beta.55",
     "@orpc/mcp": "2.0.0-beta.55",
@@ -66,7 +67,9 @@
     "lucide-react": "^1.95.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
+    "react-fate": "3.5.0",
     "tailwind-merge": "^3.7.3",
+    "void-fate": "3.5.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

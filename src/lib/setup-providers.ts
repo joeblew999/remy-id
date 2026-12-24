@@ -139,7 +139,7 @@ export function googleGuide(
     {
       id: "google-save",
       title: "Save the Client ID and secret from the terminal",
-      description: `Google shows the client secret only once, in the "OAuth client created" dialog: click Download JSON there. Give the CLI that file (or paste the ID and secret): it stores ${idKey} and ${secretKey} in NodeWarden (${site.vaultFolder}), syncs them to the Worker, and checks that Google accepts the redirect URI. Never paste secrets into the browser.`,
+      description: `Google shows the client secret only once, in the "OAuth client created" dialog: click Download JSON there. Give the CLI that file (or paste the ID and secret): it stores ${idKey} and ${secretKey} in ${site.secretsStore.label} (${site.secretsStore.place}), syncs them to the Worker, and checks that Google accepts the redirect URI. Never paste secrets into the browser.`,
       actionLabel: null,
       actionUrl: null,
       fields: [
@@ -211,7 +211,7 @@ export function appleGuide(site: RemyIdSite): Array<GuideStep> {
     {
       id: "apple-save",
       title: "Import the key from the terminal",
-      description: `The CLI asks for the Team ID, Key ID, the .p8 file and the Services ID, checks them (it shows only the key's thumbprint), stores ${idKey}, ${teamKey}, ${keyIdKey} and ${privateKey} in NodeWarden (${site.vaultFolder}) and on the Worker, and asks Apple whether it accepts them. There is no client secret to rotate: Remy ID mints short-lived ones from the key.`,
+      description: `The CLI asks for the Team ID, Key ID, the .p8 file and the Services ID, checks them (it shows only the key's thumbprint), stores ${idKey}, ${teamKey}, ${keyIdKey} and ${privateKey} in ${site.secretsStore.label} (${site.secretsStore.place}) and on the Worker, and asks Apple whether it accepts them. There is no client secret to rotate: Remy ID mints short-lived ones from the key.`,
       actionLabel: null,
       actionUrl: null,
       fields: [
@@ -270,7 +270,7 @@ export function googleRemovalGuide(
     removeStep(
       site,
       "google",
-      `The CLI guides you through the step above (and skips it if Google already reports the client as deleted), checks with Google until it refuses the client, then removes ${idKey} and ${secretKey} from the Worker and NodeWarden (${site.vaultFolder}).`,
+      `The CLI guides you through the step above (and skips it if Google already reports the client as deleted), checks with Google until it refuses the client, then removes ${idKey} and ${secretKey} from the Worker and ${site.secretsStore.label} (${site.secretsStore.place}).`,
     ),
   ];
 }
@@ -316,7 +316,7 @@ export function appleRemovalGuide(
     removeStep(
       site,
       "apple",
-      `The CLI guides you through the steps above, checks with Apple until it refuses the Services ID, then removes the Services ID, Team ID, Key ID and key from the Worker and NodeWarden (${site.vaultFolder}). Apps added with Sign in with Apple stay registered until you remove them; to list them, run \`${siteCommand(site, "bun run setup app list")}\`.`,
+      `The CLI guides you through the steps above, checks with Apple until it refuses the Services ID, then removes the Services ID, Team ID, Key ID and key from the Worker and ${site.secretsStore.label} (${site.secretsStore.place}). Apps added with Sign in with Apple stay registered until you remove them; to list them, run \`${siteCommand(site, "bun run setup app list")}\`.`,
     ),
   ];
 }
@@ -425,7 +425,7 @@ export async function probeGoogleAuthorize(
 // The authorize probe can't see the secret: it only matters when the callback swaps the code for
 // tokens. Google checks client credentials before the code, so a made-up code sent with the right
 // secret gets `invalid_grant`, and with a wrong secret `invalid_client`. No consent, no user, no
-// side effects. Shared by the Worker (staff-only, its own secret) and the CLI (NodeWarden's copy).
+// side effects. Shared by the Worker (staff-only, its own secret) and the CLI (the secrets store's copy).
 
 export type GoogleSecretProbeResult = "valid" | "invalid_client" | "deleted_client" | "unknown";
 

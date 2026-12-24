@@ -249,7 +249,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
     expect(removeCommand("core-secrets")).toBe("bun run setup secrets -- --remove");
     // The Worker never holds a token that could remove its own Access protection.
     expect(removeCommand("access")).toBe("bun run setup access -- --remove");
-    // Only the email-code switch comes back without a terminal; the rest need NodeWarden.
+    // Only the email-code switch comes back without a terminal; the rest need the secrets store.
     const restore = Object.fromEntries(SETUP_ITEMS.map((item) => [item.id, item.restoreVia]));
     expect(restore).toEqual({
       "email-otp": "server",

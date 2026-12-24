@@ -166,7 +166,7 @@ async function signIn(browser: Browser, oauthQuery: string): Promise<Response> {
     }
   }
   if (!otp || otp === before) {
-    otp = readLine(`Code emailed to ${email}: `);
+    otp = await readLine(`Code emailed to ${email}: `);
   }
   return browser.postJson("/api/auth/sign-in/email-otp", { email, otp, oauth_query: oauthQuery });
 }

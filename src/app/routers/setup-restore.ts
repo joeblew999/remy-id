@@ -2,7 +2,7 @@
 // Also the MCP `setup_restore` tool, the Web "Turn back on" button and `bun run setup email-otp`
 // (signed CLI, so it works even when nobody can sign in). Rules from src/lib/setup-checklist.ts:
 //   server   → the Worker restores it here (email codes back on, a D1 switch);
-//   terminal → it needs secrets saved in NodeWarden (Worker secrets, the MCP client secret), so
+//   terminal → it needs secrets saved in the secrets store (Worker secrets, the MCP client secret), so
 //              this returns the command for a person (or an agent with a terminal) to run.
 import { setupItem } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";

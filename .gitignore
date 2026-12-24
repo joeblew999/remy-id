@@ -3,6 +3,8 @@
 .env.*
 !.env.example
 .dev.vars
+# The env secrets store's files (cli/env-store.ts): a target's values, 0600, beside the instance file.
+/.remy-id/
 node_modules/
 dist/
 .wrangler/

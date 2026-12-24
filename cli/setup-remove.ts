@@ -50,6 +50,7 @@ import {
   vaultSet,
   waitEnter,
 } from "./_lib";
+import { clipboardCommand } from "./terminal";
 import { removeCoreSecrets } from "./core-secrets";
 import { removeAccess } from "./setup-access";
 import { workerSecretsOrGone } from "./worker-state";
@@ -82,9 +83,10 @@ async function waitForRow(id: SetupItemId, wantStatus: (status: string) => boole
 
 // ── Provider side ──────────────────────────────────────────────────────────────
 
-/** Copies the value to look for on the console page (Cmd+F, Cmd+V finds it). */
+/** Copies the value to look for on the console page (Cmd+F, Cmd+V finds it; printed elsewhere). */
 function copyToFind(field: GuideField) {
-  const copied = process.platform === "darwin" && run(["pbcopy"], { input: field.value }).ok;
+  const clipboard = clipboardCommand(process.platform);
+  const copied = clipboard !== null && run(clipboard, { input: field.value }).ok;
   say(
     copied
       ? `     [COPIED] ${field.label}: ${field.value}  -> Cmd+F, Cmd+V finds it on the page`
@@ -93,7 +95,7 @@ function copyToFind(field: GuideField) {
 }
 
 /** Walks one console step of a removal guide: open its page, show what to look for, wait. */
-function walkRemovalStep(step: GuideStep, index: number, total: number, prompt: string) {
+async function walkRemovalStep(step: GuideStep, index: number, total: number, prompt: string) {
   say(`\nStep ${index + 1} of ${total} — ${step.title}`);
   say(`     ${step.description}`);
   if (step.actionUrl && step.actionLabel) {
@@ -108,7 +110,7 @@ function walkRemovalStep(step: GuideStep, index: number, total: number, prompt: 
   if (last) {
     copyToFind(last);
   }
-  waitEnter(prompt);
+  await waitEnter(prompt);
 }
 
 /** Prints the terminal step's heading, so the CLI numbers its steps like the Web list. */
@@ -165,8 +167,10 @@ async function waitUntilGoogleRefuses(
       }
       await Bun.sleep(10_000);
     }
-    const answer = readLine(
-      `     Google still hasn't refused client ${label}. Is it gone from Clients? Press Enter to check again, or type "skip" to remove the secrets anyway: `,
+    const answer = (
+      await readLine(
+        `     Google still hasn't refused client ${label}. Is it gone from Clients? Press Enter to check again, or type "skip" to remove the secrets anyway: `,
+      )
     ).toLowerCase();
     if (answer === "skip") {
       say(
@@ -203,9 +207,9 @@ async function removeGoogleClient(): Promise<{
       `warn no Google client ID in ${cliVault().name} or on the live sign-in, so Google can't confirm the deletion: delete the ${site.clientName} client by name`,
     );
   }
-  steps.forEach((step, i) => {
+  for (const [i, step] of steps.entries()) {
     if (step.kind === "browser") {
-      walkRemovalStep(
+      await walkRemovalStep(
         step,
         i,
         steps.length,
@@ -214,7 +218,7 @@ async function removeGoogleClient(): Promise<{
           : "     Deleted it? Press Enter... ",
       );
     }
-  });
+  }
   if (!clientId) {
     return { steps, outcome: "unverified" };
   }
@@ -243,8 +247,10 @@ async function waitUntilAppleRefuses(servicesId: string): Promise<"gone" | "skip
       }
       await Bun.sleep(10_000);
     }
-    const answer = readLine(
-      `     Apple still accepts ${servicesId}. Is it removed under Services IDs? Press Enter to check again, or type "skip" to remove the values anyway: `,
+    const answer = (
+      await readLine(
+        `     Apple still accepts ${servicesId}. Is it removed under Services IDs? Press Enter to check again, or type "skip" to remove the values anyway: `,
+      )
     ).toLowerCase();
     if (answer === "skip") {
       say(
@@ -259,9 +265,9 @@ async function waitUntilAppleRefuses(servicesId: string): Promise<"gone" | "skip
 async function removeAppleConsole(): Promise<Array<GuideStep>> {
   const servicesId = process.env.APPLE_CLIENT_ID?.trim() || null;
   const steps = removalGuide(cliSite(), "apple", { clientId: servicesId });
-  steps.forEach((step, i) => {
+  for (const [i, step] of steps.entries()) {
     if (step.kind === "browser") {
-      walkRemovalStep(
+      await walkRemovalStep(
         step,
         i,
         steps.length,
@@ -270,7 +276,7 @@ async function removeAppleConsole(): Promise<Array<GuideStep>> {
           : "     Done? Press Enter... ",
       );
     }
-  });
+  }
   if (servicesId) {
     await waitUntilAppleRefuses(servicesId);
   } else {
@@ -448,7 +454,7 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   }
   if (!options.yes) {
     const word = item.removeLabel.toLowerCase();
-    const answer = readLine(`     Type "${word}" to confirm: `, false, "--yes");
+    const answer = await readLine(`     Type "${word}" to confirm: `, false, "--yes");
     if (answer !== word) {
       stop("Cancelled: nothing removed.");
     }

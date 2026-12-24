@@ -7,47 +7,65 @@
 //   remy-id <command> [args] --target staging    the same, from the binary
 //
 // package.json writes each such script as `bun cli/target.ts [--no-vault | --fnox] <command…>`. The
-// runner takes `--target <name>` out of the arguments, drops any REMY_ID_TARGET, FNOX_PROFILE or
-// REMY_ID_VAULT the shell had, and hands the command the target's secrets from one of two places:
+// runner takes `--target <name>` (and `--account <id>`) out of the arguments, drops any
+// REMY_ID_TARGET, FNOX_PROFILE or REMY_ID_VAULT the shell had, and hands the command the target's
+// secrets from the secrets store (cli/secret-store.ts): the instance names its kind
+// (remy-id.instance.json `secrets.store`), and REMY_ID_VAULT=env|fnox|sigillo in the shell picks
+// another for one run.
 //
-//   Sigillo  when this Mac's keychain holds its tokens (service sigillo-token, accounts remy-id and
-//            shared; plans/secrets.md): the runner downloads the target's environment of remy-id
-//            and the shared project, checks that every name fnox.toml lists for the target is there
-//            (stops on a required one, warns as fnox does on the rest), and runs the command itself
-//            with those values and fnox.toml's own defaults (REMY_ID_TARGET, TEST_SIGN_IN).
-//   fnox     otherwise, exactly as before: `fnox -P default exec -- …` for production, `fnox -P
-//            staging exec -- …` for staging; the profile sets REMY_ID_TARGET with that target's own
-//            secrets (fnox.toml).
+//   env      the default for any instance: the shell's environment with the target's own file under
+//            it (.remy-id/<target>.env beside the instance file; a shell value wins). No fnox, no
+//            keychain. The runner sets REMY_ID_TARGET itself and, when CLOUDFLARE_ACCOUNT_ID is
+//            absent, asks Cloudflare which account CLOUDFLARE_API_TOKEN belongs to (exactly one,
+//            else `--account <id>`, or a question in a terminal).
+//   fnox     ours: Sigillo when this Mac's keychain holds its tokens (service sigillo-token,
+//            accounts remy-id and shared; plans/secrets.md): the runner downloads the target's
+//            environment of remy-id and the shared project, checks that every name fnox.toml lists
+//            for the target is there (stops on a required one, warns as fnox does on the rest), and
+//            runs the command itself with those values and fnox.toml's own defaults (REMY_ID_TARGET,
+//            TEST_SIGN_IN). Otherwise, exactly as before: `fnox -P default exec -- …` for
+//            production, `fnox -P staging exec -- …` for staging; the profile sets REMY_ID_TARGET
+//            with that target's own secrets (fnox.toml).
+//   sigillo  Sigillo only (its tokens must be in the keychain).
 //
-// Either way it sets REMY_ID_VAULT (sigillo or nodewarden), so the Setup CLI stores and removes in
-// the vault it read (cli/_lib.ts), and void.config.ts and every CLI read the target from
+// Either way it sets REMY_ID_VAULT (env, sigillo or nodewarden), so the Setup CLI stores and removes
+// in the store it read (cli/_lib.ts), and void.config.ts and every CLI read the target from
 // REMY_ID_TARGET (src/lib/deploy-targets.ts). fnox.toml stays the list of names until the cut-over
 // (embedded in the binary, cli/fnox-file.ts). When `--target` was given, REMY_ID_TARGET_NAMED says
 // so: the walk starts only on a target someone named (cli/setup.ts).
 //
-// `--no-vault` is for commands that need no secret (`bun run smoke`): no vault call, and the runner
-// sets REMY_ID_TARGET itself. `--fnox` reads fnox even with Sigillo's tokens (`bun run secrets:move`
-// copies fnox's values into Sigillo). A command asked for `--help` runs without the vault too: help
-// never needs a secret. Either way nothing fnox.toml manages comes from the shell.
+// `--no-vault` is for commands that need no secret (`bun run smoke`): no store, and the runner sets
+// REMY_ID_TARGET itself. `--fnox` reads fnox even with Sigillo's tokens (`bun run secrets:move`
+// copies fnox's values into Sigillo). A command asked for `--help` runs without the store too: help
+// never needs a secret. With fnox or Sigillo nothing fnox.toml manages comes from the shell.
 // Rules: cli/target-args.ts; tests/deploy-targets.test.ts fails when a script skips the runner or a
 // staging-only script comes back.
 import { SECRETS_ORIGIN, SHARED_SECRETS, targetCommand } from "../src/lib/deploy-targets";
+import type { DeployTarget } from "../src/lib/deploy-targets";
+import { INSTANCE } from "../src/lib/instance";
+import { pickAccount, tokenAccounts } from "./cloudflare-api";
+import { envStoreEnv, envStoreFiles, readEnvFile, shownPath } from "./env-store";
 import { FNOX_TOML } from "./fnox-file";
+import { instanceHome, installInstance } from "./instance-file";
 import { macKeychain } from "./keychain";
 import { alignLockSender } from "./lock-sender";
-import { checkoutRoot, cliCommand } from "./runtime";
+import { checkoutRoot, cliCommand, interactive } from "./runtime";
+import { pickStore, storeOverride } from "./secret-store";
 import { SigilloError, sigilloClient, sigilloToken } from "./sigillo";
+import { PromptCancelledError, ask } from "./terminal";
 import {
+  ACCOUNT_FLAG,
+  TARGET_NAMED_ENV,
   VAULT_ENV,
   asksForHelp,
   fnoxManagedNames,
   fnoxTargetSecrets,
   parseRunnerArgs,
   pickTarget,
-  pickVault,
   runnerCommand,
   runnerEnv,
   sigilloValues,
+  takeAccountFlag,
 } from "./target-args";
 import type { RunnerOptions } from "./target-args";
 
@@ -56,15 +74,131 @@ interface Refused {
   readonly refused: string;
 }
 
+/** Values only the runner sets for a command: never taken from a store's file or the shell. */
+const RUNNER_OWNED = ["REMY_ID_TARGET", "FNOX_PROFILE", VAULT_ENV, TARGET_NAMED_ENV];
+
+/**
+ * CLOUDFLARE_ACCOUNT_ID for the env store: `--account`, else the shell or the target's file, else
+ * the one account CLOUDFLARE_API_TOKEN can use (asked of Cloudflare), else a question in a terminal.
+ */
+async function resolveAccount(
+  env: Record<string, string | undefined>,
+  named: string | null,
+  where: string,
+): Promise<Refused | null> {
+  const token = env.CLOUDFLARE_API_TOKEN?.trim();
+  if (!token) {
+    return {
+      refused: `CLOUDFLARE_API_TOKEN is not set. Export a Cloudflare API token for the account that holds ${INSTANCE.zone} (or put CLOUDFLARE_API_TOKEN=… in ${where}), then run this again. Nothing ran.`,
+    };
+  }
+  if (!named && env.CLOUDFLARE_ACCOUNT_ID?.trim()) {
+    return null;
+  }
+  const listed = await tokenAccounts(token);
+  if ("error" in listed) {
+    return {
+      refused: `${listed.error}. Check the token (Cloudflare dashboard → My Profile → API Tokens), or set CLOUDFLARE_ACCOUNT_ID. Nothing ran.`,
+    };
+  }
+  const picked = pickAccount(listed.accounts, named);
+  if ("error" in picked) {
+    return { refused: `${picked.error}. Nothing ran.` };
+  }
+  if ("account" in picked) {
+    env.CLOUDFLARE_ACCOUNT_ID = picked.account.id;
+    if (!named) {
+      process.stderr.write(
+        `note CLOUDFLARE_ACCOUNT_ID=${picked.account.id} (${picked.account.name || "the token's only account"}), looked up from the token; set it to skip the lookup\n`,
+      );
+    }
+    return null;
+  }
+  const choices = picked.choose.map((a, i) => `  ${i + 1}. ${a.id}  ${a.name}`).join("\n");
+  if (!interactive()) {
+    return {
+      refused: `CLOUDFLARE_API_TOKEN can use ${picked.choose.length} Cloudflare accounts:\n${choices}\nPick one with ${ACCOUNT_FLAG} <id> (or set CLOUDFLARE_ACCOUNT_ID). Nothing ran.`,
+    };
+  }
+  process.stderr.write(
+    `CLOUDFLARE_API_TOKEN can use ${picked.choose.length} accounts:\n${choices}\n`,
+  );
+  let answer: string;
+  try {
+    answer = await ask(`     Which one (1-${picked.choose.length}, or its id)? `);
+  } catch (error) {
+    if (error instanceof PromptCancelledError) {
+      return { refused: "Cancelled: nothing ran." };
+    }
+    throw error;
+  }
+  const byNumber = picked.choose[Number(answer) - 1];
+  const chosen = byNumber ?? picked.choose.find((a) => a.id === answer);
+  if (!chosen) {
+    return { refused: `${JSON.stringify(answer)} is none of them. Nothing ran.` };
+  }
+  env.CLOUDFLARE_ACCOUNT_ID = chosen.id;
+  process.stderr.write(
+    `note next time: ${ACCOUNT_FLAG} ${chosen.id} (or set CLOUDFLARE_ACCOUNT_ID)\n`,
+  );
+  return null;
+}
+
+/** The command's environment from the env store, or why it can't run. */
+async function envStoreRun(
+  target: DeployTarget,
+  named: boolean,
+  account: string | null,
+): Promise<{ env: Record<string, string | undefined> } | Refused> {
+  const files = envStoreFiles(instanceHome() ?? process.cwd(), target.name);
+  const shown = shownPath(files.values);
+  let fileValues: Record<string, string>;
+  try {
+    fileValues = readEnvFile(files.values);
+  } catch (error) {
+    return {
+      refused: `Could not read ${shown}: ${error instanceof Error ? error.message : String(error)}. Nothing ran.`,
+    };
+  }
+  // The runner sets REMY_ID_TARGET itself (no profile does), and keeps the shell's values: they
+  // are the store.
+  const base = runnerEnv(process.env, target, false, [], named);
+  const { env, differs } = envStoreEnv(base, fileValues, RUNNER_OWNED);
+  if (differs.length > 0) {
+    process.stderr.write(
+      `warn ${differs.join(", ")}: your shell's value is used, not the one in ${shown}\n`,
+    );
+  }
+  const problem = await resolveAccount(env, account, shown);
+  if (problem) {
+    return problem;
+  }
+  env[VAULT_ENV] = "env";
+  return { env };
+}
+
 async function runWith(options: RunnerOptions): Promise<number | Refused> {
-  const [program = "", ...forwarded] = options.command;
-  const pick = pickTarget(forwarded);
+  const [program = "", ...given] = options.command;
+  // The instance this runs as (cli/instance-file.ts): from a checkout, its own file.
+  const installed = installInstance(given);
+  if ("error" in installed) {
+    return { refused: installed.error };
+  }
+  if ("missing" in installed) {
+    return { refused: installed.missing };
+  }
+  const pick = pickTarget(installed.rest);
   if ("error" in pick) {
     return { refused: pick.error };
   }
   const { target } = pick;
-  // Help never needs a secret: no vault call for it.
-  const vaultOptions = asksForHelp(pick.rest) ? { ...options, vault: false } : options;
+  const accountFlag = takeAccountFlag(pick.rest);
+  if ("error" in accountFlag) {
+    return { refused: accountFlag.error };
+  }
+  const rest = accountFlag.rest;
+  // Help never needs a secret: no store for it.
+  const vaultOptions = asksForHelp(rest) ? { ...options, vault: false } : options;
 
   const stray = process.env.REMY_ID_TARGET?.trim();
   if (stray && stray !== target.name) {
@@ -72,28 +206,50 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
       `note REMY_ID_TARGET=${stray} in this shell is ignored: this runs on ${target.name} (--target picks)\n`,
     );
   }
+  const override = storeOverride(process.env[VAULT_ENV]);
+  if (process.env[VAULT_ENV]?.trim() && override === null) {
+    return {
+      refused: `${VAULT_ENV}=${process.env[VAULT_ENV]} in this shell is not a secrets store: env, fnox or sigillo. Nothing ran.`,
+    };
+  }
+  const kind = override === "nodewarden" ? "fnox" : (override ?? INSTANCE.secretsStore);
   const projects = { project: target.secrets.project, shared: SHARED_SECRETS.project };
-  // Sigillo only when the instance names one (remy-id.instance.json secretsOrigin).
-  const looks = vaultOptions.vault && !vaultOptions.fnox && SECRETS_ORIGIN !== null;
+  // Sigillo only when the instance names one (remy-id.instance.json secretsOrigin), and never for
+  // the env store: it touches no keychain.
+  const looks =
+    vaultOptions.vault && !vaultOptions.fnox && kind !== "env" && SECRETS_ORIGIN !== null;
   const tokens = {
     project: looks ? sigilloToken(macKeychain, projects.project) : null,
     shared: looks ? sigilloToken(macKeychain, projects.shared) : null,
   };
-  const vault = pickVault(
+  const picked = pickStore(
     vaultOptions,
+    INSTANCE.secretsStore,
+    override,
     { project: !!tokens.project, shared: !!tokens.shared },
     projects,
   );
-  if (vault.note) {
-    process.stderr.write(`note ${vault.note}\n`);
+  if ("error" in picked) {
+    return { refused: picked.error };
+  }
+  const vault = picked.store;
+  if (picked.store === "fnox" && picked.note) {
+    process.stderr.write(`note ${picked.note}\n`);
+  }
+  if (accountFlag.account && vault === "fnox") {
+    return {
+      refused: `${ACCOUNT_FLAG} works with the env and Sigillo stores: under fnox, CLOUDFLARE_ACCOUNT_ID comes from the vault. Nothing ran.`,
+    };
   }
   if (!target.isDefault) {
     const from =
-      vault.vault === "sigillo"
+      vault === "sigillo"
         ? `, Sigillo ${target.secrets.project}/${target.secrets.environment}`
-        : vault.vault === "fnox"
+        : vault === "fnox"
           ? `, fnox -P ${target.fnoxProfile}`
-          : "";
+          : vault === "env"
+            ? `, ${shownPath(envStoreFiles(instanceHome() ?? process.cwd(), target.name).values)}`
+            : "";
     process.stderr.write(
       `==>  ${target.name}: Worker ${target.worker} at https://${target.host}${target.workersDev ? ` (also ${target.workersDev})` : ""}${from}\n`,
     );
@@ -105,18 +261,27 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
     alignLockSender(root, target);
   }
 
-  // Every name fnox.toml manages is dropped from the shell's environment first: only the target's
-  // own profile (or its Sigillo environment) hands values to the command.
-  const env = runnerEnv(
-    process.env,
-    target,
-    vault.vault !== "none",
-    fnoxManagedNames(FNOX_TOML),
-    pick.explicit,
-  );
-  if (vault.vault === "fnox") {
+  let env: Record<string, string | undefined>;
+  if (vault === "env") {
+    const fromStore = await envStoreRun(target, pick.explicit, accountFlag.account);
+    if ("refused" in fromStore) {
+      return fromStore;
+    }
+    env = fromStore.env;
+  } else {
+    // Every name fnox.toml manages is dropped from the shell's environment first: only the target's
+    // own profile (or its Sigillo environment) hands values to the command.
+    env = runnerEnv(
+      process.env,
+      target,
+      vault !== "none",
+      fnoxManagedNames(FNOX_TOML),
+      pick.explicit,
+    );
+  }
+  if (vault === "fnox") {
     env[VAULT_ENV] = "nodewarden";
-  } else if (vault.vault === "sigillo" && tokens.project && tokens.shared) {
+  } else if (vault === "sigillo" && tokens.project && tokens.shared) {
     let downloaded: [Record<string, string>, Record<string, string>];
     try {
       downloaded = await Promise.all([
@@ -139,11 +304,14 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
       process.stderr.write(`warn not in ${at}: ${values.warned.join(", ")}\n`);
     }
     Object.assign(env, values.env, { [VAULT_ENV]: "sigillo" });
+    if (accountFlag.account) {
+      env.CLOUDFLARE_ACCOUNT_ID = accountFlag.account;
+    }
   }
-  const command = runnerCommand(target, vault.vault === "fnox", [program, ...pick.rest]);
-  if (vault.vault === "fnox" && !Bun.which("fnox")) {
+  const command = runnerCommand(target, vault === "fnox", [program, ...rest]);
+  if (vault === "fnox" && !Bun.which("fnox")) {
     return {
-      refused: `This reads ${target.name}'s secrets through fnox, and fnox is not installed here. Install it (https://fnox.jdx.dev), or store Sigillo's tokens in this Mac's keychain (plans/secrets.md). Nothing ran.`,
+      refused: `This reads ${target.name}'s secrets through fnox, and fnox is not installed here. Install it (https://fnox.jdx.dev), store Sigillo's tokens in this Mac's keychain (plans/secrets.md), or use the env store: ${VAULT_ENV}=env for this run, or "secrets": { "store": "env" } in the instance file. Nothing ran.`,
     };
   }
   const child = Bun.spawn(command, {

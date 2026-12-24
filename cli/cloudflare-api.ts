@@ -112,3 +112,75 @@ export function arr(value: unknown, key: string): Array<unknown> {
   const found = parsed.success ? parsed.data[key] : undefined;
   return z.array(z.unknown()).safeParse(found).data ?? [];
 }
+
+/** A Cloudflare account a token can use. */
+export interface CfAccount {
+  readonly id: string;
+  readonly name: string;
+}
+
+const AccountsSchema = z.array(z.object({ id: z.string(), name: z.string().catch("") }));
+
+/**
+ * The accounts CLOUDFLARE_API_TOKEN can use (`GET /accounts`), for when CLOUDFLARE_ACCOUNT_ID isn't
+ * set (the env store: the target runner looks it up, cli/target.ts). Never prints the token.
+ */
+export async function tokenAccounts(
+  token: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ accounts: Array<CfAccount> } | { error: string }> {
+  let res: Response;
+  try {
+    res = await fetchImpl(`${CF_API}/accounts?per_page=50`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (error) {
+    return {
+      error: `Cloudflare's API is not answering (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+  const parsed = EnvelopeSchema.safeParse(await res.json().catch(() => null));
+  const said = parsed.success
+    ? (parsed.data.errors ?? []).map((e) => e.message ?? "error").join("; ")
+    : "";
+  if (!res.ok) {
+    return {
+      error: `Cloudflare refused CLOUDFLARE_API_TOKEN (HTTP ${res.status}${said ? `: ${said}` : ""})`,
+    };
+  }
+  const accounts = AccountsSchema.safeParse(parsed.success ? parsed.data.result : null);
+  if (!accounts.success) {
+    return { error: "Cloudflare's answer listing the token's accounts was not a list" };
+  }
+  return { accounts: accounts.data };
+}
+
+/**
+ * The account to use: the one `--account` names (it must be one the token sees), else the token's
+ * only one. "choose" when it sees several and none was named.
+ */
+export function pickAccount(
+  accounts: ReadonlyArray<CfAccount>,
+  named: string | null,
+): { account: CfAccount } | { choose: ReadonlyArray<CfAccount> } | { error: string } {
+  if (named) {
+    const found = accounts.find((account) => account.id === named);
+    return found
+      ? { account: found }
+      : {
+          error: `CLOUDFLARE_API_TOKEN can't use account ${named} (it can use: ${accounts.map((a) => a.id).join(", ") || "none"})`,
+        };
+  }
+  if (accounts.length === 1 && accounts[0]) {
+    return { account: accounts[0] };
+  }
+  if (accounts.length === 0) {
+    return {
+      error:
+        "CLOUDFLARE_API_TOKEN can use no Cloudflare account: give it the account permissions the setup needs (Workers, D1, KV, Queues, Turnstile, Email Sending) and run this again",
+    };
+  }
+  return { choose: accounts };
+}

@@ -23,6 +23,8 @@ import {
   stop,
   targetCmd,
   vaultSet,
+  SHOW_SECRET_FLAG,
+  handOverAuthSecret,
 } from "./_lib";
 import {
   EXPIRE_KEYS_COMMAND,
@@ -122,6 +124,7 @@ async function main() {
     const secret = randomSecret();
     await vaultSet("BETTER_AUTH_SECRET", secret);
     say(`ok   generated and stored BETTER_AUTH_SECRET in ${cliVault().place}`);
+    handOverAuthSecret(secret, process.argv.includes(SHOW_SECRET_FLAG));
     // The signed CLI door (verifyLive) must sign with the new secret.
     process.env.BETTER_AUTH_SECRET = secret;
     putSecret("BETTER_AUTH_SECRET", secret);
@@ -141,7 +144,8 @@ async function main() {
   }
   const hasAdminOnWorker = /\bADMIN_EMAILS\b/.test(onWorker);
   const fromVault = process.env.ADMIN_EMAILS?.trim();
-  const prompted = !adminArg && !fromVault && !hasAdminOnWorker ? promptAdminEmails() : undefined;
+  const prompted =
+    !adminArg && !fromVault && !hasAdminOnWorker ? await promptAdminEmails() : undefined;
   const newAdmins = adminArg ?? prompted;
   const adminVal = newAdmins || fromVault;
   if (adminVal) {

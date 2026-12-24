@@ -7,8 +7,20 @@
 // one goes through it, no staging-only script comes back, and no CLI hard-codes a target or picks
 // one by name. Expectations come from the instance and the fixtures in tests/_instance.ts; only
 // tests/instance.test.ts pins our own instance's names.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { CLOUDFLARE_IDS_FILE, readInstanceState } from "../cli/cloudflare-ids";
@@ -478,6 +490,100 @@ describe("the target runner (cli/target.ts)", () => {
     expect(targetCommand("bun run doctor", ODD_PRODUCTION)).toBe(
       "bun run doctor -- --target production",
     );
+  });
+});
+
+describe("the secrets store the runner reads (cli/secret-store.ts)", () => {
+  /** Bun itself (tests run under Node), past any shim. */
+  const bun = realpathSync(
+    (process.env.PATH ?? "")
+      .split(delimiter)
+      .map((dir) => join(dir, "bun"))
+      .find((path) => existsSync(path)) ?? "bun",
+  );
+  /**
+   * `bun cli/target.ts <command>` on the default target with this environment and a `fnox` first on
+   * PATH that only leaves a mark: the command prints what it was handed.
+   */
+  function runner(env: Record<string, string>) {
+    const dir = mkdtempSync(join(tmpdir(), "remy-id-runner-"));
+    try {
+      const mark = join(dir, "fnox-ran");
+      const fnox = join(dir, "fnox");
+      writeFileSync(fnox, `#!/bin/sh\ntouch "${mark}"\nexit 1\n`);
+      chmodSync(fnox, 0o755);
+      const shown = ["REMY_ID_VAULT", "REMY_ID_TARGET", "CLOUDFLARE_ACCOUNT_ID", "ADMIN_EMAILS"];
+      const done = spawnSync(
+        bun,
+        [
+          "cli/target.ts",
+          bun,
+          "-e",
+          `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(shown)}.map((n) => [n, process.env[n] ?? null]))))`,
+        ],
+        {
+          cwd: ROOT,
+          env: {
+            PATH: [dir, dirname(bun), "/usr/bin", "/bin"].join(delimiter),
+            HOME: dir,
+            ...env,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+          encoding: "utf8",
+          timeout: 20_000,
+        },
+      );
+      return { code: done.status, out: done.stdout, err: done.stderr, fnoxRan: existsSync(mark) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("is the instance's (ours: fnox, so Sigillo or NodeWarden as before); a new instance's is env", () => {
+    expect(INSTANCE.secretsStore).toBe("fnox");
+    expect(remyIdSite(DEFAULT_TARGET).target.fnoxProfile).toBe("default");
+    expect(deriveTarget(ACME_STAGING.name).fnoxProfile).toBe("staging");
+  });
+
+  it("with the env store hands the command the shell's values, never running fnox", () => {
+    const ran = runner({
+      REMY_ID_VAULT: "env",
+      CLOUDFLARE_API_TOKEN: "not-a-real-token",
+      CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+      ADMIN_EMAILS: "staff@example.com",
+      REMY_ID_TARGET: "elsewhere",
+    });
+    expect(ran.err).not.toContain("not-a-real-token");
+    expect(ran.code, ran.err).toBe(0);
+    expect(JSON.parse(ran.out)).toEqual({
+      REMY_ID_VAULT: "env",
+      REMY_ID_TARGET: DEFAULT_TARGET.name,
+      CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+      ADMIN_EMAILS: "staff@example.com",
+    });
+    expect(ran.fnoxRan).toBe(false);
+  });
+
+  it("with the env store and no Cloudflare token, stops before anything runs, naming it", () => {
+    const ran = runner({ REMY_ID_VAULT: "env" });
+    expect(ran.code).toBe(2);
+    expect(ran.err).toContain("CLOUDFLARE_API_TOKEN is not set");
+    expect(ran.out).toBe("");
+    expect(ran.fnoxRan).toBe(false);
+  });
+
+  it("refuses a REMY_ID_VAULT that names no store", () => {
+    const bogus = runner({ REMY_ID_VAULT: "bitwarden" });
+    expect(bogus.code).toBe(2);
+    expect(bogus.err).toContain("REMY_ID_VAULT=bitwarden in this shell is not a secrets store");
+    expect(bogus.fnoxRan).toBe(false);
+  });
+
+  it("under fnox (ours, without Sigillo's tokens) still runs the command through fnox -P", () => {
+    // REMY_ID_VAULT=fnox skips the keychain lookup; the fake fnox leaves its mark and fails.
+    const ran = runner({ REMY_ID_VAULT: "fnox" });
+    expect(ran.fnoxRan).toBe(true);
+    expect(ran.out).toBe("");
   });
 });
 

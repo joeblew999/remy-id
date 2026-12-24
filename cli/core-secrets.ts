@@ -73,12 +73,12 @@ export function randomSecret(): string {
 }
 
 /** Asks for ADMIN_EMAILS in a terminal; undefined when there's no terminal to ask in. */
-export function promptAdminEmails(): string | undefined {
+export async function promptAdminEmails(): Promise<string | undefined> {
   if (!process.stdin.isTTY) {
     return undefined;
   }
   for (let attempt = 0; attempt < 3; attempt++) {
-    const answer = readLine(
+    const answer = await readLine(
       "     ADMIN_EMAILS (comma-separated admin emails): ",
       false,
       "--admin <emails>",
@@ -239,7 +239,7 @@ export async function expireKeysCommand(options: { local: boolean; yes: boolean 
     `     clients and app tokens don't change; /jwks keeps the old public keys ${JWKS_GRACE_DAYS} days.`,
   );
   if (!options.yes) {
-    const answer = readLine(
+    const answer = await readLine(
       `     Type the ${cliTarget().name} host (${host}) to confirm: `,
       false,
       "--yes",
@@ -344,7 +344,7 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
     say("--   neither is on the Worker right now");
   }
   if (!options.yes) {
-    const answer = readLine(
+    const answer = await readLine(
       `     Type the ${target.name} host (${target.host}) to confirm: `,
       false,
       "--yes",

@@ -1,18 +1,25 @@
-// `bun run register:client`: register or update a first-party OAuth client on remy-id
-// without any copy-paste. Calls oRPC `clients.register` signed with BETTER_AUTH_SECRET (from
-// fnox/NodeWarden; the same signed client as `bun run admin`), stores REMY_ID_CLIENT_ID and
-// REMY_ID_CLIENT_SECRET into the target app's NodeWarden folder, and pipes both straight into
-// `void secret put` on the target Worker. Never prints the secret. Remy ID: --issuer, else
-// REMY_ID_URL, else the target the runner picked (`-- --target staging`; cli/target.ts). For
-// day-to-day client admin (list/update/disable/staff-only/rotate) use `bun run admin clients …`,
-// the same procedures.
+// `bun run register:client`: registers or updates a first-party OAuth client on remy-id and hands
+// the app its credentials. Calls oRPC `clients.register` signed with BETTER_AUTH_SECRET (from the
+// secrets store, through the target runner; the same signed client as `bun run admin`). Remy ID:
+// --issuer, else REMY_ID_URL, else the target the runner picked (`-- --target staging`;
+// cli/target.ts). For day-to-day client admin (list/update/disable/staff-only/rotate) use
+// `bun run admin clients …`, the same procedures.
+//
+// Where the credentials go (the client secret exists only in this answer):
+//   default             printed once, in a terminal (refused when stdout isn't one: use the next two)
+//   --json              stdout carries only {client_id, client_secret, issuer, …}; progress on stderr
+//   --out <file>        the same JSON in a file readable by you only (0600)
+//   --target-folder F   our own sibling-repo sync, only when asked: NodeWarden folder F (the vault's
+//   --target-dir D      `mise run vault:set`) and/or `void secret put` in the app's checkout at D
+//
 // Scopes, skipConsent and the staff-only policy are deliberately NOT sent: a new client gets the
 // server defaults (REGISTER_CLIENT_DEFAULTS in src/contract/admin.ts) and an existing one keeps what an
 // admin set (plans/alignment.md D2), so re-running this never re-opens a staff-only client.
+import { chmodSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { INSTANCE } from "../src/lib/instance";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
-import { adminRpc, remyIdOrigin, repoRoot as root, say, stop } from "./_lib";
+import { adminRpc, humanOutputToStderr, remyIdOrigin, repoRoot as root, say, stop } from "./_lib";
 import { cloudflareApi } from "./cloudflare-api";
 import { findWorkersDevSubdomain } from "./environment";
 
@@ -51,7 +58,8 @@ function hasFlag(flag: string): boolean {
   return process.argv.includes(flag);
 }
 
-async function vaultSet(folder: string, name: string, value: string) {
+/** Our sibling-repo sync (--target-folder): one value into another app's NodeWarden folder. */
+async function nodewardenSet(folder: string, name: string, value: string) {
   const proc = Bun.spawn(["mise", "run", "vault:set", name, "--folder", folder], {
     cwd: root,
     env: { ...process.env, VAULT_VALUE: value },
@@ -96,15 +104,38 @@ function hasWorkerSecrets(targetDir: string): { id: boolean; secret: boolean } {
   };
 }
 
+/** What the app gets: its client and where Remy ID answers. */
+interface Credentials {
+  client_id: string;
+  client_secret: string | null;
+  issuer: string;
+  redirect_uris: Array<string>;
+  outcome: "created" | "updated" | "rotated";
+}
+
+/** Writes the credentials as JSON in a file readable by its owner only. */
+function writeCredentials(path: string, creds: Credentials) {
+  writeFileSync(path, `${JSON.stringify(creds, null, 2)}\n`, { mode: 0o600 });
+  try {
+    chmodSync(path, 0o600);
+  } catch {
+    // Windows keeps its own permissions.
+  }
+}
+
 async function main() {
+  const asJson = hasFlag("--json");
+  if (asJson) {
+    humanOutputToStderr();
+  }
   if (!process.env.BETTER_AUTH_SECRET?.trim()) {
-    stop("BETTER_AUTH_SECRET is missing. Run `bun run setup:secrets` in remy-id first.");
+    stop("BETTER_AUTH_SECRET is missing. Run `bun run setup secrets` in remy-id first.");
   }
 
   const clientId = flagValue("--client-id")?.trim();
   const name = flagValue("--name")?.trim() || clientId;
   const redirectPath = flagValue("--redirect-path")?.trim();
-  const issuer = (flagValue("--issuer")?.trim() || remyIdOrigin()).replace(/\/$/, "");
+  const origin = (flagValue("--issuer")?.trim() || remyIdOrigin()).replace(/\/$/, "");
   const derivedRedirect =
     clientId && redirectPath
       ? `https://${clientId}.${await workersDomain()}${redirectPath.startsWith("/") ? "" : "/"}${redirectPath}`
@@ -113,17 +144,26 @@ async function main() {
   const targetFolder = flagValue("--target-folder")?.trim();
   const targetDirRaw = flagValue("--target-dir")?.trim();
   const targetDir = targetDirRaw ? resolve(root, targetDirRaw) : undefined;
+  const outRaw = flagValue("--out")?.trim();
+  const outFile = outRaw ? resolve(process.cwd(), outRaw) : undefined;
   const rotate = hasFlag("--rotate");
 
   if (!name || redirectUris.length === 0) {
     stop(
-      "Usage: bun run register:client -- --client-id <id> --name <name> (--redirect <url> | --redirect-path </path>) [--target-folder Projects/<app>] [--target-dir ../<app>] [--rotate]",
+      "Usage: bun run register:client -- --client-id <id> --name <name> (--redirect <url> | --redirect-path </path>) [--json | --out <file>] [--rotate] [--target-folder Projects/<app>] [--target-dir ../<app>]",
+    );
+  }
+  const synced = Boolean(targetFolder || targetDir);
+  // Before anything changes: a new secret must have somewhere to go that isn't a log.
+  if (!asJson && !outFile && !synced && process.stdout.isTTY !== true) {
+    stop(
+      "Output is not a terminal, so the client secret would land in a log. Pass --json (stdout carries only the credentials as JSON) or --out <file> (written readable by you only).",
     );
   }
 
-  say(`Target: ${issuer}`);
-  const rpc = adminRpc(issuer);
-  const requestRegister = async (forceRotate: boolean) => {
+  say(`Target: ${origin}`);
+  const rpc = adminRpc(origin);
+  const requestRegister = async (forceRotate: boolean): Promise<Credentials> => {
     const saved = await rpc.clients
       .register({
         ...(clientId ? { clientId } : null),
@@ -132,20 +172,26 @@ async function main() {
         rotate: forceRotate,
       })
       .catch((error: unknown) =>
-        stop(`clients.register on ${issuer} failed: ${rpcErrorMessage(error)}`),
+        stop(`clients.register on ${origin} failed: ${rpcErrorMessage(error)}`),
       );
     return {
       client_id: saved.clientId,
-      client_secret: saved.clientSecret,
-      already_exists: saved.outcome === "updated",
-      rotated: saved.outcome === "rotated",
+      client_secret: saved.clientSecret ?? null,
+      issuer: `${origin}/api/auth`,
+      redirect_uris: redirectUris,
+      outcome:
+        saved.outcome === "rotated"
+          ? "rotated"
+          : saved.outcome === "updated"
+            ? "updated"
+            : "created",
     };
   };
 
   let result = await requestRegister(rotate);
 
   // If the client already exists in remy-id, make sure the target Worker actually has both secrets.
-  if (result.already_exists && !result.client_secret && targetDir) {
+  if (result.outcome === "updated" && !result.client_secret && targetDir) {
     const present = hasWorkerSecrets(targetDir);
     if (!present.id || !present.secret) {
       say(`info ${result.client_id} already exists but Worker is missing secrets; rotating secret`);
@@ -154,26 +200,48 @@ async function main() {
       say(`ok   ${result.client_id} already registered and Worker already has both secrets`);
       return;
     }
-  } else if (result.already_exists && !result.client_secret) {
+  } else if (result.outcome === "updated" && !result.client_secret) {
     say(
       `ok   ${result.client_id} redirect URIs re-synced; scopes, consent and staff-only policy kept (pass --rotate to issue a new client secret)`,
     );
+    if (asJson) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    }
     return;
   }
 
-  if (!result.client_secret) {
+  const secret = result.client_secret;
+  if (!secret) {
     stop("remy-id did not return a client_secret.");
   }
 
   if (targetFolder) {
-    await vaultSet(targetFolder, "REMY_ID_CLIENT_ID", result.client_id);
-    await vaultSet(targetFolder, "REMY_ID_CLIENT_SECRET", result.client_secret);
+    await nodewardenSet(targetFolder, "REMY_ID_CLIENT_ID", result.client_id);
+    await nodewardenSet(targetFolder, "REMY_ID_CLIENT_SECRET", secret);
     say(`ok   stored REMY_ID_CLIENT_ID and REMY_ID_CLIENT_SECRET in NodeWarden (${targetFolder})`);
   }
-
   if (targetDir) {
     putSecret(targetDir, "REMY_ID_CLIENT_ID", result.client_id);
-    putSecret(targetDir, "REMY_ID_CLIENT_SECRET", result.client_secret);
+    putSecret(targetDir, "REMY_ID_CLIENT_SECRET", secret);
+  }
+  if (outFile) {
+    writeCredentials(outFile, result);
+    say(`ok   wrote ${result.client_id}'s credentials to ${outFile} (readable by you only)`);
+  }
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else if (!outFile && !synced) {
+    say(
+      `\nok   ${result.client_id} ${result.outcome}. Its credentials, shown once: put them in the app's own secrets now.`,
+    );
+    process.stdout.write(
+      [
+        `     REMY_ID_CLIENT_ID=${result.client_id}`,
+        `     REMY_ID_CLIENT_SECRET=${secret}`,
+        `     REMY_ID_ISSUER=${result.issuer}`,
+        "",
+      ].join("\n"),
+    );
   }
 }
 

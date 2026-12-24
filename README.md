@@ -46,7 +46,9 @@ with PKCE. Native apps: [src/pages/docs/native-apps.md](src/pages/docs/native-ap
 
 Remy ID runs on your own Cloudflare account (Workers Paid plan) and domain. Read **Run your own Remy ID** at
 `/docs/run-your-own` ([source](src/pages/docs/run-your-own.md)) for what it needs today, what the setup command does
-and which steps need a person. A one-command install from a release is planned.
+and which steps need a person. No secrets vault is needed: the setup reads a Cloudflare API token from your
+environment and keeps what it makes in `.remy-id/<environment>.env`, readable by you only, beside your settings file
+(`remy-id.instance.json`; `remy-id init` writes one). A one-command install from a release is planned.
 
 ## Install the remy-id command
 

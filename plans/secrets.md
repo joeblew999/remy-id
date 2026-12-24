@@ -2,7 +2,8 @@
 
 Status: **building** — Remy ID runs on Sigillo (2026-12-24): tokens made without the web page, web sign-in off,
 every value moved and checked, staging proven from nothing on it; left: Access in front (the token's Access
-permissions), the cut-over (fnox and NodeWarden out of Remy ID), then the other repos and NodeWarden retired.
+permissions), the cut-over (our instance's store set to `sigillo`, the fnox-only helpers out), then the other repos
+and NodeWarden retired.
 
 NodeWarden makes people unlock a vault, signs everyone out when its API key changes, and breaks when two commands use
 it at once. The owner decided (2026-12-24) to replace it with **Sigillo** (github.com/remorses/sigillo, MIT), a
@@ -66,12 +67,14 @@ Remy ID is identity only, and Remy ID's own secrets live in Sigillo, so Sigillo 
    - [x] `bun run secrets:move` for staging and production: the same in both.
    - [x] The staging cycle on Sigillo: remove-all (values kept in the keychain), nothing left, the walk from nothing
          writing to Sigillo, smoke passed (2026-12-24).
-   - [ ] Cut-over: the names move from `fnox.toml` into Remy ID's own list, fnox and the NodeWarden helpers
-         (`mise run vault:*`, `vaultDiagnosis`, the `--fnox` runner option, `secrets:move`) go, and the staff screens
-         that say NodeWarden (`src/lib/setup-checklist.ts`, `/admin/setup`, the setup tool texts) say Sigillo. Until
-         then the Claude Code connect command (`mcpClaudeCodeCommand`, `fnox -P … exec -- claude mcp add`) reads
-         MCP_CLIENT_SECRET through fnox, which won't hold a secret `bun run setup mcp` stored in Sigillo.
-         `register:client` writes other apps' NodeWarden folders and moves with step 7.
+   - [ ] Cut-over: our instance file's store changes from `fnox` to `sigillo` (`"secrets": {"store": "sigillo"}`),
+         not code paths: stores have kinds now (env, fnox, sigillo; plans/product.md stage 3), and the staff screens
+         already say "the secrets store" and name the instance's (`RemyIdSite.secretsStore`). The Claude Code connect
+         command (`mcpClaudeCodeCommand`) follows the store: `fnox -P … exec --` only on a fnox instance, so on
+         Sigillo the person sets MCP_CLIENT_SECRET from the store first. Then the names move from `fnox.toml` into
+         Remy ID's own list, and what only the move needed (`secrets:move`, the `--fnox` runner option) goes; the
+         fnox kind and its helpers stay while anyone uses it. `register:client` copies to other apps' NodeWarden
+         folders only when asked (`--target-folder`) and moves with step 7.
 7. The other repos the same way. NodeWarden is left untouched for 30 days, then retired.
 
 ## Remy ID on Sigillo

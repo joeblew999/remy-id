@@ -9,12 +9,15 @@
 // the instance (remy-id.instance.json). No Bun-only APIs: tests load it.
 import { DEFAULT_TARGET, DEPLOY_TARGETS, DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
 import { OPTIONAL_STEPS } from "./setup-walk-plan";
+import { COMMAND_NAMES, COMMAND_SUMMARIES, INIT_SUMMARY } from "./remy-id-names";
+import type { CommandName } from "./remy-id-names";
 import { BINARY_NAME, COMPILED, cliCommand, cliVersion, versionLine } from "./runtime";
 import type { CliScript } from "./runtime";
 import { asksForHelp } from "./target-args";
+import { instanceFilePath } from "./instance-file";
 
-export const COMMAND_NAMES = ["setup", "doctor", "admin", "smoke", "logs", "deploy"] as const;
-export type CommandName = (typeof COMMAND_NAMES)[number];
+export { COMMAND_NAMES } from "./remy-id-names";
+export type { CommandName } from "./remy-id-names";
 
 export interface CommandSpec {
   readonly name: CommandName;
@@ -42,7 +45,7 @@ const TRIAL = DEPLOY_TARGET_NAMES.find((name) => !DEPLOY_TARGETS[name].isDefault
 export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
   setup: {
     name: "setup",
-    summary: "Take a target from nothing to fully set up, or set up and remove one item",
+    summary: COMMAND_SUMMARIES.setup,
     script: "setup",
     prefix: [],
     vault: true,
@@ -65,6 +68,8 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
       "  bun run setup -- --remove-all --target <name> [--yes] [--keep-data]",
       "      Every item's remove, newest first, then a check that nothing is left. Never a protected",
       "      environment.",
+      "  bun run secrets:restore -- [NAME …]",
+      "      Put values a remove took away back into the secrets store (the env store or Sigillo).",
       "",
       "Options:",
       TARGET_OPTION,
@@ -73,6 +78,9 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
       "                         all or none (the ones not named are skipped)",
       "  --without <steps>      the optional steps to skip; the others are still asked",
       "  --delete-empty-worker  delete a Worker that a failed first deploy left empty, without asking",
+      "  --show-secret          show a BETTER_AUTH_SECRET the walk makes, once (a terminal only; the",
+      "                         env store keeps it in .remy-id/<target>.env)",
+      "  --account <id>         the Cloudflare account, when the token can use more than one",
       "  --yes                  skip a remove's typed confirmation",
       "  --help, --version",
       "",
@@ -82,15 +90,15 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
   },
   doctor: {
     name: "doctor",
-    summary: "Report what is set up on a target, and the next command to run",
+    summary: COMMAND_SUMMARIES.doctor,
     script: "setup",
     prefix: ["status"],
     vault: true,
     help: [
       "Usage: bun run doctor -- --target <name>",
       "",
-      "Compares the target's vault, its Worker and the live site, item by item, and names the next",
-      "command to run. It changes nothing. It exits 1 while a required item is not ready.",
+      "Compares the target's secrets store, its Worker and the live site, item by item, and names",
+      "the next command to run. It changes nothing. It exits 1 while a required item is not ready.",
       "",
       "Options:",
       TARGET_OPTION,
@@ -99,7 +107,7 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
   },
   admin: {
     name: "admin",
-    summary: "Manage apps, OAuth clients, users, the audit log and signing keys (as /admin does)",
+    summary: COMMAND_SUMMARIES.admin,
     script: "admin",
     prefix: [],
     vault: true,
@@ -108,7 +116,7 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
   },
   smoke: {
     name: "smoke",
-    summary: "Check a live target from outside, as an app and a person would",
+    summary: COMMAND_SUMMARIES.smoke,
     script: "check-live",
     prefix: [],
     vault: false,
@@ -126,7 +134,7 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
   },
   logs: {
     name: "logs",
-    summary: "Read the target's logs (Cloudflare Workers Logs, the last 7 days)",
+    summary: COMMAND_SUMMARIES.logs,
     script: "logs",
     prefix: [],
     vault: true,
@@ -151,7 +159,7 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
   },
   deploy: {
     name: "deploy",
-    summary: "Build and deploy the Worker, after the gate (in a Remy ID checkout)",
+    summary: COMMAND_SUMMARIES.deploy,
     script: "deploy",
     prefix: [],
     vault: true,
@@ -217,9 +225,11 @@ export function mainHelp(): string {
     usage,
     "",
     "Commands:",
+    ...(COMPILED ? [`  ${"init".padEnd(width)}  ${INIT_SUMMARY}`] : []),
     ...COMMAND_NAMES.map((name) => `  ${name.padEnd(width)}  ${COMMANDS[name].summary}`),
     "",
     `Every command takes --target <name> (${TARGETS}; ${DEFAULT_TARGET.name} when absent) and --help.`,
+    `The instance: ${instanceFilePath()}${COMPILED ? " (another: --instance <path>)" : ""}.`,
     `${COMPILED ? `${BINARY_NAME} --version` : "--version"} prints the version and the commit it was built from.`,
   ].join("\n");
 }

@@ -14,18 +14,21 @@ import {
   withEnvironmentIds,
 } from "../src/lib/instance-state";
 import type { CloudflareIds, InstanceState } from "../src/lib/instance-state";
-import { checkoutRoot } from "./runtime";
+import { instanceHome } from "./instance-file";
 
-/** This instance's state file, repo-relative (for messages: "recorded … in <this>: commit it"). */
+/**
+ * This instance's state file, relative to the instance file's folder (for messages: "recorded … in
+ * <this>: commit it").
+ */
 export const CLOUDFLARE_IDS_FILE = instanceStateFile();
 
 /**
- * The checkout (cli/runtime.ts, which loads in tests too, unlike cli/_lib.ts's Bun-only repoRoot).
- * Null for the remy-id binary outside one: it has no state file, and keeps ids for this run only.
+ * The folder the instance file is in (cli/instance-file.ts, which loads in tests too): the checkout
+ * from source, the operator's own folder for the remy-id binary. Its state lives beside it.
  */
-const ROOT = checkoutRoot();
+const ROOT = instanceHome();
 
-/** The instance's state as the file holds it (empty when there is no file, or no checkout). */
+/** The instance's state as the file holds it (empty when there is no file yet). */
 export function readInstanceState(root = ROOT): InstanceState {
   const path = root === null ? null : join(root, CLOUDFLARE_IDS_FILE);
   return path !== null && existsSync(path)
@@ -40,7 +43,7 @@ export function recordedIds(name: DeployTargetName): CloudflareIds {
   return current.cloudflareIds[name] ?? {};
 }
 
-/** Records one environment's ids; returns true when the file changed (never without a checkout). */
+/** Records one environment's ids; returns true when the file changed (never without a folder). */
 export function recordIds(name: DeployTargetName, ids: CloudflareIds, root = ROOT): boolean {
   const next = withEnvironmentIds(current, name, ids);
   const before = renderInstanceState(current);

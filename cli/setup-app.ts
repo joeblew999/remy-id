@@ -13,7 +13,7 @@ import { APP_USAGE, parseAppCommand } from "./app-args";
 
 const STATE_MARK = { ok: "ok  ", warn: "warn", missing: "miss" } as const;
 
-function walk(steps: ReadonlyArray<SetupStep>, interactive: boolean) {
+async function walk(steps: ReadonlyArray<SetupStep>, interactive: boolean) {
   if (steps.length === 0) {
     return;
   }
@@ -35,10 +35,10 @@ function walk(steps: ReadonlyArray<SetupStep>, interactive: boolean) {
     }
     for (const field of step.fields) {
       copyValue(field.value, field.label);
-      waitEnter("     Paste it, then press Enter... ");
+      await waitEnter("     Paste it, then press Enter... ");
     }
     if (step.fields.length === 0 && step.actor === "browser") {
-      waitEnter("     Done (or skip for now)? Press Enter... ");
+      await waitEnter("     Done (or skip for now)? Press Enter... ");
     }
   }
 }
@@ -140,7 +140,7 @@ async function main() {
       );
     }
     printConfig(result.config);
-    walk(command.walk ? result.steps : [], interactive);
+    await walk(command.walk ? result.steps : [], interactive);
     say(`\nCheck it any time: bun run setup app check ${result.app.id}`);
     return;
   }
@@ -150,7 +150,7 @@ async function main() {
     if (!interactive) {
       stop("Removing an app needs --yes when there is no terminal to confirm in.");
     }
-    const typed = readLine(
+    const typed = await readLine(
       `Type the app id to remove ${command.id} (its clients, tokens and Apple grants): `,
       false,
       "--yes",
@@ -176,7 +176,7 @@ async function main() {
       `     Apple: ${grants.revoked} revoked${grants.failed ? `, ${grants.failed} retried for 24h (bun run admin audit notices)` : ""}`,
     );
   }
-  walk(command.walk ? removed.steps : [], interactive);
+  await walk(command.walk ? removed.steps : [], interactive);
   say(
     `\nSet it up again with: bun run setup app add ${removed.id} --name "${removed.name}" [--ios …] [--android …]`,
   );

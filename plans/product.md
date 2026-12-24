@@ -2,7 +2,7 @@
 
 Status: **building** — reviewed 2026-12-24 (install and operate, app developers, people and staff); the open
 client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
-docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built (left: Windows and Linux prompts, stage 3; the first tag is the owner's);
+docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built, and the binary reads the operator's own instance file (`remy-id init` writes one; left: the first tag, the owner's); stage 3's secrets store (the env store by default, fnox and Sigillo as options), cross-platform prompts and `register:client`'s output are in (left: Cloudflare credentials from the Void/cf login, Turnstile keys read back, the preflight);
 waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -86,12 +86,23 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 3. Secrets without our vault
 
-- [ ] A `SecretStore` behind `vaultSet` / `vaultRemove` / the runner: environment variables (and a `0600` file) by
-      default, fnox and Sigillo as options. Cloudflare credentials from `CLOUDFLARE_API_TOKEN` or the Void/cf
-      login. The Worker's secrets are the source of truth; `BETTER_AUTH_SECRET` is handed to the person once.
-- [ ] Cross-platform prompts and openers (no `stty`, `pbcopy`, `open -a`, `~/.Trash` on the default path).
-- [ ] `register:client` prints or writes the app's credentials (JSON) instead of writing sibling repos' vault
-      folders.
+- [x] A `SecretStore` behind `vaultSet` / `vaultRemove` / the runner (`cli/secret-store.ts`), its kind named by the
+      instance file (`"secrets": {"store": …}`; `REMY_ID_VAULT` for one run): the env store by default (the shell's
+      environment over a `0600` `.remy-id/<target>.env` beside the instance file; a remove keeps the value in
+      `.remy-id/<target>.removed.env` until `secrets:restore`), fnox (ours, with Sigillo picked when the keychain
+      holds its tokens) and Sigillo as options. Cloudflare credentials from `CLOUDFLARE_API_TOKEN`, the account
+      asked of Cloudflare (`--account` when the token can use several). `BETTER_AUTH_SECRET` is handed to the person
+      once (where it is, and `--show-secret` in a terminal only). The staff screens say "the secrets store" and name
+      the instance's.
+- [ ] Cloudflare credentials from the Void/cf login, and the Turnstile keys read back from Cloudflare rather than
+      kept in the store.
+- [x] Cross-platform prompts and openers (`cli/terminal.ts`): questions through `node:readline` with hidden input
+      where the terminal can hide it, the platform's own opener, the clipboard only on macOS, a hung child's whole
+      process tree stopped on any OS (`taskkill /T` on Windows, no `pgrep` needed); `~/.Trash` only on macOS. No
+      `sh`, `stty` or `/dev/tty`.
+- [x] `register:client` hands the app its credentials: printed once in a terminal, or `--json` on stdout, or
+      `--out <file>` (`0600`); our sibling repos' vault folders and Worker secrets (`--target-folder`,
+      `--target-dir`) only when asked.
 - [ ] A preflight before the walk: the token's permissions (`GET /user/tokens/verify` and a probe per API), the
       zone, Email Sending, the plan; a pre-filled token-creation link.
 
@@ -118,10 +129,14 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       `setup:selftest -- --from-nothing`, with `--admin` and `--delete-empty-worker`), every question names the
       flag that answers it (`--yes`, `--email`, `--otp`, `--from-json`, …), and with no terminal a question stops
       the run at once. The Google and Apple console steps need a person (Google also takes `--from-json`).
-- [ ] Prompts and openers that work on Windows and Linux (`readLine` still uses `sh` and `stty`): stage 3.
-- [ ] The binary reads the operator's own `remy-id.instance.json` (in the checkout, or named by a flag) instead of
-      the one compiled into it: a release built from our checkout carries our instance (`src/lib/instance.ts`
-      imports the file), so today another instance needs a binary built from its own checkout.
+- [x] Prompts and openers that work on Windows and Linux: stage 3's `cli/terminal.ts` (`readLine` and `waitEnter`
+      are `node:readline`, no `sh` or `stty`).
+- [x] The binary reads the operator's own `remy-id.instance.json` at run time (`cli/instance-file.ts`):
+      `--instance <path>`, else `REMY_ID_INSTANCE`, else the current folder and each folder above it, else a
+      checkout's own; from a checkout always that checkout's file (naming another is refused, so a command and the
+      Void steps it runs agree). The one compiled in is never used for another operator (`src/lib/instance.ts`
+      takes the found one first), and `remy-id init` writes a starter file (`cli/instance-init.ts`), from flags or
+      questions in a terminal. The instance state and `.remy-id/` live beside the file found.
 
 ### 5. Self-host from a release
 

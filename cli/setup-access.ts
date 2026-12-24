@@ -233,7 +233,7 @@ export async function removeAccess(options: RemoveOptions): Promise<void> {
   }
   if (!options.yes) {
     const word = item.removeLabel.toLowerCase();
-    if (readLine(`     Type "${word}" to confirm: `, false, "--yes") !== word) {
+    if ((await readLine(`     Type "${word}" to confirm: `, false, "--yes")) !== word) {
       stop("Cancelled: nothing removed.");
     }
   }

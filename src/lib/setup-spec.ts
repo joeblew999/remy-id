@@ -1,4 +1,4 @@
-// Single source of truth for Remy ID's origins, vault folder, MCP endpoint and provider URLs, per
+// Single source of truth for Remy ID's origins, secrets store, MCP endpoint and provider URLs, per
 // target (src/lib/deploy-targets.ts): remyIdSite(target) for the CLIs, which know their target from
 // the target runner (cli/target.ts), and siteForUrl(request URL, the Worker's own target) for the
 // Worker, which answers for the target it was deployed as (src/lib/worker-site.ts requestSite).
@@ -8,6 +8,7 @@ import { z } from "zod";
 import { deployTargetForUrl, targetCommand, targetOrigins } from "./deploy-targets";
 import type { DeployTarget } from "./deploy-targets";
 import { INSTANCE } from "./instance";
+import type { SecretsStoreKind } from "./instance";
 
 export const REMY_ID_APP_NAME = "Remy ID";
 /** The privacy policy Google's consent screen links to: the instance's (remy-id.instance.json). */
@@ -15,8 +16,8 @@ export const REMY_ID_PRIVACY_URL: string | null = INSTANCE.privacyUrl;
 /**
  * The one OAuth client MCP connectors sign in with (Remy ID has no dynamic client registration).
  * Staff-only: only ADMIN_EMAILS can finish its sign-in. `bun run setup mcp` registers it and keeps
- * its ID and secret in the target's NodeWarden folder as MCP_CLIENT_ID / MCP_CLIENT_SECRET (the env
- * var Claude Code reads).
+ * its ID and secret in the target's secrets store as MCP_CLIENT_ID / MCP_CLIENT_SECRET (the env var
+ * Claude Code reads).
  */
 export const REMY_ID_MCP_CLIENT_ID = "remy-id-mcp";
 export const REMY_ID_MCP_CLIENT_NAME = "Remy ID MCP";
@@ -41,7 +42,57 @@ export const MCP_CLIENT_STATES = ["missing", "ok", "open", "disabled", "stale"] 
 export type McpClientState = (typeof MCP_CLIENT_STATES)[number];
 export const REMY_ID_MCP_SECRET_NAMES = ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"] as const;
 
-/** One target's public facts: where it answers, its issuer and MCP endpoint, its vault folder. */
+/**
+ * Where the Setup CLI keeps a target's secrets, as staff read it: the instance's configured store
+ * (remy-id.instance.json `secrets.store`) and the target's place in it. The Worker can't see which
+ * store a CLI run used; this is the one the instance names.
+ */
+export interface SecretsStoreFacts {
+  readonly kind: SecretsStoreKind;
+  /** "the env store", "NodeWarden (through fnox)" or "Sigillo". */
+  readonly label: string;
+  /** The target's place in it: `.remy-id/staging.env`, `Projects/remy-id-staging`, `remy-id/staging`. */
+  readonly place: string;
+}
+
+/** The instance's secrets store for one target (SecretsStoreFacts). */
+export function secretsStoreFacts(
+  target: DeployTarget,
+  kind: SecretsStoreKind = INSTANCE.secretsStore,
+  secretsOrigin: string | null = INSTANCE.secretsOrigin,
+): SecretsStoreFacts {
+  const sigilloPlace = `${target.secrets.project}/${target.secrets.environment}`;
+  if (kind === "env") {
+    return { kind, label: "the env store", place: `.remy-id/${target.name}.env` };
+  }
+  if (kind === "sigillo") {
+    return { kind, label: "Sigillo", place: sigilloPlace };
+  }
+  return {
+    kind,
+    label: "NodeWarden (through fnox)",
+    place: secretsOrigin
+      ? `${target.vaultFolder}, or Sigillo ${sigilloPlace} when this Mac's keychain holds its tokens`
+      : target.vaultFolder,
+  };
+}
+
+/**
+ * How Claude Code connects to a target's MCP endpoint, with a server name per target so both can be
+ * connected side by side. Claude Code reads MCP_CLIENT_SECRET from the environment: on a fnox
+ * instance the command runs under the target's fnox profile, which provides it; with the env store
+ * or Sigillo the person sets it from the store first.
+ */
+export function claudeCodeCommand(
+  target: DeployTarget,
+  kind: SecretsStoreKind = INSTANCE.secretsStore,
+): string {
+  const mcpUrl = `${targetOrigins(target)[0]}/api/mcp`;
+  const runner = kind === "fnox" ? `fnox -P ${target.fnoxProfile} exec -- ` : "";
+  return `${runner}claude mcp add --transport http --client-id ${REMY_ID_MCP_CLIENT_ID} --client-secret --callback-port ${REMY_ID_MCP_CALLBACK_PORT} ${target.worker} ${mcpUrl}`;
+}
+
+/** One target's public facts: where it answers, its issuer and MCP endpoint, its secrets store. */
 export interface RemyIdSite {
   readonly target: DeployTarget;
   /** The custom domain first (canonical), then the workers.dev host when the instance names it. */
@@ -54,10 +105,12 @@ export interface RemyIdSite {
   readonly mcpUrl: string;
   /** RFC 9728 metadata for mcpUrl (src/routes/.well-known/oauth-protected-resource.ts). */
   readonly mcpMetadataUrl: string;
-  /** How Claude Code connects (reads MCP_CLIENT_SECRET from the environment the target's fnox profile provides). */
+  /** How Claude Code connects (claudeCodeCommand). */
   readonly mcpClaudeCodeCommand: string;
-  /** The NodeWarden folder its secrets live in. */
+  /** Its NodeWarden folder (the fnox store's place; Projects/<worker>). */
   readonly vaultFolder: string;
+  /** The instance's secrets store and the target's place in it. */
+  readonly secretsStore: SecretsStoreFacts;
   /** The name of what Remy ID creates at a provider for it: its Turnstile widget, its Google OAuth client. */
   readonly clientName: string;
 }
@@ -76,9 +129,9 @@ export function remyIdSite(target: DeployTarget): RemyIdSite {
     appleNotificationsUrl: `${issuer}/apple/notifications`,
     mcpUrl,
     mcpMetadataUrl: `${origin}/.well-known/oauth-protected-resource`,
-    // A Claude Code server name per target, so both can be connected side by side.
-    mcpClaudeCodeCommand: `fnox -P ${target.fnoxProfile} exec -- claude mcp add --transport http --client-id ${REMY_ID_MCP_CLIENT_ID} --client-secret --callback-port ${REMY_ID_MCP_CALLBACK_PORT} ${target.worker} ${mcpUrl}`,
+    mcpClaudeCodeCommand: claudeCodeCommand(target),
     vaultFolder: target.vaultFolder,
+    secretsStore: secretsStoreFacts(target),
     clientName: target.worker,
   };
 }
@@ -115,7 +168,7 @@ export function providerRedirectUris(provider: SocialProviderId, site: RemyIdSit
   return site.origins.map((origin) => `${origin}/api/auth/callback/${provider}`);
 }
 
-/** The Worker secrets / NodeWarden items a provider needs, its client ID first. */
+/** The Worker secrets (and secrets store items) a provider needs, its client ID first. */
 export function providerSecretNames(provider: "google"): [string, string];
 export function providerSecretNames(provider: "apple"): [string, string, string, string];
 export function providerSecretNames(provider: SocialProviderId): Array<string>;

@@ -1,12 +1,12 @@
 // Admin Setup Guide powered by oRPC (`rpc.setup.status`) and shadcn/ui.
 // Shows the SAME checklist as `bun run doctor` — rows, order, labels, status words and commands all
 // come from src/lib/setup-checklist.ts, so CLI and Web stay aligned.
-// Web = live status + copy-ready URLs and steps. Terminal (`bun run setup`) = save secrets to
-// NodeWarden, sync to Cloudflare, and check drift (the Worker cannot see NodeWarden).
+// Web = live status + copy-ready URLs and steps. Terminal (`bun run setup`) = save secrets to the
+// secrets store, sync to Cloudflare, and check drift (the Worker cannot see the store).
 // Secret *values* never cross the browser — only key names, booleans, public hints, and URLs.
 // Each row is one line; "Steps" opens its setup guide, "Manage" its Remove / Turn off controls.
 // Remove: the Worker removes what lives in D1 itself (MCP client) after a two-step inline confirm
-// that says what will happen; Worker secrets + NodeWarden are removed from the terminal, so the
+// that says what will happen; Worker secrets + the secrets store are removed from the terminal, so the
 // page shows that command (rules: setup-checklist.ts removeVia), plus the provider-console steps it
 // walks (delete the Google OAuth client, the Apple Services ID and key: removalGuide in
 // setup-providers.ts), collapsed.
@@ -128,7 +128,7 @@ type ResultHandler = (tone: NoticeTone, text: string) => void;
 /**
  * Undo one item so its setup can be run again. "server" items are removed here (two-step inline
  * confirm that says what will happen, no browser dialog); "terminal" items show the command, since
- * only a terminal can change Worker secrets and NodeWarden.
+ * only a terminal can change Worker secrets and the secrets store.
  */
 function RemoveSection({
   row,
@@ -206,7 +206,7 @@ function RemoveSection({
 
 /**
  * Set a removed item up again where the Worker can do it itself (email codes back on). Items that
- * need NodeWarden show their terminal command in the row instead.
+ * need the secrets store show their terminal command in the row instead.
  */
 function RestoreSection({ row, onResult }: { row: ChecklistRow; onResult: ResultHandler }) {
   const [busy, setBusy] = useState(false);
@@ -259,8 +259,8 @@ function ProviderGuide({ provider }: { provider: ProviderSetup }) {
       ) : null}
 
       <p className="text-xs leading-relaxed text-muted-foreground">
-        NodeWarden folder: <code className="font-mono text-foreground">{provider.vaultFolder}</code>{" "}
-        · On the Worker: <KeyNames names={provider.configuredKeys} />
+        Secrets store: {provider.secretsStore.label} ({provider.secretsStore.place}) · On the
+        Worker: <KeyNames names={provider.configuredKeys} />
         {provider.missingKeys.length > 0 ? (
           <>
             {" "}
@@ -284,8 +284,8 @@ function McpGuide({ mcp }: { mcp: SetupStatus["mcp"] }) {
         through the staff-only OAuth client{" "}
         <code className="font-mono text-foreground">{mcp.clientId}</code>. To register it, run{" "}
         <code className="font-mono text-foreground">bun run setup mcp</code>; its secret is kept in
-        NodeWarden as <code className="font-mono text-foreground">MCP_CLIENT_SECRET</code>. Tools:{" "}
-        <KeyNames names={mcp.tools} />.
+        the secrets store as <code className="font-mono text-foreground">MCP_CLIENT_SECRET</code>.
+        Tools: <KeyNames names={mcp.tools} />.
       </p>
       <div className="space-y-1.5">
         <CopyField label="MCP URL" value={mcp.url} />
@@ -401,8 +401,8 @@ export default function AdminSetupPage({ viewer, setup, loadError }: Props) {
                 aria-hidden="true"
               />
               <span>
-                Everything the Worker can check is set up. To confirm that NodeWarden matches, run{" "}
-                <code className="font-mono text-foreground">{DOCTOR_COMMAND}</code>.
+                Everything the Worker can check is set up. To confirm that the secrets store
+                matches, run <code className="font-mono text-foreground">{DOCTOR_COMMAND}</code>.
               </span>
             </section>
           )}
@@ -472,12 +472,14 @@ export default function AdminSetupPage({ viewer, setup, loadError }: Props) {
             aria-label="Terminal"
             className="flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4"
           >
-            <span>The Worker can&apos;t read NodeWarden, so these steps run in the terminal:</span>
+            <span>
+              The Worker can&apos;t read the secrets store, so these steps run in the terminal:
+            </span>
             <span className="inline-flex items-center gap-2">
               Save and sync secrets <CommandChip command={SETUP_COMMAND} />
             </span>
             <span className="inline-flex items-center gap-2">
-              Compare NodeWarden with the Worker <CommandChip command={DOCTOR_COMMAND} />
+              Compare the secrets store with the Worker <CommandChip command={DOCTOR_COMMAND} />
             </span>
           </section>
         </>

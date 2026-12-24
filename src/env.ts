@@ -1,7 +1,7 @@
-// Every Worker secret and var Remy ID reads (Void's guide/env-vars.md), managed via NodeWarden/fnox and
-// pushed by `bun run setup`. All optional: setup adds and removes them one by one (setup.remove), and
-// `void deploy` refuses a required key that is missing. BETTER_AUTH_SECRET stays in NodeWarden (the
-// signed CLI signs with it), so Void never makes one.
+// Every Worker secret and var Remy ID reads (Void's guide/env-vars.md), kept in the instance's secrets
+// store and pushed by `bun run setup`. All optional: setup adds and removes them one by one
+// (setup.remove), and `void deploy` refuses a required key that is missing. BETTER_AUTH_SECRET stays
+// in the secrets store (the signed CLI signs with it), so Void never makes one.
 import { defineEnv, string } from "void/env";
 
 export default defineEnv({

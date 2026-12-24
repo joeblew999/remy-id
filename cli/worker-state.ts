@@ -22,7 +22,8 @@ export async function workerState(target: DeployTarget = cliTarget()): Promise<W
   if (!api) {
     return {
       kind: "unknown",
-      reason: "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from the vault)",
+      reason:
+        "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from the secrets store)",
     };
   }
   return findWorker(api, target);
@@ -47,12 +48,12 @@ export function workerProblem(
  * deployed Worker yet, saying why (never `void secret put` on a missing Worker).
  */
 export async function requireWorkerSecretNames(): Promise<string> {
-  const listed = tryWorkerSecretNames();
+  const listed = await tryWorkerSecretNames();
   if ("names" in listed) {
     return listed.names;
   }
   const problem = workerProblem(await workerState());
-  stop(problem ?? `void secret list failed:\n${listed.error}`);
+  stop(problem ?? `Could not read the Worker's secret names:\n${listed.error}`);
 }
 
 /**
@@ -95,7 +96,7 @@ export async function deleteEmptyWorker(target: DeployTarget = cliTarget()): Pro
  * its secrets went with it, or never were). Stops on any other failure.
  */
 export async function workerSecretsOrGone(): Promise<{ names: string } | { gone: string }> {
-  const listed = tryWorkerSecretNames();
+  const listed = await tryWorkerSecretNames();
   if ("names" in listed) {
     return listed;
   }
@@ -106,5 +107,5 @@ export async function workerSecretsOrGone(): Promise<{ names: string } | { gone:
       gone: `the ${target.worker} Worker ${state.kind === "missing" ? "is not on Cloudflare" : "has no versions"}: no Worker secrets to delete`,
     };
   }
-  stop(`void secret list failed:\n${listed.error}`);
+  stop(`Could not read the Worker's secret names:\n${listed.error}`);
 }

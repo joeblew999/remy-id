@@ -3,7 +3,7 @@
 // all read from src/lib/setup-checklist.ts:
 //   server   → the Worker removes it here: email codes off (a D1 switch; setup.restore turns them
 //              back on) or the MCP connector client in D1;
-//   terminal → Worker secrets + NodeWarden: only an admin's terminal can change them, so this
+//   terminal → Worker secrets + the secrets store: only an admin's terminal can change them, so this
 //              returns the command for a person (or an agent with a terminal) to run, plus the
 //              provider-console steps (src/lib/setup-providers.ts removalGuide) for google/apple;
 //   none     → refused with the reason (no item uses it today).
@@ -49,7 +49,7 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
       return {
         id: input.id,
         outcome: "terminal" as const,
-        message: `${item.label} lives in Worker secrets and NodeWarden, which only an admin's terminal can change. ${item.removeNote}${consolePart}`,
+        message: `${item.label} lives in Worker secrets and the secrets store, which only an admin's terminal can change. ${item.removeNote}${consolePart}`,
         command,
         steps,
       };
@@ -71,7 +71,7 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
       id: input.id,
       outcome: removed ? ("removed" as const) : ("absent" as const),
       message: removed
-        ? `Deleted ${REMY_ID_MCP_CLIENT_ID} with its consents and tokens. Its NodeWarden copy (MCP_CLIENT_ID, MCP_CLIENT_SECRET) stays until \`${command}\` runs in a terminal.`
+        ? `Deleted ${REMY_ID_MCP_CLIENT_ID} with its consents and tokens. Its copy in the secrets store (MCP_CLIENT_ID, MCP_CLIENT_SECRET) stays until \`${command}\` runs in a terminal.`
         : `${REMY_ID_MCP_CLIENT_ID} is not registered: nothing to remove.`,
       command,
       steps: [],

@@ -1,7 +1,8 @@
 // The pure half of the target runner (cli/target.ts), so tests can load it: how `--target <name>`
-// is read from a script's arguments, where the target's secrets come from (fnox, or Sigillo when
-// this Mac's keychain holds its tokens), the environment a command gets, and the command line
-// itself. No Bun, no subprocesses.
+// and `--account <id>` are read from a script's arguments, where the target's secrets come from
+// (the secrets store: cli/secret-store.ts pickStore), the environment a command gets, and the
+// command line itself. No Bun, no subprocesses.
+import { pickStore } from "./secret-store";
 import {
   DEFAULT_TARGET,
   DEPLOY_TARGETS,
@@ -100,33 +101,70 @@ export function parseRunnerArgs(args: ReadonlyArray<string>): RunnerOptions | { 
 }
 
 /**
- * Where a command's secrets come from. Sigillo when the keychain holds both its tokens (the
- * `remy-id` project's and the `shared` one's) and the script didn't ask for fnox; fnox otherwise,
- * exactly as before Sigillo; none for `--no-vault`. One token without the other is a half-done
- * setup: fnox, with a note saying which token is missing.
+ * Where a command's secrets come from on a fnox instance (ours): Sigillo when the keychain holds
+ * both its tokens (the `remy-id` project's and the `shared` one's) and the script didn't ask for
+ * fnox; fnox otherwise, exactly as before Sigillo; none for `--no-vault`. One token without the
+ * other is a half-done setup: fnox, with a note saying which token is missing. The same decision
+ * pickStore makes for the `fnox` kind, which the runner calls with the instance's kind.
  */
 export function pickVault(
   options: Pick<RunnerOptions, "vault" | "fnox">,
   tokens: { readonly project: boolean; readonly shared: boolean },
   projects: { readonly project: string; readonly shared: string },
 ): { vault: "none" | "fnox" | "sigillo"; note?: string } {
-  if (!options.vault) {
-    return { vault: "none" };
-  }
-  if (options.fnox) {
+  const pick = pickStore(options, "fnox", null, tokens, projects);
+  if ("error" in pick || pick.store === "env") {
+    // Unreachable for the fnox kind with no override.
     return { vault: "fnox" };
   }
-  if (tokens.project && tokens.shared) {
-    return { vault: "sigillo" };
+  if (pick.store === "fnox") {
+    return pick.note ? { vault: "fnox", note: pick.note } : { vault: "fnox" };
   }
-  if (tokens.project || tokens.shared) {
-    const missing = tokens.project ? projects.shared : projects.project;
+  return { vault: pick.store };
+}
+
+/** The runner's flag naming the Cloudflare account, when the token sees more than one. */
+export const ACCOUNT_FLAG = "--account";
+
+/**
+ * `--account <id>` or `--account=<id>` taken out of a command's arguments (the env store looks the
+ * account up from CLOUDFLARE_API_TOKEN otherwise: cli/cloudflare-api.ts tokenAccounts).
+ */
+export function takeAccountFlag(
+  args: ReadonlyArray<string>,
+): { account: string | null; rest: Array<string> } | { error: string } {
+  const rest: Array<string> = [];
+  const found: Array<string> = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--") {
+      rest.push(...args.slice(i));
+      break;
+    }
+    if (arg === ACCOUNT_FLAG) {
+      const value = args[i + 1];
+      if (value === undefined || value.startsWith("--")) {
+        return { error: `${ACCOUNT_FLAG} needs a Cloudflare account id` };
+      }
+      found.push(value);
+      i++;
+    } else if (arg.startsWith(`${ACCOUNT_FLAG}=`)) {
+      found.push(arg.slice(ACCOUNT_FLAG.length + 1));
+    } else {
+      rest.push(arg);
+    }
+  }
+  const unique = [...new Set(found)];
+  if (unique.length > 1) {
+    return { error: `${ACCOUNT_FLAG} given twice, as ${unique.join(" and ")}: pick one` };
+  }
+  const account = unique[0] ?? null;
+  if (account !== null && !/^[0-9a-f]{32}$/.test(account)) {
     return {
-      vault: "fnox",
-      note: `the keychain has Sigillo's ${tokens.project ? projects.project : projects.shared} token but not its ${missing} one, so this reads fnox; add it to read Sigillo`,
+      error: `${ACCOUNT_FLAG} takes a Cloudflare account id (32 hex digits), not ${account}`,
     };
   }
-  return { vault: "fnox" };
+  return { account, rest };
 }
 
 /** One name the target's fnox profile hands a command (fnox.toml), and where its value comes from. */
@@ -301,8 +339,10 @@ export function asksForHelp(args: ReadonlyArray<string>): boolean {
 }
 
 /**
- * Which vault the runner read (`sigillo` or `nodewarden`), for the Setup CLI to store and remove in
- * the same one (cli/_lib.ts). The runner sets it; never by hand.
+ * Which store the runner read (`env`, `sigillo` or `nodewarden`), for the Setup CLI to store and
+ * remove in the same one (cli/_lib.ts). The runner sets it for the command. From the shell it picks
+ * the store for one run over the instance's (`env`, `fnox`, `sigillo`; cli/secret-store.ts
+ * storeOverride), and is then dropped like every other value the runner owns.
  */
 export const VAULT_ENV = "REMY_ID_VAULT";
 

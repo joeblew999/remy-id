@@ -601,6 +601,8 @@ describe("package.json", () => {
     "fake:providers",
     // Compiles the remy-id binary; its commands go through the runner (tests/remy-id-cli.test.ts).
     "build:cli",
+    // Runs examples/ against a Remy ID built and started on this machine (examples/check.test.ts).
+    "examples:check",
   ]);
 
   it("has no staging-only script: --target picks the target for every script", () => {

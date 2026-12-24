@@ -1,0 +1,5 @@
+# What running the examples leaves behind.
+.venv/
+__pycache__/
+/go-oidc/remy-id-example-go-oidc
+/go-oidc/remy-id-example-go-oidc.exe

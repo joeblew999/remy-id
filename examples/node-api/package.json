@@ -1,0 +1,16 @@
+{
+  "name": "remy-id-example-node-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An API that checks Remy ID's JWT access tokens itself, with jose.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

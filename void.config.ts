@@ -1,5 +1,7 @@
 import { defineConfig } from "void/config";
+import { CLOUDFLARE_IDS } from "./src/lib/cloudflare-ids";
 import {
+  REMY_ID_DATASET,
   cloudflareTargetConfig,
   deployTarget,
   targetDataset,
@@ -7,8 +9,10 @@ import {
 } from "./src/lib/deploy-targets";
 
 // Production or staging (AGENTS.md "Staging: deploy there first"): the fnox profile sets
-// REMY_ID_TARGET, and src/lib/deploy-targets.ts names each target's Worker, domain, D1, KV,
-// rate-limit namespaces, Analytics Engine dataset and email sender.
+// REMY_ID_TARGET, and src/lib/deploy-targets.ts derives each target's Worker, domain, D1, KV,
+// rate-limit namespaces, Analytics Engine dataset and email sender from its name. The D1 and KV ids
+// are the ones those names resolve to on Cloudflare (src/lib/cloudflare-ids.ts, written by the
+// Setup CLI).
 const target = deployTarget(process.env.REMY_ID_TARGET);
 
 export default defineConfig({
@@ -65,11 +69,11 @@ export default defineConfig({
     // Cloudflare creates the dataset on the first write. Queries: plans/metrics-and-keys.md.
     // Staging writes to remy_id_auth_staging (targetDataset).
     analytics_engine_datasets: [
-      { binding: "AUTH_EVENTS", dataset: targetDataset(target, "remy_id_auth") },
+      { binding: "AUTH_EVENTS", dataset: targetDataset(target, REMY_ID_DATASET) },
     ],
     // The Worker's name, custom domain, D1 database and KV namespace, all set here so that
     // void.lock.json, which holds whichever target ran last, can't fill one in from the other.
-    ...cloudflareTargetConfig(target),
+    ...cloudflareTargetConfig(target, CLOUDFLARE_IDS[target.name]),
     workers_dev: true,
     preview_urls: true,
     // Rate limits on /api/auth/* (src/middleware/00.auth-rate-limit.ts), keyed by client id, email

@@ -1,9 +1,17 @@
 // Shared CLI helpers for remy-id operational scripts (NodeWarden + Void secrets + macOS UX).
 // Single source of truth so setup-google.ts, setup-secrets.ts, setup-turnstile.ts, and
 // register-client.ts don't duplicate subprocess, vault, or prompt code.
+//
+// The target (production or staging) comes from REMY_ID_TARGET, which the target runner
+// (cli/target.ts, `bun run <script> -- --target staging`) sets through the target's fnox profile:
+// its host, NodeWarden folder and Worker come from src/lib/deploy-targets.ts through cliSite(),
+// never written here. `void secret …` reaches the same Worker: void.config.ts reads REMY_ID_TARGET.
 import { resolve } from "node:path";
+import { deployTarget, targetCommand } from "../src/lib/deploy-targets";
+import type { DeployTarget } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
-import { REMY_ID_ORIGINS, REMY_ID_VAULT_FOLDER } from "../src/lib/setup-spec";
+import { remyIdSite } from "../src/lib/setup-spec";
+import type { RemyIdSite } from "../src/lib/setup-spec";
 
 export const repoRoot = resolve(import.meta.dir, "..");
 
@@ -65,12 +73,43 @@ export function run(cmd: Array<string>, options?: { cwd?: string; input?: string
   };
 }
 
-export function workerSecretNames(cwd = repoRoot): string {
-  const listed = run(["bunx", "void", "secret", "list"], { cwd });
-  if (!listed.ok) {
-    stop(`void secret list failed:\n${listed.err.trim()}${listed.out.trim()}`);
+/** The target this command runs on (REMY_ID_TARGET from the target runner; unset = production). */
+export function cliTarget(): DeployTarget {
+  try {
+    return deployTarget(process.env.REMY_ID_TARGET);
+  } catch (error) {
+    stop(error instanceof Error ? error.message : String(error));
   }
-  return listed.out;
+}
+
+/** The target's facts: origins, issuer, MCP URLs, NodeWarden folder, provider-side names. */
+export function cliSite(): RemyIdSite {
+  return remyIdSite(cliTarget());
+}
+
+/** A `bun run` command as the person types it for this target (`-- --target staging` on staging). */
+export function targetCmd(command: string): string {
+  return targetCommand(command, cliTarget());
+}
+
+/** "staging (<its host>)": which Remy ID a message is about. */
+export function targetLabel(): string {
+  const target = cliTarget();
+  return `${target.name} (${target.host})`;
+}
+
+/** The target Worker's secret names, or null when `void secret list` fails (no Worker yet). */
+export function tryWorkerSecretNames(cwd = repoRoot): { names: string } | { error: string } {
+  const listed = run(["bunx", "void", "secret", "list"], { cwd });
+  return listed.ok ? { names: listed.out } : { error: `${listed.err.trim()}${listed.out.trim()}` };
+}
+
+export function workerSecretNames(cwd = repoRoot): string {
+  const listed = tryWorkerSecretNames(cwd);
+  if ("error" in listed) {
+    stop(`void secret list failed:\n${listed.error}`);
+  }
+  return listed.names;
 }
 
 /** Kills a process and its children (a hung `mise run` / `bunx void` leaves grandchildren). */
@@ -86,7 +125,7 @@ export function killTree(pid: number) {
   }
 }
 
-export async function vaultSet(name: string, value: string, folder = REMY_ID_VAULT_FOLDER) {
+export async function vaultSet(name: string, value: string, folder = cliSite().vaultFolder) {
   say(`...  storing ${name} in NodeWarden (${folder})`);
   const cleanEnv = { ...process.env, VAULT_VALUE: value, FNOX_NON_INTERACTIVE: "1" };
   const proc = Bun.spawn(["mise", "run", "vault:set", name, "--folder", folder], {
@@ -111,7 +150,7 @@ export async function vaultSet(name: string, value: string, folder = REMY_ID_VAU
   }
   // fnox filled process.env when this process started: keep it in step with NodeWarden, so later
   // steps in the same run (e.g. `bun run setup mcp` deciding whether to rotate) see the new value.
-  if (folder === REMY_ID_VAULT_FOLDER) {
+  if (folder === cliSite().vaultFolder) {
     process.env[name] = value;
   }
 }
@@ -148,7 +187,7 @@ export async function vaultDiagnosis(): Promise<string> {
  */
 export async function vaultRemove(
   name: string,
-  folder = REMY_ID_VAULT_FOLDER,
+  folder = cliSite().vaultFolder,
 ): Promise<"removed" | "absent" | "unavailable"> {
   say(`...  removing ${name} from NodeWarden (${folder})`);
   const proc = Bun.spawn(["mise", "run", "vault:remove", name, "--folder", folder], {
@@ -169,7 +208,7 @@ export async function vaultRemove(
   if (timedOut) {
     stop(`mise run vault:remove ${name} timed out after 60s. ${await vaultDiagnosis()}`);
   }
-  if ((code === 0 || code === 3) && folder === REMY_ID_VAULT_FOLDER) {
+  if ((code === 0 || code === 3) && folder === cliSite().vaultFolder) {
     // Same reason as vaultSet: later steps in this run must not see the old value.
     delete process.env[name];
   }
@@ -200,17 +239,18 @@ export function deleteSecret(name: string, cwd = repoRoot): boolean {
   stop(`void secret delete ${name} failed:\n${done.err.trim()}${done.out.trim()}`);
 }
 
-/** Remy ID origin the CLI talks to: REMY_ID_URL, else production. */
+/** Remy ID origin the CLI talks to: REMY_ID_URL (a local dev server), else the target's own. */
 export function remyIdOrigin(): string {
-  return (process.env.REMY_ID_URL?.trim() || REMY_ID_ORIGINS[0]).replace(/\/$/, "");
+  return (process.env.REMY_ID_URL?.trim() || cliSite().origin).replace(/\/$/, "");
 }
 
 /**
- * True when the CLI targets the deployed Remy ID. Worker secrets (`void secret`) and NodeWarden
- * always belong to production, so commands aimed at a local dev server must leave them alone.
+ * True when the CLI talks to the deployed target itself (production or staging), not a local dev
+ * server. Worker secrets (`void secret`) and NodeWarden belong to the target, so commands aimed at
+ * a local dev server (or at another target's URL) must leave them alone.
  */
-export function isProductionTarget(origin = remyIdOrigin()): boolean {
-  return (REMY_ID_ORIGINS as ReadonlyArray<string>).includes(origin);
+export function isDeployedTarget(origin = remyIdOrigin()): boolean {
+  return (cliSite().origins as ReadonlyArray<string>).includes(origin);
 }
 
 /**

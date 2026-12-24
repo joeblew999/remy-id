@@ -21,7 +21,7 @@ export const loader = defineHandler(async (c) => {
         cursor: paging.cursor ?? undefined,
         limit: PAGE_DEFAULT_LIMIT,
       }),
-      "Could not load users.",
+      "We couldn't load the users. Refresh the page to try again.",
     ),
   ]);
   return { viewer, search, paging, list: list.data, loadError: list.error };

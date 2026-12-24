@@ -1,11 +1,13 @@
 // `bun run setup google`: complete guided CLI wizard for dedicated Google OAuth setup.
 // Steps come from src/lib/setup-providers.ts (googleGuide) — the same steps /admin/setup shows.
 // No secrets are passed as CLI args or printed.
-// - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already exist in NodeWarden (Projects/remy-id),
+// On the target the runner picked (`-- --target staging`): its origins, its own OAuth client (named
+// after its Worker), its NodeWarden folder, its Worker.
+// - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already exist in the target's NodeWarden folder,
 //   syncs them straight to the Worker (pass `--sync` to force overwrite, `--wizard` to re-run steps).
 // - Otherwise walks step-by-step through Google Cloud Console, opening each page and copying
-//   every value to the macOS clipboard (Cmd+V) one at a time, then saves both secrets to NodeWarden
-//   (Projects/remy-id), syncs them to the Worker via `void secret put`, and verifies live public.config.
+//   every value to the macOS clipboard (Cmd+V) one at a time, then saves both secrets to NodeWarden,
+//   syncs them to the Worker via `void secret put`, and verifies live public.config.
 import { existsSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -19,28 +21,27 @@ import {
   probeGoogleClientSecret,
 } from "../src/lib/setup-providers";
 import type { GuideStep } from "../src/lib/setup-providers";
+import { providerRedirectUris } from "../src/lib/setup-spec";
 import {
-  REMY_ID_ORIGINS,
-  REMY_ID_PRIMARY_HOST,
-  REMY_ID_VAULT_FOLDER,
-  providerRedirectUris,
-} from "../src/lib/setup-spec";
-import {
+  cliSite,
   copyValue,
   openUrl,
   putSecret,
   readLine,
+  remyIdOrigin,
   say,
   stop,
+  targetCmd,
   vaultSet,
   waitEnter,
-  workerSecretNames,
 } from "./_lib";
 import { readLiveConfig } from "./live-config";
+import { requireWorkerSecretNames } from "./worker-state";
 
-const LIVE_ORIGIN = `https://${REMY_ID_PRIMARY_HOST}`;
-const ORIGINS = [...REMY_ID_ORIGINS];
-const REDIRECT_URIS = providerRedirectUris("google");
+const SITE = cliSite();
+const LIVE_ORIGIN = remyIdOrigin();
+const ORIGINS = [...SITE.origins];
+const REDIRECT_URIS = providerRedirectUris("google", SITE);
 
 function firstAdminEmail(): string {
   const raw = process.env.ADMIN_EMAILS?.trim() ?? "";
@@ -76,7 +77,7 @@ function printSummaryUrls() {
 
 function runCopyOnlyUrisWizard() {
   say("\n=== Remy ID — Google OAuth URLs ===");
-  const clientStep = googleGuide({}).find((step) => step.id === "google-client");
+  const clientStep = googleGuide(SITE).find((step) => step.id === "google-client");
   const existing = existingClientUrl();
   openUrl(
     existing ?? clientStep?.actionUrl ?? "https://console.cloud.google.com/auth/clients",
@@ -251,7 +252,7 @@ function runGuidedBrowserWizard(): {
   jsonPath: string | null;
 } {
   const contactEmail = firstAdminEmail() || null;
-  let steps = googleGuide({ contactEmail });
+  let steps = googleGuide(SITE, { contactEmail });
 
   say("\n=============================================================");
   say(`  Remy ID — Guided Google Sign-In Setup (${steps.length} steps)`);
@@ -278,7 +279,7 @@ function runGuidedBrowserWizard(): {
       const projectId = entered || GOOGLE_PROJECT_ID_DEFAULT;
       say(`     Using GCP project: ${projectId}`);
       // Later steps link into this project.
-      steps = googleGuide({ projectId, contactEmail });
+      steps = googleGuide(SITE, { projectId, contactEmail });
     }
   }
   stop("Google guide has no save step.");
@@ -307,7 +308,7 @@ async function verifyGoogleAccepts(clientId: string, clientSecret: string) {
       await Bun.sleep(30_000);
     } else {
       say(`warn ${googleProbeWarning(result) ?? result}`);
-      say("     Re-check the client in Google Cloud, then run `bun run doctor`.");
+      say(`     Re-check the client in Google Cloud, then run \`${targetCmd("bun run doctor")}\`.`);
     }
   }
 }
@@ -326,7 +327,7 @@ async function verifyLiveGoogleEnabled() {
     }
   }
   say(
-    `warn live ${LIVE_ORIGIN} still reports googleEnabled: false after 30s — run 'bun run doctor'.`,
+    `warn live ${LIVE_ORIGIN} still reports googleEnabled: false after 30s — run '${targetCmd("bun run doctor")}'.`,
   );
 }
 
@@ -353,7 +354,7 @@ async function main() {
     await vaultSet("GOOGLE_CLIENT_ID", file.clientId);
     await vaultSet("GOOGLE_CLIENT_SECRET", file.clientSecret);
     say(
-      `ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in NodeWarden (${REMY_ID_VAULT_FOLDER})`,
+      `ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in NodeWarden (${SITE.vaultFolder})`,
     );
     putSecret("GOOGLE_CLIENT_ID", file.clientId);
     putSecret("GOOGLE_CLIENT_SECRET", file.clientSecret);
@@ -363,7 +364,7 @@ async function main() {
     return;
   }
 
-  const onWorker = workerSecretNames();
+  const onWorker = await requireWorkerSecretNames();
   let clientId = forceWizard ? "" : process.env.GOOGLE_CLIENT_ID?.trim() || "";
   let clientSecret = forceWizard ? "" : process.env.GOOGLE_CLIENT_SECRET?.trim() || "";
   const hasIdOnWorker = /\bGOOGLE_CLIENT_ID\b/.test(onWorker);
@@ -378,11 +379,11 @@ async function main() {
     !forceWizard
   ) {
     say(
-      `ok   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker`,
+      `ok   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already in NodeWarden (${SITE.vaultFolder}) and on the Worker`,
     );
     await verifyLiveGoogleEnabled();
     say(
-      "\nTip: run `bun run setup google -- --open` to update URLs or `bun run setup google -- --wizard` to replace the client.",
+      `\nTip: run \`${targetCmd("bun run setup google -- --open")}\` to update URLs or \`${targetCmd("bun run setup google -- --wizard")}\` to replace the client.`,
     );
     return;
   }
@@ -397,7 +398,7 @@ async function main() {
     await vaultSet("GOOGLE_CLIENT_ID", clientId);
     await vaultSet("GOOGLE_CLIENT_SECRET", clientSecret);
     say(
-      `ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in NodeWarden (${REMY_ID_VAULT_FOLDER})`,
+      `ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in NodeWarden (${SITE.vaultFolder})`,
     );
   }
 
@@ -419,7 +420,7 @@ async function main() {
   await verifyGoogleAccepts(clientId, clientSecret);
   await verifyLiveGoogleEnabled();
   say(
-    `\nDone! Wait ~1 minute for Google to propagate, then test 'Continue with Google' at https://${REMY_ID_PRIMARY_HOST}/sign-in`,
+    `\nDone! Wait ~1 minute for Google to propagate, then test 'Continue with Google' at ${LIVE_ORIGIN}/sign-in`,
   );
 }
 

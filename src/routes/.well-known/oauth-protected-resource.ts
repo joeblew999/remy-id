@@ -2,16 +2,19 @@
 // clients (Claude, Gemini custom connectors, Cursor, Codex) find Remy ID's OAuth server and which
 // scopes to ask for: the OIDC ones plus the Remy ID scopes the connector client (remy-id-mcp) is
 // registered for (`bun run setup mcp` grants them; plans/scopes.md). Read per request, never cached.
+// The resource and issuer are those of the target this Worker answers for (src/lib/setup-spec.ts
+// siteForUrl): staging names staging's own /api/mcp, never production's.
 import { defineHandler } from "void";
 import { NO_STORE_HEADERS } from "../../lib/rest-admin";
 import { mcpRegisteredScopes } from "../../lib/setup-mcp";
-import { REMY_ID_ISSUER, REMY_ID_MCP_URL } from "../../lib/setup-spec";
+import { siteForUrl } from "../../lib/setup-spec";
 
-export const GET = defineHandler(async () => {
+export const GET = defineHandler(async (c) => {
+  const site = siteForUrl(c.req.url);
   return Response.json(
     {
-      resource: REMY_ID_MCP_URL,
-      authorization_servers: [REMY_ID_ISSUER],
+      resource: site.mcpUrl,
+      authorization_servers: [site.issuer],
       scopes_supported: await mcpRegisteredScopes(),
       bearer_methods_supported: ["header"],
     },

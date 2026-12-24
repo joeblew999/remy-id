@@ -10,7 +10,10 @@ import {
   APPLE_NOTIFICATIONS_PATH,
   handleAppleNotification,
 } from "../src/lib/apple-notifications";
-import { REMY_ID_APPLE_NOTIFICATIONS_URL, REMY_ID_ISSUER } from "../src/lib/setup-spec";
+import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { remyIdSite } from "../src/lib/setup-spec";
+
+const SITE = remyIdSite(DEPLOY_TARGETS.production);
 import { isUserDisabled } from "../src/lib/identity-lifecycle";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import { createFakeApple } from "./_fake-apple";
@@ -138,8 +141,8 @@ beforeEach(() => {
 
 describe("Apple notifications", () => {
   it("the URL the Apple guide gives is the plugin's route under /api/auth", () => {
-    expect(REMY_ID_APPLE_NOTIFICATIONS_URL).toBe(`${REMY_ID_ISSUER}${APPLE_NOTIFICATIONS_PATH}`);
-    expect(REMY_ID_APPLE_NOTIFICATIONS_URL).toBe(
+    expect(SITE.appleNotificationsUrl).toBe(`${SITE.issuer}${APPLE_NOTIFICATIONS_PATH}`);
+    expect(SITE.appleNotificationsUrl).toBe(
       "https://remy-id.ubuntusoftware.net/api/auth/apple/notifications",
     );
   });

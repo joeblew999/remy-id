@@ -462,7 +462,7 @@ describe("deleting an identity", () => {
     );
     expect(active).toEqual({
       status: 400,
-      message: `Disable ${USER} first — Disable is the reversible off switch; Delete is the cleanup.`,
+      message: `Disable ${USER} before you delete it. Disabling can be undone; deleting can't.`,
     });
 
     await disableUser(t.deps, { userId: t.userId, actorEmail: ADMIN });

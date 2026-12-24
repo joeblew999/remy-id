@@ -19,17 +19,21 @@ import { remyIdEnv } from "../lib/env";
 import { MCP_TOOLS, isExposedMcpTool } from "../lib/mcp-tools";
 import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { mcpRegisteredScopes } from "../lib/setup-mcp";
-import { REMY_ID_MCP_METADATA_URL } from "../lib/setup-spec";
+import { siteForUrl } from "../lib/setup-spec";
+import type { RemyIdSite } from "../lib/setup-spec";
 import { router } from "./router";
 
 // One registry for every request (@orpc/mcp caches routes; plans/scopes.md R8): each request's
 // server then drops the tools its caller's scopes don't unlock.
 const registrar = new McpRegistrar(router, { filter: (procedure) => isExposedMcpTool(procedure) });
 
-/** RFC 6750 challenge: where to find our metadata, which scopes to ask for, and what went wrong. */
-function challenge(scopes: ReadonlyArray<string>, description?: string): string {
+/**
+ * RFC 6750 challenge: where to find our metadata (this target's: staging's on staging), which scopes
+ * to ask for, and what went wrong.
+ */
+function challenge(site: RemyIdSite, scopes: ReadonlyArray<string>, description?: string): string {
   const parts = [
-    `resource_metadata="${REMY_ID_MCP_METADATA_URL}"`,
+    `resource_metadata="${site.mcpMetadataUrl}"`,
     `scope="${scopes.join(" ")}"`,
     ...(description
       ? [`error="invalid_token"`, `error_description="${description.replaceAll('"', "'")}"`]
@@ -38,14 +42,18 @@ function challenge(scopes: ReadonlyArray<string>, description?: string): string 
   return `Bearer ${parts.join(", ")}`;
 }
 
-function unauthorized(scopes: ReadonlyArray<string>, description?: string): Response {
+function unauthorized(
+  site: RemyIdSite,
+  scopes: ReadonlyArray<string>,
+  description?: string,
+): Response {
   return Response.json(
     description
       ? { error: "invalid_token", error_description: description }
       : { error: "Authentication required" },
     {
       status: 401,
-      headers: { ...NO_STORE_HEADERS, "www-authenticate": challenge(scopes, description) },
+      headers: { ...NO_STORE_HEADERS, "www-authenticate": challenge(site, scopes, description) },
     },
   );
 }
@@ -53,6 +61,7 @@ function unauthorized(scopes: ReadonlyArray<string>, description?: string): Resp
 type Door = { ok: true; credential: Credential } | { ok: false; description: string };
 
 async function bearerDoor(
+  site: RemyIdSite,
   token: string,
   registered: ReadonlyArray<string>,
   verify: (token: string) => Promise<BearerFacts | null>,
@@ -61,7 +70,7 @@ async function bearerDoor(
   if (!facts) {
     return { ok: false, description: "The access token is not valid." };
   }
-  const decision = mcpBearerDecision(facts, registered);
+  const decision = mcpBearerDecision(facts, registered, site.mcpUrl);
   return decision.ok
     ? { ok: true, credential: decision.credential }
     : { ok: false, description: decision.description };
@@ -76,19 +85,20 @@ export interface McpDoorDeps {
 
 export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps) {
   const env = remyIdEnv(rawEnv);
+  const site = siteForUrl(req.url);
   const scopesSupported = await mcpRegisteredScopes();
   const authHeader = req.headers.get("authorization")?.trim() ?? "";
   const bearer = /^bearer\s+(.+)$/i.exec(authHeader)?.[1]?.trim();
   const door: Door = bearer
-    ? await bearerDoor(bearer, scopesSupported, deps.verify)
+    ? await bearerDoor(site, bearer, scopesSupported, deps.verify)
     : { ok: true, credential: deps.session() };
 
   if (!door.ok) {
-    return unauthorized(scopesSupported, door.description);
+    return unauthorized(site, scopesSupported, door.description);
   }
   const { credential } = door;
   if (credential.kind === "anonymous") {
-    return unauthorized(scopesSupported);
+    return unauthorized(site, scopesSupported);
   }
   if (!(await isAdminEmail(credentialEmail(credential), env))) {
     return Response.json(

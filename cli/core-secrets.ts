@@ -1,5 +1,7 @@
-// Core secrets (BETTER_AUTH_SECRET + ADMIN_EMAILS): their teardown, and the live checks around it.
-//   bun run setup secrets -- --remove [--yes] [--keep-vault]   (also: bun run setup:secrets -- --remove)
+// Core secrets (BETTER_AUTH_SECRET + ADMIN_EMAILS, plus TEST_SIGN_IN where the target's fnox profile
+// turns it on, as staging's does): their teardown, and the live checks around it. On the target
+// the runner picked (cli/target.ts): its Worker, its D1, its NodeWarden folder.
+//   bun run setup secrets -- --remove [--yes] [--keep-vault] [--target staging]
 // Without BETTER_AUTH_SECRET the deployed Worker fails closed: Void refuses to build the auth
 // instance, so EVERY request (pages, /api/rpc, /health) answers HTTP 500 until the
 // secret is back. Nobody can sign in, and this CLI's signed oRPC door is down too, so removal and
@@ -8,23 +10,24 @@
 //
 // A NEW BETTER_AUTH_SECRET (`bun run setup secrets` after a full `-- --remove`) changes more than
 // sessions: the jwt plugin's private signing keys are encrypted with it, so they are expired first
-// (expireProductionKeys here, expireKeysForNewSecret in cli/core-secrets-plan.ts). OAuth client secrets and
+// (expireTargetKeys here, expireKeysForNewSecret in cli/core-secrets-plan.ts). OAuth client secrets and
 // app tokens are SHA-256 hashes that don't involve the secret, so registered clients keep working.
 import type { D1DatabaseLike, D1PreparedResult } from "./d1";
 import { JWKS_GRACE_DAYS } from "../src/lib/key-spec";
 import { setupItem } from "../src/lib/setup-checklist";
-import { REMY_ID_PRIMARY_HOST, REMY_ID_VAULT_FOLDER } from "../src/lib/setup-spec";
 import {
+  cliSite,
+  cliTarget,
   deleteSecret,
-  isProductionTarget,
+  isDeployedTarget,
   readLine,
   remyIdOrigin,
   repoRoot,
   run,
   say,
   stop,
+  targetCmd,
   vaultRemove,
-  workerSecretNames,
 } from "./_lib";
 import {
   NEW_SECRET_EFFECTS,
@@ -32,11 +35,27 @@ import {
   expireKeysForNewSecret,
   firstStatementRows,
   inlineSql,
+  parseAdminEmails,
 } from "./core-secrets-plan";
+
+import { workerSecretsOrGone } from "./worker-state";
 
 export { NEW_SECRET_EFFECTS };
 
 export const CORE_SECRET_NAMES = ["BETTER_AUTH_SECRET", "ADMIN_EMAILS"] as const;
+
+/**
+ * Worker values the target's fnox profile sets itself, not NodeWarden (fnox.toml): staging's
+ * TEST_SIGN_IN=on. They go onto the Worker with the core secrets and come off with them. The target
+ * runner hands a command only its profile's values, so production (whose profile sets none) never
+ * gets one from a shell.
+ */
+export const PROFILE_WORKER_VALUES = ["TEST_SIGN_IN"] as const;
+
+/** The profile values this target sets (empty on production). */
+export function profileWorkerValues(): Array<string> {
+  return PROFILE_WORKER_VALUES.filter((name) => Boolean(process.env[name]?.trim()));
+}
 
 /** Restores the values NodeWarden kept (`--keep-vault`): sessions, keys and OAuth tokens survive. */
 export const CORE_SYNC_COMMAND = "bun run setup secrets -- --sync";
@@ -46,6 +65,29 @@ export const CORE_SETUP_COMMAND = "bun run setup secrets";
 /** Who the audit log names for signing keys this terminal expires. */
 const CLI_ACTOR = "cli/setup-secrets";
 
+/** 32 random bytes as base64: a new BETTER_AUTH_SECRET (never printed). */
+export function randomSecret(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Buffer.from(bytes).toString("base64");
+}
+
+/** Asks for ADMIN_EMAILS in a terminal; undefined when there's no terminal to ask in. */
+export function promptAdminEmails(): string | undefined {
+  if (!process.stdin.isTTY) {
+    return undefined;
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const answer = readLine("     ADMIN_EMAILS (comma-separated admin emails): ");
+    const parsed = parseAdminEmails(answer);
+    if (parsed) {
+      return parsed;
+    }
+    say("     That doesn't look like a list of emails, e.g. you@example.com,ops@example.com");
+  }
+  return undefined;
+}
+
 /** Prints `text` as one "- " bullet, wrapped under `indent`. */
 export function sayBullet(text: string, indent = "       ") {
   for (const line of bulletLines(text, indent)) {
@@ -54,9 +96,10 @@ export function sayBullet(text: string, indent = "       ") {
 }
 
 /**
- * D1 through `void db execute --json`, one statement per call. `remote`: the deployed database,
- * through Cloudflare's D1 API with CLOUDFLARE_API_TOKEN (fnox), so it works while the Worker
- * refuses every request. Otherwise this checkout's local dev database.
+ * D1 through `void db execute --json`, one statement per call. `remote`: the target's deployed
+ * database (void.config.ts reads REMY_ID_TARGET), through Cloudflare's D1 API with
+ * CLOUDFLARE_API_TOKEN (fnox), so it works while the Worker refuses every request. Otherwise this
+ * checkout's local dev database.
  */
 export function voidD1(remote: boolean, cwd = repoRoot): D1DatabaseLike {
   async function exec<T>(query: string, values: ReadonlyArray<unknown>) {
@@ -105,14 +148,19 @@ function errorText(error: unknown): string {
 /** Escape hatch when a key can't be read (e.g. the secret was replaced some other way). */
 export const EXPIRE_KEYS_COMMAND = `${CORE_SETUP_COMMAND} -- --expire-keys`;
 
+/** "D1 remy-id-staging-db": the target's database, as messages name it. */
+function targetDb(): string {
+  return `D1 ${cliTarget().database.name}`;
+}
+
 /**
- * Expires every live signing key in production D1 for a NEW BETTER_AUTH_SECRET. First pass (before
+ * Expires every live signing key in the target's D1 for a NEW BETTER_AUTH_SECRET. First pass (before
  * the new secret goes live): stops, with nothing changed, when D1 can't be reached, since pushing
  * the secret anyway would break every token in every app. `again`: the pass after the new secret is
  * live, for keys the OLD secret made while it rolled out (only when it replaced a live secret).
  * `command`: run on its own (`-- --expire-keys`), no secret involved.
  */
-export async function expireProductionKeys(
+export async function expireTargetKeys(
   options: { again?: boolean; command?: boolean } = {},
   db: D1DatabaseLike = voidD1(true),
 ): Promise<Array<string>> {
@@ -122,14 +170,14 @@ export async function expireProductionKeys(
   } catch (error) {
     if (options.again) {
       say(
-        `warn could not check production D1 for keys the old secret made meanwhile (${errorText(error)}). If OAuth token requests answer 500 "Failed to decrypt private key", run ${EXPIRE_KEYS_COMMAND}`,
+        `warn could not check ${targetDb()} for keys the old secret made meanwhile (${errorText(error)}). If OAuth token requests answer 500 "Failed to decrypt private key", run ${targetCmd(EXPIRE_KEYS_COMMAND)}`,
       );
       return [];
     }
     const why = options.command
       ? "Fix D1 access (CLOUDFLARE_API_TOKEN needs D1 edit) and run this again."
-      : `Nothing changed: no new BETTER_AUTH_SECRET was made. A new secret can't decrypt the current keys, so every OAuth token request in every app would fail. Fix D1 access (CLOUDFLARE_API_TOKEN needs D1 edit) and run this again, or restore BETTER_AUTH_SECRET from NodeWarden's Trash and run ${CORE_SYNC_COMMAND}.`;
-    stop(`Could not expire the signing keys in production D1: ${errorText(error)}\n${why}`);
+      : `Nothing changed: no new BETTER_AUTH_SECRET was made. A new secret can't decrypt the current keys, so every OAuth token request in every app would fail. Fix D1 access (CLOUDFLARE_API_TOKEN needs D1 edit) and run this again, or restore BETTER_AUTH_SECRET from NodeWarden's Trash and run ${targetCmd(CORE_SYNC_COMMAND)}.`;
+    stop(`Could not expire the signing keys in ${targetDb()}: ${errorText(error)}\n${why}`);
   }
   if (options.again) {
     say(
@@ -140,8 +188,8 @@ export async function expireProductionKeys(
   } else {
     say(
       ids.length > 0
-        ? `ok   expired ${keyCount(ids.length)} in production D1: the next token gets a new key; /jwks keeps the old public ${ids.length === 1 ? "key" : "keys"} ${JWKS_GRACE_DAYS} days`
-        : "ok   no live signing key in production D1 (the first token makes one)",
+        ? `ok   expired ${keyCount(ids.length)} in ${targetDb()}: the next token gets a new key; /jwks keeps the old public ${ids.length === 1 ? "key" : "keys"} ${JWKS_GRACE_DAYS} days`
+        : `ok   no live signing key in ${targetDb()} (the first token makes one)`,
     );
   }
   return ids;
@@ -178,23 +226,24 @@ export async function expireKeysCommand(options: { local: boolean; yes: boolean 
     await expireLocalKeys();
     return;
   }
-  if (!isProductionTarget()) {
+  const host = cliTarget().host;
+  if (!isDeployedTarget()) {
     stop(
-      `Without --local this expires the keys in production D1, but REMY_ID_URL points at ${remyIdOrigin()}. Add --local for this checkout's dev database, or unset REMY_ID_URL.`,
+      `Without --local this expires the keys in ${targetDb()}, but REMY_ID_URL points at ${remyIdOrigin()}. Add --local for this checkout's dev database, or unset REMY_ID_URL.`,
     );
   }
-  say(`\nExpire every signing key (${REMY_ID_PRIMARY_HOST}, production D1)`);
+  say(`\nExpire every signing key (${host}, ${targetDb()})`);
   say("     The next token gets a new key under the current BETTER_AUTH_SECRET. Sessions, OAuth");
   say(
     `     clients and app tokens don't change; /jwks keeps the old public keys ${JWKS_GRACE_DAYS} days.`,
   );
   if (!options.yes) {
-    const answer = readLine(`     Type the production host (${REMY_ID_PRIMARY_HOST}) to confirm: `);
-    if (answer !== REMY_ID_PRIMARY_HOST) {
+    const answer = readLine(`     Type the ${cliTarget().name} host (${host}) to confirm: `);
+    if (answer !== host) {
       stop("Cancelled: nothing changed.");
     }
   }
-  await expireProductionKeys({ command: true });
+  await expireTargetKeys({ command: true });
 }
 
 export interface CoreRemoveOptions {
@@ -240,75 +289,103 @@ function onWorker(names: string, key: string): boolean {
 
 export async function removeCoreSecrets(options: CoreRemoveOptions) {
   const item = setupItem("core-secrets");
-  if (!isProductionTarget()) {
+  const target = cliTarget();
+  const vaultFolder = cliSite().vaultFolder;
+  if (!isDeployedTarget()) {
     stop(
-      `${item.label} live in the production Worker's secrets and NodeWarden; a local dev server reads them from fnox. Unset REMY_ID_URL to remove them from production.`,
+      `${item.label} live in the ${target.name} Worker's secrets and NodeWarden; a local dev server reads them from fnox. Unset REMY_ID_URL to remove them from ${target.name}.`,
     );
   }
   const origin = remyIdOrigin();
-  const before = workerSecretNames();
-  const present = CORE_SECRET_NAMES.filter((name) => onWorker(before, name));
+  const listed = await workerSecretsOrGone();
+  const before = "names" in listed ? listed.names : "";
+  const fromProfile = profileWorkerValues();
+  const names = [...CORE_SECRET_NAMES, ...fromProfile];
+  const present = names.filter((name) => onWorker(before, name));
 
   say(`\nRemove ${item.label} (${origin})`);
-  say(`     Deletes ${CORE_SECRET_NAMES.join(" and ")} from the Worker. Until they are back the`);
+  say(`     Deletes ${names.join(", ")} from the ${target.worker} Worker. Until they are back the`);
   say("     Worker refuses every request (HTTP 500): nobody can sign in, the admin pages, MCP and");
   say("     this CLI's signed door are down, and every browser session stops working.");
   if (options.keepVault) {
-    say(`     --keep-vault: NodeWarden keeps both values; \`${CORE_SYNC_COMMAND}\` restores them`);
+    say(
+      `     --keep-vault: NodeWarden keeps both values; \`${targetCmd(CORE_SYNC_COMMAND)}\` restores them`,
+    );
     say("     unchanged, so sessions, signing keys and OAuth tokens keep working afterwards.");
   } else {
-    say(`     NodeWarden's copies go to its Trash. \`${CORE_SETUP_COMMAND}\` then makes a NEW`);
+    say(
+      `     NodeWarden's copies (${vaultFolder}) go to its Trash. \`${targetCmd(CORE_SETUP_COMMAND)}\` then makes a NEW`,
+    );
     say("     BETTER_AUTH_SECRET and asks for ADMIN_EMAILS. A new secret means:");
     for (const effect of NEW_SECRET_EFFECTS) {
       sayBullet(effect);
     }
     say("     For a quick teardown test, add --keep-vault instead.");
   }
-  say("     Don't run `bun run deploy` before restoring: Void's deploy creates a random");
+  if (fromProfile.length > 0) {
+    say(
+      `     ${fromProfile.join(", ")} come from the ${target.fnoxProfile} fnox profile, not NodeWarden.`,
+    );
+  }
+  say(
+    `     Don't run \`${targetCmd("bun run deploy")}\` before restoring: Void's deploy creates a random`,
+  );
   say("     BETTER_AUTH_SECRET when the Worker has none (NodeWarden's would no longer match).");
-  if (present.length === 0) {
+  if ("gone" in listed) {
+    say(`--   ${listed.gone}`);
+  } else if (present.length === 0) {
     say("--   neither is on the Worker right now");
   }
   if (!options.yes) {
-    const answer = readLine(`     Type the production host (${REMY_ID_PRIMARY_HOST}) to confirm: `);
-    if (answer !== REMY_ID_PRIMARY_HOST) {
+    const answer = readLine(`     Type the ${target.name} host (${target.host}) to confirm: `);
+    if (answer !== target.host) {
       stop("Cancelled: nothing removed.");
     }
   }
 
-  // ADMIN_EMAILS first: if the second delete fails, users can still sign in (only admins can't).
-  for (const name of [...CORE_SECRET_NAMES].reverse()) {
-    deleteSecret(name);
+  // Profile values, then ADMIN_EMAILS: if the last delete fails, users can still sign in (only
+  // admins can't).
+  if ("names" in listed) {
+    for (const name of [...fromProfile, ...[...CORE_SECRET_NAMES].reverse()]) {
+      deleteSecret(name);
+    }
   }
   if (!options.keepVault) {
     for (const name of CORE_SECRET_NAMES) {
-      const result = await vaultRemove(name, REMY_ID_VAULT_FOLDER);
+      const result = await vaultRemove(name, vaultFolder);
       if (result === "absent") {
         say(`--   ${name} was not in NodeWarden`);
       } else if (result === "unavailable") {
         say(
-          `warn this Mac's vault tooling has no vault:remove task yet: remove ${name} from NodeWarden (${REMY_ID_VAULT_FOLDER}) in the web vault`,
+          `warn this Mac's vault tooling has no vault:remove task yet: remove ${name} from NodeWarden (${vaultFolder}) in the web vault`,
         );
       }
     }
   }
 
   // Prove it fails closed: the live Worker must stop serving (5xx), not run with a default secret.
-  const down = await waitForHealth((status) => status !== null && status >= 500);
-  if (down.ok) {
+  const down =
+    "gone" in listed
+      ? { ok: false, status: null, gone: true }
+      : { ...(await waitForHealth((status) => status !== null && status >= 500)), gone: false };
+  if (down.gone) {
+    // Nothing serves there: nothing to prove.
+  } else if (down.ok) {
     say(
       `ok   live ${origin}: refuses requests (HTTP ${down.status}) without BETTER_AUTH_SECRET: fails closed`,
     );
   } else {
     say(
-      `warn live ${origin}/health still answers HTTP ${down.status ?? "?"}; check again with: bun run doctor`,
+      `warn live ${origin}/health still answers HTTP ${down.status ?? "?"}; check again with: ${targetCmd("bun run doctor")}`,
     );
   }
 
-  say(`\nTo set it up again: ${options.keepVault ? CORE_SYNC_COMMAND : CORE_SETUP_COMMAND}`);
+  say(
+    `\nTo set it up again: ${targetCmd(options.keepVault ? CORE_SYNC_COMMAND : CORE_SETUP_COMMAND)}`,
+  );
   if (!options.keepVault) {
     say(
-      `     (or restore both items from NodeWarden's Trash in the web vault, then ${CORE_SYNC_COMMAND})`,
+      `     (or restore both items from NodeWarden's Trash in the web vault, then ${targetCmd(CORE_SYNC_COMMAND)})`,
     );
   }
 }

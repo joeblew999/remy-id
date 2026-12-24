@@ -1,15 +1,16 @@
 // Live smoke test for remy-id (`bun run smoke`, after every deploy): /health, OIDC discovery, the
 // public config, pages, the typed oRPC client, the closed doors (provider ID-token sign-in,
 // Better Auth's own account endpoints, account procedures without a session) and the MCP lock.
-// REMY_ID_URL points it at a local dev server.
+// On the target the runner picked (`bun run smoke -- --target staging`; cli/target.ts); REMY_ID_URL
+// points it at a local dev server instead.
 import { z } from "zod";
 import { MCP_TOOL_NAMES } from "../src/lib/mcp-tools";
 import { createRpcClient } from "../src/lib/rpc-client";
-import { REMY_ID_PRIMARY_HOST } from "../src/lib/setup-spec";
-import { say } from "./_lib";
+import { cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
 import { readLiveConfig } from "./live-config";
 
-const base = process.env.REMY_ID_URL ?? `https://${REMY_ID_PRIMARY_HOST}`;
+const base = remyIdOrigin();
+say(`Smoke: ${base}`);
 
 const OidcMetadataSchema = z.object({
   issuer: z.string().min(1),
@@ -197,6 +198,15 @@ if (!prmRes.ok) {
   throw new Error(`/.well-known/oauth-protected-resource failed: ${prmRes.status}`);
 }
 const prm = await readJson(prmRes, ProtectedResourceSchema, "Invalid protected resource metadata");
+// A deployed target names its own /api/mcp and issuer (staging's on staging, never production's).
+const site = cliSite();
+if (isDeployedTarget(base)) {
+  if (prm.resource !== site.mcpUrl || prm.authorization_servers[0] !== site.issuer) {
+    throw new Error(
+      `/.well-known/oauth-protected-resource names ${prm.resource} (issuer ${prm.authorization_servers[0]}), not ${site.target.name}'s ${site.mcpUrl} (issuer ${site.issuer})`,
+    );
+  }
+}
 say(`OK /.well-known/oauth-protected-resource: ${prm.resource}`);
 
 const mcpRes = await fetch(`${base}/api/mcp`, {
@@ -218,6 +228,9 @@ if (mcpRes.status !== 401) {
 const wwwAuth = mcpRes.headers.get("www-authenticate") ?? "";
 if (!wwwAuth.includes("resource_metadata=")) {
   throw new Error(`/api/mcp 401 missing WWW-Authenticate resource_metadata header: ${wwwAuth}`);
+}
+if (isDeployedTarget(base) && !wwwAuth.includes(`resource_metadata="${site.mcpMetadataUrl}"`)) {
+  throw new Error(`/api/mcp 401 must point at ${site.mcpMetadataUrl}: ${wwwAuth}`);
 }
 if (!wwwAuth.includes("scope=")) {
   throw new Error(`/api/mcp 401 must name the scopes to ask for (scope=): ${wwwAuth}`);

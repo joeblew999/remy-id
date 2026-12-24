@@ -62,7 +62,7 @@ function platformsLine(app: AppItem): string {
       app.ios ? `iPhone ${app.ios.bundleId}${app.ios.apple ? " · Sign in with Apple" : ""}` : null,
       app.android ? `Android ${app.android.packageName}` : null,
       app.desktop ? `Desktop${app.desktop.loopback ? " · loopback" : ""}` : null,
-    ]) || "No platforms yet"
+    ]) || "No platforms added yet"
   );
 }
 
@@ -117,7 +117,7 @@ function AddAppForm({
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor="app-id" className="text-sm font-medium">
-              App id
+              App ID
             </label>
             <input
               id="app-id"
@@ -129,7 +129,7 @@ function AddAppForm({
               aria-describedby="app-id-hint"
             />
             <p id="app-id-hint" className="text-xs text-muted-foreground">
-              Lowercase; the app&apos;s client becomes{" "}
+              Lowercase letters, digits and hyphens. The app&apos;s OAuth client will be{" "}
               <code className="font-mono">{`${id || "<id>"}-app`}</code>.
             </p>
           </div>
@@ -148,7 +148,7 @@ function AddAppForm({
           </div>
           <div className="space-y-1.5">
             <label htmlFor="app-bundle" className="text-sm font-medium">
-              iPhone bundle id <span className="font-normal text-muted-foreground">(optional)</span>
+              iPhone bundle ID <span className="font-normal text-muted-foreground">(optional)</span>
             </label>
             <input
               id="app-bundle"
@@ -160,7 +160,8 @@ function AddAppForm({
           </div>
           <div className="space-y-1.5">
             <label htmlFor="app-package" className="text-sm font-medium">
-              Android package <span className="font-normal text-muted-foreground">(optional)</span>
+              Android package name{" "}
+              <span className="font-normal text-muted-foreground">(optional)</span>
             </label>
             <input
               id="app-package"
@@ -182,7 +183,7 @@ function AddAppForm({
             />
             <span>
               Native Sign in with Apple on iPhone{" "}
-              <span className="text-muted-foreground">(the default; needs the bundle id)</span>
+              <span className="text-muted-foreground">(on by default; requires the bundle ID)</span>
             </span>
           </label>
           <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -193,19 +194,19 @@ function AddAppForm({
               onChange={(e) => setLoopback(e.target.checked)}
             />
             <span>
-              Desktop may sign in through http://127.0.0.1{" "}
-              <span className="text-muted-foreground">(otherwise the deep link only)</span>
+              Allow the desktop app to sign in through http://127.0.0.1{" "}
+              <span className="text-muted-foreground">(otherwise it uses the deep link only)</span>
             </span>
           </label>
         </div>
         <p className="text-xs text-muted-foreground">
-          App ids are not final yet: use placeholders. Changing one later is Remove, then Add. A web
-          client for the app is registered on OAuth clients.
+          App IDs are not final yet, so placeholders are fine. To change an ID later, remove the app
+          and add it again. Register the app&apos;s web client on the OAuth clients page.
         </p>
         <FeedbackNotice feedback={feedback.at("add")} onDismiss={feedback.clear} />
         <div className="flex items-center gap-2">
           <Button type="submit" disabled={busy}>
-            {busy ? "Adding..." : capabilityLabel("apps.add")}
+            {busy ? "Adding…" : capabilityLabel("apps.add")}
           </Button>
           <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
@@ -228,7 +229,7 @@ function OutcomeCard({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () =
       {outcome.webClientSecret ? (
         <div className="space-y-1.5">
           <p className="text-xs text-amber-700">
-            The web client&apos;s secret, shown only now: put it in the app&apos;s Worker.
+            The web client&apos;s secret is shown only once. Add it to the app&apos;s Worker now.
           </p>
           <CopyField label="Client secret" value={outcome.webClientSecret} />
         </div>
@@ -236,8 +237,8 @@ function OutcomeCard({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () =
       {outcome.resource ? (
         <div className="space-y-1.5">
           <p className="text-xs text-muted-foreground">
-            The app&apos;s API checks access tokens against Remy ID&apos;s JWKS with this as{" "}
-            <code className="font-mono">aud</code> (clients/README.md):
+            The app&apos;s API checks access tokens against Remy ID&apos;s JWKS, with this value as
+            the <code className="font-mono">aud</code> claim (see clients/README.md):
           </p>
           <CopyField label="Resource" value={outcome.resource} />
         </div>
@@ -245,8 +246,8 @@ function OutcomeCard({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () =
       {outcome.tauriConf ? (
         <div className="space-y-1.5">
           <p className="text-xs text-muted-foreground">
-            The app&apos;s <code className="font-mono">tauri.conf.json</code> plugins block
-            (clients/README.md):
+            The plugins block for the app&apos;s <code className="font-mono">tauri.conf.json</code>{" "}
+            (see clients/README.md):
           </p>
           <pre className="overflow-x-auto rounded-md border border-input bg-muted/40 p-3 font-mono text-xs">
             {outcome.tauriConf}
@@ -255,7 +256,7 @@ function OutcomeCard({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () =
       ) : null}
       {outcome.steps.length > 0 ? (
         <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">What is left outside Remy ID:</p>
+          <p className="text-xs text-muted-foreground">Remaining steps outside Remy ID:</p>
           <StepList steps={outcome.steps} />
         </div>
       ) : null}
@@ -286,7 +287,7 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
       const grants = result.appleGrants;
       setOutcome({
         appId: result.id,
-        title: `${result.name} removed${grants.deleted ? ` · Apple: ${grants.revoked} revoked${grants.failed ? `, ${grants.failed} retried for 24h` : ""}` : ""}`,
+        title: `${result.name} removed${grants.deleted ? ` · Apple tokens: ${grants.revoked} revoked${grants.failed ? `, ${grants.failed} to be retried for up to 24 hours` : ""}` : ""}`,
         steps: result.steps,
         tauriConf: null,
         resource: null,
@@ -334,7 +335,7 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
         <SummaryLine
           items={[
             { value: apps.length, label: apps.length === 1 ? "app" : "apps" },
-            { value: withProblems, label: "need a look" },
+            { value: withProblems, label: "need attention" },
           ]}
         />
       ) : null}
@@ -357,7 +358,7 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
                       <span className="font-mono text-xs text-muted-foreground">{app.id}</span>
                       {app.problems.length > 0 ? (
                         <Badge variant="secondary" className="text-amber-700">
-                          Needs a look
+                          Needs attention
                         </Badge>
                       ) : null}
                     </div>
@@ -386,10 +387,10 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
                         label={capabilityLabel("apps.remove")}
                         disabled={enabled.length > 0}
                         question={`Remove ${app.name}?`}
-                        effect="Deletes its clients (everyone is signed out of it), its phone identities and the Apple tokens people got through it (revoked at Apple). The console steps to undo come next."
+                        effect="Deletes the app's OAuth clients, its phone identities and the Apple tokens issued through it. Everyone is signed out of the app, and the Apple tokens are revoked at Apple. The steps to undo its console setup are shown next."
                         confirmText={app.id}
                         confirmLabel={capabilityLabel("apps.remove")}
-                        busyLabel="Removing..."
+                        busyLabel="Removing…"
                         onConfirm={() => remove(app)}
                       />
                     ) : null}
@@ -397,7 +398,7 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
                 </div>
                 {enabled.length > 0 && can(viewer, "apps:remove") ? (
                   <p className="text-xs text-muted-foreground">
-                    {`To remove it, disable ${enabled.map((c) => c.clientId).join(" and ")} on OAuth clients first.`}
+                    {`To remove this app, first disable ${enabled.map((c) => c.clientId).join(" and ")} on the OAuth clients page.`}
                   </p>
                 ) : null}
                 {result ? (
@@ -418,8 +419,9 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
         </ListCard>
       ) : (
         <EmptyState>
-          No apps yet. Add one (a placeholder id is fine) to let its phone and desktop builds sign
-          in with the system sheet and, on iPhone, native Sign in with Apple.
+          No apps have been added yet. Add an app (a placeholder ID is fine) so its phone and
+          desktop builds can sign in through the system sheet and, on iPhone, with native Sign in
+          with Apple.
         </EmptyState>
       )}
     </AdminLayout>

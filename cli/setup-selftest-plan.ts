@@ -1,6 +1,7 @@
 // What `bun run setup:selftest` (cli/setup-selftest.ts) does with each setup item. No I/O here, so
 // the safety rules are unit-tested (tests/setup-selftest.test.ts):
-//   - production only with an explicit --production, local only against a non-production origin;
+//   - the deployed target (production, or staging with `--target staging`) only with an explicit
+//     --live, a local dev server only without it;
 //   - provider items only ever take the gentle loop: Worker secrets go, the provider side (Google
 //     OAuth client, Apple Services ID/key, Turnstile widget) and NodeWarden's copy stay, and
 //     `-- --sync` puts the same values back. The selftest never deletes anything at a provider;
@@ -42,7 +43,13 @@ export function isSkip(entry: SelftestEntry): entry is SelftestSkip {
 }
 
 export interface SelftestFlags {
-  production: boolean;
+  /** Run against the deployed target the runner picked (production or staging), not a dev server. */
+  live: boolean;
+  /**
+   * The whole cycle on a non-production target: remove-all, the nothing-left check, the walk from
+   * nothing, smoke (cli/setup-selftest.ts fromNothing).
+   */
+  fromNothing: boolean;
   yes: boolean;
   json: boolean;
   includeCoreSecrets: boolean;
@@ -73,12 +80,13 @@ const SYNC_SCRIPTS: Partial<Record<SetupItemId, string>> = {
 };
 
 export const SELFTEST_USAGE =
-  "Usage: bun run setup:selftest [-- --production [--yes] [--include-core-secrets]] [--only <items>] [--json]";
+  "Usage: bun run setup:selftest [-- --live [--yes] [--include-core-secrets]] [--only <items>] [--json] [--target staging]\n       bun run setup:selftest -- --from-nothing --target staging [--yes] [--admin <emails>] [--with google,apple]";
 
 /** Parses the selftest's flags; unknown flags are an error (a typo must not change the target). */
 export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | { error: string } {
   const flags: SelftestFlags = {
-    production: false,
+    live: false,
+    fromNothing: false,
     yes: false,
     json: false,
     includeCoreSecrets: false,
@@ -88,8 +96,13 @@ export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | 
     const arg = argv[i];
     if (arg === "--") {
       continue;
-    } else if (arg === "--production") {
-      flags.production = true;
+    } else if (arg === "--live") {
+      flags.live = true;
+    } else if (arg === "--from-nothing") {
+      flags.fromNothing = true;
+    } else if (flags.fromNothing && (arg === "--admin" || arg === "--with")) {
+      // The walk's own flags, handed to it as they are.
+      i++;
     } else if (arg === "--yes") {
       flags.yes = true;
     } else if (arg === "--json") {
@@ -115,23 +128,29 @@ export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | 
       return { error: `Unknown flag: ${arg}\n${SELFTEST_USAGE}` };
     }
   }
-  if (flags.includeCoreSecrets && !flags.production) {
-    return { error: "--include-core-secrets only applies with --production" };
+  if (flags.includeCoreSecrets && !flags.live) {
+    return { error: "--include-core-secrets only applies with --live" };
+  }
+  if (flags.fromNothing && (flags.live || flags.only || flags.includeCoreSecrets || flags.json)) {
+    return {
+      error: "--from-nothing runs the whole cycle: it takes only --yes, --admin and --with",
+    };
   }
   return flags;
 }
 
-/** Refuses a run whose flags and origin disagree, so production is never hit by accident. */
+/** Refuses a run whose flags and origin disagree, so a deployed target is never hit by accident. */
 export function targetError(
-  flags: Pick<SelftestFlags, "production">,
+  flags: Pick<SelftestFlags, "live">,
   origin: string,
-  originIsProduction: boolean,
+  originIsDeployed: boolean,
+  targetName: string,
 ): string | null {
-  if (originIsProduction && !flags.production) {
-    return `This would run against production (${origin}). Pass --production to do that, or set REMY_ID_URL=http://localhost:5174 for the local dev server.`;
+  if (originIsDeployed && !flags.live) {
+    return `This would run against ${targetName} (${origin}). Pass --live to do that, or set REMY_ID_URL=http://localhost:5174 for the local dev server.`;
   }
-  if (!originIsProduction && flags.production) {
-    return `--production, but REMY_ID_URL points at ${origin}: unset REMY_ID_URL to target production.`;
+  if (!originIsDeployed && flags.live) {
+    return `--live, but REMY_ID_URL points at ${origin}: unset REMY_ID_URL to run on ${targetName}.`;
   }
   return null;
 }
@@ -143,7 +162,7 @@ function setupArg(id: SetupItemId): string {
 
 /** What the selftest does with each item, in run order (core secrets last: they take the Worker down). */
 export function planSelftest(
-  flags: Pick<SelftestFlags, "production" | "includeCoreSecrets" | "only">,
+  flags: Pick<SelftestFlags, "live" | "includeCoreSecrets" | "only">,
 ): Array<SelftestEntry> {
   const ids = [
     ...SETUP_ITEMS.map((item) => item.id).filter((id) => id !== "core-secrets"),
@@ -162,11 +181,11 @@ export function planSelftest(
         restoreCommand: item.command ?? `bun run setup ${arg}`,
       };
     }
-    if (!flags.production) {
+    if (!flags.live) {
       return {
         id,
         label: item.label,
-        skip: "production only (Worker secrets + NodeWarden): run with --production",
+        skip: "deployed target only (Worker secrets + NodeWarden): run with --live",
       };
     }
     if (id === "core-secrets" && !flags.includeCoreSecrets) {

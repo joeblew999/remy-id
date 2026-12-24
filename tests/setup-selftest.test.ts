@@ -1,4 +1,4 @@
-// `bun run setup:selftest` safety rules (cli/setup-selftest-plan.ts): production only on purpose,
+// `bun run setup:selftest` safety rules (cli/setup-selftest-plan.ts): a deployed target only on purpose,
 // never a provider-side deletion, core secrets only when asked, and every item it runs has a way
 // back. Plus the Turnstile siteverify verdicts the doctor, removal and selftest rely on.
 import { describe, expect, it } from "vite-plus/test";
@@ -13,8 +13,8 @@ import type { SelftestStep } from "../cli/setup-selftest-plan";
 import { classifyTurnstileSiteverify } from "../cli/turnstile";
 import { SETUP_ITEMS, setupItem } from "../src/lib/setup-checklist";
 
-const PROD = { production: true, includeCoreSecrets: false, only: null } as const;
-const LOCAL = { production: false, includeCoreSecrets: false, only: null } as const;
+const PROD = { live: true, includeCoreSecrets: false, only: null } as const;
+const LOCAL = { live: false, includeCoreSecrets: false, only: null } as const;
 
 function steps(entries: ReturnType<typeof planSelftest>): Array<SelftestStep> {
   return entries.filter((entry): entry is SelftestStep => !isSkip(entry));
@@ -32,7 +32,7 @@ describe("setup selftest plan", () => {
     expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp"]);
     for (const entry of plan.filter(isSkip)) {
       expect(setupItem(entry.id).removeVia).toBe("terminal");
-      expect(entry.skip).toContain("--production");
+      expect(entry.skip).toContain("--live");
     }
   });
 
@@ -82,7 +82,7 @@ describe("setup selftest plan", () => {
   });
 
   it("--only limits the run and accepts `secrets` for core secrets", () => {
-    const flags = parseSelftestArgs(["--production", "--only", "secrets,turnstile"]);
+    const flags = parseSelftestArgs(["--live", "--only", "secrets,turnstile"]);
     expect("error" in flags).toBe(false);
     if (!("error" in flags)) {
       expect(planSelftest(flags).map((entry) => entry.id)).toEqual(["turnstile", "core-secrets"]);
@@ -93,23 +93,33 @@ describe("setup selftest plan", () => {
 
 describe("setup selftest flags and target", () => {
   it("parses flags (after bun's --) and rejects unknown ones", () => {
-    expect(parseSelftestArgs(["--", "--production", "--yes", "--json"])).toEqual({
-      production: true,
+    expect(parseSelftestArgs(["--", "--live", "--yes", "--json"])).toEqual({
+      live: true,
+      fromNothing: false,
       yes: true,
       json: true,
       includeCoreSecrets: false,
       only: null,
     });
-    expect(parseSelftestArgs(["--prodution"])).toHaveProperty("error");
+    expect(parseSelftestArgs(["--production"])).toHaveProperty("error");
     expect(parseSelftestArgs(["--include-core-secrets"])).toHaveProperty("error");
   });
 
-  it("touches production only with --production, and never with a local REMY_ID_URL", () => {
+  it("--from-nothing is the whole cycle: it takes only --yes, --admin and --with", () => {
+    expect(
+      parseSelftestArgs(["--", "--from-nothing", "--yes", "--admin", "a@b.co", "--with", "none"]),
+    ).toMatchObject({ fromNothing: true, yes: true, live: false });
+    expect(parseSelftestArgs(["--from-nothing", "--live"])).toHaveProperty("error");
+    expect(parseSelftestArgs(["--from-nothing", "--only", "mcp"])).toHaveProperty("error");
+  });
+
+  it("touches a deployed target only with --live, and never with a local REMY_ID_URL", () => {
     const prod = "https://remy-id.ubuntusoftware.net";
-    expect(targetError({ production: false }, prod, true)).toContain("--production");
-    expect(targetError({ production: true }, prod, true)).toBeNull();
-    expect(targetError({ production: false }, "http://localhost:5174", false)).toBeNull();
-    expect(targetError({ production: true }, "http://localhost:5174", false)).toContain(
+    expect(targetError({ live: false }, prod, true, "production")).toContain("--live");
+    expect(targetError({ live: false }, prod, true, "production")).toContain("production");
+    expect(targetError({ live: true }, prod, true, "production")).toBeNull();
+    expect(targetError({ live: false }, "http://localhost:5174", false, "staging")).toBeNull();
+    expect(targetError({ live: true }, "http://localhost:5174", false, "staging")).toContain(
       "REMY_ID_URL",
     );
   });

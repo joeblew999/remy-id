@@ -10,19 +10,16 @@
 import { DOCTOR_COMMAND, removeCommand, setupItem } from "./setup-checklist";
 import type { SetupItemId } from "./setup-checklist";
 import {
-  REMY_ID_APPLE_NOTIFICATIONS_URL,
   REMY_ID_APP_NAME,
-  REMY_ID_CLIENT_NAME,
-  REMY_ID_HOME_URL,
-  REMY_ID_ORIGINS,
   REMY_ID_PRIVACY_URL,
-  REMY_ID_VAULT_FOLDER,
   authorizedDomains,
   parseGcpProjectNumber,
   providerDomains,
   providerRedirectUris,
   providerSecretNames,
+  siteCommand,
 } from "./setup-spec";
+import type { RemyIdSite } from "./setup-spec";
 
 export interface GuideField {
   label: string;
@@ -43,8 +40,11 @@ export interface GuideStep {
   kind: "browser" | "save" | "remove";
 }
 
-/** Default Google Cloud project ID for Remy ID (Google may append digits when creating it). */
-export const GOOGLE_PROJECT_ID_DEFAULT = REMY_ID_CLIENT_NAME;
+/**
+ * Default Google Cloud project ID for Remy ID (Google may append digits when creating it). One
+ * project for every target; each target has an OAuth client of its own, named after its Worker.
+ */
+export const GOOGLE_PROJECT_ID_DEFAULT = "remy-id";
 /** Days Google keeps a deleted OAuth client under "Restore deleted OAuth clients". */
 export const GOOGLE_RESTORE_DAYS = 30;
 /** Name of the Sign in with Apple key the Apple guide creates (and the removal guide revokes). */
@@ -67,6 +67,7 @@ export function googleClientsUrl(opts: { projectId?: string; clientId?: string |
 }
 
 export function googleGuide(
+  site: RemyIdSite,
   opts: {
     projectId?: string;
     contactEmail?: string | null;
@@ -74,8 +75,8 @@ export function googleGuide(
 ): Array<GuideStep> {
   const project = encodeURIComponent(opts.projectId?.trim() || GOOGLE_PROJECT_ID_DEFAULT);
   const [idKey, secretKey] = providerSecretNames("google");
-  const origins = [...REMY_ID_ORIGINS];
-  const redirects = providerRedirectUris("google");
+  const origins = [...site.origins];
+  const redirects = providerRedirectUris("google", site);
   return [
     {
       id: "google-project",
@@ -107,9 +108,12 @@ export function googleGuide(
       actionLabel: "Open Branding",
       actionUrl: `https://console.cloud.google.com/auth/branding?project=${project}`,
       fields: [
-        { label: "Home page", value: REMY_ID_HOME_URL },
+        { label: "Home page", value: site.origin },
         { label: "Privacy policy", value: REMY_ID_PRIVACY_URL },
-        ...authorizedDomains().map((value, i) => ({ label: `Authorised domain ${i + 1}`, value })),
+        ...authorizedDomains(site).map((value, i) => ({
+          label: `Authorised domain ${i + 1}`,
+          value,
+        })),
       ],
       kind: "browser",
     },
@@ -121,7 +125,7 @@ export function googleGuide(
       actionLabel: "Create client",
       actionUrl: `https://console.cloud.google.com/auth/clients/create?project=${project}`,
       fields: [
-        { label: "Name", value: REMY_ID_CLIENT_NAME },
+        { label: "Name", value: site.clientName },
         ...origins.map((value, i) => ({ label: `JS origin ${i + 1}`, value })),
         ...redirects.map((value, i) => ({ label: `Redirect URI ${i + 1}`, value })),
       ],
@@ -130,12 +134,15 @@ export function googleGuide(
     {
       id: "google-save",
       title: "Save the Client ID and secret from the terminal",
-      description: `Google shows the client secret only once, in the "OAuth client created" dialog: click Download JSON there. Give the CLI that file (or paste the ID and secret): it stores ${idKey} and ${secretKey} in NodeWarden (${REMY_ID_VAULT_FOLDER}), syncs them to the Worker, and checks that Google accepts the redirect URI. Never paste secrets into the browser.`,
+      description: `Google shows the client secret only once, in the "OAuth client created" dialog: click Download JSON there. Give the CLI that file (or paste the ID and secret): it stores ${idKey} and ${secretKey} in NodeWarden (${site.vaultFolder}), syncs them to the Worker, and checks that Google accepts the redirect URI. Never paste secrets into the browser.`,
       actionLabel: null,
       actionUrl: null,
       fields: [
-        { label: "Run setup", value: `${setupItem("google").command} -- --wizard` },
-        { label: "Check", value: DOCTOR_COMMAND },
+        {
+          label: "Run setup",
+          value: siteCommand(site, `${setupItem("google").command} -- --wizard`),
+        },
+        { label: "Check", value: siteCommand(site, DOCTOR_COMMAND) },
       ],
       kind: "save",
     },
@@ -147,10 +154,10 @@ export function googleGuide(
  * team). Remy ID's own primary App ID groups everything: the Services ID (web), the key, and later
  * each app's App ID, so no app is special and one notification URL covers them all.
  */
-export function appleGuide(): Array<GuideStep> {
+export function appleGuide(site: RemyIdSite): Array<GuideStep> {
   const [idKey, teamKey, keyIdKey, privateKey] = providerSecretNames("apple");
-  const domains = providerDomains();
-  const redirects = providerRedirectUris("apple");
+  const domains = providerDomains(site);
+  const redirects = providerRedirectUris("apple", site);
   return [
     {
       id: "apple-app-id",
@@ -160,14 +167,14 @@ export function appleGuide(): Array<GuideStep> {
       actionUrl: APPLE_APP_IDS_URL,
       fields: [
         { label: "Description", value: REMY_ID_APP_NAME },
-        { label: "Server-to-Server Notification Endpoint", value: REMY_ID_APPLE_NOTIFICATIONS_URL },
+        { label: "Server-to-Server Notification Endpoint", value: site.appleNotificationsUrl },
       ],
       kind: "browser",
     },
     {
       id: "apple-service-id",
       title: "Register a Services ID",
-      description: `Add a Services ID for ${REMY_ID_APP_NAME} (its identifier must differ from the App ID, e.g. net.ubuntusoftware.remyid.web) and tick Sign in with Apple. Its identifier becomes ${idKey}.`,
+      description: `Add a Services ID for ${REMY_ID_APP_NAME} (its identifier must differ from the App ID, for example net.ubuntusoftware.remyid.web) and tick Sign in with Apple. Its identifier becomes ${idKey}.`,
       actionLabel: "Services IDs",
       actionUrl: APPLE_SERVICES_IDS_URL,
       fields: [{ label: "Description", value: REMY_ID_APP_NAME }],
@@ -199,12 +206,15 @@ export function appleGuide(): Array<GuideStep> {
     {
       id: "apple-save",
       title: "Import the key from the terminal",
-      description: `The CLI asks for the Team ID, Key ID, the .p8 file and the Services ID, checks them (it shows only the key's thumbprint), stores ${idKey}, ${teamKey}, ${keyIdKey} and ${privateKey} in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker, and asks Apple whether it accepts them. There is no client secret to rotate: Remy ID mints short-lived ones from the key.`,
+      description: `The CLI asks for the Team ID, Key ID, the .p8 file and the Services ID, checks them (it shows only the key's thumbprint), stores ${idKey}, ${teamKey}, ${keyIdKey} and ${privateKey} in NodeWarden (${site.vaultFolder}) and on the Worker, and asks Apple whether it accepts them. There is no client secret to rotate: Remy ID mints short-lived ones from the key.`,
       actionLabel: null,
       actionUrl: null,
       fields: [
-        { label: "Run setup", value: `${setupItem("apple").command} -- --wizard` },
-        { label: "Check", value: DOCTOR_COMMAND },
+        {
+          label: "Run setup",
+          value: siteCommand(site, `${setupItem("apple").command} -- --wizard`),
+        },
+        { label: "Check", value: siteCommand(site, DOCTOR_COMMAND) },
       ],
       kind: "save",
     },
@@ -216,7 +226,8 @@ export function appleGuide(): Array<GuideStep> {
 // so removal works like setup: browser steps for a person or an agent signed in to the console,
 // then the terminal, which confirms with the provider where it can and removes the secrets.
 
-function removeStep(id: SetupItemId, description: string): GuideStep {
+function removeStep(site: RemyIdSite, id: SetupItemId, description: string): GuideStep {
+  const remove = removeCommand(id);
   return {
     id: `${id}-remove`,
     title: "Remove the secrets from the terminal",
@@ -224,8 +235,8 @@ function removeStep(id: SetupItemId, description: string): GuideStep {
     actionLabel: null,
     actionUrl: null,
     fields: [
-      { label: "Run", value: removeCommand(id) ?? "" },
-      { label: "Check", value: DOCTOR_COMMAND },
+      { label: "Run", value: remove ? siteCommand(site, remove) : "" },
+      { label: "Check", value: siteCommand(site, DOCTOR_COMMAND) },
     ],
     kind: "remove",
   };
@@ -233,6 +244,7 @@ function removeStep(id: SetupItemId, description: string): GuideStep {
 
 /** Deletes the Web client the Google guide created. `clientId`: the one to delete, when known. */
 export function googleRemovalGuide(
+  site: RemyIdSite,
   opts: { projectId?: string; clientId?: string | null } = {},
 ): Array<GuideStep> {
   const [idKey, secretKey] = providerSecretNames("google");
@@ -241,24 +253,28 @@ export function googleRemovalGuide(
     {
       id: "google-delete-client",
       title: "Delete the OAuth client in Google Cloud",
-      description: `On Clients, find the ${REMY_ID_CLIENT_NAME} client${clientId ? " with this Client ID" : ""}, click its Delete icon (the bin under Actions), click Delete, type DELETE when asked and click Delete again. Google keeps it under Restore deleted OAuth clients for about ${GOOGLE_RESTORE_DAYS} days. The project and Google Auth Platform (branding, audience) stay: setting up again reuses them.`,
+      description: `On Clients, find the ${site.clientName} client${clientId ? " with this Client ID" : ""}, click its Delete icon (the bin under Actions), click Delete, type DELETE when asked and click Delete again. Google keeps it under Restore deleted OAuth clients for about ${GOOGLE_RESTORE_DAYS} days. The project and Google Auth Platform (branding, audience) stay: setting up again reuses them.`,
       actionLabel: "Open Clients",
       actionUrl: googleClientsUrl({ projectId: opts.projectId, clientId }),
       fields: [
-        { label: "Name", value: REMY_ID_CLIENT_NAME },
+        { label: "Name", value: site.clientName },
         ...(clientId ? [{ label: "Client ID", value: clientId }] : []),
       ],
       kind: "browser",
     },
     removeStep(
+      site,
       "google",
-      `The CLI walks the step above (and skips it if Google already reports the client deleted), asks Google until it refuses the client, then removes ${idKey} and ${secretKey} from the Worker and NodeWarden (${REMY_ID_VAULT_FOLDER}).`,
+      `The CLI guides you through the step above (and skips it if Google already reports the client as deleted), checks with Google until it refuses the client, then removes ${idKey} and ${secretKey} from the Worker and NodeWarden (${site.vaultFolder}).`,
     ),
   ];
 }
 
 /** Removes what the Apple guide created: the Services ID, the key, and the primary App ID's Sign in with Apple. */
-export function appleRemovalGuide(opts: { servicesId?: string | null } = {}): Array<GuideStep> {
+export function appleRemovalGuide(
+  site: RemyIdSite,
+  opts: { servicesId?: string | null } = {},
+): Array<GuideStep> {
   const servicesId = opts.servicesId?.trim() || null;
   return [
     {
@@ -293,8 +309,9 @@ export function appleRemovalGuide(opts: { servicesId?: string | null } = {}): Ar
       kind: "browser",
     },
     removeStep(
+      site,
       "apple",
-      `The CLI walks the steps above, asks Apple until it refuses the Services ID, then removes the Services ID, Team ID, Key ID and key from the Worker and NodeWarden (${REMY_ID_VAULT_FOLDER}). Apps added with Sign in with Apple stay registered (bun run setup app list) until removed.`,
+      `The CLI guides you through the steps above, checks with Apple until it refuses the Services ID, then removes the Services ID, Team ID, Key ID and key from the Worker and NodeWarden (${site.vaultFolder}). Apps added with Sign in with Apple stay registered until you remove them; to list them, run \`${siteCommand(site, "bun run setup app list")}\`.`,
     ),
   ];
 }
@@ -305,14 +322,15 @@ export function appleRemovalGuide(opts: { servicesId?: string | null } = {}): Ar
  * `clientId`: the provider's client ID (Google client ID, Apple Services ID), when known.
  */
 export function removalGuide(
+  site: RemyIdSite,
   id: SetupItemId,
   opts: { clientId?: string | null } = {},
 ): Array<GuideStep> {
   if (id === "google") {
-    return googleRemovalGuide({ clientId: opts.clientId });
+    return googleRemovalGuide(site, { clientId: opts.clientId });
   }
   if (id === "apple") {
-    return appleRemovalGuide({ servicesId: opts.clientId });
+    return appleRemovalGuide(site, { servicesId: opts.clientId });
   }
   return [];
 }
@@ -371,16 +389,16 @@ export function classifyGoogleAuthorize(body: string): GoogleProbeResult {
 
 export function googleProbeWarning(result: GoogleProbeResult): string | null {
   if (result === "redirect_uri_mismatch") {
-    return "Google rejects the redirect URI (redirect_uri_mismatch): the client is not a Web application client with Remy ID's redirect URIs.";
+    return "Google refuses the redirect URI (redirect_uri_mismatch). Check that the client is a Web application client with Remy ID's redirect URIs.";
   }
   if (result === "invalid_client") {
-    return "Google does not recognise this client ID (invalid_client): it was deleted or belongs to another project.";
+    return "Google doesn't recognise this client ID (invalid_client). It may have been deleted or belong to another project: check the ID, or create a new client with the wizard.";
   }
   if (result === "deleted_client") {
-    return `Google says this OAuth client was deleted (deleted_client): restore it in Google Cloud (Clients → Restore deleted OAuth clients, within about ${GOOGLE_RESTORE_DAYS} days) or create a new one with the wizard.`;
+    return `Google says this OAuth client was deleted (deleted_client). Restore it in Google Cloud (Clients → Restore deleted OAuth clients, within about ${GOOGLE_RESTORE_DAYS} days), or create a new one with the wizard.`;
   }
   if (result === "unknown") {
-    return "Google returned an error for the sign-in request; open the client in Google Cloud and check its settings.";
+    return "Google returned an error for the sign-in request. Open the client in Google Cloud and check its settings.";
   }
   return null;
 }
@@ -448,7 +466,7 @@ export async function probeGoogleClientSecret(
 
 export function googleSecretWarning(result: GoogleSecretProbeResult): string | null {
   if (result === "invalid_client") {
-    return "Google rejects the client secret (invalid_client): sign-in would fail after the account chooser. Re-run the wizard with the client's current secret.";
+    return "Google refuses the client secret (invalid_client), so sign-in would fail after the account chooser. Run the wizard again with the client's current secret.";
   }
   if (result === "deleted_client") {
     return googleProbeWarning("deleted_client");

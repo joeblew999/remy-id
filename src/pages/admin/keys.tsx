@@ -50,7 +50,7 @@ export default function AdminKeysPage({ viewer, keys, loadError }: Props) {
       const stillSigning = data.keys.some((k) => k.id === keyId && k.signing);
       feedback.success(
         at,
-        `Scheduled ${KEY_RETIRE_GRACE_HOURS}h grace-period retirement for key ${keyId}.${stillSigning ? ` ${KEY_SIGNING_HINT}` : ""}`,
+        `Scheduled key ${keyId} to retire. It expires in ${KEY_RETIRE_GRACE_HOURS} hours.${stillSigning ? ` ${KEY_SIGNING_HINT}` : ""}`,
       );
     } catch (error_) {
       feedback.error(at, rpcErrorMessage(error_));
@@ -63,7 +63,7 @@ export default function AdminKeysPage({ viewer, keys, loadError }: Props) {
       await reload();
       feedback.success(
         "prune",
-        `Pruned ${data.pruned} expired signing ${data.pruned === 1 ? "key" : "keys"} from JWKS.`,
+        `Removed ${data.pruned} expired signing ${data.pruned === 1 ? "key" : "keys"} from JWKS.`,
       );
     } catch (error_) {
       feedback.error("prune", rpcErrorMessage(error_));
@@ -98,9 +98,9 @@ export default function AdminKeysPage({ viewer, keys, loadError }: Props) {
               align="end"
               icon={Trash2}
               label={`${capabilityLabel("keys.prune")} (${expiredCount})`}
-              question={`Delete ${expiredCount} expired ${expiredCount === 1 ? "key" : "keys"} from JWKS?`}
+              question={`Remove ${expiredCount} expired ${expiredCount === 1 ? "key" : "keys"} from JWKS?`}
               confirmLabel={capabilityLabel("keys.prune")}
-              busyLabel="Pruning..."
+              busyLabel="Removing…"
               disabled={!keys || expiredCount === 0}
               onConfirm={pruneExpired}
             />
@@ -146,9 +146,9 @@ export default function AdminKeysPage({ viewer, keys, loadError }: Props) {
                       icon={Archive}
                       label={capabilityLabel("keys.retire")}
                       question={`Retire key ${key.id.slice(0, 8)}…?`}
-                      effect={`It stays in JWKS for ${KEY_RETIRE_GRACE_HOURS} hours, then expires.${key.signing ? ` ${KEY_SIGNING_HINT}` : ""}`}
-                      confirmLabel="Retire"
-                      busyLabel="Retiring..."
+                      effect={`It expires in ${KEY_RETIRE_GRACE_HOURS} hours and stays in JWKS until then.${key.signing ? ` ${KEY_SIGNING_HINT}` : ""}`}
+                      confirmLabel="Retire key"
+                      busyLabel="Retiring…"
                       onConfirm={() => retireKey(key.id)}
                     />
                   ) : null}
@@ -159,7 +159,7 @@ export default function AdminKeysPage({ viewer, keys, loadError }: Props) {
           })}
         </ListCard>
       ) : (
-        <EmptyState>No signing keys found in JWKS yet.</EmptyState>
+        <EmptyState>No signing keys are published in JWKS yet.</EmptyState>
       )}
     </AdminLayout>
   );

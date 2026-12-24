@@ -28,6 +28,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp } from "void/testing";
 import type { TestApp } from "void/testing";
 import { DB_BOOKMARK_HEADER, memoryBookmarks } from "../src/lib/db-bookmark";
+import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { toBase64 } from "./_bytes";
 
@@ -533,4 +534,34 @@ describe("a local Remy ID (app.url: loopback http, as `vp dev` serves it)", () =
     });
     expect(response.status, errorLogs()).toBe(200);
   });
+});
+
+describe("each target's MCP metadata names its own address (siteForUrl, src/lib/setup-spec.ts)", () => {
+  // Staging's /.well-known/oauth-protected-resource once named production's /api/mcp.
+  for (const target of Object.values(DEPLOY_TARGETS)) {
+    it(`${target.name}: the protected resource metadata and the /api/mcp challenge`, async () => {
+      const origin = `https://${target.host}`;
+      const metadata = await app.fetch(`${origin}/.well-known/oauth-protected-resource`, {
+        redirect: "manual",
+      });
+      expect(metadata.status, errorLogs()).toBe(200);
+      expect(await metadata.json()).toMatchObject({
+        resource: `${origin}/api/mcp`,
+        authorization_servers: [`${origin}/api/auth`],
+      });
+      const mcp = await app.fetch(`${origin}/api/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+        redirect: "manual",
+      });
+      expect(mcp.status, errorLogs()).toBe(401);
+      expect(mcp.headers.get("www-authenticate")).toContain(
+        `resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+      );
+    });
+  }
 });

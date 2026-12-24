@@ -49,7 +49,7 @@ type OutcomeFilter = "all" | AuditOutcomeWord;
 const AREA = adminArea("audit");
 
 const CATEGORY_OPTIONS: ReadonlyArray<{ value: CategoryFilter; label: string }> = [
-  { value: "all", label: "All" },
+  { value: "all", label: "All categories" },
   ...AUDIT_CATEGORIES.map((c) => ({ value: c, label: AUDIT_CATEGORY_LABEL[c] })),
 ];
 const OUTCOME_OPTIONS: ReadonlyArray<{ value: OutcomeFilter; label: string }> = [
@@ -104,8 +104,8 @@ function NoticesToApps({ data, loadError }: { data: NoticeList | null; loadError
       />
       {total === 0 ? (
         <p className="text-xs text-muted-foreground">
-          None yet. Apps with an events URL are told when someone who used them is disabled, enabled
-          or deleted.
+          No notices have been sent yet. Apps with an events URL are notified when one of their
+          users is disabled, enabled or deleted.
         </p>
       ) : open.length === 0 ? null : (
         <ListCard>
@@ -121,9 +121,9 @@ function NoticesToApps({ data, loadError }: { data: NoticeList | null; loadError
                     plural(n.attempts, "attempt"),
                     n.lastError ?? (n.lastStatus ? `HTTP ${n.lastStatus}` : null),
                     n.nextAttemptAt
-                      ? `next try ${formatWhen(n.nextAttemptAt)} (retried for ${DELIVERY_RETRY_HOURS}h)`
+                      ? `Next attempt ${formatWhen(n.nextAttemptAt)} (retried for up to ${DELIVERY_RETRY_HOURS} hours)`
                       : null,
-                    `queued ${formatWhen(n.createdAt)}`,
+                    `Queued ${formatWhen(n.createdAt)}`,
                   ])}
                 </p>
               </div>
@@ -134,7 +134,7 @@ function NoticesToApps({ data, loadError }: { data: NoticeList | null; loadError
       {data.revocations.length > 0 ? (
         <>
           <p className="pt-2 text-xs text-muted-foreground">
-            {`Sign-in revokes a deletion could not finish yet (retried for ${DELIVERY_RETRY_HOURS}h, then given up and audited):`}
+            {`Sign-in revocations the provider has not yet accepted. Each is retried for up to ${DELIVERY_RETRY_HOURS} hours, then recorded in the audit log as a failure.`}
           </p>
           <ListCard>
             {data.revocations.map((r) => (
@@ -148,8 +148,8 @@ function NoticesToApps({ data, loadError }: { data: NoticeList | null; loadError
                     {metaLine([
                       plural(r.attempts, "attempt"),
                       r.lastError,
-                      `next try ${formatWhen(r.nextAttemptAt)}`,
-                      `deleted ${formatWhen(r.createdAt)}`,
+                      `Next attempt ${formatWhen(r.nextAttemptAt)}`,
+                      `Queued ${formatWhen(r.createdAt)}`,
                     ])}
                   </p>
                 </div>
@@ -206,7 +206,7 @@ export default function AdminAuditPage({
       const result = await rpc.audit.prune({ days: AUDIT_RETENTION_DAYS });
       feedback.success(
         "prune",
-        `Pruned ${plural(result.deleted, "audit event")} older than ${result.days} days.`,
+        `Deleted ${plural(result.deleted, "audit event")} older than ${result.days} days.`,
       );
       await reload();
     } catch (error_) {
@@ -241,7 +241,7 @@ export default function AdminAuditPage({
             <SummaryLine
               lead={
                 data.summary.total >= COUNT_CAP
-                  ? `Newest ${COUNT_CAP.toLocaleString("en-US")} of the last 24 hours:`
+                  ? `Last 24 hours (newest ${COUNT_CAP.toLocaleString("en-US")} events only):`
                   : "Last 24 hours:"
               }
               items={[
@@ -265,11 +265,11 @@ export default function AdminAuditPage({
             <ConfirmAction
               align="end"
               icon={Trash2}
-              label={`${capabilityLabel("audit.prune")} >${AUDIT_RETENTION_DAYS}d`}
+              label={`${capabilityLabel("audit.prune")} (over ${AUDIT_RETENTION_DAYS} days)`}
               question={`Delete audit events older than ${AUDIT_RETENTION_DAYS} days?`}
               effect="This can't be undone."
               confirmLabel={capabilityLabel("audit.prune")}
-              busyLabel="Pruning..."
+              busyLabel="Deleting…"
               disabled={!data}
               onConfirm={pruneOld}
             />
@@ -296,8 +296,8 @@ export default function AdminAuditPage({
           />
         </div>
         <SearchForm
-          label="Search audit events by exact actor or target, or the start of an action"
-          placeholder="Exact actor or target, or action start (auth.)..."
+          label="Search audit events by exact actor or target, or by the start of an action name (for example, auth.)"
+          placeholder="Actor, target, or start of an action…"
           value={searchInput}
           onChange={setSearchInput}
           onSubmit={() => setSearchQuery(searchInput.trim())}
@@ -315,8 +315,8 @@ export default function AdminAuditPage({
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground">
             {events.length < data.matched
-              ? `${events.length} of ${countText(data.matched)} events shown`
-              : `${plural(events.length, "event")} shown`}
+              ? `Showing ${events.length} of ${countText(data.matched)} events`
+              : `Showing ${plural(events.length, "event")}`}
           </p>
           {events.length > 0 ? (
             <ListCard busy={refreshing}>
@@ -362,7 +362,7 @@ export default function AdminAuditPage({
             <EmptyState>No audit events match the current filters.</EmptyState>
           )}
           <Pager
-            label="Audit pages"
+            label="Audit event pages"
             backHref={pageHref(pages.back)}
             nextHref={pageHref(pages.next)}
           />

@@ -7,12 +7,13 @@
 //   bun run admin clients list [--json]
 //   bun run admin audit list --outcome failure --url http://localhost:5174
 //
-// Target: --url, else REMY_ID_URL, else production. Session cookies are stored per origin in
+// Target: --url, else REMY_ID_URL, else the target the runner picked (production, or
+// `bun run admin -- … --target staging`; cli/target.ts). Session cookies are stored per origin in
 // REMY_ID_SESSION_FILE (default ~/.config/remy-id/cli-sessions.json, mode 600). REMY_ID_SESSION_COOKIE
 // overrides the stored cookie (e.g. pasted from a signed-in browser when Turnstile blocks CLI OTP).
-// With no session but BETTER_AUTH_SECRET in the environment (`fnox exec -- bun run admin …`), requests
-// are signed with it instead (src/lib/admin-signature.ts) and run as the first ADMIN_EMAILS entry:
-// no browser login needed, even where Turnstile blocks email codes.
+// With no session, requests are signed with the target's BETTER_AUTH_SECRET, which the runner hands
+// over through the target's fnox profile (src/lib/admin-signature.ts), and run as the first
+// ADMIN_EMAILS entry: no browser login needed, even where Turnstile blocks email codes.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,8 +21,7 @@ import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
 import { capabilityAccess } from "../src/lib/capability-access";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
-import { REMY_ID_PRIMARY_HOST } from "../src/lib/setup-spec";
-import { readLine, say, stop } from "./_lib";
+import { readLine, remyIdOrigin, say, stop } from "./_lib";
 import { ADMIN_CLI_ACTIONS, isUsageError } from "./admin-commands";
 
 const LOGIN_COMMAND = "bun run admin login --email <you@example.com>";
@@ -50,11 +50,7 @@ function parseArgv(argv: Array<string>) {
 }
 
 const { positionals, flags } = parseArgv(process.argv.slice(2));
-const baseUrl = (
-  flags.get("url")?.at(-1) ??
-  process.env.REMY_ID_URL ??
-  `https://${REMY_ID_PRIMARY_HOST}`
-).replace(/\/$/, "");
+const baseUrl = (flags.get("url")?.at(-1) ?? remyIdOrigin()).replace(/\/$/, "");
 const origin = new URL(baseUrl).origin;
 const sessionFile =
   process.env.REMY_ID_SESSION_FILE ?? join(homedir(), ".config", "remy-id", "cli-sessions.json");
@@ -110,7 +106,7 @@ function sessionCookie(): string | null {
 
 function printHelp() {
   say("Remy ID admin CLI — same capabilities, labels and data as the Web admin and MCP.");
-  say(`Target: ${origin}  (override with --url or REMY_ID_URL)\n`);
+  say(`Target: ${origin}  (-- --target staging for staging; --url for a local dev server)\n`);
   say("Session:");
   say(`  ${LOGIN_COMMAND}`);
   say("      Sign in with a 6-digit email code (same session + ADMIN_EMAILS check as the Web)");
@@ -273,7 +269,7 @@ async function main() {
     const problem = rpcAccessProblem(error);
     if (problem === "signed_out") {
       stop(
-        `Not signed in to ${origin}. Run: ${LOGIN_COMMAND}, or run through fnox (fnox exec -- bun run admin …) to sign requests with BETTER_AUTH_SECRET.`,
+        `Not signed in to ${origin}. Run: ${LOGIN_COMMAND}, or put BETTER_AUTH_SECRET in the target's NodeWarden folder (bun run admin signs requests with it).`,
       );
     }
     stop(rpcErrorMessage(error));

@@ -1,14 +1,15 @@
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
+import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
 import {
-  REMY_ID_ORIGINS,
   decodeJwtExp,
   hasNonEmptyStringProp,
   parseGcpProjectNumber,
   providerDomains,
   providerRedirectUris,
   providerSecretNames,
+  remyIdSite,
 } from "../src/lib/setup-spec";
 import {
   SETUP_ITEMS,
@@ -47,13 +48,15 @@ function removeNoteOf(id: string): string {
   return SETUP_ITEMS.find((i) => i.id === id)?.removeNote ?? "";
 }
 
+const SITE = remyIdSite(DEPLOY_TARGETS.production);
+
 describe("setup-spec SSOT", () => {
   it("builds Google and Apple callback URLs and domains from canonical origins", () => {
-    const google = providerRedirectUris("google");
-    const apple = providerRedirectUris("apple");
-    expect(google).toEqual(REMY_ID_ORIGINS.map((o) => `${o}/api/auth/callback/google`));
-    expect(apple).toEqual(REMY_ID_ORIGINS.map((o) => `${o}/api/auth/callback/apple`));
-    expect(providerDomains()).toEqual(REMY_ID_ORIGINS.map((o) => new URL(o).host));
+    const google = providerRedirectUris("google", SITE);
+    const apple = providerRedirectUris("apple", SITE);
+    expect(google).toEqual(SITE.origins.map((o) => `${o}/api/auth/callback/google`));
+    expect(apple).toEqual(SITE.origins.map((o) => `${o}/api/auth/callback/apple`));
+    expect(providerDomains(SITE)).toEqual(SITE.origins.map((o) => new URL(o).host));
     expect(providerSecretNames("google")).toEqual(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]);
     // Apple keeps the key, not a client secret (src/lib/apple.ts mints those).
     expect(providerSecretNames("apple")).toEqual([
@@ -174,7 +177,7 @@ describe("setup-checklist SSOT (CLI ↔ Web alignment)", () => {
 // Google/Apple guides: one definition drives both the CLI wizards and /admin/setup "Steps".
 describe("setup-providers SSOT (wizard ↔ web guide)", () => {
   it("ends each guide with exactly one save step, and every browser step links or copies something", () => {
-    for (const guide of [googleGuide({}), appleGuide()]) {
+    for (const guide of [googleGuide(SITE), appleGuide(SITE)]) {
       expect(guide.filter((s) => s.kind === "save")).toHaveLength(1);
       expect(guide.at(-1)?.kind).toBe("save");
       for (const step of guide.filter((s) => s.kind === "browser")) {
@@ -185,19 +188,21 @@ describe("setup-providers SSOT (wizard ↔ web guide)", () => {
   });
 
   it("Google client step is a Web client with every canonical origin and redirect URI", () => {
-    const client = googleGuide({ projectId: "remy-id-123" }).find((s) => s.id === "google-client");
+    const client = googleGuide(SITE, { projectId: "remy-id-123" }).find(
+      (s) => s.id === "google-client",
+    );
     expect(client?.description).toContain("Web application");
     expect(client?.actionUrl).toContain("project=remy-id-123");
     const values = client?.fields.map((f) => f.value) ?? [];
-    for (const v of [...REMY_ID_ORIGINS, ...providerRedirectUris("google")]) {
+    for (const v of [...SITE.origins, ...providerRedirectUris("google", SITE)]) {
       expect(values).toContain(v);
     }
   });
 
   it("Apple URIs step carries every domain and return URL", () => {
-    const uris = appleGuide().find((s) => s.id === "apple-uris");
+    const uris = appleGuide(SITE).find((s) => s.id === "apple-uris");
     const values = uris?.fields.map((f) => f.value) ?? [];
-    for (const v of [...providerDomains(), ...providerRedirectUris("apple")]) {
+    for (const v of [...providerDomains(SITE), ...providerRedirectUris("apple", SITE)]) {
       expect(values).toContain(v);
     }
   });
@@ -254,14 +259,14 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
   });
 
   it("numbers (01, 02, …) and marks browser steps and terminal steps in every provider guide", () => {
-    expect(toNumberedSteps(googleGuide({})).map((s) => s.number)).toEqual([
+    expect(toNumberedSteps(googleGuide(SITE)).map((s) => s.number)).toEqual([
       "01",
       "02",
       "03",
       "04",
       "05",
     ]);
-    for (const steps of [toNumberedSteps(googleGuide()), toNumberedSteps(appleGuide())]) {
+    for (const steps of [toNumberedSteps(googleGuide(SITE)), toNumberedSteps(appleGuide(SITE))]) {
       expect(steps.at(-1)?.actor).toBe("terminal");
       expect(steps.slice(0, -1).every((step) => step.actor === "browser")).toBe(true);
     }
@@ -286,11 +291,11 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
   const CLIENT_ID = "377002961699-abc123.apps.googleusercontent.com";
 
   it("deletes the client the Google guide created, on its project's Clients page", () => {
-    const guide = googleRemovalGuide({ clientId: CLIENT_ID });
+    const guide = googleRemovalGuide(SITE, { clientId: CLIENT_ID });
     expect(guide.map((s) => s.kind)).toEqual(["browser", "remove"]);
     const [del, terminal] = guide;
     // Found by the same name the setup guide gives it, and by its ID when known.
-    const created = googleGuide().find((s) => s.id === "google-client");
+    const created = googleGuide(SITE).find((s) => s.id === "google-client");
     expect(del.fields[0]).toEqual(created?.fields[0]);
     expect(del.fields).toContainEqual({ label: "Client ID", value: CLIENT_ID });
     // The console accepts the ID's project number, so this works when Google appended digits.
@@ -300,16 +305,16 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
     expect(del.description).toContain("Restore deleted OAuth clients");
     expect(terminal.fields).toContainEqual({ label: "Run", value: removeCommand("google") });
     // Without a client ID: same step, found by name, default project.
-    const unknown = googleRemovalGuide();
+    const unknown = googleRemovalGuide(SITE);
     expect(unknown[0].fields.map((f) => f.label)).toEqual(["Name"]);
     expect(unknown[0].actionUrl).toBe(googleClientsUrl());
     expect(googleClientsUrl()).toContain("project=remy-id");
   });
 
   it("removes the Services ID, revokes the key and turns off the primary App ID the Apple guide set up", () => {
-    const guide = appleRemovalGuide({ servicesId: "net.example.remy-id" });
+    const guide = appleRemovalGuide(SITE, { servicesId: "net.example.remy-id" });
     expect(guide.map((s) => s.kind)).toEqual(["browser", "browser", "browser", "remove"]);
-    const setup = appleGuide();
+    const setup = appleGuide(SITE);
     const serviceStep = setup.find((s) => s.id === "apple-service-id");
     const keyStep = setup.find((s) => s.id === "apple-key");
     expect(guide[0].actionUrl).toBe(serviceStep?.actionUrl);
@@ -334,7 +339,7 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
 
   it("has console steps only for google and apple, numbered with browser steps before the terminal", () => {
     for (const item of SETUP_ITEMS) {
-      const steps = toNumberedSteps(removalGuide(item.id, { clientId: "x" }));
+      const steps = toNumberedSteps(removalGuide(SITE, item.id, { clientId: "x" }));
       if (item.id === "google" || item.id === "apple") {
         expect(steps.at(-1)?.actor, item.id).toBe("terminal");
         expect(

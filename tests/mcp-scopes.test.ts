@@ -23,8 +23,11 @@ import { mcpClientState, mcpRegisteredScopes } from "../src/lib/setup-mcp";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
-  REMY_ID_MCP_URL,
+  remyIdSite,
 } from "../src/lib/setup-spec";
+import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+
+const REMY_ID_MCP_URL = remyIdSite(DEPLOY_TARGETS.production).mcpUrl;
 import { exec, row, setupTestEnv } from "./_env";
 
 vi.mock("void/auth", () => ({ getSession: () => null }));
@@ -88,19 +91,27 @@ describe("bearer facts and the /api/mcp token rules", () => {
 
   it("takes only remy-id-mcp tokens for this resource, acting with registered Remy ID scopes", () => {
     const registered = [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES];
-    const ok = mcpBearerDecision(facts(), registered);
+    const ok = mcpBearerDecision(facts(), registered, REMY_ID_MCP_URL);
     expect(ok.ok && ok.scopes).toEqual([...DEFAULT_CONNECTOR_SCOPES]);
     expect(ok.ok && ok.credential).toMatchObject({ kind: "user-token", email: STAFF });
 
-    expect(mcpBearerDecision(facts({ clientId: "wingpost" }), registered)).toMatchObject({
+    expect(
+      mcpBearerDecision(facts({ clientId: "wingpost" }), registered, REMY_ID_MCP_URL),
+    ).toMatchObject({
       ok: false,
     });
     expect(
-      mcpBearerDecision(facts({ audiences: ["https://elsewhere.example/api"] }), registered),
+      mcpBearerDecision(
+        facts({ audiences: ["https://elsewhere.example/api"] }),
+        registered,
+        REMY_ID_MCP_URL,
+      ),
     ).toMatchObject({ ok: false });
     // An opaque token asked for without `resource` has no audience.
-    expect(mcpBearerDecision(facts({ audiences: [] }), registered).ok).toBe(true);
-    expect(mcpBearerDecision(facts({ scopes: [...OIDC_SCOPES] }), registered)).toEqual({
+    expect(mcpBearerDecision(facts({ audiences: [] }), registered, REMY_ID_MCP_URL).ok).toBe(true);
+    expect(
+      mcpBearerDecision(facts({ scopes: [...OIDC_SCOPES] }), registered, REMY_ID_MCP_URL),
+    ).toEqual({
       ok: false,
       description: "This token carries no Remy ID scopes: connect again to grant them.",
     });
@@ -108,6 +119,7 @@ describe("bearer facts and the /api/mcp token rules", () => {
     const sneaky = mcpBearerDecision(
       facts({ scopes: ["account:write", "clients:write", "users:revoke", "setup:read"] }),
       [...registered, "account:write", "clients:write", "users:revoke"],
+      REMY_ID_MCP_URL,
     );
     expect(sneaky.ok && sneaky.scopes).toEqual(["setup:read"]);
   });
@@ -116,12 +128,16 @@ describe("bearer facts and the /api/mcp token rules", () => {
     const withoutRemove = [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES].filter(
       (scope) => scope !== "setup:remove",
     );
-    const decision = mcpBearerDecision(facts(), withoutRemove);
+    const decision = mcpBearerDecision(facts(), withoutRemove, REMY_ID_MCP_URL);
     expect(decision.ok && decision.scopes).not.toContain("setup:remove");
     expect(decision.ok && decision.credential.scopes).not.toContain("setup:remove");
-    expect(mcpBearerDecision(facts({ scopes: ["openid", "setup:remove"] }), withoutRemove).ok).toBe(
-      false,
-    );
+    expect(
+      mcpBearerDecision(
+        facts({ scopes: ["openid", "setup:remove"] }),
+        withoutRemove,
+        REMY_ID_MCP_URL,
+      ).ok,
+    ).toBe(false);
   });
 
   it("advertises the OIDC scopes plus the Remy ID scopes the client is registered for", () => {

@@ -227,7 +227,7 @@ describe("when bun run setup secrets makes a new secret", () => {
   it("expires the keys before the new secret is stored or pushed", () => {
     // Order matters: if D1 can't be reached, nothing may have changed yet.
     const source = readFileSync(new URL("../cli/setup-secrets.ts", import.meta.url), "utf8");
-    const expire = source.indexOf("await expireProductionKeys();");
+    const expire = source.indexOf("await expireTargetKeys();");
     expect(expire).toBeGreaterThan(0);
     expect(expire).toBeLessThan(source.indexOf("const secret = randomSecret();"));
     expect(expire).toBeLessThan(source.indexOf('await vaultSet("BETTER_AUTH_SECRET"'));

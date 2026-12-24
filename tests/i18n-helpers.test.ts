@@ -46,7 +46,7 @@ describe("numbers and splitting", () => {
 
   it("splits a message around its value in any word order", () => {
     expect(around((email) => m.code_sent_to({ email }, { locale: "en" }))).toEqual([
-      "Code sent to ",
+      "We sent a code to ",
       ". It expires in 10 minutes.",
     ]);
     const [before, after] = around((app) => m.consent_title({ app }, { locale: "ja" }));

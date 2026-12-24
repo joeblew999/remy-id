@@ -13,10 +13,10 @@ import { removeCommand } from "./setup-checklist";
 export const ADMIN_AREAS = [
   {
     id: "setup",
-    label: "Setup guide",
-    title: "Setup guide",
+    label: "Setup",
+    title: "Setup",
     page: "/admin/setup",
-    description: "Required and optional configuration, with the exact CLI command to fix each gap.",
+    description: "Required and optional settings, and the step that completes each one.",
   },
   {
     id: "apps",
@@ -24,7 +24,7 @@ export const ADMIN_AREAS = [
     title: "Remy apps",
     page: "/admin/apps",
     description:
-      "Each Remy app as one item: its clients, its iPhone bundle id and Android package, and Sign in with Apple in the app. Added, checked and removed as a whole.",
+      "Each Remy app as one item, with its OAuth clients, iPhone bundle ID, Android package and Sign in with Apple. Apps are added, checked and removed as a whole.",
   },
   {
     id: "clients",
@@ -32,23 +32,22 @@ export const ADMIN_AREAS = [
     title: "OAuth clients",
     page: "/admin/clients",
     description:
-      "Manage web apps, native mobile PKCE apps, and narrow machine-to-machine service clients.",
+      "Manage the OAuth clients of web apps, mobile apps (PKCE) and service-to-service access.",
   },
   {
     id: "users",
     label: "Users",
-    title: "Users & sessions",
+    title: "Users and sessions",
     page: "/admin/users",
     description:
-      "Inspect Remy ID accounts, see active browser sessions and app tokens, and sign a user out everywhere in one click.",
+      "Remy ID accounts with their sessions and app tokens. Sign a person out everywhere, or disable, delete or merge accounts.",
   },
   {
     id: "audit",
     label: "Audit log",
     title: "Audit log",
     page: "/admin/audit",
-    description:
-      "Recent sign-in events, OAuth client changes, key lifecycle actions, and revoked app grants.",
+    description: "Recent sign-in events, changes made by staff, and notices sent to apps.",
   },
   {
     id: "keys",
@@ -56,7 +55,7 @@ export const ADMIN_AREAS = [
     title: "Signing keys",
     page: "/admin/keys",
     description:
-      "Inspect JWKS key status. Keys rotate on their own (the next one is published two days before it signs); retire a key with a 25-hour grace period, revoke a compromised one at once, and prune expired entries.",
+      "The keys that sign tokens, as published in JWKS. Keys rotate automatically: each new key is published two days before it starts signing. Retire a key with a 25-hour grace period, revoke a compromised key at once, or remove expired keys.",
   },
 ] as const;
 
@@ -202,7 +201,7 @@ export const ADMIN_CAPABILITIES = [
   {
     id: "users.revoke-sessions",
     area: "users",
-    label: "Revoke sessions & app tokens",
+    label: "Sign out everywhere",
     rpc: "users.revokeSessions",
     cli: "bun run admin users revoke-sessions",
     args: "<userId>",
@@ -240,7 +239,7 @@ export const ADMIN_CAPABILITIES = [
     // plans/mobile-sign-in.md "One person, several sign-in methods": two Remy IDs of one person.
     id: "users.merge",
     area: "users",
-    label: "Merge into another Remy ID",
+    label: "Merge into another account",
     rpc: "users.merge",
     cli: "bun run admin users merge",
     args: "<keep email|userId> <merge email|userId> [--include-disabled] --yes",
@@ -258,7 +257,7 @@ export const ADMIN_CAPABILITIES = [
   {
     id: "audit.prune",
     area: "audit",
-    label: "Prune",
+    label: "Delete old entries",
     rpc: "audit.prune",
     cli: "bun run admin audit prune",
     args: "[--days <n>]",
@@ -296,7 +295,7 @@ export const ADMIN_CAPABILITIES = [
   {
     id: "keys.retire",
     area: "keys",
-    label: "Retire (25h grace)",
+    label: "Retire",
     rpc: "keys.retire",
     cli: "bun run admin keys retire",
     args: "<keyId>",
@@ -305,7 +304,7 @@ export const ADMIN_CAPABILITIES = [
   {
     id: "keys.prune",
     area: "keys",
-    label: "Prune expired",
+    label: "Remove expired keys",
     rpc: "keys.prune",
     cli: "bun run admin keys prune",
     args: "",
@@ -409,7 +408,7 @@ export const SELF_AREAS = [
     label: "Public",
     title: "Public",
     page: "/sign-in",
-    description: "What anyone may ask, such as which sign-in methods are on.",
+    description: "Information anyone can request, such as which sign-in methods are available.",
   },
 ] as const;
 
@@ -423,7 +422,7 @@ export const SELF_CAPABILITIES = [
   {
     id: "account.me",
     area: "account",
-    label: "Who am I",
+    label: "Current account",
     rpc: "account.me",
     cli: "bun run admin whoami",
     args: "",
@@ -477,7 +476,7 @@ export const SELF_CAPABILITIES = [
   {
     id: "account.sessions.list",
     area: "account",
-    label: "Active sessions",
+    label: "Where you're signed in",
     rpc: "account.sessions.list",
     cli: null,
     args: "",
@@ -486,7 +485,7 @@ export const SELF_CAPABILITIES = [
   {
     id: "account.sessions.revoke",
     area: "account",
-    label: "Revoke session",
+    label: "Sign out a device",
     rpc: "account.sessions.revoke",
     cli: null,
     args: "",
@@ -495,7 +494,7 @@ export const SELF_CAPABILITIES = [
   {
     id: "account.sessions.revoke-others",
     area: "account",
-    label: "Sign out other sessions",
+    label: "Sign out of all other devices",
     rpc: "account.sessions.revokeOthers",
     cli: null,
     args: "",
@@ -532,7 +531,7 @@ export const SELF_CAPABILITIES = [
   {
     id: "account.email.use",
     area: "account",
-    label: "Use this address",
+    label: "Use this email address",
     rpc: "account.email.use",
     cli: null,
     args: "",
@@ -541,7 +540,7 @@ export const SELF_CAPABILITIES = [
   {
     id: "account.delete",
     area: "account",
-    label: "Delete my Remy ID",
+    label: "Delete account",
     rpc: "account.delete",
     cli: null,
     args: "",
@@ -550,7 +549,7 @@ export const SELF_CAPABILITIES = [
   {
     id: "public.config",
     area: "public",
-    label: "Sign-in methods",
+    label: "Available sign-in methods",
     rpc: "public.config",
     cli: "bun run smoke",
     args: "",
@@ -593,9 +592,9 @@ export const CLIENT_TYPE_LABEL: Record<ClientType, string> = {
 
 /** Longer description used in the register form and CLI help. */
 export const CLIENT_TYPE_HINT: Record<ClientType, string> = {
-  web: "Web (confidential, https:// redirects)",
-  native: "Native mobile (public PKCE, reverse-DNS scheme:/path)",
-  service: "Service (M2M client_credentials, narrow scopes)",
+  web: "Web app (confidential, https:// redirects)",
+  native: "Mobile app (public, PKCE, reverse-DNS scheme:/path redirects)",
+  service: "Service (machine to machine, client credentials, narrow scopes)",
 };
 
 export const CLIENT_STATUSES = ["active", "disabled"] as const;
@@ -638,13 +637,13 @@ export const TEST_SIGN_IN_LABEL = "Test sign-in";
 
 /** What test sign-in does (Web Manage panel and confirm, CLI details). */
 export const TEST_SIGN_IN_EFFECT =
-  "Test identities (.test addresses, never staff) can sign in to this app with the published test code 424242, without email or Turnstile, on a production Remy ID. For staging and demo apps only. A local Remy ID emails every code to Void's inbox instead.";
+  "Test identities (.test addresses, never staff) can sign in to this app with the published test code 424242, without email or Turnstile, on a production Remy ID. Use it for staging and demo apps only. A local Remy ID sends every code to Void's inbox instead.";
 
 /** A client's test sign-in setting in words (Web Manage panel, CLI details). */
 export function clientTestSignInText(client: { testSignIn: boolean }): string {
   return client.testSignIn
     ? `On. ${TEST_SIGN_IN_EFFECT}`
-    : "Off: test identities (.test addresses) are refused on a production Remy ID.";
+    : "Off. Test identities (.test addresses) can't sign in to this app on a production Remy ID.";
 }
 
 /**
@@ -653,8 +652,8 @@ export function clientTestSignInText(client: { testSignIn: boolean }): string {
  */
 export function clientConsentText(client: { skipConsent: boolean }): string {
   return client.skipConsent
-    ? "Skipped (first-party: no consent screen)"
-    : "Asked once per set of scopes (the consent screen)";
+    ? "Skipped (first-party app, no consent screen)"
+    : "Asked once for each set of scopes, on the consent screen";
 }
 
 /** Host of an absolute http(s) URI; anything else (a native scheme, a relative path) as written. */
@@ -700,7 +699,7 @@ export const MCP_CONNECTOR_CLIENT_ID = "remy-id-mcp";
 
 /** What "Delete" does to a client (Web confirmation, CLI output, MCP tool description; D12). */
 export const CLIENT_DELETE_EFFECT =
-  "Deletes the client with its tokens and consents, so everyone signed in to that app through Remy ID is signed out of it. This can't be undone: to bring the app back, it registers again (e.g. `bun run setup:client` in its repo) and gets a new client secret.";
+  "Deletes the OAuth client with its tokens and consents. Everyone signed in to that app through Remy ID is signed out of it. This can't be undone. To bring the app back, register it again (for example, run `bun run setup:client` in its repo); it gets a new client secret.";
 
 /**
  * Why `clients.delete` refuses a client, or null when it may be deleted (D12). Only a disabled
@@ -712,10 +711,10 @@ export function clientDeleteBlocker(client: {
   disabled: boolean;
 }): string | null {
   if (client.clientId === MCP_CONNECTOR_CLIENT_ID) {
-    return `${MCP_CONNECTOR_CLIENT_ID} is the MCP connector's client: remove it with \`${removeCommand("mcp") ?? "bun run setup mcp -- --remove"}\`, which also clears its NodeWarden copy.`;
+    return `${MCP_CONNECTOR_CLIENT_ID} is the MCP connector's client. To remove it, run \`${removeCommand("mcp") ?? "bun run setup mcp -- --remove"}\`, which also removes its copy in NodeWarden.`;
   }
   if (!client.disabled) {
-    return `Disable ${client.clientId} first — Disable is the reversible off switch; Delete is the cleanup.`;
+    return `Disable ${client.clientId} before you delete it. Disabling can be undone; deleting can't.`;
   }
   return null;
 }
@@ -735,7 +734,7 @@ export const KEY_STATUS_LABEL: Record<KeyStatus, string> = {
 
 /** What "Revoke now" does (Web confirmation, CLI output). */
 export const KEY_REVOKE_EFFECT =
-  "Deletes the key at once: it leaves JWKS, and every token it signed stops verifying in every Remy app, so people may have to sign in again. Revoking the key that signs starts a new key now. Can't be undone.";
+  "Deletes the key at once and removes it from JWKS. Every token it signed stops working in every Remy app, so people may have to sign in again. If this is the key that signs, a new key starts signing now. This can't be undone.";
 
 /** Grace period applied when an admin retires a signing key. */
 export const KEY_RETIRE_GRACE_HOURS = 25;
@@ -743,19 +742,19 @@ export const KEY_RETIRE_GRACE_HOURS = 25;
 /** Badge for the key new tokens are signed with (SigningKey.signing; plans/alignment.md D4). */
 export const KEY_SIGNING_LABEL = "Signing";
 export const KEY_SIGNING_HINT =
-  "This key keeps signing new tokens until it expires; the hourly key job publishes its successor ahead of time, which takes over at that moment.";
+  "This key signs new tokens until it expires. The hourly key job publishes the next key in advance, and that key takes over at that moment.";
 
 /** What "Disable" does to a user (Web confirmation, CLI output; plans/identity-lifecycle.md). */
 export const USER_DISABLE_EFFECT =
-  "Stops this person signing in to Remy ID and every Remy app (email code, Google, Apple), signs them out everywhere and deletes their apps' tokens. Each app they used is told and decides what to do. Enable undoes it.";
+  "This person can no longer sign in to Remy ID or any Remy app, by email code, Google or Apple. They are signed out everywhere and their app tokens are deleted. Each app they have used is notified and decides what to do. Enable undoes this.";
 
 /** What "Enable" does to a disabled user. */
 export const USER_ENABLE_EFFECT =
-  "Lets this person sign in again. Each app they used is told; an app's own suspensions stay as they are.";
+  "This person can sign in again. Each app they have used is notified; any suspension an app made itself stays in place.";
 
 /** What "Delete" does to a (disabled) user. */
 export const USER_DELETE_EFFECT =
-  "Deletes this Remy ID with its sessions, linked Google and Apple sign-ins, app tokens and consents. This can't be undone. Each app they used is told and decides whether to delete or keep its own data. Audit entries are kept. The email address is freed: signing in with it again creates a new Remy ID, so keep someone disabled to keep them out.";
+  "Deletes this account with its sessions, connected Google and Apple sign-ins, app tokens and consents. This can't be undone. Each app they have used is notified and decides whether to keep or delete its own data. Audit entries are kept. The email address becomes free, and signing in with it again creates a new account. To keep someone out, leave their account disabled instead.";
 
 /** Why `users.delete` refuses a user, or null when an admin may delete them (same as the server). */
 export function userDeleteBlockerText(user: {
@@ -764,10 +763,10 @@ export function userDeleteBlockerText(user: {
   disabled: boolean;
 }): string | null {
   if (user.isAdmin) {
-    return `${user.email} is in ADMIN_EMAILS and can't be deleted by an admin. Remove it from ADMIN_EMAILS first.`;
+    return `${user.email} is in ADMIN_EMAILS, so it can't be deleted here. Remove it from ADMIN_EMAILS first.`;
   }
   if (!user.disabled) {
-    return `Disable ${user.email} first — Disable is the reversible off switch; Delete is the cleanup.`;
+    return `Disable ${user.email} before you delete it. Disabling can be undone; deleting can't.`;
   }
   return null;
 }
@@ -779,7 +778,7 @@ export function userDisableBlockerText(user: {
   disabled: boolean;
 }): string | null {
   if (user.isAdmin) {
-    return `${user.email} is in ADMIN_EMAILS and can't be disabled (that could lock every admin out). Remove it from ADMIN_EMAILS first.`;
+    return `${user.email} is in ADMIN_EMAILS, so it can't be disabled (that could lock every administrator out). Remove it from ADMIN_EMAILS first.`;
   }
   if (user.disabled) {
     return `${user.email} is already disabled.`;
@@ -789,7 +788,7 @@ export function userDisableBlockerText(user: {
 
 /** What "Merge" does (Web confirmation, CLI output; plans/mobile-sign-in.md). */
 export const USER_MERGE_EFFECT =
-  "Moves the merged Remy ID's Google and Apple sign-ins to the kept one, signs it out everywhere, deletes its app tokens and consents, then deletes it. This can't be undone. Each app that knew it is told which Remy ID it now is and merges its own data. Audit entries are kept.";
+  "Moves the merged account's Google and Apple sign-ins to the account you keep, signs the merged account out everywhere, deletes its app tokens and consents, then deletes it. This can't be undone. Each app that knew the merged account is told which account it is now, and merges its own data. Audit entries are kept.";
 
 /** Why `users.merge` refuses, or null when staff may merge (same as the server). */
 export function userMergeBlockerText(input: {
@@ -799,16 +798,16 @@ export function userMergeBlockerText(input: {
   includeDisabled?: boolean;
 }): string | null {
   if (input.same) {
-    return "Pick two different Remy IDs: one to keep and one to merge into it.";
+    return "Choose two different accounts: one to keep and one to merge into it.";
   }
   if (input.merge?.isAdmin) {
-    return `${input.merge.email} is in ADMIN_EMAILS and merging deletes it. Keep it and merge the other one into it, or remove it from ADMIN_EMAILS first.`;
+    return `${input.merge.email} is in ADMIN_EMAILS, and merging would delete it. Keep this account and merge the other one into it, or remove it from ADMIN_EMAILS first.`;
   }
   const disabled = [input.keep, input.merge].flatMap((user) =>
     user?.disabled ? [user.email] : [],
   );
   if (disabled.length > 0 && !input.includeDisabled) {
-    return `${disabled.join(" and ")} ${disabled.length === 1 ? "is" : "are"} disabled. Confirm merging a disabled Remy ID (--include-disabled), or enable it first.`;
+    return `${disabled.join(" and ")} ${disabled.length === 1 ? "is" : "are"} disabled. Confirm that you want to merge a disabled account (--include-disabled), or enable it first.`;
   }
   return null;
 }
@@ -822,17 +821,17 @@ export const USER_DISABLED_LABEL = "Disabled";
  */
 export const TEST_IDENTITY_LABEL = "Test";
 export const TEST_IDENTITY_HINT =
-  "A .test address: on a production Remy ID it signs in with the published test code, and only to apps with test sign-in on.";
+  "A .test address. On a production Remy ID it signs in with the published test code, and only to apps with test sign-in turned on.";
 
 /** What "Revoke sessions & app tokens" does (Web confirmation, CLI output; plans/alignment.md D5). */
 export const USER_REVOKE_EFFECT =
-  "Signs the user out of Remy ID everywhere and deletes the OAuth access and refresh tokens their apps hold, so every app must sign them in again. App consents are kept. JWT access tokens already issued stay valid until they expire (at most 1 hour).";
+  "Signs this person out of Remy ID everywhere and deletes the access and refresh tokens their apps hold, so every app must sign them in again. App consents are kept. Access tokens already issued as JWTs stay valid until they expire, within 1 hour.";
 
 export const AUDIT_CATEGORIES = ["auth", "admin"] as const;
 export type AuditCategoryWord = (typeof AUDIT_CATEGORIES)[number];
 export const AUDIT_CATEGORY_LABEL: Record<AuditCategoryWord, string> = {
-  auth: "Auth",
-  admin: "Admin",
+  auth: "Sign-in",
+  admin: "Staff",
 };
 
 export const AUDIT_OUTCOMES = ["success", "failure"] as const;
@@ -843,7 +842,7 @@ export const AUDIT_OUTCOME_LABEL: Record<AuditOutcomeWord, string> = {
 };
 
 /** Shown when an audit event has no actor (e.g. a blocked anonymous OTP request). */
-export const AUDIT_NO_ACTOR_LABEL = "anonymous";
+export const AUDIT_NO_ACTOR_LABEL = "Anonymous";
 
 /** Default and bounds for audit pruning (Web button, CLI flag, REST and oRPC input). */
 export const AUDIT_RETENTION_DAYS = 90;

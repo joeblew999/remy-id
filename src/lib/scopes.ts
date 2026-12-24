@@ -42,9 +42,9 @@ export const SCOPES = {
     holder: "admin",
     bearer: "default",
     consent: {
-      title: "See Remy ID's setup",
+      title: "View Remy ID's setup",
       detail:
-        "Read which sign-in methods and settings are configured, and what to do next. Never secret values.",
+        "See which sign-in methods and settings are set up, and what to do next. Does not include secret values.",
     },
   },
   "setup:write": {
@@ -53,7 +53,7 @@ export const SCOPES = {
     bearer: "default",
     consent: {
       title: "Turn setup items back on",
-      detail: "Switch a removed setup item, such as email sign-in codes, back on.",
+      detail: "Turn a removed setup item, such as email sign-in codes, back on.",
     },
   },
   "setup:remove": {
@@ -63,7 +63,7 @@ export const SCOPES = {
     consent: {
       title: "Remove setup items",
       detail:
-        "Undo a setup item, such as turning email sign-in codes off or removing this connector's own client.",
+        "Undo a setup item, such as turning off email sign-in codes or removing this connector's own registration.",
     },
   },
   "clients:read": {
@@ -71,9 +71,9 @@ export const SCOPES = {
     holder: "admin",
     bearer: "default",
     consent: {
-      title: "See OAuth clients",
+      title: "View OAuth clients",
       detail:
-        "List the apps registered with Remy ID, with their addresses and scopes. Never their secrets.",
+        "View the apps registered with Remy ID, with their addresses and permissions. Does not include their secrets.",
     },
   },
   "clients:write": { kind: "write", holder: "admin", bearer: "never", consent: null },
@@ -84,7 +84,7 @@ export const SCOPES = {
     consent: {
       title: "Delete disabled OAuth clients",
       detail:
-        "Delete an app's client after a person has disabled it, which signs everyone out of that app.",
+        "Delete an app's OAuth client after it has been disabled. Everyone is signed out of that app.",
     },
   },
   // The "add app" item (plans/mobile-sign-in.md): adding and changing an app is a person's
@@ -95,9 +95,9 @@ export const SCOPES = {
     holder: "admin",
     bearer: "default",
     consent: {
-      title: "See Remy apps",
+      title: "View Remy apps",
       detail:
-        "List the Remy apps set up for phone and desktop sign-in, and check them with Apple. Never secrets.",
+        "View the Remy apps set up for sign-in on phones and computers, and check them with Apple. Does not include secrets.",
     },
   },
   "apps:write": { kind: "write", holder: "admin", bearer: "never", consent: null },
@@ -107,7 +107,7 @@ export const SCOPES = {
     bearer: "opt-in",
     consent: {
       title: "Remove Remy apps",
-      detail: "Remove an app whose clients a person has disabled, which signs everyone out of it.",
+      detail: "Remove an app after it has been disabled. Everyone is signed out of that app.",
     },
   },
   "users:read": {
@@ -115,8 +115,9 @@ export const SCOPES = {
     holder: "admin",
     bearer: "default",
     consent: {
-      title: "See users and sessions",
-      detail: "List Remy ID accounts with their email, staff flag, sessions and last activity.",
+      title: "View users and sessions",
+      detail:
+        "View Remy ID accounts with their email address, staff status, sessions and last activity.",
     },
   },
   "users:revoke": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
@@ -133,8 +134,8 @@ export const SCOPES = {
     holder: "admin",
     bearer: "default",
     consent: {
-      title: "Read the audit log",
-      detail: "Read sign-in events and admin changes.",
+      title: "View the audit log",
+      detail: "View sign-in events and changes made by administrators.",
     },
   },
   "audit:prune": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
@@ -143,8 +144,8 @@ export const SCOPES = {
     holder: "admin",
     bearer: "default",
     consent: {
-      title: "See signing keys",
-      detail: "List signing key ids, dates and status. Never private keys.",
+      title: "View signing keys",
+      detail: "View signing key IDs, dates and status. Does not include private keys.",
     },
   },
   "keys:write": { kind: "write", holder: "admin", bearer: "never", consent: null },
@@ -230,20 +231,20 @@ export function connectorScopes(
 export const OIDC_CONSENT: Readonly<Record<OidcScope, ConsentText>> = {
   openid: {
     title: "Account ID",
-    detail: "Verify that you are the same person each time you sign in.",
+    detail: "Recognise you as the same person each time you sign in.",
   },
   // `profile` also carries the person's language, the `locale` claim (plans/languages.md).
   profile: {
     title: "Display name and language",
-    detail: "Read your display name and preferred language.",
+    detail: "See your display name and preferred language.",
   },
   email: {
     title: "Verified email address",
-    detail: "Read your email address and whether it has been verified.",
+    detail: "See your email address and whether it has been verified.",
   },
   offline_access: {
     title: "Stay signed in",
-    detail: "Refresh your session automatically without asking for a new code.",
+    detail: "Keep you signed in without asking you to sign in again.",
   },
 };
 
@@ -262,7 +263,9 @@ export function consentFor(scope: string): ConsentText {
     return OIDC_CONSENT[scope];
   }
   const consent = isScope(scope) ? scopeInfo(scope).consent : null;
-  return consent ?? { title: scope, detail: "Basic identity scope requested by this application." };
+  return (
+    consent ?? { title: scope, detail: "Access basic account information requested by this app." }
+  );
 }
 
 /** MCP tool hints (the MCP spec's ToolAnnotations), so clients know when to ask the person first. */

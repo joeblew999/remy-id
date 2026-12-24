@@ -25,7 +25,8 @@ import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import {
   adminRpc,
-  isProductionTarget,
+  cliTarget,
+  isDeployedTarget,
   readLine,
   remyIdOrigin,
   repoRoot,
@@ -124,7 +125,7 @@ class Browser {
 }
 
 const INBOX_ROW =
-  /(\d{6}) is your Remy sign-in code<\/a><\/td>\s*<td>[^<]*<\/td>\s*<td>([^<]+)<\/td>/g;
+  /(\d{6}) is your Remy ID sign-in code<\/a><\/td>\s*<td>[^<]*<\/td>\s*<td>([^<]+)<\/td>/g;
 
 /** Newest sign-in code mailed to `to` in Void's dev inbox (rows are newest first), or null. */
 async function newestInboxCode(to: string): Promise<string | null> {
@@ -422,7 +423,8 @@ async function main() {
   const throwaway = !existingClientId;
   const admin = throwaway ? adminRpc(origin) : null;
   if (admin) {
-    if (isProductionTarget(origin)) {
+    // Staging is where throwaway clients belong; production only proves an existing client.
+    if (isDeployedTarget(origin) && cliTarget().name === "production") {
       stop(
         "This registers a throwaway client; on production pass --client-id <existing native client>.",
       );

@@ -9,14 +9,14 @@ Remy ID is a Void app: **Void's docs, issues and PRs are the reference**, not ot
 ## Core Rules
 
 - **Everything goes through the oRPC contract — one unified architecture.** Every capability is a procedure in `src/contract/` (implemented in `src/app/`, listed in `src/lib/admin-catalog.ts`). The Web pages, the CLI (`bun run admin`, `bun run setup`, …) and MCP all call that same procedure through the typed oRPC client (`src/lib/rpc-client.ts`) or the generated `/api/mcp` tools — never a private route of their own. Add the procedure first, then wire every surface to it. No hand-written REST routes and no `fetch("/api/…")` in pages; the one legacy REST path left, `POST /api/clients` (other apps' setup scripts call it), is served from the contract with its shape kept; the other legacy REST paths were deleted (2026-12-24) and nothing new joins it. Only protocol endpoints stay outside: Better Auth's OAuth/OIDC and sign-in under `/api/auth`, `/api/auth/jwks`, `/.well-known/*`, `/health`, the `/api/rpc` and `/api/mcp` transports (both generated from the contract). Every procedure carries one access rule — a scope from `src/lib/scopes.ts`, or anyone — checked once by the shared middleware (default deny); `POST /api/clients` is the REST face's only row (`src/lib/rest-face-spec.ts`), which calls the router. See _Adding a procedure_ below. The alignment and unity tests fail on drift.
-- **Every setup item round-trips.** Whatever the setup wizard creates (Worker secrets, NodeWarden items, the provider side in Google Cloud / Apple / Cloudflare, OAuth clients) has an equally complete remove, through `setup.remove` / `setup.restore`, the same from CLI, Web and MCP. `bun run setup:selftest` proves it.
+- **Every setup item round-trips, and so does a whole environment.** Whatever the setup wizard creates (Worker secrets, NodeWarden items, the provider side in Google Cloud / Apple / Cloudflare, OAuth clients, and for a target the email sending subdomain and its first deploy: Worker, domain, D1, KV, queues) has an equally complete remove, through `setup.remove` / `setup.restore` where the Worker is involved, the same from CLI, Web and MCP. `bun run setup -- --remove-all --target <name>` runs every remove, newest first, and checks nothing is left (never production). `bun run setup:selftest` proves each item; `bun run setup:selftest -- --from-nothing --target staging` proves the whole cycle.
 - **Plans always say what state they're in.** Each file in `plans/` starts with `Status: **proposed|agreed|building|parked|done**` and a line on what's left; `plans/README.md` lists every plan with the same state. Close a plan in the change that finishes it: every open item is done or moved to a named active plan, never left dangling. A replaced plan is deleted. `tests/plans.test.ts` fails on drift.
 - **Identity only.** Never put ReBAC, org hierarchies, team roles, or app-specific business logic in `remy-id`.
 - **Never copy the old `remy-auth` prototype.** Keep this repo single-purpose and small: the screens people see are `/sign-in`, `/consent` and `/account`; staff manage Remy ID at `/admin/*` (setup, apps, clients, users, audit, keys).
 - **Every command is a `package.json` script.** Run everything via `bun run <script>`.
 - **Use the names in _Names we use_ below,** in docs, code comments, plans and when talking with the owner.
 - **Secrets come through `fnox exec --`** from NodeWarden (`Projects/remy-id` and `Shared`). Never commit `.env` or `.dev.vars`.
-- **Deploy straight to Cloudflare** (`bun run deploy` → `void deploy --platform cloudflare`), **after proving the change on staging** (`bun run deploy:staging`, _Staging: deploy there first_ below).
+- **Deploy straight to Cloudflare** (`bun run deploy` → `void deploy --platform cloudflare`), **after proving the change on staging** (`bun run deploy -- --target staging`, _Staging: deploy there first_ below).
 - **Run `bun run check` before deploying** (format + lint + typecheck of `src`, `cli`, `tests` + tests; `bun run deploy` runs it first and stops if it fails).
 - **Email sender carries the service name, on Remy ID's own sending subdomain:** each target's `sender` in `src/lib/deploy-targets.ts` (`email.from`). Production sends from `remy-id@remy-id.ubuntusoftware.net` (since 2026-12-24; the sign-in site's hostname, onboarded with `bun run email:setup`): `ubuntusoftware.net` shares mail across services, and a subdomain keeps Remy ID's reputation and Cloudflare suppression list its own. Staging sends from `remy-id@remy-id-staging.ubuntusoftware.net`. Never `id.ubuntusoftware.net`: another identity provider's, already onboarded.
 - **Use `@better-auth/oauth-provider` + `jwt({ disableSettingJwtHeader: true })`** with `disabledPaths: ["/token"]` (never the deprecated `oidcProvider` plugin removed in Better Auth 1.7).
@@ -28,14 +28,24 @@ Remy ID is a Void app: **Void's docs, issues and PRs are the reference**, not ot
 The owner and agents talk in these names; use them, and add a name here before using a new one.
 
 - **Production**: Worker `remy-id` at `https://remy-id.ubuntusoftware.net`. **Staging**: Worker `remy-id-staging` at
-  `https://remy-id-staging.ubuntusoftware.net`, where every change is proven first. Each is a **target**, picked by the
-  fnox profile (`src/lib/deploy-targets.ts`).
-- **Setup CLI**: `bun run setup <item>` and `bun run doctor` (also "the setup wizard"). **Admin CLI**: `bun run admin`.
+  `https://remy-id-staging.ubuntusoftware.net`, where every change is proven first. Each is a **target** (also an
+  **environment**), picked with **`--target <name>`** (`bun run <script> -- --target staging`; production when absent).
+- **The naming convention**: every fact about a target follows from its name (`deriveTarget` in
+  `src/lib/deploy-targets.ts`): Worker `remy-id` or `remy-id-<name>`, address `<worker>.ubuntusoftware.net`, D1
+  `<worker>-db`, KV `<worker>-kv`, queues `<worker>-<queue>`, sender `remy-id@<address>`, vault folder
+  `Projects/<worker>`. Adding an environment is choosing a name (plus its fnox profile). The D1 and KV ids are looked up by
+  name and recorded in `src/lib/cloudflare-ids.ts` by the Setup CLI, never by hand.
+- **The target runner**: `cli/target.ts`, which every script that reaches a target goes through: it takes `--target`
+  out, drops what the shell had, and runs the command under that target's fnox profile.
+- **Setup CLI**: `bun run setup <item>` and `bun run doctor` (also "the setup wizard"). Bare `bun run setup` is **the
+  walk**: from nothing to fully set up on its target. **Remove-all**: `bun run setup -- --remove-all`, every item's
+  remove, newest first, then the **nothing-left check**. **From nothing**: the whole cycle, remove-all then the walk
+  (`bun run setup:selftest -- --from-nothing`). **Admin CLI**: `bun run admin`.
   **Void CLI**: `void …`, Void's own. Every other `bun run` command is a **script**, not a CLI.
 - **The contract**: the oRPC procedures in `src/contract/`; every capability is one. **Surfaces**: the three ways to call
   it, the Web pages, the CLIs and MCP. **Scope**: a procedure's access rule (`src/lib/scopes.ts`).
 - **The gate**: `bun run check` (format, lint, typecheck, tests); every deploy runs it first. **Smoke**: `bun run smoke`
-  and `bun run smoke:staging`, the live checks after a deploy.
+  (`-- --target staging` for staging), the live checks after a deploy.
 - **The shared surface**: what other apps use (next section). **The client library**: `clients/`, what apps install.
   **Notices**: security events Remy ID pushes to an app's events URL.
 - **The audit door**: the middleware in `src/app/rpc.ts` that writes a write procedure's audit row before it runs.
@@ -45,6 +55,27 @@ The owner and agents talk in these names; use them, and add a name here before u
 - **Plan**: a file in `plans/` with a status (proposed, agreed, building, parked, done).
 - **Expand/contract**: how tables change (_Changing the database_ below).
 - **The vault**: NodeWarden, read through fnox; never run two vault or fnox commands at once.
+
+## Wording
+
+How Remy ID's screens, emails and staff tools read: calm, formal and clear, in our own words (no outside style guide).
+
+- Short sentences, plain words, formal but warm. Sentence case for headings and buttons.
+- No slang, jokes or exclamation marks, and never blame the person.
+- An error says what happened and what to do next: "We couldn't send a sign-in code. Please try again."
+- A button names its action: "Revoke access", not "OK".
+- **Our terms:** "sign in" (verb), "sign-in" (noun), "sign-in code"; "app" (never "client" on public screens; admin
+  pages may say "OAuth client" where staff manage clients); "account"; "administrator" on public screens; "Remy ID"
+  for the service.
+- **No internal names on public screens:** Worker, NodeWarden, D1, KV, JWKS, fnox, Void, oRPC.
+- **On admin pages** a CLI command appears only as an instruction, in code style ("Run `bun run doctor` to compare
+  the vault with the Worker"), never as filler ("The same checklist as bun run doctor").
+- **Where words live.** Paraglide (`messages/*.json`, 27 languages, compiled by `bun run messages`) holds every word a
+  person signing in reads: the public screens (`/sign-in`, `/consent`, `/account`, `/`), emails to them and errors
+  they see. Staff tools (admin pages, both CLIs, the staff alert email) stay English in code, with shared staff text
+  written once (`src/lib/setup-checklist.ts`, `src/lib/admin-catalog.ts`). MCP tool descriptions, log lines and
+  audit event names are outside both. `tests/wording.test.ts` fails on English written into a public page or an
+  internal name in its words.
 
 ## What other apps use (the shared surface)
 
@@ -64,11 +95,12 @@ is not for apps. Roles, teams and permissions stay in each app (identity only).
 
 ## Staging: deploy there first
 
-A second Remy ID: Worker `remy-id-staging` at `https://remy-id-staging.ubuntusoftware.net`, with its own D1 (`remy-id-staging-db`), KV, rate-limit namespaces, Analytics Engine dataset, sending subdomain, `ADMIN_EMAILS` and secrets (NodeWarden `Projects/remy-id-staging`). Test sign-in is on there. It has no Google, Apple, Turnstile or MCP until their values are in that folder. One-time setup: README.md, _Staging_.
+A second Remy ID: Worker `remy-id-staging` at `https://remy-id-staging.ubuntusoftware.net`, with its own D1 (`remy-id-staging-db`), KV, queues, rate-limit namespaces, Analytics Engine dataset, sending subdomain, `ADMIN_EMAILS`, secrets (NodeWarden `Projects/remy-id-staging`) and provider pieces (its own Turnstile widget, Google client, Apple key, MCP client), all named by _the naming convention_. Test sign-in is on there.
 
-- **Prove a change there first:** `bun run deploy:staging` (check → deploy to staging → `smoke:staging`), then `bun run deploy`.
-- **The fnox profile picks the target, nothing else.** Void has no named environments on direct Cloudflare and doesn't tell `void.config.ts` where it deploys, so the config reads `REMY_ID_TARGET`, and `src/lib/deploy-targets.ts` names each target's Worker, domain, D1, KV, rate-limit namespaces, dataset and sender. `fnox.toml` sets it together with the secrets: production by default (`bun run deploy` pins `fnox -P default`), staging under `fnox -P staging`, which reads the `project` secrets from the staging folder. So one target's secrets never go with the other target. Never set `REMY_ID_TARGET` by hand. `tests/deploy-targets.test.ts` fails on drift.
-- **Staging commands:** `bun run staging <void args>` (`secret list`, `email status --platform cloudflare`, `db execute --remote …`, `project logs`), `bun run staging:secrets` (puts BETTER_AUTH_SECRET, ADMIN_EMAILS and TEST_SIGN_IN from the staging profile on the staging Worker; `-- --remove` takes them off again). The setup wizard, `bun run admin` and `bun run doctor` work on production only.
+- **Prove a change there first:** `bun run deploy -- --target staging` (ids by name → the gate → deploy → smoke), then `bun run deploy`.
+- **`--target` picks the target, nothing else.** Every script and CLI works on either: `bun run <script> -- --target staging` (`setup`, `doctor`, `setup:selftest`, `admin`, `smoke`, `logs`, `register:client`, `email:*`, `secret:*`, `deploy`, `void`). The target runner (`cli/target.ts`) runs the command under the target's fnox profile, always named (`fnox -P default` for production), and drops any `REMY_ID_TARGET`, `FNOX_PROFILE` or fnox-managed value the shell had; the profile sets `REMY_ID_TARGET`, which `void.config.ts` and every CLI read. So one target's secrets never go with the other. Never set `REMY_ID_TARGET` by hand, and never add a staging-only script. `tests/deploy-targets.test.ts` fails on drift (a staging-only script, a script that skips the runner, a CLI that hard-codes a host or vault folder, a fact written by hand).
+- **From nothing:** bare `bun run setup -- --target <name>` walks vault → core secrets in the vault → email sending subdomain → first deploy → core secrets on the Worker → Turnstile → Google → Apple → MCP → smoke, pausing only where a person must act. `bun run setup -- --remove-all --target <name> [--keep-data]` takes it all down again (refuses production; vault items go to the Trash; staging's data is deleted unless `--keep-data`); Analytics Engine data can't be deleted and is reported as left.
+- **Ids by name:** the deploy looks the target's D1 and KV up by name on Cloudflare (creating them for a new environment, never for production), records the ids in `src/lib/cloudflare-ids.ts` (commit it when it changes) and only then runs `void deploy`. Every command needs them, not only a deploy: Void keeps an id it recorded in `void.lock.json` unless `void.config.ts` names one, so without them one target could carry the other's D1 id. Production's deploy stops if `remy-id-db` resolves to another id.
 - **`void.lock.json` holds whichever target ran last.** Both targets set every per-Worker key in `void.config.ts`, so neither can pick up the other's from the lock. The next production command (`bun run check`, `dev`, `deploy`) writes production back. Commit the lock only in its production state (run `bun run check` first).
 - **One deploy at a time per checkout,** with no `bun run dev` or tests running in it: Void writes one generated Cloudflare config (`.void-wrangler.jsonc`) for whichever target runs.
 

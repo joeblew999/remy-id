@@ -5,7 +5,7 @@
 /** Error code a refused sign-in carries (Google/Apple: /sign-in?error=account_disabled). */
 export const ACCOUNT_DISABLED_CODE = "account_disabled";
 export const ACCOUNT_DISABLED_MESSAGE =
-  "This Remy ID is disabled, so it can't sign in to Remy apps. If you think this is a mistake, contact the Remy team.";
+  "This account has been disabled and can't be used to sign in. If you think this is an error, contact an administrator.";
 
 /**
  * Whether a sign-in's result is refuseDisabledSession's refusal: an APIError whose body carries

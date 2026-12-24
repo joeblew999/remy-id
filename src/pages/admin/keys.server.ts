@@ -10,7 +10,10 @@ export const loader = defineHandler(async (c) => {
   const rpc = await pageRpc(c);
   const [viewer, keys] = await Promise.all([
     pageViewer(c, rpc),
-    pageRead(rpc.keys.list({}), "Could not load signing keys."),
+    pageRead(
+      rpc.keys.list({}),
+      "We couldn't load the signing keys. Refresh the page to try again.",
+    ),
   ]);
   return { viewer, keys: keys.data?.keys ?? null, loadError: keys.error };
 });

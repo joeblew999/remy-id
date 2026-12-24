@@ -27,30 +27,29 @@ import {
 import type { AppleSettings } from "../src/lib/apple-protocol";
 import { appleGuide } from "../src/lib/setup-providers";
 import type { GuideStep } from "../src/lib/setup-providers";
+import { providerDomains, providerRedirectUris, providerSecretNames } from "../src/lib/setup-spec";
 import {
-  REMY_ID_PRIMARY_HOST,
-  REMY_ID_VAULT_FOLDER,
-  providerDomains,
-  providerRedirectUris,
-  providerSecretNames,
-} from "../src/lib/setup-spec";
-import {
+  cliSite,
   copyValue,
   openUrl,
   putSecret,
   readLine,
+  remyIdOrigin,
   say,
   stop,
+  targetCmd,
   vaultSet,
   waitEnter,
-  workerSecretNames,
 } from "./_lib";
 import { prepareAppleImport } from "./apple-import";
 import { readLiveConfig } from "./live-config";
+import { requireWorkerSecretNames } from "./worker-state";
 
-const LIVE_ORIGIN = `https://${REMY_ID_PRIMARY_HOST}`;
-const DOMAINS = providerDomains();
-const REDIRECT_URIS = providerRedirectUris("apple");
+// The target the runner picked (`-- --target staging`): its origins, NodeWarden folder and Worker.
+const SITE = cliSite();
+const LIVE_ORIGIN = remyIdOrigin();
+const DOMAINS = providerDomains(SITE);
+const REDIRECT_URIS = providerRedirectUris("apple", SITE);
 const REQUIRED = providerSecretNames("apple");
 const FILES = { exists: existsSync, read: (path: string) => readFileSync(path, "utf8") };
 
@@ -185,7 +184,7 @@ async function store(values: ReadonlyArray<[string, string]>, onWorker: string, 
       await vaultSet(name, value);
     }
   }
-  say(`ok   Apple values in NodeWarden (${REMY_ID_VAULT_FOLDER})`);
+  say(`ok   Apple values in NodeWarden (${SITE.vaultFolder})`);
   for (const [name, value] of values) {
     if (force || !hasOnWorker(onWorker, name)) {
       putSecret(name, value);
@@ -199,17 +198,19 @@ async function verifyLiveAppleEnabled() {
   const live = await readLiveConfig(LIVE_ORIGIN);
   if (!live.ok) {
     say(
-      `warn could not check ${LIVE_ORIGIN}'s public config (${live.problem}): run 'bun run smoke'.`,
+      `warn could not check ${LIVE_ORIGIN}'s public config (${live.problem}): run '${targetCmd("bun run smoke")}'.`,
     );
   } else if (live.config.appleEnabled) {
     say(`ok   live ${LIVE_ORIGIN} reports appleEnabled: true`);
   } else {
-    say(`warn live ${LIVE_ORIGIN} still reports appleEnabled: false (try: bun run smoke)`);
+    say(
+      `warn live ${LIVE_ORIGIN} still reports appleEnabled: false (try: ${targetCmd("bun run smoke")})`,
+    );
   }
 }
 
 async function runWizard(onWorker: string) {
-  const steps = appleGuide();
+  const steps = appleGuide(SITE);
   say("\n=============================================================");
   say(`  Remy ID — Sign in with Apple (${steps.length} steps, organisation team only)`);
   say("  Same steps as /admin/setup. The key stays in NodeWarden and on");
@@ -231,7 +232,7 @@ async function runWizard(onWorker: string) {
       await store(imported.values, onWorker, true);
       say("     The downloaded .p8 can go now: NodeWarden keeps it.");
       say(
-        "     Apps (Sign in with Apple on iPhone): bun run setup app add <appId> --name <name> --ios <bundle id>",
+        `     Apps (Sign in with Apple on iPhone): ${targetCmd("bun run setup app add <appId> --name <name> --ios <bundle id>")}`,
       );
       return;
     }
@@ -302,7 +303,7 @@ async function main() {
     runCopyOnlyUrisWizard();
     return;
   }
-  const onWorker = workerSecretNames();
+  const onWorker = await requireWorkerSecretNames();
   if (flag("--wizard")) {
     await runWizard(onWorker);
     await verifyLiveAppleEnabled();
@@ -315,7 +316,7 @@ async function main() {
   if (flag("--probe") || flag("--calibrate")) {
     if (!settings) {
       stop(
-        `NodeWarden (${REMY_ID_VAULT_FOLDER}) has no complete Apple values: bun run setup apple -- --wizard`,
+        `NodeWarden (${SITE.vaultFolder}) has no complete Apple values: ${targetCmd("bun run setup apple -- --wizard")}`,
       );
     }
     if (flag("--calibrate")) {
@@ -326,9 +327,7 @@ async function main() {
     return;
   }
   if (!settings) {
-    say(
-      `...  NodeWarden (${REMY_ID_VAULT_FOLDER}) has no complete Apple values: starting the wizard`,
-    );
+    say(`...  NodeWarden (${SITE.vaultFolder}) has no complete Apple values: starting the wizard`);
     await runWizard(onWorker);
     await verifyLiveAppleEnabled();
     return;
@@ -337,7 +336,7 @@ async function main() {
   const values = Object.entries(env);
   const inSync = values.every(([name]) => hasOnWorker(onWorker, name));
   if (inSync && !flag("--sync")) {
-    say(`ok   Apple values in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker`);
+    say(`ok   Apple values in NodeWarden (${SITE.vaultFolder}) and on the Worker`);
   } else {
     await store(values, onWorker, flag("--sync"));
   }
@@ -345,7 +344,7 @@ async function main() {
   await probe(settings);
   await verifyLiveAppleEnabled();
   say(
-    "\nTip: `bun run setup apple -- --open` re-copies the URLs; `-- --wizard` imports a new key (rotation).",
+    `\nTip: \`${targetCmd("bun run setup apple -- --open")}\` re-copies the URLs; \`-- --wizard\` imports a new key (rotation).`,
   );
 }
 

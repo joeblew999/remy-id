@@ -48,18 +48,18 @@ import type { Props } from "./users.server";
 
 const AREA = adminArea("users");
 
-/** "Told 1 app (Remy Sport). Not told (no events URL): Remy Docs." after a lifecycle change. */
+/** "Notified 1 app (Remy Sport). Not notified because no events URL is set: Remy Docs." after a lifecycle change. */
 function appsTold(result: {
   notified: Array<{ name: string }>;
   noEventsUri: Array<{ name: string }>;
 }): string {
   const told =
     result.notified.length > 0
-      ? `Told ${plural(result.notified.length, "app")} (${result.notified.map((a) => a.name).join(", ")}).`
-      : "No app had to be told.";
+      ? `Notified ${plural(result.notified.length, "app")} (${result.notified.map((a) => a.name).join(", ")}).`
+      : "No apps needed to be notified.";
   const missing =
     result.noEventsUri.length > 0
-      ? ` Not told (no events URL): ${result.noEventsUri.map((a) => a.name).join(", ")}.`
+      ? ` Not notified because no events URL is set: ${result.noEventsUri.map((a) => a.name).join(", ")}.`
       : "";
   return `${told}${missing}`;
 }
@@ -112,7 +112,9 @@ function MergeInto({
     try {
       const found = await findKept(ref);
       if (!found) {
-        setProblem(`No user ${ref.includes("@") ? "with email" : "with id"} ${ref}.`);
+        setProblem(
+          `We couldn't find a user ${ref.includes("@") ? "with the email" : "with the ID"} ${ref}. Please check it and try again.`,
+        );
         return;
       }
       const blocker = userMergeBlockerText({
@@ -176,7 +178,8 @@ function MergeInto({
       {!keep ? (
         <form onSubmit={(e) => void review(e)} className="flex flex-col gap-1.5">
           <label htmlFor={`${ids}-keep`} className="text-sm font-medium text-foreground">
-            Merge {user.email} into which Remy ID? (email or ID of the one to keep)
+            Merge {user.email} into which account? Enter the email address or ID of the account to
+            keep.
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -191,7 +194,7 @@ function MergeInto({
               className={`${fieldClass} h-8 w-full sm:w-72`}
             />
             <Button type="submit" variant="outline" size="sm" disabled={busy || !keepRef.trim()}>
-              {busy ? "Looking up..." : "Review"}
+              {busy ? "Looking up…" : "Review"}
             </Button>
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={close}>
               Cancel
@@ -205,10 +208,10 @@ function MergeInto({
             Merge {user.email} into {keep.email}?
           </p>
           <p className="max-w-prose text-xs text-muted-foreground">
-            {keep.email} stays (id {keep.id}); {user.email} (id {user.id}) is deleted.{" "}
+            {keep.email} (ID {keep.id}) is kept, and {user.email} (ID {user.id}) is deleted.{" "}
             {USER_MERGE_EFFECT}
             {disabledOnes.length > 0
-              ? ` ${disabledOnes.join(" and ")} ${disabledOnes.length === 1 ? "is" : "are"} disabled: confirming merges anyway.`
+              ? ` ${disabledOnes.join(" and ")} ${disabledOnes.length === 1 ? "is" : "are"} disabled. The merge will still go ahead if you confirm.`
               : ""}
           </p>
           <label htmlFor={`${ids}-typed`} className="text-xs text-muted-foreground">
@@ -236,7 +239,7 @@ function MergeInto({
               size="sm"
               disabled={busy || typed !== user.email}
             >
-              {busy ? "Merging..." : "Merge"}
+              {busy ? "Merging…" : "Merge"}
             </Button>
             <Button
               type="button"
@@ -284,7 +287,7 @@ export default function AdminUsersPage({
       const done = await rpc.users.revokeSessions({ userId: user.id });
       feedback.success(
         at,
-        `Signed ${user.email} out everywhere: removed ${plural(done.sessions, "session")}, ${plural(done.accessTokens, "access token")} and ${plural(done.refreshTokens, "refresh token")}. App consents are kept.`,
+        `Signed ${user.email} out everywhere. Removed ${plural(done.sessions, "session")}, ${plural(done.accessTokens, "access token")} and ${plural(done.refreshTokens, "refresh token")}. App consents are kept.`,
       );
       await reload();
     } catch (error_) {
@@ -298,7 +301,7 @@ export default function AdminUsersPage({
       const done = await rpc.users.disable({ userId: user.id });
       feedback.success(
         at,
-        `Disabled ${user.email} everywhere: removed ${plural(done.sessions, "session")} and ${plural(done.accessTokens + done.refreshTokens, "app token")}. ${appsTold(done)}`,
+        `Disabled ${user.email} everywhere. Removed ${plural(done.sessions, "session")} and ${plural(done.accessTokens + done.refreshTokens, "app token")}. ${appsTold(done)}`,
       );
       await reload();
     } catch (error_) {
@@ -310,7 +313,7 @@ export default function AdminUsersPage({
     const at = `user:${user.id}`;
     try {
       const done = await rpc.users.enable({ userId: user.id });
-      feedback.success(at, `Enabled ${user.email} again. ${appsTold(done)}`);
+      feedback.success(at, `Re-enabled ${user.email}. ${appsTold(done)}`);
       await reload();
     } catch (error_) {
       feedback.error(at, rpcErrorMessage(error_));
@@ -323,7 +326,7 @@ export default function AdminUsersPage({
       const done = await rpc.users.delete({ userId: user.id });
       feedback.success(
         at,
-        `Deleted ${user.email}: removed ${plural(done.sessions, "session")}, ${plural(done.accounts, "linked sign-in")}, ${plural(done.accessTokens + done.refreshTokens, "app token")} and ${plural(done.consents, "consent")}. ${appsTold(done)}`,
+        `Deleted ${user.email}. Removed ${plural(done.sessions, "session")}, ${plural(done.accounts, "linked sign-in")}, ${plural(done.accessTokens + done.refreshTokens, "app token")} and ${plural(done.consents, "app consent")}. ${appsTold(done)}`,
       );
       await reload();
     } catch (error_) {
@@ -340,7 +343,7 @@ export default function AdminUsersPage({
       });
       feedback.success(
         "users",
-        `Merged ${done.merged.email} into ${done.kept.email}: moved ${plural(done.links, "sign-in link")}, removed ${plural(done.sessions, "session")}, ${plural(done.accessTokens + done.refreshTokens, "app token")} and ${plural(done.consents, "consent")}. ${appsTold(done)}`,
+        `Merged ${done.merged.email} into ${done.kept.email}. Moved ${plural(done.links, "linked sign-in")}. Removed ${plural(done.sessions, "session")}, ${plural(done.accessTokens + done.refreshTokens, "app token")} and ${plural(done.consents, "app consent")}. ${appsTold(done)}`,
       );
       await reload();
     } catch (error_) {
@@ -381,8 +384,8 @@ export default function AdminUsersPage({
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <SearchForm
-          label="Search users by email, the start of an email, or exact ID"
-          placeholder="Email, its start, or exact ID..."
+          label="Search users by email address, the start of an address, or exact ID"
+          placeholder="Email, the start of one, or an ID…"
           value={searchInput}
           onChange={setSearchInput}
           onSubmit={() => setSearchQuery(searchInput.trim())}
@@ -395,8 +398,8 @@ export default function AdminUsersPage({
         <span className="text-xs text-muted-foreground">
           {list
             ? users.length < matched
-              ? `${users.length} of ${countText(matched)} users shown`
-              : `${plural(users.length, "user")} shown`
+              ? `Showing ${users.length} of ${countText(matched)} users`
+              : `Showing ${plural(users.length, "user")}`
             : null}
         </span>
       </div>
@@ -457,10 +460,10 @@ export default function AdminUsersPage({
                       variant="ghost"
                       icon={LogOut}
                       label={capabilityLabel("users.revoke-sessions")}
-                      question={`${capabilityLabel("users.revoke-sessions")} for ${u.email}?`}
+                      question={`Sign ${u.email} out everywhere?`}
                       effect={USER_REVOKE_EFFECT}
-                      confirmLabel="Revoke"
-                      busyLabel="Revoking..."
+                      confirmLabel={capabilityLabel("users.revoke-sessions")}
+                      busyLabel="Signing out…"
                       onConfirm={() => revokeSessions(u)}
                     />
                   ) : null}
@@ -473,7 +476,7 @@ export default function AdminUsersPage({
                       question={`${capabilityLabel("users.disable")} ${u.email} everywhere?`}
                       effect={USER_DISABLE_EFFECT}
                       confirmLabel={capabilityLabel("users.disable")}
-                      busyLabel="Disabling..."
+                      busyLabel="Disabling…"
                       onConfirm={() => disableUser(u)}
                     />
                   ) : null}
@@ -486,7 +489,7 @@ export default function AdminUsersPage({
                       question={`${capabilityLabel("users.enable")} ${u.email}?`}
                       effect={USER_ENABLE_EFFECT}
                       confirmLabel={capabilityLabel("users.enable")}
-                      busyLabel="Enabling..."
+                      busyLabel="Enabling…"
                       onConfirm={() => enableUser(u)}
                     />
                   ) : null}
@@ -496,11 +499,11 @@ export default function AdminUsersPage({
                       variant="ghost"
                       icon={Trash2}
                       label={capabilityLabel("users.delete")}
-                      question={`${capabilityLabel("users.delete")} ${u.email}'s Remy ID?`}
+                      question={`${capabilityLabel("users.delete")} the account for ${u.email}?`}
                       effect={USER_DELETE_EFFECT}
                       confirmText={u.email}
                       confirmLabel={capabilityLabel("users.delete")}
-                      busyLabel="Deleting..."
+                      busyLabel="Deleting…"
                       onConfirm={() => deleteUser(u)}
                     />
                   ) : null}
@@ -515,10 +518,10 @@ export default function AdminUsersPage({
         </ListCard>
       ) : (
         <EmptyState>
-          {searchQuery ? "No users match your search." : "No users have signed in yet."}
+          {searchQuery ? "No users match this search." : "No users have signed in yet."}
         </EmptyState>
       )}
-      <Pager label="Users pages" backHref={pageHref(pages.back)} nextHref={pageHref(pages.next)} />
+      <Pager label="User pages" backHref={pageHref(pages.back)} nextHref={pageHref(pages.next)} />
     </AdminLayout>
   );
 }

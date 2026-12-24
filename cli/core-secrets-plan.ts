@@ -39,6 +39,18 @@ export function authSecretStep(state: {
   return state.onWorker && !state.forceSync ? { kind: "keep" } : { kind: "sync" };
 }
 
+/** Comma-separated emails, trimmed and lower-cased; null if any entry isn't an email. */
+export function parseAdminEmails(raw: string): string | null {
+  const emails = raw
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (emails.length === 0 || emails.some((e) => !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(e))) {
+    return null;
+  }
+  return emails.join(",");
+}
+
 /** `text` as one "- " bullet, wrapped at `width` under `indent`. */
 export function bulletLines(text: string, indent: string, width = 96): Array<string> {
   const lines: Array<string> = [];

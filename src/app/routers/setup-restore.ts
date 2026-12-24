@@ -6,6 +6,7 @@
 //              this returns the command for a person (or an agent with a terminal) to run.
 import { setupItem } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";
+import { siteCommand, siteForUrl } from "../../lib/setup-spec";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const setupRestore = os.setup.restore.handler(({ context, input }) =>
@@ -17,7 +18,8 @@ export const setupRestore = os.setup.restore.handler(({ context, input }) =>
         id: input.id,
         outcome: "terminal" as const,
         message: `${item.label} needs a terminal to set up again. ${item.restoreNote}`,
-        command: item.command,
+        // The target this Worker answers for: on staging the command says `--target staging`.
+        command: item.command ? siteCommand(siteForUrl(context.request?.url), item.command) : null,
       };
     }
     const changed = await setEmailOtpEnabled(true, admin.email, admin.meta, context.audit);

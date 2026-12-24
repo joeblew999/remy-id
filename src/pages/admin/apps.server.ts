@@ -10,7 +10,7 @@ export const loader = defineHandler(async (c) => {
   const rpc = await pageRpc(c);
   const [viewer, apps] = await Promise.all([
     pageViewer(c, rpc),
-    pageRead(rpc.apps.list({}), "Could not load apps."),
+    pageRead(rpc.apps.list({}), "We couldn't load the apps. Refresh the page to try again."),
   ]);
   return { viewer, apps: apps.data?.apps ?? null, loadError: apps.error };
 });

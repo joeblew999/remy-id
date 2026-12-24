@@ -1,6 +1,9 @@
-// Unified setup & drift-check hub for remy-id:
-//   bun run setup           -> shows full NodeWarden <-> Worker <-> live report + offers next fix
+// The Setup CLI, on the target the runner picked (production, or `-- --target staging`):
+//   bun run setup           -> the walk: takes the target from nothing to fully set up, pausing only
+//                              where a person must act (cli/setup-walk.ts; done steps are skipped)
 //   bun run doctor          -> read-only drift & readiness report (exits 1 if required items missing)
+//   bun run setup email     -> the email sending subdomain ready (`void email setup` in a terminal)
+//   bun run setup deploy    -> deploy (= bun run deploy: ids by name, the gate, void deploy, smoke)
 //   bun run setup email-otp -> turns 6-digit email codes back on (oRPC setup.restore, signed CLI)
 //   bun run setup secrets   -> delegates to cli/setup-secrets.ts (-- --sync re-pushes NodeWarden's values)
 //   bun run setup turnstile -> delegates to cli/setup-turnstile.ts
@@ -19,6 +22,13 @@
 //                              console, then confirmed with Google), the Apple Services ID and key, or
 //                              the Turnstile widget. --keep-provider (--keep-google, --keep-apple) leaves
 //                              those alone; --yes skips only the typed confirmation.
+//   bun run setup deploy -- --remove [--keep-data] [--yes]
+//   bun run setup email -- --remove [--yes]
+//                           -> the two environment items (not production): the Worker, domain,
+//                              queues, KV and D1; the email sending subdomain (cli/remove-all.ts)
+//   bun run setup -- --remove-all [--yes] [--keep-data]
+//                           -> every item's remove, newest first, then a nothing-left check. Refuses
+//                              production; --yes skips only the typed confirmation.
 //   bun run setup smoke     -> delegates to cli/check-live.ts
 //   bun run setup selftest  -> delegates to cli/setup-selftest.ts (= bun run setup:selftest): removes
 //                              each item, sees it missing, sets it up again, sees it ready
@@ -27,10 +37,6 @@
 import { z } from "zod";
 import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../src/lib/apple-setup";
 import {
-  REMY_ID_MCP_METADATA_URL,
-  REMY_ID_MCP_URL,
-  REMY_ID_PRIMARY_HOST,
-  REMY_ID_VAULT_FOLDER,
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
@@ -59,11 +65,23 @@ import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
 import type { GoogleProbeResult } from "../src/lib/setup-providers";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
-import { readLine, remyIdOrigin, repoRoot, say, stop, workerSecretNames } from "./_lib";
+import {
+  cliSite,
+  remyIdOrigin,
+  repoRoot,
+  say,
+  stop,
+  targetCmd,
+  tryWorkerSecretNames,
+} from "./_lib";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
+import { runDeploy } from "./deploy";
+import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
 import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
+import { ensureEmailSending, runWalk } from "./setup-walk";
 import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./turnstile";
+import { workerProblem, workerState } from "./worker-state";
 
 // Rows, order, labels, status words and commands come from src/lib/setup-checklist.ts — the same
 // module the Worker uses for /admin/setup and the setup_status MCP tool. This file only supplies
@@ -114,7 +132,7 @@ function pairRow(
     return setupCheck(
       id,
       "drifted",
-      `On Worker, missing in NodeWarden (${REMY_ID_VAULT_FOLDER}): ${missingVault.join(", ")}`,
+      `On Worker, missing in NodeWarden (${cliSite().vaultFolder}): ${missingVault.join(", ")}`,
       `${command} -- --wizard`,
     );
   }
@@ -301,7 +319,7 @@ function parseLiveStatus(json: unknown): LiveStatus | null {
 
 /**
  * The deployed Worker's own view: oRPC `setup.status` through the typed client (the same
- * procedure as /admin/setup; anonymous, so the short view). REMY_ID_URL, else production. Null if
+ * procedure as /admin/setup; anonymous, so the short view). REMY_ID_URL, else the target. Null if
  * unreachable.
  */
 async function fetchLiveStatus(): Promise<LiveStatus | null> {
@@ -320,7 +338,7 @@ async function fetchLiveStatus(): Promise<LiveStatus | null> {
  * whether it accepts it (same classifier the Worker uses for /admin/setup). Null if not checkable.
  */
 async function probeLiveGoogle(): Promise<GoogleProbeResult | null> {
-  const url = await fetchLiveGoogleAuthorizeUrl(`https://${REMY_ID_PRIMARY_HOST}`);
+  const url = await fetchLiveGoogleAuthorizeUrl(remyIdOrigin());
   if (!url) {
     return null;
   }
@@ -350,7 +368,7 @@ async function withAppleProbe(
     return rows;
   }
   const health = await appleSetupHealth(facts, {
-    redirectUri: providerRedirectUris("apple")[0],
+    redirectUri: providerRedirectUris("apple", cliSite())[0],
     probe: true,
   });
   const liveKey = /key (\S+)/.exec(live?.appleHint ?? "")?.[1] ?? null;
@@ -394,7 +412,11 @@ async function withGoogleProbe(rows: Array<SetupCheck>): Promise<Array<SetupChec
   const vaultSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
   const secret =
     vaultId && vaultSecret
-      ? await probeGoogleClientSecret(vaultId, vaultSecret, providerRedirectUris("google")[0])
+      ? await probeGoogleClientSecret(
+          vaultId,
+          vaultSecret,
+          providerRedirectUris("google", cliSite())[0],
+        )
       : null;
   const warning =
     (result ? googleProbeWarning(result) : null) ?? (secret ? googleSecretWarning(secret) : null);
@@ -433,7 +455,7 @@ async function withTurnstileProbe(rows: Array<SetupCheck>): Promise<Array<SetupC
     return rows;
   }
   const [live, verdict] = await Promise.all([
-    liveTurnstileSiteKey(`https://${REMY_ID_PRIMARY_HOST}`),
+    liveTurnstileSiteKey(remyIdOrigin()),
     probeTurnstileSecret(secret),
   ]);
   const command = setupItem("turnstile").command ?? "";
@@ -471,9 +493,10 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
     // Never suggest `bun run deploy` here: Void's deploy would create a random BETTER_AUTH_SECRET.
     return setupCheck("mcp", "warn", `Unknown: ${WORKER_DOWN}`, null);
   }
+  const site = cliSite();
   try {
-    const prmRes = await fetch(REMY_ID_MCP_METADATA_URL);
-    const mcpRes = await fetch(REMY_ID_MCP_URL, {
+    const prmRes = await fetch(site.mcpMetadataUrl);
+    const mcpRes = await fetch(site.mcpUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -512,12 +535,12 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
       "mcp",
       state === "ok" ? "ok" : "warn",
       state === "ok"
-        ? `Locked down (401 + RFC 9728) · ${MCP_CLIENT_DETAIL.ok} · ${REMY_ID_MCP_URL}`
+        ? `Locked down (401 + RFC 9728) · ${MCP_CLIENT_DETAIL.ok} · ${site.mcpUrl}`
         : "Live Worker predates the MCP client check: deploy, then re-run doctor",
       "bun run deploy",
     );
   } catch {
-    return setupCheck("mcp", "warn", `Could not reach ${REMY_ID_MCP_URL}`, "bun run smoke");
+    return setupCheck("mcp", "warn", `Could not reach ${site.mcpUrl}`, "bun run smoke");
   }
 }
 
@@ -546,15 +569,52 @@ async function printAppsLine() {
 }
 
 function printMcpGuide() {
+  const site = cliSite();
   say("\n=== Remy ID — MCP Connector Setup ===");
-  say(`MCP Server URL:       ${REMY_ID_MCP_URL}`);
-  say(`OAuth Discovery URL:  ${REMY_ID_MCP_METADATA_URL}`);
+  say(`MCP Server URL:       ${site.mcpUrl}`);
+  say(`OAuth Discovery URL:  ${site.mcpMetadataUrl}`);
   say(`Auth mode:            OAuth 2.1 (ADMIN_EMAILS only)`);
+}
+
+/** `--name value` from the arguments. */
+function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const sub = args[0]?.toLowerCase();
+  const yes = args.includes("--yes");
+  const keepData = args.includes("--keep-data");
+
+  // `bun run setup -- --remove-all`: every item's remove, newest first (cli/remove-all.ts).
+  if (args.includes("--remove-all")) {
+    process.exit((await runRemoveAll({ yes, keepData })) ? 0 : 1);
+  }
+  // The two environment items: the first deploy and the email sending subdomain.
+  if (sub === "deploy") {
+    const ok = args.includes("--remove")
+      ? await removeDeploymentItem({ yes, keepData })
+      : await runDeploy({ gate: true, smoke: true });
+    process.exit(ok ? 0 : 1);
+  }
+  if (sub === "email") {
+    if (args.includes("--remove")) {
+      process.exit((await removeEmailItem({ yes })) ? 0 : 1);
+    }
+    await ensureEmailSending();
+    return;
+  }
+  // Bare `bun run setup`: from nothing to fully set up (cli/setup-walk.ts).
+  if (!sub || sub.startsWith("--")) {
+    const providers = flagValue(args, "--with");
+    await runWalk({
+      admin: flagValue(args, "--admin"),
+      ...(providers ? { with: providers.split(",").map((p) => p.trim().toLowerCase()) } : null),
+    });
+    return;
+  }
 
   // `bun run setup <item> -- --remove`: undo one item (rules in src/lib/setup-checklist.ts).
   if (args.includes("--remove")) {
@@ -593,8 +653,24 @@ async function main() {
     process.exit(code);
   }
 
-  const readOnly = sub === "status" || sub === "doctor" || sub === "check";
-  const onWorker = workerSecretNames();
+  if (sub !== "status" && sub !== "doctor" && sub !== "check") {
+    stop(
+      `Unknown setup step: ${sub}. Use: (nothing: the walk), status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, app, smoke, selftest; -- --remove-all`,
+    );
+  }
+  const target = cliSite().target;
+  const listed = tryWorkerSecretNames();
+  if ("error" in listed) {
+    // No Worker yet, or a half-created one: the checklist can't be read, so say what to do.
+    const problem = workerProblem(await workerState());
+    say(`\n=== Remy ID Setup & Drift Report — ${target.name} (${target.host}) ===`);
+    say(problem ?? `void secret list failed:\n${listed.error}`);
+    say(
+      `\nNext action: ${targetCmd("bun run setup")} (takes ${target.name} from nothing to set up)`,
+    );
+    process.exit(1);
+  }
+  const onWorker = listed.names;
   const workerDown = !hasWorkerKey(onWorker, "BETTER_AUTH_SECRET");
   const live = await fetchLiveStatus();
   if (!live && workerDown) {
@@ -607,11 +683,11 @@ async function main() {
       ),
       live,
     ),
-  );
+  ).map((row) => (row.command ? { ...row, command: targetCmd(row.command) } : row));
 
-  say("\n=== Remy ID Setup & Drift Report ===");
-  say(`Vault folder: ${REMY_ID_VAULT_FOLDER}`);
-  say(`Web GUI:      https://${REMY_ID_PRIMARY_HOST}/admin/setup\n`);
+  say(`\n=== Remy ID Setup & Drift Report — ${target.name} ===`);
+  say(`Vault folder: ${cliSite().vaultFolder}`);
+  say(`Web GUI:      ${remyIdOrigin()}/admin/setup\n`);
 
   for (const tier of SETUP_TIERS) {
     const { ready, total } = tierCounts(rows, tier);
@@ -627,7 +703,7 @@ async function main() {
   const p = live?.progress;
   if (p) {
     say(
-      `Live (${REMY_ID_PRIMARY_HOST}): required ${p.requiredCompleted}/${p.requiredTotal} ready · optional social ${p.optionalCompleted}/${p.optionalTotal} enabled`,
+      `Live (${target.host}): required ${p.requiredCompleted}/${p.requiredTotal} ready · optional social ${p.optionalCompleted}/${p.optionalTotal} enabled`,
     );
   }
 
@@ -648,45 +724,7 @@ async function main() {
       say(`  ${row.command}   (${row.label}: ${SETUP_STATUS_LABEL[row.status].toLowerCase()})`);
     }
   }
-
-  if (readOnly) {
-    process.exit(requiredBroken ? 1 : 0);
-  }
-
-  const answer = readLine(
-    `\nRun the next action now? (${next.command}) [y/N]: `,
-    false,
-  ).toLowerCase();
-  if (answer === "y") {
-    const parts = next.command.replace(/^bun run\s+/, "").split(/\s+/);
-    if (parts[0] === "deploy") {
-      const proc = Bun.spawnSync(["bun", "run", "deploy"], {
-        cwd: repoRoot,
-        env: process.env,
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-      });
-      process.exit(proc.exitCode ?? 1);
-    }
-    const target = parts[1];
-    const extra = parts.slice(2).filter((p) => p !== "--");
-    // email-otp and mcp are handled here, not by a script of their own.
-    const code =
-      target in SCRIPT_MAP
-        ? runScript(target, extra)
-        : (Bun.spawnSync(["bun", "cli/setup.ts", target, ...extra], {
-            cwd: repoRoot,
-            env: process.env,
-            stdin: "inherit",
-            stdout: "inherit",
-            stderr: "inherit",
-          }).exitCode ?? 1);
-    if (code === 0) {
-      runScript("smoke", []);
-    }
-    process.exit(code);
-  }
+  process.exit(requiredBroken ? 1 : 0);
 }
 
 await main();

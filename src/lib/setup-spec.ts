@@ -1,28 +1,19 @@
-// Single source of truth for Remy ID's canonical origins, vault folder, MCP endpoint, and provider URLs.
-// Imported by the oRPC router (src/app/router.ts), auth config (src/auth.ts), MCP route, and CLI scripts.
+// Single source of truth for Remy ID's origins, vault folder, MCP endpoint and provider URLs, per
+// target (src/lib/deploy-targets.ts): remyIdSite(target) for the CLIs, which know their target from
+// the target runner (cli/target.ts), and siteForUrl(request URL) for the Worker, which answers for
+// the target it was built for. Imported by the oRPC router (src/app/router.ts), auth config
+// (src/auth.ts), the MCP door and metadata route, and the CLI.
 import { z } from "zod";
+import { deployTargetForUrl, targetCommand, targetOrigins } from "./deploy-targets";
+import type { DeployTarget } from "./deploy-targets";
 
-export const REMY_ID_VAULT_FOLDER = "Projects/remy-id";
 export const REMY_ID_APP_NAME = "Remy ID";
-export const REMY_ID_CLIENT_NAME = "remy-id";
-export const REMY_ID_PRIMARY_HOST = "remy-id.ubuntusoftware.net";
-export const REMY_ID_WORKERS_HOST = "remy-id.gedw99.workers.dev";
-export const REMY_ID_ORIGINS = [
-  `https://${REMY_ID_PRIMARY_HOST}`,
-  `https://${REMY_ID_WORKERS_HOST}`,
-] as const;
-export const REMY_ID_ISSUER = `${REMY_ID_ORIGINS[0]}/api/auth`;
-/** Where Apple posts Sign in with Apple's server-to-server notices (src/lib/apple-notifications.ts). */
-export const REMY_ID_APPLE_NOTIFICATIONS_URL = `${REMY_ID_ISSUER}/apple/notifications`;
-/** Public pages Google's consent screen links to (Branding). */
-export const REMY_ID_HOME_URL = REMY_ID_ORIGINS[0];
 export const REMY_ID_PRIVACY_URL = "https://ubuntusoftware.net/privacy-policy";
-export const REMY_ID_MCP_URL = `${REMY_ID_ORIGINS[0]}/api/mcp`;
-export const REMY_ID_MCP_METADATA_URL = `${REMY_ID_ORIGINS[0]}/.well-known/oauth-protected-resource`;
 /**
  * The one OAuth client MCP connectors sign in with (Remy ID has no dynamic client registration).
  * Staff-only: only ADMIN_EMAILS can finish its sign-in. `bun run setup mcp` registers it and keeps
- * its ID and secret in NodeWarden as MCP_CLIENT_ID / MCP_CLIENT_SECRET (the env var Claude Code reads).
+ * its ID and secret in the target's NodeWarden folder as MCP_CLIENT_ID / MCP_CLIENT_SECRET (the env
+ * var Claude Code reads).
  */
 export const REMY_ID_MCP_CLIENT_ID = "remy-id-mcp";
 export const REMY_ID_MCP_CLIENT_NAME = "Remy ID MCP";
@@ -30,7 +21,7 @@ export const REMY_ID_MCP_CLIENT_NAME = "Remy ID MCP";
 export const REMY_ID_MCP_CALLBACK_PORT = 33_418;
 /**
  * claude.ai and Claude Desktop, then Claude Code's loopback callback in both spellings. The http
- * ones are the only http redirects a web client may use on production, and only this client
+ * ones are the only http redirects a web client may use on a deployed Remy ID, and only this client
  * (src/lib/admin.ts webHttpRedirectAllowed); its secret is still required at /oauth2/token.
  */
 export const REMY_ID_MCP_REDIRECT_URIS = [
@@ -46,24 +37,75 @@ export const REMY_ID_MCP_REDIRECT_URIS = [
 export const MCP_CLIENT_STATES = ["missing", "ok", "open", "disabled", "stale"] as const;
 export type McpClientState = (typeof MCP_CLIENT_STATES)[number];
 export const REMY_ID_MCP_SECRET_NAMES = ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"] as const;
-/** How Claude Code connects (reads MCP_CLIENT_SECRET from the environment fnox provides). */
-export const REMY_ID_MCP_CLAUDE_CODE_COMMAND = `fnox exec -- claude mcp add --transport http --client-id ${REMY_ID_MCP_CLIENT_ID} --client-secret --callback-port ${REMY_ID_MCP_CALLBACK_PORT} remy-id ${REMY_ID_ORIGINS[0]}/api/mcp`;
+
+/** One target's public facts: where it answers, its issuer and MCP endpoint, its vault folder. */
+export interface RemyIdSite {
+  readonly target: DeployTarget;
+  /** The custom domain first (canonical), then the workers.dev host. */
+  readonly origins: readonly [string, string];
+  /** The canonical origin (custom domain): the home page, the issuer's and MCP's base. */
+  readonly origin: string;
+  readonly issuer: string;
+  /** Where Apple posts Sign in with Apple's server-to-server notices (src/lib/apple-notifications.ts). */
+  readonly appleNotificationsUrl: string;
+  readonly mcpUrl: string;
+  /** RFC 9728 metadata for mcpUrl (src/routes/.well-known/oauth-protected-resource.ts). */
+  readonly mcpMetadataUrl: string;
+  /** How Claude Code connects (reads MCP_CLIENT_SECRET from the environment the target's fnox profile provides). */
+  readonly mcpClaudeCodeCommand: string;
+  /** The NodeWarden folder its secrets live in. */
+  readonly vaultFolder: string;
+  /** The name of what Remy ID creates at a provider for it: its Turnstile widget, its Google OAuth client. */
+  readonly clientName: string;
+}
+
+/** The facts of one target (the CLIs: cliSite() in cli/_lib.ts). */
+export function remyIdSite(target: DeployTarget): RemyIdSite {
+  const origins = targetOrigins(target);
+  const origin = origins[0];
+  const issuer = `${origin}/api/auth`;
+  const mcpUrl = `${origin}/api/mcp`;
+  return {
+    target,
+    origins,
+    origin,
+    issuer,
+    appleNotificationsUrl: `${issuer}/apple/notifications`,
+    mcpUrl,
+    mcpMetadataUrl: `${origin}/.well-known/oauth-protected-resource`,
+    // A Claude Code server name per target, so both can be connected side by side.
+    mcpClaudeCodeCommand: `fnox -P ${target.fnoxProfile} exec -- claude mcp add --transport http --client-id ${REMY_ID_MCP_CLIENT_ID} --client-secret --callback-port ${REMY_ID_MCP_CALLBACK_PORT} ${target.worker} ${mcpUrl}`,
+    vaultFolder: target.vaultFolder,
+    clientName: target.worker,
+  };
+}
+
+/** The facts of the target a request reached (the Worker): see deployTargetForUrl. */
+export function siteForUrl(url: string | undefined): RemyIdSite {
+  return remyIdSite(deployTargetForUrl(url));
+}
+
+/** A `bun run` command for this site's target (`-- --target staging` on staging). */
+export function siteCommand(site: RemyIdSite, command: string): string {
+  return targetCommand(command, site.target);
+}
+
 export const APPLE_TRUSTED_ORIGIN = "https://appleid.apple.com";
 
 export const SOCIAL_PROVIDER_IDS = ["google", "apple"] as const;
 export type SocialProviderId = (typeof SOCIAL_PROVIDER_IDS)[number];
 
-export function providerDomains(): Array<string> {
-  return REMY_ID_ORIGINS.map((origin) => new URL(origin).host);
+export function providerDomains(site: RemyIdSite): Array<string> {
+  return site.origins.map((origin) => new URL(origin).host);
 }
 
 /** Google "Authorised domains": the registrable parent of each origin host (drop the first label). */
-export function authorizedDomains(): Array<string> {
-  return [...new Set(providerDomains().map((host) => host.split(".").slice(1).join(".")))];
+export function authorizedDomains(site: RemyIdSite): Array<string> {
+  return [...new Set(providerDomains(site).map((host) => host.split(".").slice(1).join(".")))];
 }
 
-export function providerRedirectUris(provider: SocialProviderId): Array<string> {
-  return REMY_ID_ORIGINS.map((origin) => `${origin}/api/auth/callback/${provider}`);
+export function providerRedirectUris(provider: SocialProviderId, site: RemyIdSite): Array<string> {
+  return site.origins.map((origin) => `${origin}/api/auth/callback/${provider}`);
 }
 
 /** The Worker secrets / NodeWarden items a provider needs, its client ID first. */

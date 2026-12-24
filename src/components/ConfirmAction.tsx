@@ -43,7 +43,7 @@ export function ConfirmAction({
   question,
   effect,
   confirmLabel,
-  busyLabel = "Working...",
+  busyLabel = "Working…",
   icon: Icon,
   disabled,
   align = "start",

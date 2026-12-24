@@ -1,0 +1,303 @@
+// `bun run setup -- --remove-all --target <name> [--yes] [--keep-data]`: takes a whole environment
+// down, so that "from nothing to full" can be proven (`bun run setup:selftest -- --from-nothing`).
+// The order and the rules are cli/environment-plan.ts; this file supplies the real effects, each one
+// the item's own remove:
+//
+//   apps, email codes, MCP    the same oRPC procedures as `bun run setup <item> -- --remove`
+//   core secrets, Turnstile,  cli/core-secrets.ts and cli/setup-remove.ts (Worker secrets with
+//   Google, Apple             `void secret delete`, NodeWarden items to its Trash, provider side)
+//   first deploy              cli/environment.ts removeDeployment (`void secret delete`, `void domain
+//                             delete`, then the Worker, queues, KV and D1 through Cloudflare's API)
+//   email sending             cli/environment.ts removeEmailSending
+//
+// Refuses production outright. Already-gone items are reported as gone, so it can be run again.
+// `bun run setup deploy -- --remove` and `bun run setup email -- --remove` run one of the two new
+// items alone.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setupItem } from "../src/lib/setup-checklist";
+import type { SetupItemId } from "../src/lib/setup-checklist";
+import type { DeployTarget } from "../src/lib/deploy-targets";
+import { rpcErrorMessage } from "../src/lib/rpc-errors";
+import {
+  adminRpc,
+  cliTarget,
+  readLine,
+  repoRoot,
+  run,
+  say,
+  stop,
+  targetCmd,
+  throwOnStop,
+  tryWorkerSecretNames,
+  vaultRemove,
+} from "./_lib";
+import { recordIds, recordedIds } from "./cloudflare-ids";
+import { cloudflareApi } from "./cloudflare-api";
+import type { CfApi } from "./cloudflare-api";
+import { removeCoreSecrets } from "./core-secrets";
+import {
+  cloudflareLeftovers,
+  findWidgets,
+  findWorker,
+  removeDeployment,
+  removeEmailSending,
+} from "./environment";
+import type { EnvironmentEffects, Leftover, StepReport } from "./environment";
+import { removeAll } from "./environment-plan";
+import type { RemovableStep } from "./environment-plan";
+import { removeItem } from "./setup-remove";
+import { fnoxProjectNames } from "./target-args";
+
+function requireApi(): CfApi {
+  const api = cloudflareApi();
+  if (!api) {
+    stop(
+      "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from NodeWarden, Shared).",
+    );
+  }
+  return api;
+}
+
+function environmentEffects(api: CfApi): EnvironmentEffects {
+  return {
+    api,
+    runVoid: (args) => run(["bunx", "void", ...args]),
+    say,
+  };
+}
+
+/** The names the target's NodeWarden folder holds for Remy ID (fnox.toml's `project` secrets). */
+function projectNames(): Array<string> {
+  return fnoxProjectNames(readFileSync(join(repoRoot, "fnox.toml"), "utf8"));
+}
+
+const done = (what: string, detail = "see above"): Array<StepReport> => [
+  { what, outcome: "removed", detail },
+];
+const gone = (what: string, detail: string): Array<StepReport> => [
+  { what, outcome: "gone", detail },
+];
+
+/** Is anything of a terminal item left: its values in NodeWarden or on the Worker? */
+function anyLeft(id: SetupItemId, onWorker: string): boolean {
+  const item = setupItem(id);
+  return [...item.removeKeys, ...(item.optionalKeys ?? [])].some(
+    (name) => Boolean(process.env[name]?.trim()) || new RegExp(`\\b${name}\\b`).test(onWorker),
+  );
+}
+
+async function removeOne(
+  id: RemovableStep,
+  target: DeployTarget,
+  api: CfApi,
+  keepData: boolean,
+): Promise<Array<StepReport>> {
+  const options = { yes: true, keepVault: false, keepProvider: false };
+  const worker = await findWorker(api, target);
+  const listed = worker.kind === "deployed" ? tryWorkerSecretNames() : { error: "no Worker" };
+  const onWorker = "names" in listed ? listed.names : "";
+  const serving = worker.kind === "deployed" && /\bBETTER_AUTH_SECRET\b/.test(onWorker);
+  switch (id) {
+    case "apps": {
+      if (keepData) {
+        return [{ what: "apps", outcome: "kept", detail: "--keep-data: kept with the database" }];
+      }
+      if (!serving) {
+        return gone("apps", "the Worker isn't serving: they go with the D1 database");
+      }
+      const rpc = adminRpc();
+      const { apps } = await rpc.apps.list({});
+      if (apps.length === 0) {
+        return gone("apps", "none registered");
+      }
+      const reports: Array<StepReport> = [];
+      for (const app of apps) {
+        const removed = await rpc.apps
+          .remove({ id: app.id })
+          .then(() => "removed" as const)
+          .catch((error: unknown) => rpcErrorMessage(error));
+        reports.push({
+          what: `app ${app.id}`,
+          outcome: removed === "removed" ? "removed" : "failed",
+          detail: removed === "removed" ? "its clients and tokens deleted" : removed,
+        });
+        say(`${removed === "removed" ? "ok  " : "FAIL"} app ${app.id}`);
+      }
+      return reports;
+    }
+    case "email-otp": {
+      if (keepData) {
+        return [
+          { what: "email codes", outcome: "kept", detail: "--keep-data: the switch stays in D1" },
+        ];
+      }
+      if (!serving) {
+        return gone(
+          "email codes",
+          "the Worker isn't serving: the switch goes with the D1 database",
+        );
+      }
+      await removeItem("email-otp", options);
+      return done("email codes");
+    }
+    case "mcp": {
+      if (serving) {
+        await removeItem("mcp", options);
+        return done("MCP client");
+      }
+      // No Worker to delete the client from (it goes with D1): NodeWarden's copies still go.
+      const left = setupItem("mcp").removeKeys.filter((name) => process.env[name]?.trim());
+      if (left.length === 0) {
+        return gone("MCP client", "no Worker serving and nothing in NodeWarden");
+      }
+      for (const name of left) {
+        await vaultRemove(name, target.vaultFolder);
+      }
+      return done(
+        "MCP client",
+        `${left.join(", ")} to NodeWarden's Trash; the client goes with D1`,
+      );
+    }
+    case "turnstile": {
+      const widgets = await findWidgets(api, target);
+      if (!anyLeft("turnstile", onWorker) && !widgets.error && widgets.items.length === 0) {
+        return gone("Turnstile", `no keys and no "${target.worker}" widget`);
+      }
+      await removeItem("turnstile", options);
+      return done("Turnstile");
+    }
+    case "google":
+    case "apple": {
+      if (!anyLeft(id, onWorker)) {
+        return gone(
+          id === "google" ? "Google" : "Apple",
+          "nothing in NodeWarden or on the Worker (the provider side was removed with them)",
+        );
+      }
+      await removeItem(id, options);
+      return done(id === "google" ? "Google" : "Apple");
+    }
+    case "core-secrets": {
+      if (!anyLeft("core-secrets", onWorker)) {
+        return gone("core secrets", "nothing in NodeWarden or on the Worker");
+      }
+      await removeCoreSecrets(options);
+      return done("core secrets");
+    }
+    case "deploy": {
+      const result = await removeDeployment(
+        target,
+        recordedIds(target.name),
+        environmentEffects(api),
+        {
+          keepData,
+        },
+      );
+      if (recordIds(target.name, result.ids)) {
+        say(`ok   cleared ${target.name}'s ids in src/lib/cloudflare-ids.ts: commit it`);
+      }
+      return result.steps;
+    }
+    case "email":
+      return [await removeEmailSending(target, { api, say })];
+  }
+}
+
+/** Everything of the target still in Cloudflare, the vault or the providers. */
+export async function environmentLeftovers(
+  api: CfApi,
+  target: DeployTarget,
+  keepData: boolean,
+): Promise<Array<Leftover>> {
+  const left = await cloudflareLeftovers(api, target, { keepData });
+  for (const name of projectNames()) {
+    if (process.env[name]?.trim()) {
+      left.push({ where: "vault", what: `${name} in ${target.vaultFolder}` });
+    }
+  }
+  left.push({
+    where: "provider",
+    what: "Google's OAuth client and Apple's Services ID and key: no API lists them; their removes confirmed with Google and Apple that the old ones are refused",
+    expected: true,
+  });
+  return left;
+}
+
+export interface RemoveAllFlags {
+  yes: boolean;
+  keepData: boolean;
+}
+
+/** Runs remove-all on the runner's target; returns true when nothing (unexpected) is left. */
+export async function runRemoveAll(flags: RemoveAllFlags): Promise<boolean> {
+  const target = cliTarget();
+  const api = target.name === "production" ? null : requireApi();
+  // One item's stop() must not end the run: it is reported and the next item runs.
+  throwOnStop();
+  const result = await removeAll(
+    target,
+    {
+      say,
+      ask: (prompt) => (process.stdin.isTTY ? readLine(prompt) : ""),
+      removeItem: (id) => (api ? removeOne(id, target, api, flags.keepData) : Promise.resolve([])),
+      leftovers: () =>
+        api ? environmentLeftovers(api, target, flags.keepData) : Promise.resolve([]),
+    },
+    flags,
+  );
+  if (result.ok) {
+    say(`\nSet it up again from nothing: ${targetCmd("bun run setup")}`);
+  }
+  return result.ok;
+}
+
+/** `bun run setup deploy -- --remove [--keep-data] [--yes]`: the first deploy's remove alone. */
+export async function removeDeploymentItem(flags: RemoveAllFlags): Promise<boolean> {
+  const target = cliTarget();
+  if (target.name === "production") {
+    stop("production's Worker, D1 and KV are never removed by a script.");
+  }
+  say(`\nRemove ${target.name}'s deployment: Worker ${target.worker}, domain ${target.host},`);
+  say(
+    `     queues, KV ${target.kvTitle}${flags.keepData ? "" : ` and D1 ${target.database.name} with every row`}.`,
+  );
+  if (
+    !flags.yes &&
+    readLine(`     Type the environment's name (${target.name}) to confirm: `) !== target.name
+  ) {
+    stop("Cancelled: nothing removed.");
+  }
+  const api = requireApi();
+  const result = await removeDeployment(
+    target,
+    recordedIds(target.name),
+    environmentEffects(api),
+    flags,
+  );
+  if (recordIds(target.name, result.ids)) {
+    say(`ok   cleared ${target.name}'s ids in src/lib/cloudflare-ids.ts: commit it`);
+  }
+  say(`\nTo set it up again: ${targetCmd("bun run setup")}`);
+  return result.steps.every((step) => step.outcome !== "failed");
+}
+
+/** `bun run setup email -- --remove [--yes]`: the email sending subdomain's remove alone. */
+export async function removeEmailItem(flags: Pick<RemoveAllFlags, "yes">): Promise<boolean> {
+  const target = cliTarget();
+  if (target.name === "production") {
+    stop("production's email sending subdomain is never removed by a script.");
+  }
+  say(
+    `\nRemove ${target.host} from Cloudflare Email Sending (sending off, its DNS records deleted).`,
+  );
+  if (
+    !flags.yes &&
+    readLine(`     Type the environment's name (${target.name}) to confirm: `) !== target.name
+  ) {
+    stop("Cancelled: nothing removed.");
+  }
+  const step = await removeEmailSending(target, { api: requireApi(), say });
+  say(`\nTo set it up again: ${targetCmd("bun run setup")} (its "email" step)`);
+  return step.outcome !== "failed";
+}

@@ -104,14 +104,14 @@ GET ${issuer}/oauth2/authorize?response_type=code&client_id=${client.clientId}
     &code_challenge=<code_challenge>&code_challenge_method=S256
 
 // 2. The OS hands <redirect_uri>?code=…&state=…&iss=${issuer} to the app.
-//    Drop it unless state is the one this app sent.
+//    Discard it unless its state matches the one this app sent.
 
 // 3. Exchange the code (form body, no client_secret):
 POST ${issuer}/oauth2/token
     grant_type=authorization_code&code=<code>&redirect_uri=<redirect_uri>
     &client_id=${client.clientId}&code_verifier=<code_verifier>
 
-// 4. Keep refresh_token in the OS keychain, not localStorage. It rotates: store the new one.
+// 4. Store refresh_token in the OS keychain, never in localStorage. It rotates: keep the new one each time.
 POST ${issuer}/oauth2/token
     grant_type=refresh_token&refresh_token=<refresh_token>&client_id=${client.clientId}
 
@@ -174,7 +174,7 @@ function SecretBox({
         <div className="min-w-0">
           <p className="text-sm font-medium break-all">Client secret for {clientId}</p>
           <p className="text-xs text-muted-foreground">
-            Shown once. Store it in NodeWarden or your Worker secret immediately.
+            This secret is shown only once. Store it now in NodeWarden or as a Worker secret.
           </p>
         </div>
         <button
@@ -203,7 +203,8 @@ interface IssuedSecret {
   at: "register" | "row";
 }
 
-const COPY_FAILED = "Could not copy automatically — select and copy manually.";
+const COPY_FAILED =
+  "We couldn't copy it to the clipboard. Please select the text and copy it yourself.";
 
 /** Shared catalog sentences mark commands with backticks (for the CLI); show those as code here. */
 function withCode(text: string): ReactNode {
@@ -243,7 +244,7 @@ function EventsUriField({
       const data = await rpc.clients.update({ clientId: client.clientId, eventsUri: draft.trim() });
       onSaved(data.client);
     } catch (error_) {
-      setError(rpcErrorMessage(error_, "Could not save the events URL."));
+      setError(rpcErrorMessage(error_, "We couldn't save the events URL. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -254,8 +255,8 @@ function EventsUriField({
       <label htmlFor={inputId} className="text-xs font-medium">
         Events URL{" "}
         <span className="font-normal text-muted-foreground">
-          (optional: Remy ID tells the app here when someone who used it is disabled, enabled or
-          deleted)
+          (optional: where Remy ID notifies the app when someone who has used it is disabled,
+          enabled again or deleted)
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
@@ -271,7 +272,7 @@ function EventsUriField({
           className={cn(fieldClass, "h-8 w-full font-mono sm:w-96")}
         />
         <Button type="submit" variant="outline" size="sm" disabled={!changed || saving}>
-          {saving ? "Saving..." : "Save"}
+          {saving ? "Saving…" : "Save"}
         </Button>
       </div>
       {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
@@ -376,7 +377,10 @@ export default function AdminClientsPage({
         skipConsent: !client.skipConsent,
       });
       await reload();
-      feedback.success(at, `${data.client.name}: consent ${clientConsentText(data.client)}.`);
+      feedback.success(
+        at,
+        `Updated ${data.client.name}. Consent: ${clientConsentText(data.client)}.`,
+      );
     } catch (error_) {
       feedback.error(at, rpcErrorMessage(error_));
     } finally {
@@ -393,7 +397,7 @@ export default function AdminClientsPage({
       await reload();
       feedback.success(
         at,
-        `${data.client.name}: ${TEST_SIGN_IN_LABEL.toLowerCase()} ${data.client.testSignIn ? "on" : "off"}.`,
+        `Turned ${TEST_SIGN_IN_LABEL.toLowerCase()} ${data.client.testSignIn ? "on" : "off"} for ${data.client.name}.`,
       );
     } catch (error_) {
       feedback.error(at, rpcErrorMessage(error_));
@@ -412,7 +416,7 @@ export default function AdminClientsPage({
       }
       feedback.success(
         at,
-        `Rotated secret for ${client.name}. Copy it now — it will not be shown again.`,
+        `Rotated the client secret for ${client.name}. Copy the new secret now: it won't be shown again.`,
       );
     } catch (error_) {
       feedback.error(at, rpcErrorMessage(error_));
@@ -433,7 +437,7 @@ export default function AdminClientsPage({
       }
       feedback.success(
         "list",
-        `Deleted ${data.name} (${data.clientId}) with ${plural(data.accessTokens, "access token")}, ${plural(data.refreshTokens, "refresh token")} and ${plural(data.consents, "consent")}.`,
+        `Deleted ${data.name} (${data.clientId}). Removed ${plural(data.accessTokens, "access token")}, ${plural(data.refreshTokens, "refresh token")} and ${plural(data.consents, "consent")}.`,
       );
     } catch (error_) {
       feedback.error(`client:${client.clientId}`, rpcErrorMessage(error_));
@@ -457,7 +461,7 @@ export default function AdminClientsPage({
     const clientCredentialsScopes = splitList(newM2mScopes, /[\s,]+/);
 
     if (!newName.trim()) {
-      feedback.error("register", "App name is required.");
+      feedback.error("register", "Please enter the app name.");
       return;
     }
     // Register creates; an existing client is changed with its row buttons (same rule as the CLI).
@@ -469,7 +473,7 @@ export default function AdminClientsPage({
     if (existing && existing.items.length > 0) {
       feedback.error(
         "register",
-        `Client ${wantedId} already exists. Change it from its row (Manage) or \`${capability("clients.update").cli} ${wantedId}\`.`,
+        `An OAuth client with the ID ${wantedId} already exists. To change it, open Manage on its row, or run \`${capability("clients.update").cli} ${wantedId}\`.`,
       );
       return;
     }
@@ -503,7 +507,7 @@ export default function AdminClientsPage({
       setShowCreate(false);
       feedback.success(
         "register",
-        `${CLIENT_SAVE_OUTCOME_LABEL[data.outcome]} OAuth client ${data.clientId}.${newAppType === "service" ? "" : " Its setup snippet is open in the list below."}`,
+        `${CLIENT_SAVE_OUTCOME_LABEL[data.outcome]} the OAuth client ${data.clientId}.${newAppType === "service" ? "" : " Its setup snippet is open in its row below."}`,
       );
       await reload();
     } catch (error_) {
@@ -615,7 +619,8 @@ export default function AdminClientsPage({
                   placeholder="workforce:read workforce:sync"
                 />
                 <p id="m2m-scopes-hint" className="text-xs text-muted-foreground">
-                  Comma or space separated; no wildcards or openid/profile/email.
+                  Separate scopes with commas or spaces. Wildcards and the openid, profile and email
+                  scopes aren&apos;t allowed.
                 </p>
               </div>
             ) : (
@@ -639,8 +644,8 @@ export default function AdminClientsPage({
                   />
                   <p id="redirect-uris-hint" className="text-xs text-muted-foreground">
                     {newAppType === "native"
-                      ? "One per line: the app's bundle id as the scheme (scheme:/path), and/or http://127.0.0.1/path (any port matches). Native apps show the consent screen (another app could claim the same scheme); change it later under Manage."
-                      : "One per line. http://localhost only on a local Remy ID; native apps use http://127.0.0.1/path."}
+                      ? "Enter one per line: a URI with the app's bundle ID as its scheme (scheme:/path), http://127.0.0.1/path (any port matches), or both. Native apps show the consent screen, because another app could claim the same scheme. You can change this later under Manage."
+                      : "Enter one per line. http://localhost is accepted only on a local Remy ID; native apps use http://127.0.0.1/path."}
                   </p>
                 </div>
                 <div className="space-y-1.5">
@@ -653,7 +658,7 @@ export default function AdminClientsPage({
                     className={textareaClass}
                     value={newLogoutUris}
                     onChange={(e) => setNewLogoutUris(e.target.value)}
-                    placeholder="Origin root URL ending with /"
+                    placeholder="The app's root URL, ending in /"
                   />
                 </div>
                 <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -666,7 +671,7 @@ export default function AdminClientsPage({
                   <span>
                     {CLIENT_ACCESS_LABEL.staff}{" "}
                     <span className="text-muted-foreground">
-                      (allow only emails in ADMIN_EMAILS)
+                      (only people whose email is in ADMIN_EMAILS can sign in)
                     </span>
                   </span>
                 </label>
@@ -675,7 +680,7 @@ export default function AdminClientsPage({
             <FeedbackNotice feedback={feedback.at("register")} onDismiss={feedback.clear} />
             <div className="flex items-center gap-2">
               <Button type="submit" disabled={creating}>
-                {creating ? "Creating..." : "Create client"}
+                {creating ? "Creating…" : "Create client"}
               </Button>
               <Button
                 type="button"
@@ -812,7 +817,7 @@ export default function AdminClientsPage({
                           <dd className="font-mono break-all">
                             {client.redirectUris.join(", ") || "—"}
                           </dd>
-                          <dt className="mt-1 text-muted-foreground sm:mt-0">Logout URIs</dt>
+                          <dt className="mt-1 text-muted-foreground sm:mt-0">Post-logout URIs</dt>
                           <dd className="font-mono break-all">
                             {client.postLogoutRedirectUris.join(", ") || "—"}
                           </dd>
@@ -847,7 +852,7 @@ export default function AdminClientsPage({
                           onClick={() => setSnippetClientId(showSnippet ? null : client.clientId)}
                         >
                           <Code className="h-3.5 w-3.5" aria-hidden="true" />
-                          {showSnippet ? "Hide snippet" : "Setup snippet"}
+                          {showSnippet ? "Hide setup snippet" : "Show setup snippet"}
                         </Button>
                       ) : null}
                       {!isService && canWrite ? (
@@ -858,7 +863,7 @@ export default function AdminClientsPage({
                           onClick={() => void toggleStaffOnly(client)}
                         >
                           {busyId === `policy:${client.clientId}`
-                            ? "Saving..."
+                            ? "Saving…"
                             : client.staffOnly
                               ? capabilityLabel("clients.open")
                               : capabilityLabel("clients.staff-only")}
@@ -872,7 +877,7 @@ export default function AdminClientsPage({
                           onClick={() => void toggleConsent(client)}
                         >
                           {busyId === `consent:${client.clientId}`
-                            ? "Saving..."
+                            ? "Saving…"
                             : client.skipConsent
                               ? "Ask for consent"
                               : "Skip consent"}
@@ -887,16 +892,16 @@ export default function AdminClientsPage({
                             onClick={() => void setTestSignIn(client, false)}
                           >
                             {busyId === `test:${client.clientId}`
-                              ? "Saving..."
+                              ? "Saving…"
                               : `Turn ${TEST_SIGN_IN_LABEL.toLowerCase()} off`}
                           </Button>
                         ) : (
                           <ConfirmAction
                             label={`Turn ${TEST_SIGN_IN_LABEL.toLowerCase()} on`}
-                            question={`Let test identities sign in to ${client.name}?`}
+                            question={`Allow test identities to sign in to ${client.name}?`}
                             effect={TEST_SIGN_IN_EFFECT}
                             confirmLabel="Turn on"
-                            busyLabel="Saving..."
+                            busyLabel="Saving…"
                             onConfirm={() => setTestSignIn(client, true)}
                           />
                         )
@@ -905,10 +910,10 @@ export default function AdminClientsPage({
                         <ConfirmAction
                           icon={KeyRound}
                           label={capabilityLabel("clients.rotate")}
-                          question={`Rotate the secret for ${client.name}?`}
-                          effect="The current secret stops working right away; the app needs the new one."
-                          confirmLabel="Rotate"
-                          busyLabel="Rotating..."
+                          question={`Rotate the client secret for ${client.name}?`}
+                          effect="The current secret stops working immediately. The app needs the new secret to keep signing people in."
+                          confirmLabel="Rotate secret"
+                          busyLabel="Rotating…"
                           onConfirm={() => rotateSecret(client)}
                         />
                       ) : null}
@@ -924,7 +929,7 @@ export default function AdminClientsPage({
                             onClick={() => void setDisabled(client, false)}
                           >
                             {busyId === `status:${client.clientId}`
-                              ? "Saving..."
+                              ? "Enabling…"
                               : capabilityLabel("clients.enable")}
                           </Button>
                           {!canDelete ? null : deleteBlocker === null ? (
@@ -934,7 +939,7 @@ export default function AdminClientsPage({
                               question={`${capabilityLabel("clients.delete")} ${client.name}?`}
                               effect={withCode(CLIENT_DELETE_EFFECT)}
                               confirmText={client.clientId}
-                              busyLabel="Deleting..."
+                              busyLabel="Deleting…"
                               onConfirm={() => removeClient(client)}
                             />
                           ) : (
@@ -950,8 +955,8 @@ export default function AdminClientsPage({
                             icon={Ban}
                             label={capabilityLabel("clients.disable")}
                             question={`${capabilityLabel("clients.disable")} ${client.name}?`}
-                            effect="Nobody can sign in to it until it is enabled again. Once it is disabled you can delete it."
-                            busyLabel="Saving..."
+                            effect="No one can sign in to this app until it is enabled again. Once it is disabled, it can be deleted."
+                            busyLabel="Disabling…"
                             onConfirm={() => setDisabled(client, true)}
                           />
                         </div>
@@ -974,8 +979,8 @@ export default function AdminClientsPage({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs text-muted-foreground">
                             {isNative
-                              ? `What ${client.name} does to sign in (plans/native-apps.md)`
-                              : `Paste into src/auth.ts in ${client.name}`}
+                              ? `The sign-in steps for ${client.name} (full guide: plans/native-apps.md)`
+                              : `Paste this into src/auth.ts in ${client.name}.`}
                           </span>
                           <CopyTextButton
                             text={snippet}
@@ -996,7 +1001,8 @@ export default function AdminClientsPage({
         </ListCard>
       ) : (
         <EmptyState>
-          No OAuth clients yet. Use {capabilityLabel("clients.register")} to add the first app.
+          No OAuth clients are registered yet. Choose {capabilityLabel("clients.register")} to add
+          the first app.
         </EmptyState>
       )}
       <Pager

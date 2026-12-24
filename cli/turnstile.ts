@@ -5,7 +5,6 @@
 //     "invalid-input-response", a deleted widget's key "invalid-input-secret" — though Cloudflare
 //     kept accepting a just-deleted widget's secret for over 30s, so a fresh deletion can lag).
 // Never prints a key: callers only see the verdicts.
-import { REMY_ID_ORIGINS } from "../src/lib/setup-spec";
 import { readLiveConfig } from "./live-config";
 
 export const TURNSTILE_SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -41,9 +40,7 @@ export async function probeTurnstileSecret(secret: string): Promise<TurnstileSec
 }
 
 /** The site key the live /sign-in renders (public.config): null when off, undefined if unreachable. */
-export async function liveTurnstileSiteKey(
-  origin: string = REMY_ID_ORIGINS[0],
-): Promise<string | null | undefined> {
+export async function liveTurnstileSiteKey(origin: string): Promise<string | null | undefined> {
   const live = await readLiveConfig(origin);
   if (!live.ok) {
     return undefined;
@@ -54,7 +51,7 @@ export async function liveTurnstileSiteKey(
 /** Polls public.config until `want` holds for the live site key (secret changes take a few seconds). */
 export async function waitForLiveTurnstile(
   want: (siteKey: string | null | undefined) => boolean,
-  origin: string = REMY_ID_ORIGINS[0],
+  origin: string,
   attempts = 20,
 ): Promise<boolean> {
   for (let attempt = 0; attempt < attempts; attempt++) {

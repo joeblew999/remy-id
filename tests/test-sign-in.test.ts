@@ -7,7 +7,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import { listClients, registerClient } from "../src/lib/clients";
-import { REMY_ID_ORIGINS } from "../src/lib/setup-spec";
+import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { remyIdSite } from "../src/lib/setup-spec";
 import { TEST_SIGN_IN_CODE, isTestIdentity } from "../src/lib/test-sign-in";
 import { listUsers } from "../src/lib/users";
 import { asSignedCli } from "./_callers";
@@ -27,7 +28,7 @@ import type { AuthWorld, Client } from "./auth-harness";
 const STAFF = "admin@remy-id.test";
 const TESTER = "player-1@remysport.test";
 const REAL = "pat@example.com";
-const PRODUCTION = REMY_ID_ORIGINS[0];
+const PRODUCTION = remyIdSite(DEPLOY_TARGETS.production).origin;
 const META = { ip: null, country: null, userAgent: null };
 
 const fx = setupTestEnv({ ADMIN_EMAILS: STAFF });

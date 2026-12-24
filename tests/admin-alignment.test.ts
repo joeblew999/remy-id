@@ -182,7 +182,8 @@ describe("CLI command table matches the catalog", () => {
         scripts.set(name, command);
       }
     }
-    expect(scripts.get("admin")).toBe("bun cli/admin.ts");
+    // Through the target runner (cli/target.ts), like every script that reaches a target.
+    expect(scripts.get("admin")).toBe("bun cli/target.ts bun cli/admin.ts");
     for (const cap of ADMIN_CAPABILITIES) {
       const script = cap.cli.split(" ")[2];
       expect(scripts.get(script), cap.cli).toBeTypeOf("string");

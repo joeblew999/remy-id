@@ -29,8 +29,8 @@ import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/
 import {
   APPLE_TRUSTED_ORIGIN,
   REMY_ID_MCP_CLIENT_NAME,
-  REMY_ID_MCP_URL,
   readStringProp,
+  siteForUrl,
 } from "./lib/setup-spec";
 import { enforceStaffOnlyClients } from "./lib/staff-gate";
 import { TEST_SIGN_IN_CODE, enforceTestSignIn, isTestIdentity } from "./lib/test-sign-in";
@@ -217,7 +217,8 @@ export default defineAuth(({ defaults, env, origin }) => {
     // /api/mcp's, and src/lib/app-resource-gate.ts applies them to the apps'.
     resources: [
       {
-        identifier: REMY_ID_MCP_URL,
+        // This origin's target's /api/mcp (staging's on staging): src/lib/setup-spec.ts siteForUrl.
+        identifier: siteForUrl(origin).mcpUrl,
         name: REMY_ID_MCP_CLIENT_NAME,
         allowedScopes: [...OIDC_SCOPES, ...BEARER_SCOPES],
       },

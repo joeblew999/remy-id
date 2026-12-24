@@ -28,9 +28,12 @@ export const loader = defineHandler(async (c) => {
         outcome,
         search: search || undefined,
       }),
-      "Could not load audit log.",
+      "We couldn't load the audit log. Refresh the page to try again.",
     ),
-    pageRead(rpc.audit.notices({ limit: PAGE_DEFAULT_LIMIT }), "Could not load notices to apps."),
+    pageRead(
+      rpc.audit.notices({ limit: PAGE_DEFAULT_LIMIT }),
+      "We couldn't load the notices to apps. Refresh the page to try again.",
+    ),
   ]);
   return {
     viewer,

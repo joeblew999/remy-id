@@ -696,7 +696,7 @@ export default function AccountPage({
                         disabled={revokingId === s.id}
                         onClick={() => void revokeSession(s.id)}
                       >
-                        {revokingId === s.id ? m.revoking() : m.revoke()}
+                        {revokingId === s.id ? m.signing_out() : m.revoke()}
                       </Button>
                     )
                   }

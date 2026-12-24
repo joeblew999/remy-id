@@ -2,17 +2,20 @@
 // without any copy-paste. Calls oRPC `clients.register` signed with BETTER_AUTH_SECRET (from
 // fnox/NodeWarden; the same signed client as `bun run admin`), stores REMY_ID_CLIENT_ID and
 // REMY_ID_CLIENT_SECRET into the target app's NodeWarden folder, and pipes both straight into
-// `void secret put` on the target Worker. Never prints the secret. Target: --issuer, else
-// REMY_ID_URL, else production. For day-to-day client admin (list/update/disable/staff-only/rotate)
-// use `bun run admin clients …`, the same procedures.
+// `void secret put` on the target Worker. Never prints the secret. Remy ID: --issuer, else
+// REMY_ID_URL, else the target the runner picked (`-- --target staging`; cli/target.ts). For
+// day-to-day client admin (list/update/disable/staff-only/rotate) use `bun run admin clients …`,
+// the same procedures.
 // Scopes, skipConsent and the staff-only policy are deliberately NOT sent: a new client gets the
 // server defaults (REGISTER_CLIENT_DEFAULTS in src/contract/admin.ts) and an existing one keeps what an
 // admin set (plans/alignment.md D2), so re-running this never re-opens a staff-only client.
 import { resolve } from "node:path";
+import { WORKERS_DEV_SUBDOMAIN } from "../src/lib/deploy-targets";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import { adminRpc, remyIdOrigin, repoRoot as root, say, stop } from "./_lib";
 
-const DEFAULT_WORKERS_DOMAIN = "gedw99.workers.dev";
+/** The app's own workers.dev domain (the same Cloudflare account as Remy ID). */
+const DEFAULT_WORKERS_DOMAIN = `${WORKERS_DEV_SUBDOMAIN}.workers.dev`;
 
 function flagValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);

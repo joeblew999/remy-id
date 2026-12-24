@@ -102,7 +102,7 @@ export function AdminNav({ current, orientation = "horizontal" }: AdminNavProps)
           : "flex flex-col gap-1",
       )}
       style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
-      aria-label="Admin console"
+      aria-label="Administration"
     >
       {ADMIN_LINKS.map((link) => {
         const Icon = link.icon;

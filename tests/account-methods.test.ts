@@ -761,10 +761,10 @@ describe("users.merge", () => {
       asRequest(t, () => call(router.users.merge, input, { context: staff(t) }));
 
     expect(await refusal(merge({ keepUserId: keepId, mergeUserId: keepId }))).toBe(
-      "Pick two different Remy IDs: one to keep and one to merge into it.",
+      "Choose two different accounts: one to keep and one to merge into it.",
     );
     expect(await refusal(merge({ keepUserId: keepId, mergeUserId: adminId }))).toContain(
-      "is in ADMIN_EMAILS and merging deletes it",
+      "is in ADMIN_EMAILS, and merging would delete it",
     );
     await disableUser(
       {
@@ -776,7 +776,7 @@ describe("users.merge", () => {
       { userId: mergeId, actorEmail: ADMIN },
     );
     expect(await refusal(merge({ keepUserId: keepId, mergeUserId: mergeId }))).toBe(
-      `${RELAY} is disabled. Confirm merging a disabled Remy ID (--include-disabled), or enable it first.`,
+      `${RELAY} is disabled. Confirm that you want to merge a disabled account (--include-disabled), or enable it first.`,
     );
     const result = await merge({ keepUserId: keepId, mergeUserId: mergeId, includeDisabled: true });
     expect(result.ok).toBe(true);

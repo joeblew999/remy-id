@@ -1,21 +1,20 @@
-// `bun run setup:turnstile`: zero-argument Turnstile provisioning via fnox + NodeWarden + Cloudflare API.
-// Reuses or creates the "remy-id" managed Turnstile widget, saves TURNSTILE_SITE_KEY and
-// TURNSTILE_SECRET_KEY to NodeWarden (Projects/remy-id), and pipes them into `void secret put` — never printed.
+// `bun run setup turnstile`: zero-argument Turnstile provisioning via fnox + NodeWarden + Cloudflare
+// API, on the target the runner picked (`-- --target staging`). Reuses or creates the target's own
+// managed Turnstile widget (named after its Worker: remy-id, remy-id-staging), saves
+// TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to the target's NodeWarden folder, and pipes them into
+// `void secret put` — never printed.
 //   -- --sync    re-push NodeWarden's keys to the Worker
-//   -- --wizard  ignore NodeWarden's keys: reuse the remy-id widget (or create one) and store its keys
+//   -- --wizard  ignore NodeWarden's keys: reuse the target's widget (or create one) and store its keys
 // Ends with a live check: the live /sign-in renders this site key and Cloudflare accepts the secret.
 import { z } from "zod";
-import {
-  REMY_ID_CLIENT_NAME,
-  REMY_ID_ORIGINS,
-  REMY_ID_VAULT_FOLDER,
-  providerDomains,
-} from "../src/lib/setup-spec";
-import { putSecret, say, stop, vaultSet, workerSecretNames } from "./_lib";
+import { providerDomains } from "../src/lib/setup-spec";
+import { cliSite, putSecret, remyIdOrigin, say, stop, targetCmd, vaultSet } from "./_lib";
 import { probeTurnstileSecret, shortSiteKey, waitForLiveTurnstile } from "./turnstile";
+import { requireWorkerSecretNames } from "./worker-state";
 
-const WIDGET_NAME = REMY_ID_CLIENT_NAME;
-const DOMAINS = [...providerDomains(), "localhost"];
+const SITE = cliSite();
+const WIDGET_NAME = SITE.clientName;
+const DOMAINS = [...providerDomains(SITE), "localhost"];
 const CF_API = "https://api.cloudflare.com/client/v4";
 
 /** Cloudflare API v4 envelope; `result` is parsed separately with the caller's schema. */
@@ -55,7 +54,7 @@ async function cfRequest<T>(
     if (res.status === 403 || res.status === 401) {
       stop(
         `Cloudflare API returned ${res.status} (${details || "unauthorized"}).\n` +
-          `Give CLOUDFLARE_API_TOKEN the "Account: Turnstile Sites: Edit" permission in Cloudflare and re-run \`bun run setup:turnstile\`.`,
+          `Give CLOUDFLARE_API_TOKEN the "Account: Turnstile Sites: Edit" permission in Cloudflare and re-run \`${targetCmd("bun run setup turnstile")}\`.`,
       );
     }
     stop(`Cloudflare API ${path} failed (${res.status}): ${details || "unknown error"}`);
@@ -118,24 +117,24 @@ async function ensureWidgetKeys(
  * Keys being "set" is not enough: a deleted widget's keys look set but break every email code.
  */
 async function verifyLive(siteKey: string, secretKey: string) {
-  const origin = REMY_ID_ORIGINS[0];
+  const origin = remyIdOrigin();
   const shown = await waitForLiveTurnstile((live) => live === siteKey, origin);
   say(
     shown
       ? `ok   live ${origin}/sign-in renders the Turnstile widget (site key ${shortSiteKey(siteKey)})`
-      : `warn live ${origin} public config does not show site key ${shortSiteKey(siteKey)} yet: check again with bun run doctor`,
+      : `warn live ${origin} public config does not show site key ${shortSiteKey(siteKey)} yet: check again with ${targetCmd("bun run doctor")}`,
   );
   const secret = await probeTurnstileSecret(secretKey);
   if (secret === "valid") {
     say("ok   Cloudflare accepts TURNSTILE_SECRET_KEY");
   } else if (secret === "invalid") {
     say(
-      "warn Cloudflare rejects TURNSTILE_SECRET_KEY (its widget is gone?): every email code request will fail. Fix: bun run setup turnstile -- --wizard",
+      `warn Cloudflare rejects TURNSTILE_SECRET_KEY (its widget is gone?): every email code request will fail. Fix: ${targetCmd("bun run setup turnstile -- --wizard")}`,
     );
     process.exitCode = 1;
   } else {
     say(
-      "warn could not ask Cloudflare about TURNSTILE_SECRET_KEY; check again with bun run doctor",
+      `warn could not ask Cloudflare about TURNSTILE_SECRET_KEY; check again with ${targetCmd("bun run doctor")}`,
     );
   }
 }
@@ -143,7 +142,7 @@ async function verifyLive(siteKey: string, secretKey: string) {
 async function main() {
   const forceSync = process.argv.includes("--sync");
   const forceWizard = process.argv.includes("--wizard");
-  const onWorker = workerSecretNames();
+  const onWorker = await requireWorkerSecretNames();
 
   let siteKey = forceWizard ? "" : process.env.TURNSTILE_SITE_KEY?.trim() || "";
   let secretKey = forceWizard ? "" : process.env.TURNSTILE_SECRET_KEY?.trim() || "";
@@ -154,7 +153,7 @@ async function main() {
 
   if (siteKey && secretKey && hasSiteOnWorker && hasSecretOnWorker && !forceSync) {
     say(
-      `ok   TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY already in NodeWarden (${REMY_ID_VAULT_FOLDER}) and on the Worker`,
+      `ok   TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY already in NodeWarden (${SITE.vaultFolder}) and on the Worker`,
     );
     await verifyLive(siteKey, secretKey);
     return;
@@ -165,7 +164,7 @@ async function main() {
     const cfAccountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
     if (!cfToken || !cfAccountId) {
       stop(
-        "Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID (run via `bun run setup:turnstile`).",
+        `Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID (run via \`${targetCmd("bun run setup turnstile")}\`).`,
       );
     }
     const widget = await ensureWidgetKeys(cfToken, cfAccountId);
@@ -175,7 +174,7 @@ async function main() {
     await vaultSet("TURNSTILE_SITE_KEY", siteKey);
     await vaultSet("TURNSTILE_SECRET_KEY", secretKey);
     say(
-      `ok   stored TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in NodeWarden (${REMY_ID_VAULT_FOLDER})`,
+      `ok   stored TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in NodeWarden (${SITE.vaultFolder})`,
     );
   }
 

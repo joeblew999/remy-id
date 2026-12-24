@@ -41,21 +41,16 @@ import {
   toNumberedSteps,
 } from "../lib/setup-providers";
 import {
-  REMY_ID_ISSUER,
-  REMY_ID_MCP_CLAUDE_CODE_COMMAND,
   REMY_ID_MCP_CLIENT_ID,
-  REMY_ID_MCP_METADATA_URL,
   REMY_ID_MCP_REDIRECT_URIS,
-  REMY_ID_MCP_URL,
-  REMY_ID_ORIGINS,
-  REMY_ID_VAULT_FOLDER,
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
   readStringProp,
+  siteCommand,
+  siteForUrl,
 } from "../lib/setup-spec";
-
-const ORIGINS = [...REMY_ID_ORIGINS];
+import type { RemyIdSite } from "../lib/setup-spec";
 
 function readEnvValue(env: unknown, key: string): string {
   return readStringProp(env, key);
@@ -74,6 +69,7 @@ function resolveProviderState(
 }
 
 function buildGoogleProvider(
+  site: RemyIdSite,
   clientId: string,
   hasSecret: boolean,
   adminEmail: string | null,
@@ -82,7 +78,7 @@ function buildGoogleProvider(
   removeClientId: string | null = null,
 ): ProviderSetup {
   const secretNames = providerSecretNames("google");
-  const redirectUris = providerRedirectUris("google");
+  const redirectUris = providerRedirectUris("google", site);
   const hasId = clientId.length > 0;
   const { state, configuredKeys, missingKeys } = resolveProviderState(
     hasId,
@@ -102,17 +98,17 @@ function buildGoogleProvider(
     name: "Google Sign-In",
     required: false,
     state,
-    vaultFolder: REMY_ID_VAULT_FOLDER,
+    vaultFolder: site.vaultFolder,
     secretNames,
     configuredKeys,
     missingKeys,
     hint,
     warning,
     callbackUrl: redirectUris[0],
-    setupCommand: "bun run setup google",
-    openCommand: "bun run setup google -- --open",
-    steps: toNumberedSteps(googleGuide({ contactEmail: adminEmail })),
-    removeSteps: toNumberedSteps(removalGuide("google", { clientId: removeClientId })),
+    setupCommand: siteCommand(site, "bun run setup google"),
+    openCommand: siteCommand(site, "bun run setup google -- --open"),
+    steps: toNumberedSteps(googleGuide(site, { contactEmail: adminEmail })),
+    removeSteps: toNumberedSteps(removalGuide(site, "google", { clientId: removeClientId })),
   };
 }
 
@@ -121,6 +117,7 @@ function buildGoogleProvider(
  * Apple accepts them (the same probe as `bun run doctor`). `removeServicesId`: staff only.
  */
 function buildAppleProvider(
+  site: RemyIdSite,
   facts: AppleSetupFacts,
   health: AppleSetupHealth,
   removeServicesId: string | null = null,
@@ -130,17 +127,17 @@ function buildAppleProvider(
     name: "Sign in with Apple",
     required: false,
     state: facts.state,
-    vaultFolder: REMY_ID_VAULT_FOLDER,
+    vaultFolder: site.vaultFolder,
     secretNames: providerSecretNames("apple"),
     configuredKeys: facts.configuredKeys,
     missingKeys: facts.missingKeys,
     hint: health.detail,
     warning: health.warning,
-    callbackUrl: providerRedirectUris("apple")[0],
-    setupCommand: "bun run setup apple",
-    openCommand: "bun run setup apple -- --open",
-    steps: toNumberedSteps(appleGuide()),
-    removeSteps: toNumberedSteps(removalGuide("apple", { clientId: removeServicesId })),
+    callbackUrl: providerRedirectUris("apple", site)[0],
+    setupCommand: siteCommand(site, "bun run setup apple"),
+    openCommand: siteCommand(site, "bun run setup apple -- --open"),
+    steps: toNumberedSteps(appleGuide(site)),
+    removeSteps: toNumberedSteps(removalGuide(site, "apple", { clientId: removeServicesId })),
   };
 }
 
@@ -173,6 +170,15 @@ function providerCheck(provider: ProviderSetup): SetupCheck {
   );
 }
 
+/** A row's commands as a person types them for this site's target (`-- --target staging`). */
+function forSite(site: RemyIdSite, row: SetupCheck): SetupCheck {
+  return {
+    ...row,
+    command: row.command ? siteCommand(site, row.command) : null,
+    removeCommand: row.removeCommand ? siteCommand(site, row.removeCommand) : null,
+  };
+}
+
 /** setup.status's apps line: the registry's count and problems (never fails the status). */
 async function appsSummary(env: unknown, requestUrl: string | undefined) {
   try {
@@ -184,7 +190,11 @@ async function appsSummary(env: unknown, requestUrl: string | undefined) {
     if (!dev && (await storedDevProviders())) {
       summary.problems.push(DEV_PROVIDERS_STRAY);
     }
-    return { ...summary, page: adminArea("apps").page, command: `${APP_COMMAND} list` };
+    return {
+      ...summary,
+      page: adminArea("apps").page,
+      command: siteCommand(siteForUrl(requestUrl), `${APP_COMMAND} list`),
+    };
   } catch {
     return null;
   }
@@ -198,6 +208,9 @@ export const router = nameProcedures(
     public: publicRouter,
     setup: {
       status: os.setup.status.handler(async ({ context }) => {
+        // The target this Worker answers for (production, or staging on staging's hosts): its
+        // URLs, vault folder and the `--target` its terminal commands need.
+        const site = siteForUrl(context.request?.url);
         const turnstileSiteKey = readEnvValue(context.env, "TURNSTILE_SITE_KEY");
         const googleId = readEnvValue(context.env, "GOOGLE_CLIENT_ID");
         const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");
@@ -219,9 +232,14 @@ export const router = nameProcedures(
         // Shared with `bun run doctor` and the wizard.
         const googleProbe =
           staff && googleId && googleSecret
-            ? await probeGoogleSetup(googleId, googleSecret, providerRedirectUris("google")[0])
+            ? await probeGoogleSetup(
+                googleId,
+                googleSecret,
+                providerRedirectUris("google", site)[0],
+              )
             : null;
         const google = buildGoogleProvider(
+          site,
           googleId,
           googleSecret.length > 0,
           contactEmail,
@@ -231,10 +249,11 @@ export const router = nameProcedures(
         // Apple: Services ID + return URL (authorize page), a client secret minted from the key, and
         // each app's bundle ID. Staff only, like Google's.
         const appleHealth = await appleSetupHealth(appleFacts, {
-          redirectUri: providerRedirectUris("apple")[0],
+          redirectUri: providerRedirectUris("apple", site)[0],
           probe: staff,
         });
         const apple = buildAppleProvider(
+          site,
           appleFacts,
           appleHealth,
           staff ? (appleFacts.settings?.servicesId ?? null) : null,
@@ -275,12 +294,12 @@ export const router = nameProcedures(
             MCP_CLIENT_DETAIL[mcpClient],
             mcpClient === "missing" ? undefined : "bun run admin clients list",
           ),
-        ]);
+        ]).map((row) => forSite(site, row));
 
         return {
-          issuer: REMY_ID_ISSUER,
-          origins: ORIGINS,
-          vaultFolder: REMY_ID_VAULT_FOLDER,
+          issuer: site.issuer,
+          origins: [...site.origins],
+          vaultFolder: site.vaultFolder,
           emailOtpEnabled,
           turnstileEnabled,
           adminEmail,
@@ -288,15 +307,15 @@ export const router = nameProcedures(
           progress: setupProgress(readiness),
           nextAction: pickNextAction(readiness),
           mcp: {
-            url: REMY_ID_MCP_URL,
-            metadataUrl: REMY_ID_MCP_METADATA_URL,
+            url: site.mcpUrl,
+            metadataUrl: site.mcpMetadataUrl,
             authMode: "oauth2_admin",
             tools: [...MCP_TOOL_NAMES],
             clientRegistered: mcpClient !== "missing",
             clientId: REMY_ID_MCP_CLIENT_ID,
             clientState: mcpClient,
             redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
-            claudeCodeCommand: REMY_ID_MCP_CLAUDE_CODE_COMMAND,
+            claudeCodeCommand: site.mcpClaudeCodeCommand,
           },
           providers: [google, apple],
           apps: staff ? await appsSummary(context.env, context.request?.url) : null,

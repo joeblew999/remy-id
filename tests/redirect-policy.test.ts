@@ -22,8 +22,9 @@ import { setClientStaffOnly } from "../src/lib/policy";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
-  REMY_ID_ORIGINS,
+  remyIdSite,
 } from "../src/lib/setup-spec";
+import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
 import { asSignedCli } from "./_callers";
 import { exec, setupTestEnv } from "./_env";
 import { Browser, Mailbox, authWorld, location, pkce } from "./auth-harness";
@@ -35,7 +36,7 @@ const mail = new Mailbox();
 afterAll(() => mail.dispose());
 
 const META = { ip: null, country: null, userAgent: null };
-const PRODUCTION = REMY_ID_ORIGINS[0];
+const PRODUCTION = remyIdSite(DEPLOY_TARGETS.production).origin;
 const LOCAL = "http://localhost:5174";
 const SCOPE = "openid profile email";
 const [CLAUDE_CODE_LOCALHOST, CLAUDE_CODE_127] = MCP_LOOPBACK_REDIRECT_URIS;

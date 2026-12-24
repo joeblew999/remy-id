@@ -5,9 +5,10 @@
 //
 //   REMY_ID_URL=http://localhost:5174 bun run setup:selftest
 //       local dev server: the server-side items (email-otp, mcp) through the signed oRPC client;
-//       items kept in production's Worker secrets and NodeWarden are skipped with the reason.
-//   bun run setup:selftest -- --production [--yes] [--include-core-secrets]
-//       production, after a typed confirmation (--yes skips it): email-otp, mcp (a new client
+//       items kept in the target's Worker secrets and NodeWarden are skipped with the reason.
+//   bun run setup:selftest -- --live [--yes] [--include-core-secrets] [--target staging]
+//       the deployed target (production, or staging with --target staging), after a typed
+//       confirmation of its host (--yes skips it): email-otp, mcp (a new client
 //       secret goes to NodeWarden; connected MCP clients sign in again), and the gentle loop for
 //       turnstile / google / apple (`-- --remove --yes --keep-provider --keep-vault`, then
 //       `-- --sync`). Core secrets only with --include-core-secrets (the Worker refuses every
@@ -22,6 +23,12 @@
 // a gentle loop it checks that NodeWarden's copy is the live one, so --sync can't change anything.
 // If a step fails, it puts that item back at once (restore / --sync) before going on, and exits 1.
 // Never prints secret values. Rules: cli/setup-selftest-plan.ts.
+//
+//   bun run setup:selftest -- --from-nothing --target staging [--yes]
+//       the whole environment (never production): remove-all, the nothing-left check, the walk from
+//       nothing, smoke. Pauses only where a person must act.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId, SetupStatusWord } from "../src/lib/setup-checklist";
 import {
@@ -29,18 +36,20 @@ import {
   googleClientIdFromUrl,
   probeGoogleClientSecret,
 } from "../src/lib/setup-providers";
-import { REMY_ID_PRIMARY_HOST, providerRedirectUris } from "../src/lib/setup-spec";
+import { providerRedirectUris } from "../src/lib/setup-spec";
 import {
   adminRpc,
   humanOutputFd,
   humanOutputToStderr,
-  isProductionTarget,
+  cliSite,
+  isDeployedTarget,
   killTree,
   readLine,
   remyIdOrigin,
   repoRoot,
   say,
   stop,
+  targetCmd,
   throwOnStop,
 } from "./_lib";
 import { waitForHealth } from "./core-secrets";
@@ -48,6 +57,7 @@ import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import { isSkip, parseSelftestArgs, planSelftest, targetError } from "./setup-selftest-plan";
 import type { SelftestEntry, SelftestStep } from "./setup-selftest-plan";
+import { fnoxProjectNames } from "./target-args";
 import { liveTurnstileSiteKey, probeTurnstileSecret } from "./turnstile";
 
 type SetupStatus = Awaited<ReturnType<ReturnType<typeof adminRpc>["setup"]["status"]>>;
@@ -181,23 +191,23 @@ async function preflight(step: SelftestStep, before: SetupStatus): Promise<strin
   const origin = remyIdOrigin();
   if (step.id === "turnstile") {
     if ((await liveTurnstileSiteKey(origin)) !== env("TURNSTILE_SITE_KEY")) {
-      return "NodeWarden's TURNSTILE_SITE_KEY is not the one the live /sign-in renders (see bun run doctor)";
+      return `NodeWarden's TURNSTILE_SITE_KEY is not the one the live /sign-in renders (see ${targetCmd("bun run doctor")})`;
     }
     if ((await probeTurnstileSecret(env("TURNSTILE_SECRET_KEY"))) !== "valid") {
-      return "Cloudflare does not accept NodeWarden's TURNSTILE_SECRET_KEY (see bun run doctor)";
+      return `Cloudflare does not accept NodeWarden's TURNSTILE_SECRET_KEY (see ${targetCmd("bun run doctor")})`;
     }
   } else if (step.id === "google") {
     const liveId = googleClientIdFromUrl(await fetchLiveGoogleAuthorizeUrl(origin));
     if (liveId !== env("GOOGLE_CLIENT_ID")) {
-      return "NodeWarden's GOOGLE_CLIENT_ID is not the one the live sign-in uses (see bun run doctor)";
+      return `NodeWarden's GOOGLE_CLIENT_ID is not the one the live sign-in uses (see ${targetCmd("bun run doctor")})`;
     }
     const secret = await probeGoogleClientSecret(
       env("GOOGLE_CLIENT_ID"),
       env("GOOGLE_CLIENT_SECRET"),
-      providerRedirectUris("google")[0],
+      providerRedirectUris("google", cliSite())[0],
     );
     if (secret !== "valid") {
-      return `Google answers "${secret}" for NodeWarden's GOOGLE_CLIENT_SECRET (see bun run doctor)`;
+      return `Google answers "${secret}" for NodeWarden's GOOGLE_CLIENT_SECRET (see ${targetCmd("bun run doctor")})`;
     }
   } else if (step.id === "core-secrets") {
     // The signed status call already proved NodeWarden's BETTER_AUTH_SECRET is the live one; the
@@ -224,7 +234,9 @@ async function repair(step: SelftestStep): Promise<boolean> {
       return true;
     }
   }
-  say(`FAIL ${step.label} is NOT ready again: run ${step.restoreCommand}, then bun run doctor`);
+  say(
+    `FAIL ${step.label} is NOT ready again: run ${step.restoreCommand}, then ${targetCmd("bun run doctor")}`,
+  );
   return false;
 }
 
@@ -248,7 +260,7 @@ let current: SelftestStep | null = null;
 async function runStep(
   step: SelftestStep,
   before: SetupStatus,
-  production: boolean,
+  live: boolean,
 ): Promise<SelftestResult> {
   say(`\n── ${step.label} (${step.id}) ──`);
   const started = performance.now();
@@ -265,7 +277,7 @@ async function runStep(
   };
 
   let status = before.readiness.find((row) => row.id === step.id)?.status ?? "absent";
-  if (status !== "ok" && !production && step.restore.kind !== "sync") {
+  if (status !== "ok" && !live && step.restore.kind !== "sync") {
     // A local dev server's server items can simply be set up first.
     say(`...  ${step.label} is ${status}: setting it up first (${step.restoreCommand})`);
     try {
@@ -378,23 +390,100 @@ function appsRoundTrip(origin: string): { outcome: "passed" | "failed"; detail: 
       };
 }
 
+/** `bun cli/setup.ts <args>` on this target, in the terminal; its exit code. */
+function runSetup(args: ReadonlyArray<string>, env: Record<string, string | undefined>): number {
+  return (
+    Bun.spawnSync(["bun", "cli/setup.ts", ...args], {
+      cwd: repoRoot,
+      env,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    }).exitCode ?? 1
+  );
+}
+
+/**
+ * `-- --from-nothing` (not production): remove-all, the nothing-left check, then the walk from
+ * nothing and smoke, each as its own `bun cli/setup.ts` run on this target. The walk starts with
+ * none of the vault values remove-all sent to the Trash (this process read them before). Pauses
+ * only where a person must act.
+ */
+async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<string>) {
+  const target = cliSite().target;
+  if (target.name === "production") {
+    stop(
+      "--from-nothing removes the whole environment first: production is never removed by a script.",
+    );
+  }
+  if (process.env.REMY_ID_URL?.trim()) {
+    stop("--from-nothing runs on the deployed target: unset REMY_ID_URL.");
+  }
+  say(`\n=== Remy ID from nothing — ${target.name} (${target.host}) ===`);
+  say("     1. remove-all (every item's remove, newest first) and the nothing-left check");
+  say("     2. the walk from nothing (bun run setup), ending with smoke");
+  if (!flags.yes) {
+    const answer = readLine(
+      `Type the environment's name (${target.name}) to remove and rebuild it: `,
+    );
+    if (answer !== target.name) {
+      stop("Cancelled: nothing removed.");
+    }
+  }
+  const started = performance.now();
+  if (runSetup(["--remove-all", "--yes"], process.env) !== 0) {
+    stop("FAIL remove-all left something (listed above): fix it, then run --from-nothing again.");
+  }
+  const fresh: Record<string, string | undefined> = { ...process.env };
+  for (const name of fnoxProjectNames(readFileSync(join(repoRoot, "fnox.toml"), "utf8"))) {
+    delete fresh[name];
+  }
+  if (runSetup(walkArgs, fresh) !== 0) {
+    stop("FAIL the walk from nothing stopped (see above): run it again with bun run setup.");
+  }
+  const minutes = Math.round((performance.now() - started) / 6000) / 10;
+  say(
+    `\nok   ${target.name}: removed to nothing, set up from nothing, smoke passed (${minutes} min)`,
+  );
+}
+
 async function main() {
-  const flags = parseSelftestArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const flags = parseSelftestArgs(argv);
   if ("error" in flags) {
     stop(flags.error);
+  }
+  if (flags.fromNothing) {
+    const walkArgs = argv.flatMap((arg, i) =>
+      (arg === "--admin" || arg === "--with") && argv[i + 1] ? [arg, argv[i + 1] ?? ""] : [],
+    );
+    await fromNothing(flags, walkArgs);
+    return;
   }
   if (flags.json) {
     humanOutputToStderr();
   }
   const origin = remyIdOrigin();
-  const production = isProductionTarget();
-  const wrongTarget = targetError(flags, origin, production);
+  const target = cliSite().target;
+  const live = isDeployedTarget();
+  const wrongTarget = targetError(flags, origin, live, target.name);
   if (wrongTarget) {
     stop(wrongTarget);
   }
-  const plan = planSelftest(flags);
+  // The same steps, with the commands as a person types them for this target.
+  const plan = planSelftest(flags).map((entry) =>
+    isSkip(entry)
+      ? entry
+      : {
+          ...entry,
+          removeCommand: targetCmd(entry.removeCommand),
+          restoreCommand: targetCmd(entry.restoreCommand),
+        },
+  );
 
-  say(`\n=== Remy ID setup selftest — ${origin}${production ? " (PRODUCTION)" : ""} ===`);
+  say(
+    `\n=== Remy ID setup selftest — ${origin}${live ? ` (${target.name.toUpperCase()})` : ""} ===`,
+  );
   say("Each item: remove → checklist reads missing → set up again → checklist reads ready.");
   const width = Math.max(...plan.map((entry) => entry.id.length));
   for (const entry of plan) {
@@ -413,17 +502,17 @@ async function main() {
     stop(`${origin} did not accept this CLI's signed request as an admin (nothing changed).`);
   }
 
-  if (production && !flags.yes && plan.some((entry) => !isSkip(entry))) {
+  if (live && !flags.yes && plan.some((entry) => !isSkip(entry))) {
     say(
-      "\nProduction: each item is briefly off while it is tested (sign-in keeps working by email).",
+      `\n${target.name}: each item is briefly off while it is tested (sign-in keeps working by email).`,
     );
     if (plan.some((entry) => entry.id === "mcp" && !isSkip(entry))) {
       say(
         "The MCP client gets a new secret (NodeWarden keeps it): connected MCP clients reconnect.",
       );
     }
-    const answer = readLine(`Type the production host (${REMY_ID_PRIMARY_HOST}) to run it: `);
-    if (answer !== REMY_ID_PRIMARY_HOST) {
+    const answer = readLine(`Type the ${target.name} host (${target.host}) to run it: `);
+    if (answer !== target.host) {
       stop("Cancelled: nothing changed.");
     }
   }
@@ -441,13 +530,11 @@ async function main() {
 
   const results: Array<SelftestResult> = [];
   for (const entry of plan) {
-    results.push(
-      isSkip(entry) ? skipped(entry, entry.skip) : await runStep(entry, before, production),
-    );
+    results.push(isSkip(entry) ? skipped(entry, entry.skip) : await runStep(entry, before, live));
   }
 
   // The "add app" item, locally: add → token exchange → remove (each app is its own item).
-  const apps = !production && !flags.only ? appsRoundTrip(origin) : null;
+  const apps = !live && !flags.only ? appsRoundTrip(origin) : null;
 
   // Ends as it started: everything that was ready (or was set up first) reads ready now.
   const wantReady = new Set<string>([
@@ -473,7 +560,8 @@ async function main() {
       `${JSON.stringify(
         {
           origin,
-          production,
+          target: target.name,
+          live,
           ok,
           passed,
           failed,
@@ -497,7 +585,7 @@ async function main() {
       `\n${ok ? "ok  " : "FAIL"} ${passed} passed, ${failed} failed, ${skippedCount} skipped · ${
         notReady.length === 0
           ? "everything that was ready is ready again"
-          : `NOT ready afterwards: ${notReady.join(", ")} (run bun run doctor)`
+          : `NOT ready afterwards: ${notReady.join(", ")} (run ${targetCmd("bun run doctor")})`
       }`,
     );
   }

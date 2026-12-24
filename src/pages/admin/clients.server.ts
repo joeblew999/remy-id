@@ -15,7 +15,7 @@ export const loader = defineHandler(async (c) => {
     pageViewer(c, rpc),
     pageRead(
       rpc.clients.list({ cursor: paging.cursor ?? undefined, limit: PAGE_DEFAULT_LIMIT }),
-      "Could not load clients.",
+      "We couldn't load the OAuth clients. Refresh the page to try again.",
     ),
   ]);
   return {

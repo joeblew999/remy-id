@@ -11,14 +11,23 @@ import { setupItem, removeCommand } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";
 import { deleteMcpClient } from "../../lib/setup-mcp";
 import { removalGuide, toNumberedSteps } from "../../lib/setup-providers";
-import { REMY_ID_MCP_CLIENT_ID, readStringProp } from "../../lib/setup-spec";
+import {
+  REMY_ID_MCP_CLIENT_ID,
+  readStringProp,
+  siteCommand,
+  siteForUrl,
+} from "../../lib/setup-spec";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const setupRemove = os.setup.remove.handler(({ context, input }) =>
   runAdminAsync(async () => {
     const admin = adminOf(context);
     const item = setupItem(input.id);
-    const command = removeCommand(input.id);
+    // The target this Worker answers for: on staging the terminal commands say `--target staging`.
+    const site = siteForUrl(context.request?.url);
+    const remove = removeCommand(input.id);
+    const command = remove ? siteCommand(site, remove) : null;
+    const itemCommand = item.command ? siteCommand(site, item.command) : null;
     if (item.removeVia === "none") {
       return {
         id: input.id,
@@ -36,7 +45,7 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
         input.id === "google" || input.id === "apple"
           ? readStringProp(context.env, item.removeKeys[0])
           : null;
-      const steps = toNumberedSteps(removalGuide(input.id, { clientId }));
+      const steps = toNumberedSteps(removalGuide(site, input.id, { clientId }));
       const consolePart =
         steps.length > 0
           ? " Do the browser steps in the provider's console (a person or an agent signed in there), then run the command; it walks the same steps for anyone at a terminal."
@@ -55,8 +64,8 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
         id: input.id,
         outcome: turnedOff ? ("removed" as const) : ("absent" as const),
         message: turnedOff
-          ? `Email sign-in codes are off: /sign-in hides the email form and the Worker rejects code requests. Turn them back on with setup.restore (Web: ${item.restoreLabel} · terminal: ${item.command} · MCP: setup_restore).`
-          : `Email sign-in codes are already off: nothing to remove. Turn them back on with ${item.command}.`,
+          ? `Email sign-in codes are off: /sign-in hides the email form and the Worker rejects code requests. Turn them back on with setup.restore (Web: ${item.restoreLabel} · terminal: ${itemCommand} · MCP: setup_restore).`
+          : `Email sign-in codes are already off: nothing to remove. Turn them back on with ${itemCommand}.`,
         command,
         steps: [],
       };

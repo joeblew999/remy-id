@@ -7,7 +7,7 @@
 //   bun run logs -- --level error --since 6h
 //   bun run logs -- --outcome failed --procedure clients.update
 //   bun run logs -- --counts --since 1d               how many of each event
-//   bun run logs -- --worker remy-id-staging          staging (else REMY_ID_TARGET's Worker)
+//   bun run logs -- --target staging                  staging's Worker (the target runner, cli/target.ts)
 //   bun run logs -- --json                            rows as JSON, for jq
 //   bun run logs -- --all                             also Cloudflare's invocation logs (IPs, URLs)
 //
@@ -16,8 +16,7 @@
 // CLOUDFLARE_ACCOUNT_ID, all through fnox (package.json). The token is never printed.
 // Live tail instead (every line as it happens, no history): bun run logs:tail.
 import { parseArgs } from "node:util";
-import { deployTarget } from "../src/lib/deploy-targets";
-import { humanOutputToStderr, say, stop } from "./_lib";
+import { cliTarget, humanOutputToStderr, say, stop } from "./_lib";
 
 const { values } = parseArgs({
   args: process.argv.slice(2),
@@ -27,7 +26,6 @@ const { values } = parseArgs({
     level: { type: "string" },
     outcome: { type: "string" },
     procedure: { type: "string" },
-    worker: { type: "string" },
     limit: { type: "string", default: "100" },
     counts: { type: "boolean", default: false },
     all: { type: "boolean", default: false },
@@ -68,7 +66,8 @@ if (!accountId || !token) {
       "come from NodeWarden: run this as `bun run logs`, which goes through fnox.",
   );
 }
-const worker = values.worker?.trim() || deployTarget(process.env.REMY_ID_TARGET).worker;
+// The target's Worker (production, or `-- --target staging`): the one way to pick it.
+const worker = cliTarget().worker;
 const end = new Date();
 const start = new Date(end.getTime() - sinceMs(values.since));
 

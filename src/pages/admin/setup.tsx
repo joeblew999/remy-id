@@ -108,7 +108,7 @@ function RowSummary({
 
 function KeyNames({ names }: { names: Array<string> }) {
   if (names.length === 0) {
-    return <span>none</span>;
+    return <span>None</span>;
   }
   return (
     <>
@@ -158,7 +158,12 @@ function RemoveSection({
         result.message,
       );
     } catch (error_) {
-      onResult("error", error_ instanceof Error ? error_.message : "Could not remove it.");
+      onResult(
+        "error",
+        error_ instanceof Error
+          ? error_.message
+          : "We couldn't remove this item. Please try again.",
+      );
     }
   }
 
@@ -218,7 +223,12 @@ function RestoreSection({ row, onResult }: { row: ChecklistRow; onResult: Result
       // The row re-renders as Ready (and this section disappears): the row keeps the message.
       onResult(result.outcome === "terminal" ? "info" : "success", result.message);
     } catch (error_) {
-      onResult("error", error_ instanceof Error ? error_.message : "Could not turn it back on.");
+      onResult(
+        "error",
+        error_ instanceof Error
+          ? error_.message
+          : "We couldn't turn this item back on. Please try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -229,7 +239,7 @@ function RestoreSection({ row, onResult }: { row: ChecklistRow; onResult: Result
     <div className="space-y-2 border-t border-border pt-3">
       <Button size="sm" onClick={() => void restore()} disabled={busy}>
         <Power className="h-3.5 w-3.5" aria-hidden="true" />
-        {busy ? "Working..." : item.restoreLabel}
+        {busy ? "Turning on…" : item.restoreLabel}
       </Button>
       <p className="text-xs text-muted-foreground">{item.restoreNote}</p>
     </div>
@@ -250,7 +260,7 @@ function ProviderGuide({ provider }: { provider: ProviderSetup }) {
 
       <p className="text-xs leading-relaxed text-muted-foreground">
         NodeWarden folder: <code className="font-mono text-foreground">{provider.vaultFolder}</code>{" "}
-        · On Worker: <KeyNames names={provider.configuredKeys} />
+        · On the Worker: <KeyNames names={provider.configuredKeys} />
         {provider.missingKeys.length > 0 ? (
           <>
             {" "}
@@ -269,12 +279,12 @@ function McpGuide({ mcp }: { mcp: SetupStatus["mcp"] }) {
   return (
     <div className="space-y-3">
       <p className="text-xs leading-relaxed text-muted-foreground">
-        Protected by Remy ID&apos;s own OAuth 2.1 and restricted to{" "}
-        <code className="font-mono text-foreground">ADMIN_EMAILS</code>. MCP clients sign in with
-        the staff-only client <code className="font-mono text-foreground">{mcp.clientId}</code>;{" "}
-        <code className="font-mono text-foreground">bun run setup mcp</code> registers it and keeps
-        its secret in NodeWarden as{" "}
-        <code className="font-mono text-foreground">MCP_CLIENT_SECRET</code>. Tools:{" "}
+        MCP uses Remy ID&apos;s own OAuth 2.1 sign-in and is open to staff only (
+        <code className="font-mono text-foreground">ADMIN_EMAILS</code>). MCP clients sign in
+        through the staff-only OAuth client{" "}
+        <code className="font-mono text-foreground">{mcp.clientId}</code>. To register it, run{" "}
+        <code className="font-mono text-foreground">bun run setup mcp</code>; its secret is kept in
+        NodeWarden as <code className="font-mono text-foreground">MCP_CLIENT_SECRET</code>. Tools:{" "}
         <KeyNames names={mcp.tools} />.
       </p>
       <div className="space-y-1.5">
@@ -283,7 +293,7 @@ function McpGuide({ mcp }: { mcp: SetupStatus["mcp"] }) {
         {mcp.redirectUris.map((uri, i) => (
           <CopyField key={uri} label={`Redirect URI ${i + 1}`} value={uri} />
         ))}
-        <CopyField label="Claude Code" value={mcp.claudeCodeCommand} />
+        <CopyField label="Claude Code command" value={mcp.claudeCodeCommand} />
         <CopyField label="OAuth discovery" value={mcp.metadataUrl} />
       </div>
     </div>
@@ -360,7 +370,7 @@ export default function AdminSetupPage({ viewer, setup, loadError }: Props) {
     <AdminLayout
       current={AREA.page}
       title={AREA.title}
-      description="The same checklist as bun run doctor. Secrets are saved from the terminal, never in the browser."
+      description="What is set up, what is missing and what to do next. Secrets are entered in the terminal, never in the browser."
       actions={<RefreshButton onRefresh={refresh} refreshing={refreshing} />}
     >
       {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
@@ -391,8 +401,8 @@ export default function AdminSetupPage({ viewer, setup, loadError }: Props) {
                 aria-hidden="true"
               />
               <span>
-                Everything the Worker can see is set up. Run {DOCTOR_COMMAND} to confirm NodeWarden
-                is in sync.
+                Everything the Worker can check is set up. To confirm that NodeWarden matches, run{" "}
+                <code className="font-mono text-foreground">{DOCTOR_COMMAND}</code>.
               </span>
             </section>
           )}
@@ -442,12 +452,12 @@ export default function AdminSetupPage({ viewer, setup, loadError }: Props) {
               </div>
               <div className="flex flex-col gap-1 border-y border-border py-2 text-xs text-muted-foreground">
                 <span>
-                  Each Remy app is added and removed as a whole (its clients, iPhone bundle id with
-                  Sign in with Apple, Android package):{" "}
+                  Each Remy app is added and removed as a whole, with its OAuth clients, iPhone
+                  bundle ID (with Sign in with Apple) and Android package.{" "}
                   <a className="font-medium text-foreground underline" href={setup.apps.page}>
                     Manage apps
                   </a>{" "}
-                  or <CommandChip command={setup.apps.command} />
+                  or run <CommandChip command={setup.apps.command} />
                 </span>
                 {setup.apps.problems.map((problem) => (
                   <span key={problem} className="text-amber-700">
@@ -462,12 +472,12 @@ export default function AdminSetupPage({ viewer, setup, loadError }: Props) {
             aria-label="Terminal"
             className="flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4"
           >
-            <span>The Worker can&apos;t see NodeWarden. From the terminal:</span>
+            <span>The Worker can&apos;t read NodeWarden, so these steps run in the terminal:</span>
             <span className="inline-flex items-center gap-2">
-              Save &amp; sync <CommandChip command={SETUP_COMMAND} />
+              Save and sync secrets <CommandChip command={SETUP_COMMAND} />
             </span>
             <span className="inline-flex items-center gap-2">
-              Check drift <CommandChip command={DOCTOR_COMMAND} />
+              Compare NodeWarden with the Worker <CommandChip command={DOCTOR_COMMAND} />
             </span>
           </section>
         </>

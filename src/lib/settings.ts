@@ -14,7 +14,7 @@ export const EMAIL_OTP_SETTING_KEY = "email_otp_enabled";
 
 /** Shown to anyone who tries an email-OTP endpoint while codes are off. */
 export const EMAIL_OTP_OFF_MESSAGE =
-  "Email sign-in codes are turned off. Use another sign-in option, or ask a Remy admin.";
+  "Email sign-in codes are turned off. Choose another way to sign in, or contact an administrator.";
 
 /**
  * Better Auth paths served by the emailOTP plugin: `/email-otp/*`, `/sign-in/email-otp` and

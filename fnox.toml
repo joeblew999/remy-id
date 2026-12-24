@@ -3,6 +3,9 @@
 #   provider "shared"  = folder "Shared"
 #   provider "project" = folder "Projects/remy-id"
 #   profile "staging"  = folder "Projects/remy-id-staging" for "project" (fnox -P staging)
+# Scripts pick the profile through cli/target.ts: bun run <script> -- --target staging.
+# Another environment <name>: a profile here reading folder Projects/remy-id-<name>, and <name> in
+# DEPLOY_TARGET_NAMES (src/lib/deploy-targets.ts); tests/deploy-targets.test.ts checks they agree.
 # Add or change a value: mise run vault:set NAME   (in the nodewarden repo)
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -23,7 +26,7 @@ CLOUDFLARE_ACCOUNT_ID = { provider = "shared", value = "CLOUDFLARE_ACCOUNT_ID" }
 # Until the owner adds it, the script uses CLOUDFLARE_API_TOKEN.
 CLOUDFLARE_OBSERVABILITY_TOKEN = { provider = "shared", value = "CLOUDFLARE_OBSERVABILITY_TOKEN", if_missing = "ignore" }
 
-# Better Auth signing secret (32+ random bytes) and admin allowlist (managed by bun run setup:secrets).
+# Better Auth signing secret (32+ random bytes) and admin allowlist (managed by bun run setup secrets).
 BETTER_AUTH_SECRET = { provider = "project", value = "BETTER_AUTH_SECRET", if_missing = "warn" }
 ADMIN_EMAILS = { provider = "project", value = "ADMIN_EMAILS", if_missing = "warn" }
 

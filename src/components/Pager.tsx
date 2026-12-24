@@ -29,7 +29,7 @@ export function Pager({
       {backHref ? (
         <Link href={backHref} className={link}>
           <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          Back
+          Previous
         </Link>
       ) : null}
       {nextHref ? (

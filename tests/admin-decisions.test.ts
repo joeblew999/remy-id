@@ -538,7 +538,7 @@ describe("D12: bun run admin clients delete", () => {
     await clientWithGrants("app");
     const { error } = await runCliDelete("app", ["yes"]);
     expect(isUsageError(error)).toBe(true);
-    expect(String(error)).toContain("Disable app first");
+    expect(String(error)).toContain("Disable app before you delete it");
     expect(String(error)).toContain("bun run admin clients disable app");
     expect((await clientRows("app")).oauthClient).toBe(1);
   });

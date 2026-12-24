@@ -1,7 +1,8 @@
-// `bun run setup` (production) or `bun run setup -- --target <name>`: takes the target from nothing
-// to fully set up, in the order of cli/environment-plan.ts, and pauses only where a person must act
-// (unlocking the vault, typing the staff list, Email Sending's DNS changes, the Google and Apple
-// consoles). Each step looks first and skips what is already done, so it can be run any time:
+// `bun run setup -- --target <name>` (`remy-id setup --target <name>`): takes the target from
+// nothing to fully set up, in the order of cli/environment-plan.ts, and pauses only where a person
+// must act (unlocking the vault, typing the staff list, Email Sending's DNS changes, the Google and
+// Apple consoles). It starts only on a named target (cli/setup.ts). Each step looks first and skips
+// what is already done, so it can be run any time:
 //
 //    1 vault         NodeWarden answers (the Shared Cloudflare token came through fnox)
 //    2 core secrets  in NodeWarden: BETTER_AUTH_SECRET (made for a brand-new environment) and
@@ -12,15 +13,19 @@
 //    5 core secrets  onto the Worker right after it (`bun run setup secrets`): Void's first deploy
 //                    makes a random BETTER_AUTH_SECRET, NodeWarden's replaces it
 //    6 Turnstile     its own widget, automatic
-//    7 Google        asked (the console steps are walked)
-//    8 Apple         asked (needs the organisation's Apple Developer account)
+//    7 Google        optional (the console steps are walked)
+//    8 Apple         optional (needs the organisation's Apple Developer account)
 //    9 MCP           the staff-only connector client
-//   10 Access        asked: Cloudflare Access in front of Admin (`bun run setup access`; needs Zero
-//                    Trust on the account, plans/admin-access.md)
+//   10 Access        optional: Cloudflare Access in front of Admin (`bun run setup access`; needs
+//                    Zero Trust on the account, plans/admin-access.md)
 //   11 smoke         the live target answers as it should
 //
+// The optional steps are asked, unless `--with` / `--without` answered them (cli/setup-walk-plan.ts);
+// with no terminal an unanswered question stops the walk at once, naming the flag.
+//
 // Every step has an equally complete remove; `bun run setup -- --remove-all` runs them all,
-// newest first (cli/remove-all.ts).
+// newest first (cli/remove-all.ts). Each step that is its own script runs as its own process
+// (scriptCommand: `bun cli/<script>.ts`, or the remy-id binary itself).
 import { parseAdminEmails } from "./core-secrets-plan";
 import { promptAdminEmails, randomSecret } from "./core-secrets";
 import {
@@ -28,24 +33,35 @@ import {
   cliVault,
   readLine,
   repoRoot,
+  requireCheckout,
   say,
   stop,
   targetCmd,
   vaultDiagnosis,
   vaultSet,
+  voidRun,
+  walkCmd,
 } from "./_lib";
 import { cloudflareApi } from "./cloudflare-api";
 import { runDeploy } from "./deploy";
 import { findDatabases, findWorker } from "./environment";
+import { scriptCommand } from "./runtime";
+import type { CliScript } from "./runtime";
+import { OPTIONAL_QUESTION, choiceFlags } from "./setup-walk-plan";
+import type { OptionalStep, WalkChoices } from "./setup-walk-plan";
 
 export interface WalkFlags {
   /** `--admin a@x,b@y`: the staff list, without a prompt. */
   admin?: string;
-  /**
-   * `--with google,apple,access`: set these optional items up without asking (`--with none` skips
-   * them all).
-   */
-  with?: ReadonlyArray<string>;
+  /** What `--with` / `--without` answered for the optional steps (cli/setup-walk-plan.ts). */
+  choices?: WalkChoices;
+  /** `--delete-empty-worker`: the first deploy deletes a Worker a failed deploy left empty. */
+  deleteEmptyWorker?: boolean;
+}
+
+/** One of the CLI's own scripts, as its own process with the terminal attached; its exit code. */
+function runStep(script: CliScript, args: ReadonlyArray<string> = []): number {
+  return spawn(scriptCommand(script, args));
 }
 
 function spawn(cmd: Array<string>): number {
@@ -63,27 +79,28 @@ function heading(step: number, title: string) {
   say(`\n── ${step}/11 ${title} ──`);
 }
 
-function pause(message: string, rerun = targetCmd("bun run setup")): never {
+function pause(message: string, rerun = walkCmd()): never {
   say(`\n!!   ${message}`);
   stop(`Then run it again: ${rerun} (done steps are skipped).`);
 }
 
-/** Asks y/N in a terminal; false without one. */
-function yes(question: string): boolean {
-  return process.stdin.isTTY
-    ? readLine(`     ${question} [y/N]: `).trim().toLowerCase() === "y"
-    : false;
+/**
+ * An optional step's answer: the flags' (`--with` / `--without`), else y/N in a terminal. With no
+ * terminal and no flag the walk stops at once, naming the flags (readLine).
+ */
+function chosen(step: OptionalStep, choices: WalkChoices | undefined): boolean {
+  const answered = choices?.[step];
+  if (answered !== undefined) {
+    return answered;
+  }
+  const answer = readLine(`     ${OPTIONAL_QUESTION[step]} [y/N]: `, false, choiceFlags(step));
+  return answer.trim().toLowerCase() === "y";
 }
 
 function emailReady(): boolean {
-  return (
-    Bun.spawnSync(["bunx", "void", "email", "status", "--platform", "cloudflare"], {
-      cwd: repoRoot,
-      env: process.env,
-      stdout: "ignore",
-      stderr: "ignore",
-    }).exitCode === 0
-  );
+  return voidRun(["email", "status", "--platform", "cloudflare"], {
+    what: "Checking the email sending subdomain (`void email status`)",
+  }).ok;
 }
 
 /**
@@ -100,7 +117,7 @@ export async function ensureEmailSending(): Promise<void> {
     );
   } else {
     say("     Not ready: handing over to `void email setup` (it asks before it changes DNS).");
-    if (spawn(["bun", "cli/email-setup.ts"]) !== 0) {
+    if (runStep("email-setup") !== 0) {
       pause(
         `\`void email setup\` stopped. Fix what it said, or run ${targetCmd("bun run email:setup")}.`,
       );
@@ -123,6 +140,8 @@ export async function ensureEmailSending(): Promise<void> {
 /** The walk; stops (with what to do) where a person must act, returns when the target is set up. */
 export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   const target = cliTarget();
+  // Until stage 5 of plans/product.md, steps 3 to 5 run Void from source: say so before anything.
+  requireCheckout("The walk (its email, deploy and secrets steps run Void from source)");
   say(`\n=== Remy ID from nothing: ${target.name} (https://${target.host}) ===`);
 
   heading(1, "vault");
@@ -165,7 +184,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     if (!admins) {
       pause(
         `ADMIN_EMAILS (the staff list) is not in ${cliVault().name}, and there is no terminal to ask in.`,
-        targetCmd("bun run setup -- --admin you@example.com"),
+        `${walkCmd()} --admin you@example.com`,
       );
     }
     await vaultSet("ADMIN_EMAILS", admins);
@@ -180,7 +199,13 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   if (worker.kind === "deployed") {
     say(`ok   Worker ${target.worker} is deployed (${targetCmd("bun run deploy")} ships changes)`);
   } else {
-    if (!(await runDeploy({ gate: true, smoke: false }))) {
+    if (
+      !(await runDeploy({
+        gate: true,
+        smoke: false,
+        deleteEmptyWorker: flags.deleteEmptyWorker === true,
+      }))
+    ) {
       pause(`The first deploy of ${target.name} did not finish: see above.`);
     }
     justDeployed = true;
@@ -191,32 +216,23 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   // replaces it (--sync), then the signing keys made meanwhile with Void's are expired.
   const secretsArgs = justDeployed ? ["--sync"] : [];
   if (
-    spawn([
-      "bun",
-      "cli/setup-secrets.ts",
-      ...secretsArgs,
-      ...(flags.admin ? ["--admin", flags.admin] : []),
-    ]) !== 0
+    runStep("setup-secrets", [...secretsArgs, ...(flags.admin ? ["--admin", flags.admin] : [])]) !==
+    0
   ) {
     pause("Core secrets are not on the Worker yet: see above.");
   }
-  if (justDeployed && spawn(["bun", "cli/setup-secrets.ts", "--expire-keys", "--yes"]) !== 0) {
+  if (justDeployed && runStep("setup-secrets", ["--expire-keys", "--yes"]) !== 0) {
     say("warn could not expire the signing keys made before the sync: see above");
   }
 
   heading(6, "Turnstile");
-  if (spawn(["bun", "cli/setup-turnstile.ts"]) !== 0) {
+  if (runStep("setup-turnstile") !== 0) {
     pause("Turnstile is not set up yet: see above.");
   }
 
-  const chosen = (provider: string) =>
-    flags.with
-      ? flags.with.includes(provider)
-      : yes(`Set up Sign in with ${provider === "google" ? "Google" : "Apple"} now?`);
-
   heading(7, "Google (optional)");
-  if (chosen("google")) {
-    if (spawn(["bun", "cli/setup-google.ts"]) !== 0) {
+  if (chosen("google", flags.choices)) {
+    if (runStep("setup-google") !== 0) {
       pause("Google is not set up yet: see above.", targetCmd("bun run setup google"));
     }
   } else {
@@ -224,8 +240,8 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
 
   heading(8, "Apple (optional)");
-  if (chosen("apple")) {
-    if (spawn(["bun", "cli/setup-apple.ts"]) !== 0) {
+  if (chosen("apple", flags.choices)) {
+    if (runStep("setup-apple") !== 0) {
       pause("Apple is not set up yet: see above.", targetCmd("bun run setup apple"));
     }
   } else {
@@ -235,15 +251,13 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
 
   heading(9, "MCP connector");
-  if (spawn(["bun", "cli/setup.ts", "mcp"]) !== 0) {
+  if (runStep("setup", ["mcp"]) !== 0) {
     pause("The MCP client is not registered yet: see above.", targetCmd("bun run setup mcp"));
   }
 
   heading(10, "Cloudflare Access (optional)");
-  if (
-    flags.with ? flags.with.includes("access") : yes("Put Cloudflare Access in front of Admin now?")
-  ) {
-    if (spawn(["bun", "cli/setup-access.ts"]) !== 0) {
+  if (chosen("access", flags.choices)) {
+    if (runStep("setup-access") !== 0) {
       pause("Cloudflare Access is not set up yet: see above.", targetCmd("bun run setup access"));
     }
   } else {
@@ -253,7 +267,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
 
   heading(11, "smoke");
-  if (spawn(["bun", "cli/check-live.ts"]) !== 0) {
+  if (runStep("check-live") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }
   say(

@@ -4,17 +4,14 @@
 // tests/deploy-targets.test.ts see a file a person could have formatted.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { CLOUDFLARE_IDS } from "../src/lib/cloudflare-ids";
 import { DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
 import type { CloudflareIds, DeployTargetName } from "../src/lib/deploy-targets";
+import { checkoutRoot } from "./runtime";
 
 export type CloudflareIdsRecord = Readonly<Partial<Record<DeployTargetName, CloudflareIds>>>;
 
 export const CLOUDFLARE_IDS_FILE = "src/lib/cloudflare-ids.ts";
-
-/** The checkout (this module loads in tests too, so not cli/_lib.ts's Bun-only repoRoot). */
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const HEADER = `// The D1 database and KV namespace ids Cloudflare gave each target's names (src/lib/deploy-targets.ts
 // derives the names). Written by the Setup CLI, never by hand (cli/cloudflare-ids.ts): before each
@@ -73,13 +70,20 @@ export function recordedIds(name: DeployTargetName): CloudflareIds {
   return current[name] ?? {};
 }
 
-/** Records one target's ids; returns true when the file changed. */
-export function recordIds(name: DeployTargetName, ids: CloudflareIds, root = ROOT): boolean {
+/**
+ * Records one target's ids; returns true when the file changed. The remy-id binary outside a
+ * checkout keeps them for this run only: it carries the ids it was built with, and has no file.
+ */
+export function recordIds(
+  name: DeployTargetName,
+  ids: CloudflareIds,
+  root = checkoutRoot(),
+): boolean {
   const next = withTargetIds(current, name, ids);
   const before = renderCloudflareIds(current);
   const after = renderCloudflareIds(next);
   current = next;
-  if (before === after) {
+  if (before === after || root === null) {
     return false;
   }
   writeFileSync(join(root, CLOUDFLARE_IDS_FILE), after);

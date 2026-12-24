@@ -17,6 +17,11 @@
 // Live tail instead (every line as it happens, no history): bun run logs:tail.
 import { parseArgs } from "node:util";
 import { cliTarget, humanOutputToStderr, say, stop } from "./_lib";
+import { answerHelpOrVersion } from "./remy-id-commands";
+
+if (answerHelpOrVersion("logs", process.argv.slice(2))) {
+  process.exit(0);
+}
 
 const { values } = parseArgs({
   args: process.argv.slice(2),

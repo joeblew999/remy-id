@@ -12,6 +12,7 @@ import { cliTarget, say, stop, targetCmd, tryWorkerSecretNames } from "./_lib";
 import { cloudflareApi } from "./cloudflare-api";
 import { findWorker } from "./environment";
 import type { WorkerState } from "./environment";
+import { cliCommand } from "./runtime";
 
 export type { WorkerState } from "./environment";
 
@@ -33,7 +34,7 @@ export function workerProblem(
   target: DeployTarget = cliTarget(),
 ): string | null {
   if (state.kind === "missing") {
-    return `The ${target.name} Worker ${target.worker} doesn't exist yet: ${targetCmd("bun run setup")} deploys it first. (Worker secrets only go on after the first deploy: \`void secret put\` on a missing Worker makes an empty one, and every deploy then fails with code 10222.)`;
+    return `The ${target.name} Worker ${target.worker} doesn't exist yet: ${cliCommand(`bun run setup -- --target ${target.name}`)} deploys it first. (Worker secrets only go on after the first deploy: \`void secret put\` on a missing Worker makes an empty one, and every deploy then fails with code 10222.)`;
   }
   if (state.kind === "empty") {
     return `The ${target.name} Worker ${target.worker} exists but has never been deployed (a first deploy that failed half-way): every \`void deploy\` fails with Cloudflare code 10222 until it is deleted. ${targetCmd("bun run deploy")} offers to delete it and deploys again.`;

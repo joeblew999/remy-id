@@ -230,7 +230,7 @@ export async function removeAccess(options: RemoveOptions): Promise<void> {
   }
   if (!options.yes) {
     const word = item.removeLabel.toLowerCase();
-    if (readLine(`     Type "${word}" to confirm: `) !== word) {
+    if (readLine(`     Type "${word}" to confirm: `, false, "--yes") !== word) {
       stop("Cancelled: nothing removed.");
     }
   }
@@ -291,8 +291,9 @@ export async function removeAccess(options: RemoveOptions): Promise<void> {
   say(`\nTo set it up again: ${targetCmd(item.command ?? "bun run setup access")}`);
 }
 
-if (import.meta.main) {
-  const args = new Set(process.argv.slice(2));
+/** `bun run setup access [-- --sync | --remove …]`, also a step of the walk. */
+export async function setupAccessMain(argv: ReadonlyArray<string> = process.argv.slice(2)) {
+  const args = new Set(argv);
   if (args.has("--remove")) {
     await removeAccess({
       yes: args.has("--yes"),
@@ -302,4 +303,8 @@ if (import.meta.main) {
   } else {
     await setUp(args.has("--sync"));
   }
+}
+
+if (import.meta.main) {
+  await setupAccessMain();
 }

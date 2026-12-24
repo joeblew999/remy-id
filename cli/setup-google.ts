@@ -29,6 +29,7 @@ import {
   openUrl,
   putSecret,
   readLine,
+  requireAnswerable,
   remyIdOrigin,
   say,
   stop,
@@ -252,6 +253,11 @@ function runGuidedBrowserWizard(): {
   clientSecret: string;
   jsonPath: string | null;
 } {
+  // A person works through Google's console here; an unattended run imports the client JSON instead.
+  requireAnswerable(
+    "The Google Cloud console steps",
+    targetCmd("bun run setup google -- --from-json <client_secret.json>"),
+  );
   const contactEmail = firstAdminEmail() || null;
   let steps = googleGuide(SITE, { contactEmail });
 

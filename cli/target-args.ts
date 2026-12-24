@@ -253,17 +253,19 @@ export function fnoxProjectNames(toml: string): Array<string> {
 
 /**
  * The environment a command runs with. Nothing fnox manages comes from the shell: no REMY_ID_TARGET,
- * FNOX_PROFILE or REMY_ID_VAULT (a stray one must not send a production command to staging, or the
- * other way round), and no secret or profile value (`managed`, from fnoxManagedNames), so a command
- * only ever sees its own target's values. With the vault, the target's fnox profile (or the runner,
- * from Sigillo: sigilloValues) sets REMY_ID_TARGET along with that target's secrets; without it,
- * the runner sets REMY_ID_TARGET itself and the command gets no secret at all.
+ * FNOX_PROFILE, REMY_ID_VAULT or REMY_ID_TARGET_NAMED (a stray one must not send a production
+ * command to staging, or the other way round), and no secret or profile value (`managed`, from
+ * fnoxManagedNames), so a command only ever sees its own target's values. With the vault, the
+ * target's fnox profile (or the runner, from Sigillo: sigilloValues) sets REMY_ID_TARGET along with
+ * that target's secrets; without it, the runner sets REMY_ID_TARGET itself and the command gets no
+ * secret at all. `named`: `--target` named the target (TARGET_NAMED_ENV).
  */
 export function runnerEnv(
   env: Readonly<Record<string, string | undefined>>,
   target: DeployTarget,
   vault: boolean,
   managed: ReadonlyArray<string> = [],
+  named = false,
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...env };
   for (const name of managed) {
@@ -272,10 +274,26 @@ export function runnerEnv(
   delete out.REMY_ID_TARGET;
   delete out.FNOX_PROFILE;
   delete out[VAULT_ENV];
+  delete out[TARGET_NAMED_ENV];
   if (!vault) {
     out.REMY_ID_TARGET = target.name;
   }
+  if (named) {
+    out[TARGET_NAMED_ENV] = "1";
+  }
   return out;
+}
+
+/**
+ * Set by the runner when `--target` named the target (production is otherwise the default, never a
+ * guess): the walk starts only on a named target, or after a person types its name (cli/setup.ts).
+ */
+export const TARGET_NAMED_ENV = "REMY_ID_TARGET_NAMED";
+
+/** Whether a command was asked for its help (`--help` or `-h`): then it needs no vault. */
+export function asksForHelp(args: ReadonlyArray<string>): boolean {
+  const end = args.indexOf("--");
+  return (end >= 0 ? args.slice(0, end) : args).some((arg) => arg === "--help" || arg === "-h");
 }
 
 /**

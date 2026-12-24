@@ -1,7 +1,9 @@
 // Standard shadcn/ui sidebar + content shell shared by every /admin/* page.
 // Guarantees the nav, page title, description, and action buttons stay in the
-// exact same pixel positions when switching tabs or while data loads.
+// exact same pixel positions when switching tabs or while data loads. The footer names the version
+// and commit this Worker was built from (src/lib/version.ts), as /health does.
 import type { ReactNode } from "react";
+import { REMY_ID_COMMIT, REMY_ID_VERSION } from "../lib/version";
 import { AdminNav } from "./AdminNav";
 import type { AdminPath } from "./AdminNav";
 
@@ -39,6 +41,11 @@ export function AdminLayout({ current, title, description, actions, children }: 
         </header>
 
         <div className="space-y-6">{children}</div>
+
+        <footer className="border-t border-border pt-3 text-xs text-muted-foreground">
+          Remy ID {REMY_ID_VERSION}
+          {REMY_ID_COMMIT ? ` (${REMY_ID_COMMIT})` : null}
+        </footer>
       </div>
     </div>
   );

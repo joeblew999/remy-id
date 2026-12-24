@@ -1,0 +1,62 @@
+# A release, on a `vX.Y.Z` tag (the owner pushes it; nothing here tags): the gate, then the remy-id
+# binary for every OS and CPU (cli/build-cli.ts) with SHA256SUMS, and the tag's CHANGELOG.md section
+# as the notes, on a GitHub Release. The asset names (remy-id-darwin-arm64, remy-id-linux-x64,
+# remy-id-windows-x64.exe, …) are the ones `mise use github:joeblew999/remy-id` matches; mise checks
+# them against SHA256SUMS. On a public repository each binary also gets a build provenance
+# attestation, which mise verifies too.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      MISE_ENABLE_TOOLS: bun,node
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v5
+        with:
+          cache_key_prefix: mise-v0-bun-node
+      - name: The tag is package.json's version
+        run: |
+          version="$(jq -r .version package.json)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json's version $version"
+            exit 1
+          fi
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - name: The release notes (its CHANGELOG.md section)
+        run: bun cli/release-notes.ts "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      - name: Build remy-id for every OS and CPU
+        run: bun run build:cli
+        env:
+          REMY_ID_COMMIT: ${{ github.sha }}
+      - name: Run the Linux binary without Bun, outside the checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          env -i HOME="$HOME" PATH=/usr/bin:/bin "$GITHUB_WORKSPACE/build/cli/remy-id-linux-x64" --version
+      - name: Attest where each binary came from
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@v4
+        with:
+          subject-path: build/cli/remy-id-*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" build/cli/* \
+            --verify-tag $prerelease \
+            --title "Remy ID $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md"

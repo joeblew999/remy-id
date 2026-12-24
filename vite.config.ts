@@ -4,8 +4,11 @@ import { defineConfig } from "vite-plus";
 import { voidPlugin } from "void";
 import { voidMarkdown } from "@void/md/plugin";
 import { voidReact } from "@void/react/plugin";
+import { buildStamp, stampDefines } from "./cli/build-stamp";
 
 export default defineConfig({
+  // The version and commit /health and the MCP server report (src/lib/version.ts).
+  define: stampDefines(buildStamp(import.meta.dirname)),
   lint: {
     options: { typeAware: true, typeCheck: true },
     extends: [cloudflare],

@@ -21,6 +21,7 @@ import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { mcpRegisteredScopes } from "../lib/setup-mcp";
 import { siteForUrl } from "../lib/setup-spec";
 import type { RemyIdSite } from "../lib/setup-spec";
+import { REMY_ID_VERSION } from "../lib/version";
 import { router } from "./router";
 
 // One registry for every request (@orpc/mcp caches routes; plans/scopes.md R8): each request's
@@ -107,7 +108,7 @@ export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps)
     );
   }
 
-  const server = new McpServer({ name: "remy-id", version: "1.0.0" });
+  const server = new McpServer({ name: "remy-id", version: REMY_ID_VERSION });
   const registered = await registrar.register(server, {
     // `request`: audit meta, and the Origin check for a browser session's writes.
     context: { credential, env: rawEnv, request: req },

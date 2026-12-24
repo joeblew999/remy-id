@@ -106,7 +106,9 @@ function sessionCookie(): string | null {
 
 function printHelp() {
   say("Remy ID admin CLI — same capabilities, labels and data as the Web admin and MCP.");
-  say(`Target: ${origin}  (-- --target staging for staging; --url for a local dev server)\n`);
+  say(
+    `Target: ${origin}  (bun run admin -- … --target staging for staging; --url for a local dev server)\n`,
+  );
   say("Session:");
   say(`  ${LOGIN_COMMAND}`);
   say("      Sign in with a 6-digit email code (same session + ADMIN_EMAILS check as the Web)");
@@ -150,7 +152,11 @@ async function errorText(res: Response): Promise<string> {
 
 async function login() {
   process.stderr.write(`→ ${origin}\n`);
-  const email = (flags.get("email")?.at(-1) ?? readLine("Email: ")).trim().toLowerCase();
+  const email = (
+    flags.get("email")?.at(-1) ?? readLine("Email: ", false, "--email <you@example.com>")
+  )
+    .trim()
+    .toLowerCase();
   if (!email.includes("@")) {
     stop(`Usage: ${LOGIN_COMMAND} [--otp <code>] [--url <origin>]`);
   }
@@ -172,7 +178,7 @@ async function login() {
       say(`     finish with: bun run admin login --email ${email} --otp <code>`);
       return;
     }
-    otp = readLine("6-digit code: ").trim();
+    otp = readLine("6-digit code: ", false, "--otp <code> (after --send-only)").trim();
   }
   const res = await postJson("/api/auth/sign-in/email-otp", { email, otp });
   if (!res.ok) {

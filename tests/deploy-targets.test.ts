@@ -410,6 +410,8 @@ describe("package.json", () => {
     "scale:indexes",
     "scale:clean",
     "fake:providers",
+    // Compiles the remy-id binary; its commands go through the runner (tests/remy-id-cli.test.ts).
+    "build:cli",
   ]);
 
   it("has no staging-only script: --target picks the target for every script", () => {

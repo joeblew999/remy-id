@@ -10,7 +10,11 @@
 // The vault is the one the runner read (REMY_ID_VAULT): NodeWarden through `mise run vault:*`, or
 // Sigillo through its API with the token in this Mac's keychain (cli/sigillo.ts). vaultSet and
 // vaultRemove store and remove in that one, and cliVault() names it in messages.
-import { resolve } from "node:path";
+//
+// The same code runs from the checkout and as the remy-id binary (cli/runtime.ts): say() and stop()
+// write every `bun run …` command the way the person runs this CLI (`remy-id …` from the binary),
+// Void runs only from a checkout (voidRun), and a question with no terminal to answer it stops at
+// once, naming the flag that answers it up front (readLine).
 import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../src/lib/admin-access";
 import { deployTarget, targetCommand } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
@@ -20,10 +24,21 @@ import type { RemyIdSite } from "../src/lib/setup-spec";
 import { macKeychain } from "./keychain";
 import { removeSecret, sigilloClient, sigilloToken, tokenHint } from "./sigillo";
 import type { SigilloClient } from "./sigillo";
+import {
+  checkoutProblem,
+  checkoutRoot,
+  cliCommand,
+  interactive,
+  unattendedProblem,
+} from "./runtime";
 import { vaultKind, vaultWords } from "./vault-words";
 import type { VaultWords } from "./vault-words";
 
-export const repoRoot = resolve(import.meta.dir, "..");
+/**
+ * The checkout's folder (the binary's too, when it runs inside one), else the working directory:
+ * where subprocesses run. Steps that need the checkout itself ask requireCheckout().
+ */
+export const repoRoot = checkoutRoot() ?? process.cwd();
 
 /** Where progress lines go: stdout, or stderr when stdout carries a JSON result (`--json`). */
 let humanFd: 1 | 2 = 1;
@@ -56,18 +71,19 @@ function writeHuman(text: string) {
 }
 
 export function stop(message: string): never {
+  const text = cliCommand(message);
   if (stopThrows) {
-    throw new CliStop(message);
+    throw new CliStop(text);
   }
-  writeHuman(`\n${message}\n`);
+  writeHuman(`\n${text}\n`);
   process.exit(1);
   // Unreachable under Bun; there for programs that also load the Worker's types (tests), whose
   // `process.exit` doesn't return `never`.
-  throw new CliStop(message);
+  throw new CliStop(text);
 }
 
 export function say(message: string): void {
-  writeHuman(`${message}\n`);
+  writeHuman(`${cliCommand(message)}\n`);
 }
 
 export function run(cmd: Array<string>, options?: { cwd?: string; input?: string }) {
@@ -97,9 +113,47 @@ export function cliSite(): RemyIdSite {
   return remyIdSite(cliTarget());
 }
 
-/** A `bun run` command as the person types it for this target (`-- --target staging` on staging). */
+/**
+ * A `bun run` command as the person types it for this target (`-- --target staging` on staging),
+ * and as `remy-id …` from the binary.
+ */
 export function targetCmd(command: string): string {
-  return targetCommand(command, cliTarget());
+  return cliCommand(targetCommand(command, cliTarget()));
+}
+
+/**
+ * The walk on this target, always naming it (a walk starts only on a named target, cli/setup.ts):
+ * `bun run setup -- --target production`.
+ */
+export function walkCmd(): string {
+  return cliCommand(`bun run setup -- --target ${cliTarget().name}`);
+}
+
+/**
+ * The checkout, for a step that runs Void from source (`what` names it); stops with what to do when
+ * the binary runs outside one, or when Bun is missing.
+ */
+export function requireCheckout(what: string): string {
+  const root = checkoutRoot();
+  if (!root) {
+    stop(checkoutProblem(what));
+  }
+  if (!Bun.which("bunx")) {
+    stop(`${what} runs Void with Bun, and Bun is not installed here (https://bun.sh).`);
+  }
+  return root;
+}
+
+/** `void <args>` in the checkout (Void reads void.config.ts there), stopping without one. */
+export function voidRun(
+  args: ReadonlyArray<string>,
+  options?: { input?: string; what?: string },
+): ReturnType<typeof run> {
+  const cwd = requireCheckout(options?.what ?? `\`void ${args.slice(0, 2).join(" ")}\``);
+  return run(["bunx", "void", ...args], {
+    cwd,
+    ...(options?.input === undefined ? null : { input: options.input }),
+  });
 }
 
 /** "staging (<its host>)": which Remy ID a message is about. */
@@ -109,13 +163,15 @@ export function targetLabel(): string {
 }
 
 /** The target Worker's secret names, or null when `void secret list` fails (no Worker yet). */
-export function tryWorkerSecretNames(cwd = repoRoot): { names: string } | { error: string } {
-  const listed = run(["bunx", "void", "secret", "list"], { cwd });
+export function tryWorkerSecretNames(): { names: string } | { error: string } {
+  const listed = voidRun(["secret", "list"], {
+    what: "Reading the Worker's secret names (`void secret list`)",
+  });
   return listed.ok ? { names: listed.out } : { error: `${listed.err.trim()}${listed.out.trim()}` };
 }
 
-export function workerSecretNames(cwd = repoRoot): string {
-  const listed = tryWorkerSecretNames(cwd);
+export function workerSecretNames(): string {
+  const listed = tryWorkerSecretNames();
   if ("error" in listed) {
     stop(`void secret list failed:\n${listed.error}`);
   }
@@ -322,8 +378,8 @@ export async function removeFromVault(
 }
 
 /** Deletes one Worker secret; false when it wasn't set. */
-export function deleteSecret(name: string, cwd = repoRoot): boolean {
-  const done = run(["bunx", "void", "secret", "delete", name], { cwd });
+export function deleteSecret(name: string): boolean {
+  const done = voidRun(["secret", "delete", name]);
   if (done.ok) {
     say(`ok   ${name} deleted from the Worker`);
     return true;
@@ -378,21 +434,36 @@ export function adminRpc(origin = remyIdOrigin()) {
   const secret = process.env.BETTER_AUTH_SECRET?.trim();
   if (!secret) {
     stop(
-      "BETTER_AUTH_SECRET is not in the environment: run this through its package.json script (fnox).",
+      `BETTER_AUTH_SECRET is not in the environment: run this through the target runner (${cliCommand("bun run admin")} reads it from the target's vault).`,
     );
   }
   return createRpcClient(origin, { signWith: secret, headers: accessHeaders(origin) });
 }
 
-export function putSecret(name: string, value: string, cwd = repoRoot) {
-  const put = run(["bunx", "void", "secret", "put", name], { cwd, input: value });
+export function putSecret(name: string, value: string) {
+  const put = voidRun(["secret", "put", name], { input: value });
   if (!put.ok) {
     stop(`void secret put ${name} failed:\n${put.err.trim()}${put.out.trim()}`);
   }
   say(`ok   ${name} synced to the Worker`);
 }
 
-export function readLine(label: string, hidden = false): string {
+/**
+ * Stops at once when there is no terminal to answer `question` in, naming `flag` (the flag that
+ * answers it up front, if one does): an unattended run never waits on a question.
+ */
+export function requireAnswerable(question: string, flag?: string) {
+  if (!interactive()) {
+    stop(unattendedProblem(question, flag));
+  }
+}
+
+/**
+ * Asks in the terminal. Without one (stdin is not a terminal: CI, an agent, a pipe) it stops at
+ * once with `flag`, the flag that answers this question up front, instead of waiting.
+ */
+export function readLine(label: string, hidden = false, flag?: string): string {
+  requireAnswerable(label, flag);
   const script = hidden
     ? `printf '%s' "$PROMPT" > /dev/tty; stty -echo < /dev/tty; IFS= read -r val < /dev/tty; stty echo < /dev/tty; printf '\\n' > /dev/tty; printf '%s' "$val"`
     : `printf '%s' "$PROMPT" > /dev/tty; IFS= read -r val < /dev/tty; printf '%s' "$val"`;
@@ -432,6 +503,9 @@ export function openUrl(url: string, label: string) {
   say(`     [OPEN]   ${label}: ${url}`);
 }
 
-export function waitEnter(message = "     Press Enter when ready for the next step... ") {
-  readLine(message, false);
+export function waitEnter(
+  message = "     Press Enter when ready for the next step... ",
+  flag?: string,
+) {
+  readLine(message, false, flag);
 }

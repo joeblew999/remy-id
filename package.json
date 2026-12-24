@@ -1,11 +1,13 @@
 {
   "name": "remy-id",
+  "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "bun run messages && bun cli/target.ts vp dev",
     "build": "bun run messages && vp build",
+    "build:cli": "bun cli/build-cli.ts",
     "check": "bun cli/lock-sender.ts && bun run messages && vp check --continue-on-error && bun run typecheck && bun run test",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p cli && tsc --noEmit -p tests && bun run client:typecheck",
     "test": "bun run messages && vp build --logLevel warn && vp test run && bun test clients/js",

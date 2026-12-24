@@ -1,6 +1,11 @@
-// The Setup CLI, on the target the runner picked (production, or `-- --target staging`):
-//   bun run setup           -> the walk: takes the target from nothing to fully set up, pausing only
-//                              where a person must act (cli/setup-walk.ts; done steps are skipped)
+// The Setup CLI, on the target the runner picked (production, or `-- --target staging`); the
+// remy-id binary runs it as `remy-id setup …` and `remy-id doctor` (cli/remy-id.ts):
+//   bun run setup           -> its help (`-- --help` too; the text is in cli/remy-id-commands.ts)
+//   bun run setup -- --target <name> [--admin <emails>] [--with <steps> | --without <steps>]
+//                           -> the walk: takes the target from nothing to fully set up, pausing only
+//                              where a person must act (cli/setup-walk.ts; done steps are skipped).
+//                              Only on a named target: without --target a terminal asks for the
+//                              target's name, and a run with no terminal stops (walkGate).
 //   bun run doctor          -> read-only drift & readiness report (exits 1 if required items missing)
 //   bun run setup email     -> the email sending subdomain ready (`void email setup` in a terminal)
 //   bun run setup deploy    -> deploy (= bun run deploy: ids by name, the gate, void deploy, smoke)
@@ -73,6 +78,7 @@ import {
   accessHeaders,
   cliSite,
   cliVault,
+  readLine,
   remyIdOrigin,
   repoRoot,
   say,
@@ -80,8 +86,14 @@ import {
   targetCmd,
   targetRpc,
   tryWorkerSecretNames,
+  walkCmd,
 } from "./_lib";
 import { accessCloudReport, findAccessPieces } from "./admin-access";
+import { answerHelpOrVersion, isWalk, walkGate } from "./remy-id-commands";
+import { interactive, scriptCommand } from "./runtime";
+import type { CliScript } from "./runtime";
+import { parseWalkChoices } from "./setup-walk-plan";
+import { TARGET_NAMED_ENV } from "./target-args";
 import { cloudflareApi } from "./cloudflare-api";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
 import { parseAdminEmails } from "./core-secrets-plan";
@@ -97,15 +109,15 @@ import { workerProblem, workerState } from "./worker-state";
 // module the Worker uses for /admin/setup and the setup_status MCP tool. This file only supplies
 // what the CLI can observe: NodeWarden values, Worker secret names, and live HTTP probes.
 
-const SCRIPT_MAP: Record<string, string> = {
-  secrets: "cli/setup-secrets.ts",
-  turnstile: "cli/setup-turnstile.ts",
-  access: "cli/setup-access.ts",
-  google: "cli/setup-google.ts",
-  apple: "cli/setup-apple.ts",
-  app: "cli/setup-app.ts",
-  smoke: "cli/check-live.ts",
-  selftest: "cli/setup-selftest.ts",
+const SCRIPT_MAP: Readonly<Record<string, CliScript>> = {
+  secrets: "setup-secrets",
+  turnstile: "setup-turnstile",
+  access: "setup-access",
+  google: "setup-google",
+  apple: "setup-apple",
+  app: "setup-app",
+  smoke: "check-live",
+  selftest: "setup-selftest",
 };
 
 function hasWorkerKey(onWorker: string, key: string): boolean {
@@ -253,7 +265,7 @@ function runScript(target: string, extraArgs: Array<string>): number {
       `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, access, smoke, selftest, status`,
     );
   }
-  const proc = Bun.spawnSync(["bun", script, ...extraArgs], {
+  const proc = Bun.spawnSync(scriptCommand(script, extraArgs), {
     cwd: repoRoot,
     env: process.env,
     stdin: "inherit",
@@ -648,11 +660,52 @@ function flagValue(args: ReadonlyArray<string>, name: string): string | undefine
   return index >= 0 ? args[index + 1] : undefined;
 }
 
+/**
+ * Bare `setup` with no item: the walk, but only on a named target (walkGate). Help when nothing at
+ * all was given; a person types the target's name in a terminal; no terminal, no walk.
+ */
+async function walk(args: ReadonlyArray<string>) {
+  const target = cliSite().target;
+  const gate = walkGate(args, process.env[TARGET_NAMED_ENV] === "1", interactive(), target.name);
+  if (gate.kind === "help") {
+    answerHelpOrVersion("setup", ["--help"]);
+    return;
+  }
+  if (gate.kind === "refuse") {
+    stop(gate.message);
+  }
+  if (gate.kind === "ask") {
+    say(
+      `\nThe walk takes ${target.name} (${target.host}) from nothing to fully set up. Done steps are skipped.`,
+    );
+    const typed = readLine(
+      `     Type the target's name (${target.name}) to start it: `,
+      false,
+      `--target ${target.name}`,
+    );
+    if (typed.trim() !== target.name) {
+      stop(`Cancelled: nothing changed. Next time name the target: ${walkCmd()}`);
+    }
+  }
+  const choices = parseWalkChoices(flagValue(args, "--with"), flagValue(args, "--without"));
+  if ("error" in choices) {
+    stop(choices.error);
+  }
+  await runWalk({
+    admin: flagValue(args, "--admin"),
+    choices,
+    deleteEmptyWorker: args.includes("--delete-empty-worker"),
+  });
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const sub = args[0]?.toLowerCase();
   const yes = args.includes("--yes");
   const keepData = args.includes("--keep-data");
+  if (answerHelpOrVersion(sub === "status" || sub === "doctor" ? "doctor" : "setup", args)) {
+    return;
+  }
 
   // `bun run setup -- --remove-all`: every item's remove, newest first (cli/remove-all.ts).
   if (args.includes("--remove-all")) {
@@ -662,7 +715,11 @@ async function main() {
   if (sub === "deploy") {
     const ok = args.includes("--remove")
       ? await removeDeploymentItem({ yes, keepData })
-      : await runDeploy({ gate: true, smoke: true });
+      : await runDeploy({
+          gate: true,
+          smoke: true,
+          deleteEmptyWorker: args.includes("--delete-empty-worker"),
+        });
     process.exit(ok ? 0 : 1);
   }
   if (sub === "email") {
@@ -672,13 +729,9 @@ async function main() {
     await ensureEmailSending();
     return;
   }
-  // Bare `bun run setup`: from nothing to fully set up (cli/setup-walk.ts).
-  if (!sub || sub.startsWith("--")) {
-    const providers = flagValue(args, "--with");
-    await runWalk({
-      admin: flagValue(args, "--admin"),
-      ...(providers ? { with: providers.split(",").map((p) => p.trim().toLowerCase()) } : null),
-    });
+  // `bun run setup -- --target <name>`: from nothing to fully set up (cli/setup-walk.ts).
+  if (isWalk(args)) {
+    await walk(args);
     return;
   }
 
@@ -721,7 +774,7 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: (nothing: the walk), status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest; -- --remove-all`,
+      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
     );
   }
   const target = cliSite().target;
@@ -731,9 +784,7 @@ async function main() {
     const problem = workerProblem(await workerState());
     say(`\n=== Remy ID Setup & Drift Report — ${target.name} (${target.host}) ===`);
     say(problem ?? `void secret list failed:\n${listed.error}`);
-    say(
-      `\nNext action: ${targetCmd("bun run setup")} (takes ${target.name} from nothing to set up)`,
-    );
+    say(`\nNext action: ${walkCmd()} (takes ${target.name} from nothing to set up)`);
     process.exit(1);
   }
   const onWorker = listed.names;

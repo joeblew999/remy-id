@@ -35,6 +35,7 @@ import {
   openUrl,
   putSecret,
   readLine,
+  requireAnswerable,
   remyIdOrigin,
   say,
   stop,
@@ -211,6 +212,8 @@ async function verifyLiveAppleEnabled() {
 }
 
 async function runWizard(onWorker: string) {
+  // A person works through Apple Developer here: there is no flag to answer it for them.
+  requireAnswerable("The Apple Developer steps");
   const steps = appleGuide(SITE);
   say("\n=============================================================");
   say(`  Remy ID — Sign in with Apple (${steps.length} steps, organisation team only)`);

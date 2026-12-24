@@ -51,16 +51,18 @@ export const DEPLOY_TARGETS: Readonly<Record<DeployTargetName, DeployTarget>> = 
     kvId: "a44d1eece0254be699723283723b8245",
     rateLimitNamespaceOffset: 0,
     datasetSuffix: "",
-    // Moves to "remy-id <remy-id@remy-id.ubuntusoftware.net>" (the sign-in site's hostname, so its
-    // reputation and suppression list are Remy ID's alone) once that subdomain reads ready.
-    sender: "remy-id <remy-id@ubuntusoftware.net>",
+    // The sign-in site's own hostname as a sending subdomain (onboarded 2026-12-24), so its
+    // reputation and Cloudflare suppression list are Remy ID's alone; `ubuntusoftware.net` is shared.
+    sender: "remy-id <remy-id@remy-id.ubuntusoftware.net>",
   },
   staging: {
     name: "staging",
     worker: "remy-id-staging",
     host: "remy-id-staging.ubuntusoftware.net",
-    // Created by the first `bun run staging deploy` (AGENTS.md); pin the ids here once it prints them.
-    database: { name: "remy-id-staging-db" },
+    // Created by the first staging deploy (2026-12-24). Pinned: without the id a build drops it and
+    // `void deploy` refuses to migrate ("D1 database identity changed").
+    database: { name: "remy-id-staging-db", id: "21200731-aff5-4fe9-af86-da3c4da91935" },
+    kvId: "10cb3897153e4e7f973714daa19d025b",
     rateLimitNamespaceOffset: 1000,
     datasetSuffix: "_staging",
     // Its own host, so staging's mail never touches production's reputation or suppression list.

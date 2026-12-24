@@ -747,8 +747,8 @@ and copies each value), and `/admin/setup` shows the same steps.
    thumbprints match). `bun run smoke` shows `appleEnabled: true`, and `/sign-in` shows Continue with Apple.
 8. **Email Communication** (Services → Sign in with Apple for Email Communication → Configure): add
    the sender's domain, its `cf-bounce.` name and the address (production's `sender` in
-   `src/lib/deploy-targets.ts`: today `ubuntusoftware.net`, `cf-bounce.ubuntusoftware.net`,
-   `remy-id@ubuntusoftware.net`; after the move, the same on `remy-id.ubuntusoftware.net`); wait for the
+   `src/lib/deploy-targets.ts`: `remy-id.ubuntusoftware.net`, `cf-bounce.remy-id.ubuntusoftware.net`,
+   `remy-id@remy-id.ubuntusoftware.net`); wait for the
    SPF/DKIM check to pass. Without it, sign-in codes to `@privaterelay.appleid.com` addresses bounce.
 
 **End to end with a test Apple Account (not the owner's own):**

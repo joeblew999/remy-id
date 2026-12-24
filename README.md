@@ -12,7 +12,7 @@ Minimal shared **OpenID Connect / OAuth 2.1 identity provider** for Remy apps, b
 | Workers URL  | `https://remy-id.gedw99.workers.dev`          |
 | OIDC Issuer  | `https://remy-id.ubuntusoftware.net/api/auth` |
 | MCP          | `https://remy-id.ubuntusoftware.net/api/mcp`  |
-| Email sender | `remy-id@ubuntusoftware.net`                  |
+| Email sender | `remy-id@remy-id.ubuntusoftware.net`          |
 | Staging      | `https://remy-id-staging.ubuntusoftware.net`  |
 
 ## One Architecture: the oRPC Contract
@@ -28,6 +28,15 @@ outside it: OAuth/OIDC and sign-in under `/api/auth`, `/.well-known/*`, `/health
 procedure_).
 
 ## Commands
+
+Three command-line tools, called the same everywhere:
+
+- **Setup CLI**: `bun run setup <item>` (and `bun run doctor`) sets Remy ID up and takes each item down again (secrets,
+  Turnstile, Google, Apple, MCP, email codes, apps). Also called the setup wizard.
+- **Admin CLI**: `bun run admin <area> <action>`, day-to-day staff work on clients, users, audit and keys.
+- **Void CLI**: `void …`, Void's own tool for deploys, the database, email and Worker secrets; the scripts below call it.
+
+Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every other `bun run` command is a script.
 
 | Command                            | What it does                                                                                                                                                        |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

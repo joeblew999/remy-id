@@ -113,6 +113,13 @@
       "when": 1798099706227,
       "tag": "20261224080826_petite_rumiko_fujikawa",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798101662163,
+      "tag": "20261224084102_quick_agent_zero",
+      "breakpoints": true
     }
   ]
 }

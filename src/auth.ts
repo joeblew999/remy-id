@@ -353,10 +353,9 @@ export default defineAuth(({ defaults, env, origin }) => {
     // Off: Cloudflare's rate limiters count /api/auth/* before Better Auth runs, keyed by client id,
     // email address, access token or IP (src/middleware/00.auth-rate-limit.ts). Better Auth's own
     // limiter counted per IP, and in D1 it read and wrote a row on every request.
-    // `storage: "database"` only keeps the now unused rateLimit table in the generated schema: the
-    // running Worker still reads it while a deploy's migrations apply (expand/contract, AGENTS.md).
-    // The deploy after this one drops it (plans/void-follow-ups.md).
-    rateLimit: { enabled: false, storage: "database" },
+    // Its rateLimit table was dropped one deploy after the Cloudflare limiters shipped
+    // (expand/contract, AGENTS.md); with no `storage: "database"` Better Auth no longer asks for it.
+    rateLimit: { enabled: false },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         const meta = extractRequestMeta(ctx.headers ?? null);

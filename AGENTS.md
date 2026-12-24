@@ -14,13 +14,37 @@ Remy ID is a Void app: **Void's docs, issues and PRs are the reference**, not ot
 - **Identity only.** Never put ReBAC, org hierarchies, team roles, or app-specific business logic in `remy-id`.
 - **Never copy the old `remy-auth` prototype.** Keep this repo single-purpose and small: the screens people see are `/sign-in`, `/consent` and `/account`; staff manage Remy ID at `/admin/*` (setup, apps, clients, users, audit, keys).
 - **Every command is a `package.json` script.** Run everything via `bun run <script>`.
+- **Use the names in _Names we use_ below,** in docs, code comments, plans and when talking with the owner.
 - **Secrets come through `fnox exec --`** from NodeWarden (`Projects/remy-id` and `Shared`). Never commit `.env` or `.dev.vars`.
 - **Deploy straight to Cloudflare** (`bun run deploy` → `void deploy --platform cloudflare`), **after proving the change on staging** (`bun run deploy:staging`, _Staging: deploy there first_ below).
 - **Run `bun run check` before deploying** (format + lint + typecheck of `src`, `cli`, `tests` + tests; `bun run deploy` runs it first and stops if it fails).
-- **Email sender carries the service name, on Remy ID's own sending subdomain:** each target's `sender` in `src/lib/deploy-targets.ts` (`email.from`). Production sends from `remy-id@ubuntusoftware.net` until its subdomain `remy-id.ubuntusoftware.net` (the sign-in site's hostname) reads ready in `bun run email:status`, then moves to `remy-id@remy-id.ubuntusoftware.net`: `ubuntusoftware.net` shares mail across services, and a subdomain keeps Remy ID's reputation and Cloudflare suppression list its own. Staging sends from `remy-id@remy-id-staging.ubuntusoftware.net`. Never `id.ubuntusoftware.net`: another identity provider's, already onboarded.
+- **Email sender carries the service name, on Remy ID's own sending subdomain:** each target's `sender` in `src/lib/deploy-targets.ts` (`email.from`). Production sends from `remy-id@remy-id.ubuntusoftware.net` (since 2026-12-24; the sign-in site's hostname, onboarded with `bun run email:setup`): `ubuntusoftware.net` shares mail across services, and a subdomain keeps Remy ID's reputation and Cloudflare suppression list its own. Staging sends from `remy-id@remy-id-staging.ubuntusoftware.net`. Never `id.ubuntusoftware.net`: another identity provider's, already onboarded.
 - **Use `@better-auth/oauth-provider` + `jwt({ disableSettingJwtHeader: true })`** with `disabledPaths: ["/token"]` (never the deprecated `oidcProvider` plugin removed in Better Auth 1.7).
 - **Apps sign in through `clients/`.** The shared app-side client (Rust core, Tauri plugin, TS bindings) lives in `clients/` and is released by git tag `clients-vX.Y.Z`; apps supply only their ids as configuration. Its Rust side is checked by `bun run client:check` (not part of `bun run check`); see `clients/README.md`.
 - **Service-to-service calls** (e.g., `remy-workforce` → `wingpost` / `hermoso`) use scoped API tokens via `fnox`, not user browser sessions.
+
+## Names we use
+
+The owner and agents talk in these names; use them, and add a name here before using a new one.
+
+- **Production**: Worker `remy-id` at `https://remy-id.ubuntusoftware.net`. **Staging**: Worker `remy-id-staging` at
+  `https://remy-id-staging.ubuntusoftware.net`, where every change is proven first. Each is a **target**, picked by the
+  fnox profile (`src/lib/deploy-targets.ts`).
+- **Setup CLI**: `bun run setup <item>` and `bun run doctor` (also "the setup wizard"). **Admin CLI**: `bun run admin`.
+  **Void CLI**: `void …`, Void's own. Every other `bun run` command is a **script**, not a CLI.
+- **The contract**: the oRPC procedures in `src/contract/`; every capability is one. **Surfaces**: the three ways to call
+  it, the Web pages, the CLIs and MCP. **Scope**: a procedure's access rule (`src/lib/scopes.ts`).
+- **The gate**: `bun run check` (format, lint, typecheck, tests); every deploy runs it first. **Smoke**: `bun run smoke`
+  and `bun run smoke:staging`, the live checks after a deploy.
+- **The shared surface**: what other apps use (next section). **The client library**: `clients/`, what apps install.
+  **Notices**: security events Remy ID pushes to an app's events URL.
+- **The audit door**: the middleware in `src/app/rpc.ts` that writes a write procedure's audit row before it runs.
+- **Staff**: people whose email is in `ADMIN_EMAILS`; they use `/admin/*`. **Account**: a person's own `/account`.
+- **Setup item**: something the Setup CLI sets up and removes. **Round-trip**: every setup item has an equally complete
+  remove.
+- **Plan**: a file in `plans/` with a status (proposed, agreed, building, parked, done).
+- **Expand/contract**: how tables change (_Changing the database_ below).
+- **The vault**: NodeWarden, read through fnox; never run two vault or fnox commands at once.
 
 ## What other apps use (the shared surface)
 

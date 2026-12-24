@@ -1,8 +1,8 @@
 # What's left after the move to Void's way
 
 Status: **agreed** — the owner said to keep going (2026-12-24). Open: enforce the CSP once its reports are quiet;
-three filed Void issues to watch (#1483–#1485); the audit door's follow-ups (7); drop the `rateLimit` table one deploy after the Cloudflare limiters (8); scopes.md's leftovers (9). Audit at the door (2) and
-the three small cleanups (4–6) are done. Takes over the open items of [typed-data.md](typed-data.md) and the admin study's findings that stay inside
+three filed Void issues to watch (#1483–#1485); the audit door's follow-ups (7); scopes.md's leftovers (9). Audit at the door (2), the three small cleanups (4–6) and
+dropping the `rateLimit` table (8) are done. Takes over the open items of [typed-data.md](typed-data.md) and the admin study's findings that stay inside
 the oRPC rule.
 
 ## Items
@@ -40,7 +40,7 @@ the oRPC rule.
    called without one: drop them once their direct callers pass a note. (b) `logAudit`'s events still get their
    status from words in the action (`eventStatus`): give each call site an explicit status. (c) `/admin/audit` and
    `bun run admin audit list` don't show `status`, `code` or `procedure` yet, nor filter pending rows.
-8. **Drop the unused `rateLimit` table** in the deploy after the Cloudflare limiters ship
+8. **Done 2026-12-24:** dropped the unused `rateLimit` table (`20261224084102_quick_agent_zero.sql`) in the deploy after the Cloudflare limiters shipped. The plan was:
    (`src/middleware/00.auth-rate-limit.ts`; Better Auth's limiter is off but keeps `storage: "database"` in
    `src/auth.ts` so the running Worker still finds the table while that deploy's migrations apply): remove `storage`,
    run `db:generate`, with `-- void:allow-destructive` and `-- remy-id:allow-rebuild <reason>`.

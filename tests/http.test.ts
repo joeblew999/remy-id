@@ -461,11 +461,13 @@ describe("rate limits (src/middleware/00.auth-rate-limit.ts, Cloudflare's limite
       });
       // Another address from the same IP has its own count.
       expect((await sendCode("198.51.100.4", `other-${minute}@remy-id.test`)).status).toBe(200);
-      // Better Auth's limiter is off: its table (kept until the next deploy drops it) stays empty.
-      const counted = await workerDb()
-        .prepare("SELECT count(*) AS n FROM rateLimit")
+      // Better Auth's limiter is off and its D1 table is gone: nothing counts in the database.
+      const table = await workerDb()
+        .prepare(
+          "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'rateLimit'",
+        )
         .first<{ n: number }>();
-      expect(counted?.n).toBe(0);
+      expect(table?.n).toBe(0);
       return;
     }
     throw new Error("the clock minute changed during every attempt");

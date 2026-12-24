@@ -21,7 +21,7 @@ import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
 import { capabilityAccess } from "../src/lib/capability-access";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
-import { readLine, remyIdOrigin, say, stop } from "./_lib";
+import { accessHeaders, readLine, remyIdOrigin, say, stop } from "./_lib";
 import { ADMIN_CLI_ACTIONS, isUsageError } from "./admin-commands";
 
 const LOGIN_COMMAND = "bun run admin login --email <you@example.com>";
@@ -195,10 +195,16 @@ async function login() {
 function adminClient() {
   const cookie = sessionCookie();
   const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  // The target's Access service token rides along when the vault has it (cli/_lib.ts).
+  const access = accessHeaders(origin);
   return createRpcClient(
     origin,
     // A stored session is a cookie, so its writes carry Origin like a browser's (src/lib/access.ts).
-    cookie ? { headers: { cookie, origin } } : secret ? { signWith: secret } : {},
+    cookie
+      ? { headers: { ...access, cookie, origin } }
+      : secret
+        ? { signWith: secret, headers: access }
+        : { headers: access },
   );
 }
 

@@ -7,6 +7,7 @@
 // its host, NodeWarden folder and Worker come from src/lib/deploy-targets.ts through cliSite(),
 // never written here. `void secret …` reaches the same Worker: void.config.ts reads REMY_ID_TARGET.
 import { resolve } from "node:path";
+import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../src/lib/admin-access";
 import { deployTarget, targetCommand } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
@@ -254,8 +255,29 @@ export function isDeployedTarget(origin = remyIdOrigin()): boolean {
 }
 
 /**
+ * The target's Cloudflare Access service token as request headers (`bun run setup access` keeps it
+ * in the vault as CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET), so the CLIs pass Access once it
+ * is in front of the staff procedures. Sent only to the target's own origins; {} without it (Access
+ * not set up yet, `bun run smoke` without the vault, a local dev server).
+ */
+export function accessHeaders(origin = remyIdOrigin()): Record<string, string> {
+  const [idName, secretName] = ACCESS_VAULT_NAMES;
+  const id = process.env[idName]?.trim();
+  const secret = process.env[secretName]?.trim();
+  return id && secret && isDeployedTarget(origin)
+    ? { [SERVICE_TOKEN_HEADERS.id]: id, [SERVICE_TOKEN_HEADERS.secret]: secret }
+    : {};
+}
+
+/** Typed oRPC client without a signature (anyone's view), with the service token when there is one. */
+export function targetRpc(origin = remyIdOrigin()) {
+  return createRpcClient(origin, { headers: accessHeaders(origin) });
+}
+
+/**
  * Typed admin oRPC client for CLI commands run through fnox: requests are signed with
- * BETTER_AUTH_SECRET (src/lib/admin-signature.ts), the same procedures the Web and MCP call.
+ * BETTER_AUTH_SECRET (src/lib/admin-signature.ts), the same procedures the Web and MCP call, and
+ * carry the target's Access service token when the vault has it.
  */
 export function adminRpc(origin = remyIdOrigin()) {
   const secret = process.env.BETTER_AUTH_SECRET?.trim();
@@ -264,7 +286,7 @@ export function adminRpc(origin = remyIdOrigin()) {
       "BETTER_AUTH_SECRET is not in the environment: run this through its package.json script (fnox).",
     );
   }
-  return createRpcClient(origin, { signWith: secret });
+  return createRpcClient(origin, { signWith: secret, headers: accessHeaders(origin) });
 }
 
 export function putSecret(name: string, value: string, cwd = repoRoot) {

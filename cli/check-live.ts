@@ -3,11 +3,17 @@
 // Better Auth's own account endpoints, account procedures without a session) and the MCP lock.
 // On the target the runner picked (`bun run smoke -- --target staging`; cli/target.ts); REMY_ID_URL
 // points it at a local dev server instead.
+//
+// With Cloudflare Access in front of the staff paths (`bun run setup access`), the staff checks
+// need the target's service token: `bun run deploy` and the walk run smoke with the vault, so they
+// send it (cli/_lib.ts accessHeaders). `bun run smoke` alone runs without the vault: it then checks
+// that the staff paths are behind Access and skips the checks only staff can make.
 import { z } from "zod";
 import { MCP_TOOL_NAMES } from "../src/lib/mcp-tools";
 import { createRpcClient } from "../src/lib/rpc-client";
-import { cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
+import { accessHeaders, cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
 import { readLiveConfig } from "./live-config";
+import { askEdge, askStaffCall } from "./admin-access";
 
 const base = remyIdOrigin();
 say(`Smoke: ${base}`);
@@ -113,20 +119,39 @@ if (updateUserRes.status !== 404) {
 }
 say("OK /api/auth/update-user closed (404)");
 
+// Cloudflare Access: is it in front of the staff paths, and does this run hold the service token?
+const serviceToken = accessHeaders(base);
+const behindAccess = isDeployedTarget(base) && (await askEdge(`${base}/admin`)) === "access";
+const staffChecks = !behindAccess || Object.keys(serviceToken).length > 0;
+if (behindAccess) {
+  const call = await askStaffCall(base);
+  if (call !== "access" && call !== "refused") {
+    throw new Error(
+      `/admin is behind Cloudflare Access, but a staff call without a token answered "${call}"`,
+    );
+  }
+  say("OK /admin and the staff procedures are behind Cloudflare Access");
+  say(
+    staffChecks
+      ? "OK this run sends the target's service token"
+      : "--   staff checks skipped: no service token in this run (bun run deploy runs smoke with it)",
+  );
+}
+
 const routes = [
   "/sign-in",
   "/account",
-  "/admin/clients",
-  "/admin/users",
-  "/admin/audit",
-  "/admin/keys",
-  "/admin/setup",
+  ...(staffChecks
+    ? ["/admin/clients", "/admin/users", "/admin/audit", "/admin/keys", "/admin/setup"]
+    : []),
   "/brand/tokens.css",
   "/brand/logo.svg",
   "/favicon.svg",
 ];
 for (const path of routes) {
-  const res = await fetch(`${base}${path}`);
+  const res = await fetch(`${base}${path}`, {
+    headers: path.startsWith("/admin") ? serviceToken : {},
+  });
   if (!res.ok) {
     throw new Error(`${path} failed: ${res.status}`);
   }
@@ -134,37 +159,7 @@ for (const path of routes) {
 }
 
 // Exercise the real typed oRPC browser client (not raw fetch) so RPCLink mismatches fail smoke tests.
-const rpcClient = createRpcClient(base);
-const status = await rpcClient.setup.status({});
-say(
-  `OK oRPC rpc.setup.status providers: ${status.providers
-    .map((p) => {
-      const baseLabel =
-        p.missingKeys.length > 0 && p.state === "partial"
-          ? `${p.id}=${p.state}(missing:${p.missingKeys.join("+")})`
-          : `${p.id}=${p.state}`;
-      return p.hint ? `${baseLabel}[${p.hint}]` : baseLabel;
-    })
-    .join(", ")}`,
-);
-say(
-  `OK Progress: required ${status.progress.requiredCompleted}/${status.progress.requiredTotal} ready · optional social ${status.progress.optionalCompleted}/${status.progress.optionalTotal} enabled`,
-);
-/** The oRPC error code a call fails with, or "answered". */
-async function refusal(call: Promise<unknown>): Promise<string> {
-  return call.then(
-    () => "answered",
-    (error: unknown) =>
-      typeof error === "object" && error !== null && "code" in error ? String(error.code) : "error",
-  );
-}
-
-// Admin procedures refuse a caller with no credential.
-const clientsProblem = await refusal(rpcClient.clients.list({}));
-if (clientsProblem !== "UNAUTHORIZED") {
-  throw new Error(`clients.list without a credential must be UNAUTHORIZED (got ${clientsProblem})`);
-}
-say("OK oRPC clients.list refuses a caller with no credential (UNAUTHORIZED)");
+const rpcClient = createRpcClient(base, { headers: serviceToken });
 
 // Account procedures need a browser session: no session, no answer.
 const sessionsProblem = await refusal(rpcClient.account.sessions.list({}));
@@ -175,21 +170,61 @@ if (sessionsProblem !== "UNAUTHORIZED") {
 }
 say("OK oRPC account.sessions.list refuses a caller with no session (UNAUTHORIZED)");
 
-// The live MCP tools are exactly the ones this checkout derives from the contract.
-const liveTools = [...status.mcp.tools].sort().join(" ");
-const expectedTools = [...MCP_TOOL_NAMES].sort().join(" ");
-if (liveTools !== expectedTools) {
-  throw new Error(
-    `MCP tools differ from the contract: live "${liveTools}", expected "${expectedTools}"`,
-  );
+if (staffChecks) {
+  await staffSmoke();
 }
-say(`OK MCP tools match the contract (${MCP_TOOL_NAMES.length})`);
 
-for (const item of status.readiness) {
-  say(`   [${item.done ? "x" : " "}] (${item.tier}) ${item.label} — ${item.detail}`);
+/** The checks that call staff procedures (behind Access, they need the service token). */
+async function staffSmoke() {
+  const status = await rpcClient.setup.status({});
+  say(
+    `OK oRPC rpc.setup.status providers: ${status.providers
+      .map((p) => {
+        const baseLabel =
+          p.missingKeys.length > 0 && p.state === "partial"
+            ? `${p.id}=${p.state}(missing:${p.missingKeys.join("+")})`
+            : `${p.id}=${p.state}`;
+        return p.hint ? `${baseLabel}[${p.hint}]` : baseLabel;
+      })
+      .join(", ")}`,
+  );
+  say(
+    `OK Progress: required ${status.progress.requiredCompleted}/${status.progress.requiredTotal} ready · optional social ${status.progress.optionalCompleted}/${status.progress.optionalTotal} enabled`,
+  );
+  // Admin procedures refuse a caller with no credential.
+  const clientsProblem = await refusal(rpcClient.clients.list({}));
+  if (clientsProblem !== "UNAUTHORIZED") {
+    throw new Error(
+      `clients.list without a credential must be UNAUTHORIZED (got ${clientsProblem})`,
+    );
+  }
+  say("OK oRPC clients.list refuses a caller with no credential (UNAUTHORIZED)");
+
+  // The live MCP tools are exactly the ones this checkout derives from the contract.
+  const liveTools = [...status.mcp.tools].sort().join(" ");
+  const expectedTools = [...MCP_TOOL_NAMES].sort().join(" ");
+  if (liveTools !== expectedTools) {
+    throw new Error(
+      `MCP tools differ from the contract: live "${liveTools}", expected "${expectedTools}"`,
+    );
+  }
+  say(`OK MCP tools match the contract (${MCP_TOOL_NAMES.length})`);
+
+  for (const item of status.readiness) {
+    say(`   [${item.done ? "x" : " "}] (${item.tier}) ${item.label} — ${item.detail}`);
+  }
+  if (status.nextAction) {
+    say(`   Next: ${status.nextAction.title} -> ${status.nextAction.command}`);
+  }
 }
-if (status.nextAction) {
-  say(`   Next: ${status.nextAction.title} -> ${status.nextAction.command}`);
+
+/** The oRPC error code a call fails with, or "answered". */
+async function refusal(call: Promise<unknown>): Promise<string> {
+  return call.then(
+    () => "answered",
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "code" in error ? String(error.code) : "error",
+  );
 }
 
 // Verify RFC 9728 OAuth protected resource metadata and that /api/mcp rejects unauthenticated calls.

@@ -220,7 +220,7 @@ describe("setup.remove / setup.restore (Web, MCP and the signed CLI share these)
     expect(removed.command).toBe(removeCommand("core-secrets"));
     expect(JSON.stringify(removed)).not.toContain("test-only");
 
-    for (const id of ["core-secrets", "turnstile", "google", "apple", "mcp"] as const) {
+    for (const id of ["core-secrets", "turnstile", "google", "apple", "mcp", "access"] as const) {
       const restored = await call(router.setup.restore, { id }, { context });
       expect(restored, id).toMatchObject({ outcome: "terminal", command: setupItem(id).command });
     }

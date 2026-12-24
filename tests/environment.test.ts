@@ -23,6 +23,8 @@ import {
 import type { RemovableStep } from "../cli/environment-plan";
 import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
+import { accessAnswer, accessWorld } from "./_fake-access";
+import type { AccessWorld } from "./_fake-access";
 
 const STAGING = DEPLOY_TARGETS.staging;
 const PRODUCTION = DEPLOY_TARGETS.production;
@@ -46,6 +48,8 @@ interface World {
   dns: Array<{ id: string; type: string; name: string }>;
   widgets: Array<{ sitekey: string; name: string }>;
   secrets: Map<string, Set<string>>;
+  /** Zero Trust: on, with nothing of either target's Access (tests/_fake-access.ts). */
+  access: AccessWorld;
 }
 
 function stagingWorld(): World {
@@ -95,6 +99,7 @@ function stagingWorld(): World {
       [STAGING.worker, new Set(["BETTER_AUTH_SECRET", "TEST_SIGN_IN"])],
       [PRODUCTION.worker, new Set(["BETTER_AUTH_SECRET"])],
     ]),
+    access: accessWorld(),
   };
 }
 
@@ -199,6 +204,10 @@ function fakeApi(world: World, calls: Array<Call> = []): CfApi {
       ) {
         world.dns = world.dns.filter((r) => r.id !== m?.[1]);
         return ok(null);
+      }
+      const access = accessAnswer(world.access, ACCOUNT, method, path, query, options?.body);
+      if (access) {
+        return access;
       }
       return {
         ok: false,
@@ -505,6 +514,34 @@ describe("the nothing-left check", () => {
         .map((l) => l.what)
         .join("\n"),
     ).toContain("remy_id_auth_staging");
+  });
+
+  it("names the target's Cloudflare Access pieces, and none of production's", async () => {
+    const world = stagingWorld();
+    for (const target of [STAGING, PRODUCTION]) {
+      world.access.apps.push({
+        id: `app-${target.name}`,
+        name: `${target.worker} staff`,
+        aud: "aud",
+        domain: `${target.host}/admin`,
+        destinations: [],
+        policies: [],
+        session_duration: "24h",
+        allowed_idps: [],
+      });
+      world.access.tokens.push({
+        id: `tok-${target.name}`,
+        name: `${target.worker}-cli`,
+        client_id: "id",
+        client_secret: "secret",
+        expires_at: "",
+      });
+    }
+    const left = await cloudflareLeftovers(fakeApi(world), STAGING, { keepData: false });
+    const what = left.filter((l) => !l.expected).map((l) => l.what);
+    expect(what).toContain(`Access application ${STAGING.worker} staff (app-staging)`);
+    expect(what).toContain(`service token ${STAGING.worker}-cli (tok-staging)`);
+    expect(what.join("\n")).not.toMatch(/production/);
   });
 
   it("is empty (but for what can't be deleted) once everything is removed", async () => {

@@ -15,7 +15,9 @@
 //    7 Google        asked (the console steps are walked)
 //    8 Apple         asked (needs the organisation's Apple Developer account)
 //    9 MCP           the staff-only connector client
-//   10 smoke         the live target answers as it should
+//   10 Access        asked: Cloudflare Access in front of Admin (`bun run setup access`; needs Zero
+//                    Trust on the account, plans/admin-access.md)
+//   11 smoke         the live target answers as it should
 //
 // Every step has an equally complete remove; `bun run setup -- --remove-all` runs them all,
 // newest first (cli/remove-all.ts).
@@ -38,7 +40,10 @@ import { findDatabases, findWorker } from "./environment";
 export interface WalkFlags {
   /** `--admin a@x,b@y`: the staff list, without a prompt. */
   admin?: string;
-  /** `--with google,apple`: set these providers up without asking (`--with none` skips both). */
+  /**
+   * `--with google,apple,access`: set these optional items up without asking (`--with none` skips
+   * them all).
+   */
   with?: ReadonlyArray<string>;
 }
 
@@ -54,7 +59,7 @@ function spawn(cmd: Array<string>): number {
 }
 
 function heading(step: number, title: string) {
-  say(`\n── ${step}/10 ${title} ──`);
+  say(`\n── ${step}/11 ${title} ──`);
 }
 
 function pause(message: string, rerun = targetCmd("bun run setup")): never {
@@ -229,7 +234,20 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     pause("The MCP client is not registered yet: see above.", targetCmd("bun run setup mcp"));
   }
 
-  heading(10, "smoke");
+  heading(10, "Cloudflare Access (optional)");
+  if (
+    flags.with ? flags.with.includes("access") : yes("Put Cloudflare Access in front of Admin now?")
+  ) {
+    if (spawn(["bun", "cli/setup-access.ts"]) !== 0) {
+      pause("Cloudflare Access is not set up yet: see above.", targetCmd("bun run setup access"));
+    }
+  } else {
+    say(
+      `--   skipped: later, ${targetCmd("bun run setup access")} (needs Zero Trust on the Cloudflare account)`,
+    );
+  }
+
+  heading(11, "smoke");
   if (spawn(["bun", "cli/check-live.ts"]) !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }

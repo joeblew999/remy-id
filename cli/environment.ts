@@ -1,6 +1,7 @@
 // A target's own pieces on Cloudflare, found by the names src/lib/deploy-targets.ts derives from its
 // name: the Worker (with its crons, secrets and workers.dev address), its custom domain, D1
-// database, KV namespace, queues, email sending subdomain and Turnstile widget. The Setup CLI uses
+// database, KV namespace, queues, email sending subdomain, Turnstile widget and Cloudflare Access
+// pieces (cli/admin-access.ts). The Setup CLI uses
 // this to look ids up before a deploy (resolveStorage), to take a whole environment down
 // (removeDeployment, removeEmailSending) and to say what is left (cloudflareLeftovers).
 //
@@ -13,6 +14,7 @@
 // tests run it against fakes.
 import { REMY_ID_DATASET, REMY_ID_DOMAIN } from "../src/lib/deploy-targets";
 import type { CloudflareIds, DeployTarget } from "../src/lib/deploy-targets";
+import { accessLeftovers } from "./admin-access";
 import { arr, listAll, str } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
 
@@ -659,6 +661,7 @@ export async function cloudflareLeftovers(
       add(`DNS record ${record.type} ${record.name}`);
     }
   }
+  left.push(...(await accessLeftovers(api, target)));
   add(
     `Analytics Engine dataset ${REMY_ID_DATASET}${target.datasetSuffix} (can't be deleted: counts only, kept 3 months)`,
     true,

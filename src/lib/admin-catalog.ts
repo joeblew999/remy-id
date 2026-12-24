@@ -95,7 +95,7 @@ export const ADMIN_CAPABILITIES = [
     label: "Remove",
     rpc: "setup.remove",
     cli: "bun run setup",
-    args: "<email-otp|secrets|turnstile|google|apple|mcp> -- --remove [--yes] [--keep-vault] [--keep-provider]",
+    args: "<email-otp|secrets|turnstile|google|apple|mcp|access> -- --remove [--yes] [--keep-vault] [--keep-provider]",
     rest: null,
   },
   {

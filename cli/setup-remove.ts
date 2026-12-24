@@ -12,7 +12,8 @@
 // Remove section and the `setup_remove` MCP tool show. `--keep-provider` skips this part.
 //   email-otp    → the Worker switches email codes off (setup.remove); `bun run setup email-otp`
 //                  turns them back on (setup.restore, cli/setup-email-otp.ts);
-//   core-secrets → cli/core-secrets.ts (stronger confirmation; the Worker is down until restored).
+//   core-secrets → cli/core-secrets.ts (stronger confirmation; the Worker is down until restored);
+//   access       → cli/setup-access.ts (the Worker values first, then Cloudflare, then the vault).
 import { probeAppleClientGone, readAppleSettings } from "../src/lib/apple-protocol";
 import { BEARER_SCOPES, connectorScopes } from "../src/lib/scopes";
 import { removeCommand, setupItem } from "../src/lib/setup-checklist";
@@ -49,6 +50,7 @@ import {
   waitEnter,
 } from "./_lib";
 import { removeCoreSecrets } from "./core-secrets";
+import { removeAccess } from "./setup-access";
 import { workerSecretsOrGone } from "./worker-state";
 
 export interface RemoveOptions {
@@ -424,6 +426,11 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   if (id === "core-secrets") {
     // Takes the whole Worker (and this CLI's signed door) down: its own confirmation and checks.
     await removeCoreSecrets(options);
+    return;
+  }
+  if (id === "access") {
+    // Its Worker values, Cloudflare pieces and vault names differ: its own order and checks.
+    await removeAccess(options);
     return;
   }
   const deployed = isDeployedTarget();

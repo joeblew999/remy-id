@@ -6,6 +6,7 @@
 // the Apple key's public thumbprint.
 import type { ProviderSetup } from "../contract";
 import { credentialEmail } from "../lib/access";
+import { ACCESS_WORKER_NAMES, accessSwitch } from "../lib/admin-access";
 import { appleSetupFacts, appleSetupHealth } from "../lib/apple-setup";
 import { APP_COMMAND, listApps, registryAppleBundleIds, summarizeApps } from "../lib/app-registry";
 import { adminArea } from "../lib/admin-catalog";
@@ -170,6 +171,40 @@ function providerCheck(provider: ProviderSetup): SetupCheck {
   );
 }
 
+/**
+ * Cloudflare Access's row (plans/admin-access.md): which of its three values the Worker holds. The
+ * Access application, policies and service token live in Cloudflare, which only `bun run doctor`
+ * asks (with the Shared Cloudflare token); the Worker holds no token for Access.
+ */
+function accessCheck(env: unknown): SetupCheck {
+  const values = Object.fromEntries(
+    ACCESS_WORKER_NAMES.map((name) => [name, readEnvValue(env, name)]),
+  );
+  const missing = ACCESS_WORKER_NAMES.filter((name) => !values[name]);
+  if (missing.length === ACCESS_WORKER_NAMES.length) {
+    return setupCheck(
+      "access",
+      "missing",
+      "Not configured yet: staff pages rely on Remy ID's sign-in alone",
+    );
+  }
+  const access = accessSwitch(values);
+  if (missing.length > 0 || access.kind !== "on") {
+    return setupCheck(
+      "access",
+      "drifted",
+      access.kind === "broken"
+        ? `Set on Worker, but ${access.reason}: staff pages answer 503`
+        : `Incomplete on Worker: missing ${missing.join(", ")}`,
+    );
+  }
+  return setupCheck(
+    "access",
+    "ok",
+    `Set on Worker · staff pages and procedures checked against ${new URL(access.config.teamDomain).host}`,
+  );
+}
+
 /** A row's commands as a person types them for this site's target (`-- --target staging`). */
 function forSite(site: RemyIdSite, row: SetupCheck): SetupCheck {
   return {
@@ -294,6 +329,7 @@ export const router = nameProcedures(
             MCP_CLIENT_DETAIL[mcpClient],
             mcpClient === "missing" ? undefined : "bun run admin clients list",
           ),
+          accessCheck(context.env),
         ]).map((row) => forSite(site, row));
 
         return {

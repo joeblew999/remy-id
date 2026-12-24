@@ -32,7 +32,7 @@ procedure_).
 Three command-line tools, called the same everywhere:
 
 - **Setup CLI**: `bun run setup <item>` (and `bun run doctor`) sets Remy ID up and takes each item down again (secrets,
-  Turnstile, Google, Apple, MCP, email codes, apps). Also called the setup wizard.
+  Turnstile, Google, Apple, MCP, Cloudflare Access, email codes, apps). Also called the setup wizard.
 - **Admin CLI**: `bun run admin <area> <action>`, day-to-day staff work on clients, users, audit and keys.
 - **Void CLI**: `void …`, Void's own tool for deploys, the database, email and Worker secrets; the scripts below call it.
 
@@ -45,12 +45,12 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 | `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after                                                   |
 | `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                 |
 | `bun run deploy`                   | D1/KV ids by name → `check` → migrations → deploy to Cloudflare → `smoke` (`-- --target staging` first: prove it there)                                             |
-| `bun run setup`                    | The walk: the target from nothing to fully set up (vault → email → deploy → secrets → Turnstile → Google → Apple → MCP → smoke)                                     |
+| `bun run setup`                    | The walk: the target from nothing to fully set up (vault → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke)                            |
 | `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`)                                                           |
 | `bun run void <args>`              | Any `void` command on the target, with its secrets: `secret list`, `project logs`, `db execute --remote …`                                                          |
 | `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                 |
 | `bun run doctor`                   | Setup checklist: NodeWarden vs Worker, live probes (Google, Turnstile, MCP), next action                                                                            |
-| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `email-otp` (`-- --wizard`, `-- --sync`)                                                         |
+| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `access`, `email-otp` (`-- --wizard`, `-- --sync`)                                               |
 | `bun run setup <item> -- --remove` | Remove that item completely (Worker, NodeWarden, provider side); `--keep-vault`, `--keep-provider`, `--yes`                                                         |
 | `bun run setup:selftest`           | Remove and set up again every ready item (`-- --live`, `--include-core-secrets`, `--json`); `-- --from-nothing`: the whole cycle                                    |
 | `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit` (incl. `audit health`), `keys` (incl. `keys revoke <id> --yes`); lists take `--limit`, `--cursor`, `--all` |
@@ -77,6 +77,12 @@ adds the opt-in one, `-- --revoke <scope>` removes one. A revoke works at once; 
 The connector sees only the tools its token's scopes unlock. Its redirect URIs include Claude Code's OAuth callbacks
 (`http://localhost:33418/callback`, `http://127.0.0.1:33418/callback`): production allows those http redirects for
 `remy-id-mcp` only, and still requires its client secret (plans/native-apps.md, "Redirects for web clients").
+
+**Cloudflare Access:** `bun run setup access` puts Cloudflare Access in front of `/admin` and the staff procedures
+(plans/admin-access.md): staff prove their email with Cloudflare's one-time PIN before Remy ID's own sign-in, and the
+CLIs send the target's service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` in NodeWarden). It needs Zero
+Trust on the Cloudflare account and the Access permissions on the Shared token; it says which dashboard step is missing.
+Until it is set up the Worker's Access check is off. `-- --remove` takes it all away again, from the terminal only.
 
 **Google:** `bun run setup google -- --wizard` guides the Google Cloud console (dedicated `remy-id` project, Web
 application client, origins and redirect URIs for both addresses above), imports the downloaded client JSON (then moves

@@ -6,6 +6,8 @@
 //   apps, email codes, MCP    the same oRPC procedures as `bun run setup <item> -- --remove`
 //   core secrets, Turnstile,  cli/core-secrets.ts and cli/setup-remove.ts (Worker secrets with
 //   Google, Apple             `void secret delete`, NodeWarden items to its Trash, provider side)
+//   Cloudflare Access         cli/setup-access.ts removeAccess (Worker values, then Cloudflare's
+//                             application, policies and token, then the vault copies)
 //   first deploy              cli/environment.ts removeDeployment (`void secret delete`, `void domain
 //                             delete`, then the Worker, queues, KV and D1 through Cloudflare's API)
 //   email sending             cli/environment.ts removeEmailSending
@@ -35,6 +37,7 @@ import {
 import { recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
+import { accessLeftovers } from "./admin-access";
 import { removeCoreSecrets } from "./core-secrets";
 import {
   cloudflareLeftovers,
@@ -158,6 +161,14 @@ async function removeOne(
         "MCP client",
         `${left.join(", ")} to NodeWarden's Trash; the client goes with D1`,
       );
+    }
+    case "access": {
+      const cloud = await accessLeftovers(api, target);
+      if (!anyLeft("access", onWorker) && cloud.every((left) => left.expected)) {
+        return gone("Cloudflare Access", "nothing on the Worker, in NodeWarden or in Cloudflare");
+      }
+      await removeItem("access", options);
+      return done("Cloudflare Access");
     }
     case "turnstile": {
       const widgets = await findWidgets(api, target);

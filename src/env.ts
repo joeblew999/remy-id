@@ -27,4 +27,14 @@ export default defineEnv({
   APPLE_PRIVATE_KEY: string().optional(),
   /** "on" lets the published test identities sign in on production (plans/remy-sport-on-remy-id.md N2). */
   TEST_SIGN_IN: string().optional(),
+  /**
+   * Cloudflare Access in front of Admin (`bun run setup access`, src/lib/admin-access.ts): the
+   * team domain (`https://<team>.cloudflareaccess.com`). The Access check runs only once this and
+   * ACCESS_AUD are both set.
+   */
+  ACCESS_TEAM_DOMAIN: string().optional(),
+  /** The target's Access application audience (AUD) tag. */
+  ACCESS_AUD: string().optional(),
+  /** The client id of the target's CLI service token (`<worker>-cli`). */
+  ACCESS_CLI_CLIENT_ID: string().optional(),
 });

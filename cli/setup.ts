@@ -10,10 +10,13 @@
 //   bun run setup google    -> delegates to cli/setup-google.ts
 //   bun run setup apple     -> delegates to cli/setup-apple.ts
 //   bun run setup mcp       -> registers/repairs the staff-only MCP client, stores it in NodeWarden, prints connect steps
+//   bun run setup access    -> delegates to cli/setup-access.ts: Cloudflare Access in front of Admin
+//                              and the staff procedures (one-time PIN for staff, a service token for
+//                              the CLIs; plans/admin-access.md)
 //   bun run setup app …     -> delegates to cli/setup-app.ts: the "add app" item, one Remy app at a
 //                              time (list, check, add, update, remove; oRPC apps.*)
 //   bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]
-//                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp) so it
+//                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp, access) so it
 //                              can be set up again. email-otp: the Worker turns codes off. secrets:
 //                              typed host confirmation; the Worker refuses every request until
 //                              `bun run setup secrets -- --sync` (with --keep-vault) or
@@ -63,18 +66,24 @@ import {
 } from "../src/lib/setup-providers";
 import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
 import type { GoogleProbeResult } from "../src/lib/setup-providers";
+import { ACCESS_VAULT_NAMES, ACCESS_WORKER_NAMES } from "../src/lib/admin-access";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import {
+  accessHeaders,
   cliSite,
   remyIdOrigin,
   repoRoot,
   say,
   stop,
   targetCmd,
+  targetRpc,
   tryWorkerSecretNames,
 } from "./_lib";
+import { accessCloudReport, findAccessPieces } from "./admin-access";
+import { cloudflareApi } from "./cloudflare-api";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
+import { parseAdminEmails } from "./core-secrets-plan";
 import { runDeploy } from "./deploy";
 import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
 import { setupEmailOtp } from "./setup-email-otp";
@@ -90,6 +99,7 @@ import { workerProblem, workerState } from "./worker-state";
 const SCRIPT_MAP: Record<string, string> = {
   secrets: "cli/setup-secrets.ts",
   turnstile: "cli/setup-turnstile.ts",
+  access: "cli/setup-access.ts",
   google: "cli/setup-google.ts",
   apple: "cli/setup-apple.ts",
   app: "cli/setup-app.ts",
@@ -237,7 +247,7 @@ function runScript(target: string, extraArgs: Array<string>): number {
   const script = SCRIPT_MAP[target];
   if (!script) {
     stop(
-      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, smoke, selftest, status`,
+      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, access, smoke, selftest, status`,
     );
   }
   const proc = Bun.spawnSync(["bun", script, ...extraArgs], {
@@ -325,7 +335,8 @@ function parseLiveStatus(json: unknown): LiveStatus | null {
 async function fetchLiveStatus(): Promise<LiveStatus | null> {
   const origin = remyIdOrigin();
   try {
-    const status: unknown = await createRpcClient(origin).setup.status({});
+    // Behind Cloudflare Access, /api/rpc/setup needs the target's service token (cli/_lib.ts).
+    const status: unknown = await targetRpc(origin).setup.status({});
     return parseLiveStatus(status);
   } catch (error) {
     say(`\nwarn live status check failed (${origin}): ${rpcErrorMessage(error)}`);
@@ -545,6 +556,55 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
 }
 
 /**
+ * Cloudflare Access's row: the Worker's three values, the service token in NodeWarden, and what
+ * only Cloudflare's API can see (the application, both policies, the token and its end date, the
+ * staff policy's emails against ADMIN_EMAILS), asked with the Shared Cloudflare token.
+ */
+async function accessRow(onWorker: string): Promise<SetupCheck> {
+  const target = cliSite().target;
+  const onWorkerNames = ACCESS_WORKER_NAMES.filter((name) => hasWorkerKey(onWorker, name));
+  const inVault = ACCESS_VAULT_NAMES.filter((name) => Boolean(process.env[name]?.trim()));
+  const api = cloudflareApi();
+  const admins = (parseAdminEmails(process.env.ADMIN_EMAILS ?? "") ?? "")
+    .split(",")
+    .filter(Boolean);
+  const cloud = api
+    ? accessCloudReport(await findAccessPieces(api, target), target, admins)
+    : {
+        problems: ["Cloudflare's side not checked (no CLOUDFLARE_API_TOKEN)"],
+        facts: [],
+        present: false,
+      };
+  if (onWorkerNames.length === 0 && inVault.length === 0 && !cloud.present) {
+    const off = cloud.facts.includes("Zero Trust is not on") ? " (Zero Trust is not on yet)" : "";
+    return setupCheck(
+      "access",
+      "missing",
+      `Not configured yet${off}: staff pages rely on Remy ID's sign-in alone`,
+    );
+  }
+  const gaps = [
+    ...ACCESS_WORKER_NAMES.filter((name) => !onWorkerNames.includes(name)).map(
+      (name) => `${name} not on the Worker`,
+    ),
+    ...ACCESS_VAULT_NAMES.filter((name) => !inVault.includes(name)).map(
+      (name) => `${name} not in NodeWarden (${cliSite().vaultFolder})`,
+    ),
+    ...cloud.problems,
+  ];
+  if (gaps.length === 0) {
+    return setupCheck(
+      "access",
+      "ok",
+      ["Worker, NodeWarden and Cloudflare in sync", ...cloud.facts].join(" · "),
+    );
+  }
+  // An ending token or a changed staff list still works today: it needs attention, not a repair.
+  const attention = gaps.every((gap) => /^the service token ends|staff policy's emails/.test(gap));
+  return setupCheck("access", attention ? "warn" : "drifted", gaps.join("; "));
+}
+
+/**
  * The "add app" item: one line for all apps (each is added and removed on its own with
  * `bun run setup app`). Signed with BETTER_AUTH_SECRET like the admin CLI; skipped without it.
  */
@@ -554,7 +614,10 @@ async function printAppsLine() {
     return;
   }
   try {
-    const { apps } = await createRpcClient(remyIdOrigin(), { signWith: secret }).apps.list({});
+    const { apps } = await createRpcClient(remyIdOrigin(), {
+      signWith: secret,
+      headers: accessHeaders(),
+    }).apps.list({});
     const problems = apps.flatMap((app) => app.problems.map((problem) => `${app.id}: ${problem}`));
     say(
       `Apps (${apps.length}): ${apps.map((app) => app.id).join(", ") || "none yet"}${problems.length ? "" : " — bun run setup app list"}`,
@@ -655,7 +718,7 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: (nothing: the walk), status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, app, smoke, selftest; -- --remove-all`,
+      `Unknown setup step: ${sub}. Use: (nothing: the walk), status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest; -- --remove-all`,
     );
   }
   const target = cliSite().target;
@@ -679,7 +742,11 @@ async function main() {
   const rows = orderChecks(
     await withAppleProbe(
       await withTurnstileProbe(
-        await withGoogleProbe([...buildRows(onWorker, live), await checkMcpLive(live, workerDown)]),
+        await withGoogleProbe([
+          ...buildRows(onWorker, live),
+          await checkMcpLive(live, workerDown),
+          await accessRow(onWorker),
+        ]),
       ),
       live,
     ),

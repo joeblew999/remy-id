@@ -437,7 +437,7 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   say("     1. remove-all (every item's remove, newest first) and the nothing-left check");
   say(`     2. the walk from nothing (${walkCmd()}), ending with smoke`);
   if (!flags.yes) {
-    const answer = readLine(
+    const answer = await readLine(
       `Type the environment's address (${target.host}) to remove and rebuild it: `,
       false,
       "--yes",
@@ -526,7 +526,7 @@ export async function selftestMain(argv: ReadonlyArray<string> = process.argv.sl
         `The MCP client gets a new secret (${cliVault().name} keeps it): connected MCP clients reconnect.`,
       );
     }
-    const answer = readLine(
+    const answer = await readLine(
       `Type the ${target.name} host (${target.host}) to run it: `,
       false,
       "--yes",

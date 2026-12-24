@@ -37,17 +37,38 @@ from it.
 **For sign-in providers (optional):** a Google Cloud project for Sign in with Google, and an Apple Developer
 account for Sign in with Apple.
 
-**On your computer:** git, Bun, Node.js, and a secrets vault the setup can read and write. Plain environment
-variables in place of the vault are planned.
+**On your computer:** git, Bun and Node.js, and a Cloudflare API token for the account that holds your domain. No
+secrets vault is needed ([Your secrets](#your-secrets)).
+
+## Your secrets
+
+The setup keeps what Cloudflare can't give back (the server's secret, the staff list, the sign-in providers' keys)
+in plain files on your computer, so nothing else needs installing:
+
+- **Your Cloudflare API token** comes from your environment: `export CLOUDFLARE_API_TOKEN=…` before you run the
+  setup. The setup asks Cloudflare which account the token belongs to; if it can use more than one, add
+  `--account <id>` or set `CLOUDFLARE_ACCOUNT_ID`.
+- **What the setup makes or is given** is written to `.remy-id/<environment>.env`, beside your settings file
+  (`remy-id.instance.json`). The file is readable by you only, and its folder tells git to ignore it. A value set in
+  your shell wins over the file.
+- **The one value to keep safe** is `BETTER_AUTH_SECRET`, which signs every session and token. The setup says where
+  it is; copy it into your password manager or back the file up. To see it once, in a terminal, add
+  `--show-secret`.
+- **Removing an item** moves its values to `.remy-id/<environment>.removed.env`, and `bun run secrets:restore` puts
+  them back.
+
+These files are the default when the settings file names no store. If your team already keeps its secrets in a
+secrets manager, the settings file can name that store instead (`"secrets": {"store": …}`). A copy of the source code
+comes with its maintainers' settings file, which names their own domain and store: put your own settings in it first.
 
 ## The walk
 
 `bun run setup` takes a new Remy ID from nothing to fully set up, in this order. Each step looks first and skips
 what is already done, so you can run it again at any time:
 
-1. **Vault:** checks that the secrets vault answers.
+1. **Secrets:** checks that your Cloudflare API token is there and finds its account.
 2. **Core secrets:** makes the server's secret and asks for the staff list (the email addresses of the people who
-   may use the admin area).
+   may use the admin area), and keeps both in your secrets file.
 3. **Email:** prepares the sending hostname for Email Sending.
 4. **First deploy:** the database, caches, queues, the service and its domain.
 5. **Core secrets on the server.**
@@ -67,7 +88,7 @@ a whole second environment down again and checks that nothing is left. It refuse
 
 The walk pauses only where there is no API for the step:
 
-- **The secrets vault:** unlocking it.
+- **The Cloudflare API token:** creating it in the Cloudflare dashboard and setting it in your shell.
 - **The staff list:** typing the first staff email addresses.
 - **Email DNS:** approving the records for the sending hostname. The setup shows them and asks first.
 - **Google:** creating the OAuth client in the Google Cloud console. The setup opens the right pages and checks the

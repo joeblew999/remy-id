@@ -117,7 +117,7 @@ async function preflight(target: DeployTarget, options: DeployOptions): Promise<
     );
     const answer = options.deleteEmptyWorker
       ? target.worker
-      : readLine(
+      : await readLine(
           `     Type the Worker's name (${target.worker}) to delete it and deploy: `,
           false,
           "--delete-empty-worker",
@@ -131,7 +131,7 @@ async function preflight(target: DeployTarget, options: DeployOptions): Promise<
     return deleteEmptyWorker(target);
   }
   if (state.kind === "deployed") {
-    const listed = tryWorkerSecretNames();
+    const listed = await tryWorkerSecretNames();
     if ("names" in listed && !/\bBETTER_AUTH_SECRET\b/.test(listed.names)) {
       say(
         `\n!!   BETTER_AUTH_SECRET is not on the ${target.worker} Worker: Void's deploy would make a random one, and ${cliVault().name}'s would no longer match. Restore it first: ${targetCmd("bun run setup secrets -- --sync")} (or ${targetCmd("bun run setup secrets")} if ${cliVault().name} has none).`,

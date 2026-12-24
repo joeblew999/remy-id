@@ -104,7 +104,7 @@ export const ADMIN_CAPABILITIES = [
     label: "Turn back on",
     rpc: "setup.restore",
     cli: "bun run setup",
-    args: "email-otp   (items kept in NodeWarden: their wizard, e.g. bun run setup secrets -- --sync)",
+    args: "email-otp   (items kept in the secrets store: their wizard, e.g. bun run setup secrets -- --sync)",
     rest: null,
   },
   {
@@ -711,7 +711,7 @@ export function clientSummary(client: {
 /**
  * The MCP connector's own client (REMY_ID_MCP_CLIENT_ID in src/lib/setup-spec.ts; kept equal by
  * tests/admin-decisions.test.ts). Setup owns it: `clients.delete` refuses it and points to
- * `bun run setup mcp -- --remove`, which also clears its NodeWarden copy.
+ * `bun run setup mcp -- --remove`, which also clears its copy in the secrets store.
  */
 export const MCP_CONNECTOR_CLIENT_ID = "remy-id-mcp";
 
@@ -729,7 +729,7 @@ export function clientDeleteBlocker(client: {
   disabled: boolean;
 }): string | null {
   if (client.clientId === MCP_CONNECTOR_CLIENT_ID) {
-    return `${MCP_CONNECTOR_CLIENT_ID} is the MCP connector's client. To remove it, run \`${removeCommand("mcp") ?? "bun run setup mcp -- --remove"}\`, which also removes its copy in NodeWarden.`;
+    return `${MCP_CONNECTOR_CLIENT_ID} is the MCP connector's client. To remove it, run \`${removeCommand("mcp") ?? "bun run setup mcp -- --remove"}\`, which also removes its copy in the secrets store.`;
   }
   if (!client.disabled) {
     return `Disable ${client.clientId} before you delete it. Disabling can be undone; deleting can't.`;

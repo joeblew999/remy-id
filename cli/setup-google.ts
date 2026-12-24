@@ -6,8 +6,9 @@
 // - If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already exist in the target's NodeWarden folder,
 //   syncs them straight to the Worker (pass `--sync` to force overwrite, `--wizard` to re-run steps).
 // - Otherwise walks step-by-step through Google Cloud Console, opening each page and copying
-//   every value to the macOS clipboard (Cmd+V) one at a time, then saves both secrets to NodeWarden,
-//   syncs them to the Worker via `void secret put`, and verifies live public.config.
+//   every value to the clipboard on macOS (printed elsewhere) one at a time, then saves both secrets
+//   to the secrets store, syncs them to the Worker via `void secret put`, and verifies live
+//   public.config.
 import { existsSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -77,7 +78,7 @@ function printSummaryUrls() {
   say("");
 }
 
-function runCopyOnlyUrisWizard() {
+async function runCopyOnlyUrisWizard() {
   say("\n=== Remy ID — Google OAuth URLs ===");
   const clientStep = googleGuide(SITE).find((step) => step.id === "google-client");
   const existing = existingClientUrl();
@@ -89,15 +90,15 @@ function runCopyOnlyUrisWizard() {
   for (const field of clientStep?.fields ?? []) {
     if (field.label.startsWith("JS origin") || field.label.startsWith("Redirect URI")) {
       copyValue(field.value, field.label);
-      waitEnter("     Paste in Google Cloud Console, then press Enter... ");
+      await waitEnter("     Paste in Google Cloud Console, then press Enter... ");
     }
   }
   say("\nClick Save in Google Cloud Console (changes can take 1–5 minutes to apply).");
 }
 
-function promptClientId(): string {
+async function promptClientId(): Promise<string> {
   while (true) {
-    const val = readLine("     Paste Google Client ID: ", false);
+    const val = await readLine("     Paste Google Client ID: ", false);
     if (!val) {
       say(
         "     Client ID cannot be empty. Copy it from the Google OAuth client popup and try again.",
@@ -105,7 +106,7 @@ function promptClientId(): string {
       continue;
     }
     if (!val.endsWith(".apps.googleusercontent.com")) {
-      const answer = readLine(
+      const answer = await readLine(
         "     Warning: expected it to end with '.apps.googleusercontent.com'. Use it anyway? (y/N): ",
         false,
       );
@@ -117,9 +118,9 @@ function promptClientId(): string {
   }
 }
 
-function promptClientSecret(): string {
+async function promptClientSecret(): Promise<string> {
   while (true) {
-    const val = readLine("     Paste Google Client Secret (hidden): ", true);
+    const val = await readLine("     Paste Google Client Secret (hidden): ", true);
     if (!val) {
       say("     Client Secret cannot be empty. Try again.");
       continue;
@@ -154,8 +155,21 @@ const GoogleWebClientSchema = z.object({
   project_id: z.string().nullable().catch(null),
 });
 
+/**
+ * The folder browsers download to: XDG_DOWNLOAD_DIR on Linux when set, else ~/Downloads (macOS,
+ * Windows and most Linux desktops); null when there is none, and then only a typed path is read.
+ */
+function downloadsDir(): string | null {
+  const xdg = process.platform === "linux" ? process.env.XDG_DOWNLOAD_DIR?.trim() : undefined;
+  const dir = xdg || join(homedir(), "Downloads");
+  return existsSync(dir) ? dir : null;
+}
+
 function latestDownloadedClientJson(): string | null {
-  const dir = join(homedir(), "Downloads");
+  const dir = downloadsDir();
+  if (!dir) {
+    return null;
+  }
   try {
     const files = readdirSync(dir)
       .filter((name) => /^client_secret_.*\.json$/.test(name))
@@ -204,27 +218,46 @@ function readClientJson(rawPath: string): GoogleClientFile {
   };
 }
 
-/** Moves the downloaded secret file to the Trash once it is safely in NodeWarden. */
+/**
+ * Once the secret is safely in the store: on macOS the downloaded file goes to the Trash; elsewhere
+ * (no Trash this CLI can rely on) it says where the file is, so the person deletes it.
+ */
 function trashClientJson(path: string) {
-  const target = join(homedir(), ".Trash", `${Date.now()}-${basename(path)}`);
-  try {
-    renameSync(path, target);
-    say(`ok   moved ${basename(path)} to the Trash (the secret now lives in ${cliVault().name})`);
-  } catch {
-    say(`warn could not move ${path} to the Trash — delete it yourself, it contains the secret`);
+  const trash = process.platform === "darwin" ? join(homedir(), ".Trash") : null;
+  if (trash && existsSync(trash)) {
+    try {
+      renameSync(path, join(trash, `${Date.now()}-${basename(path)}`));
+      say(`ok   moved ${basename(path)} to the Trash (the secret now lives in ${cliVault().name})`);
+      return;
+    } catch {
+      // Said below.
+    }
   }
+  say(
+    `warn ${path} still holds the client secret (now kept in ${cliVault().name}): delete that file yourself`,
+  );
 }
 
-function promptCredentials(): { clientId: string; clientSecret: string; jsonPath: string | null } {
+async function promptCredentials(): Promise<{
+  clientId: string;
+  clientSecret: string;
+  jsonPath: string | null;
+}> {
   const latest = latestDownloadedClientJson();
-  const answer = readLine(
-    latest
-      ? `     Downloaded client JSON [${latest}] (or type "paste"): `
-      : "     Path to the downloaded client JSON (or press Enter to paste the ID and secret): ",
-    false,
+  const answer = (
+    await readLine(
+      latest
+        ? `     Downloaded client JSON [${latest}] (or type "paste"): `
+        : "     Path to the downloaded client JSON (or press Enter to paste the ID and secret): ",
+      false,
+    )
   ).trim();
   if (answer === "paste" || (!answer && !latest)) {
-    return { clientId: promptClientId(), clientSecret: promptClientSecret(), jsonPath: null };
+    return {
+      clientId: await promptClientId(),
+      clientSecret: await promptClientSecret(),
+      jsonPath: null,
+    };
   }
   const file = readClientJson(answer || (latest ?? ""));
   say(
@@ -234,25 +267,25 @@ function promptCredentials(): { clientId: string; clientSecret: string; jsonPath
 }
 
 /** Walks one console step: open its page, then copy each field to the clipboard in turn. */
-function walkBrowserStep(step: GuideStep) {
+async function walkBrowserStep(step: GuideStep) {
   if (step.actionUrl && step.actionLabel) {
     openUrl(step.actionUrl, step.actionLabel);
   }
   if (step.fields.length === 0) {
-    waitEnter("     Done? Press Enter... ");
+    await waitEnter("     Done? Press Enter... ");
     return;
   }
   for (const field of step.fields) {
     copyValue(field.value, field.label);
-    waitEnter("     Paste it, then press Enter... ");
+    await waitEnter("     Paste it, then press Enter... ");
   }
 }
 
-function runGuidedBrowserWizard(): {
+async function runGuidedBrowserWizard(): Promise<{
   clientId: string;
   clientSecret: string;
   jsonPath: string | null;
-} {
+}> {
   // A person works through Google's console here; an unattended run imports the client JSON instead.
   requireAnswerable(
     "The Google Cloud console steps",
@@ -264,7 +297,8 @@ function runGuidedBrowserWizard(): {
   say("\n=============================================================");
   say(`  Remy ID — Guided Google Sign-In Setup (${steps.length} steps)`);
   say("  Same steps as /admin/setup. We open each Google page and copy");
-  say("  each value for you: paste with Cmd+V and press Enter to move on.");
+  say("  each value for you (printed where there is no clipboard): paste it");
+  say("  and press Enter to move on.");
   say("=============================================================");
 
   for (let i = 0; i < steps.length; i++) {
@@ -273,15 +307,17 @@ function runGuidedBrowserWizard(): {
     say(`     ${step.description}`);
 
     if (step.kind === "save") {
-      return promptCredentials();
+      return await promptCredentials();
     }
 
-    walkBrowserStep(step);
+    await walkBrowserStep(step);
 
     if (step.id === "google-project") {
-      const entered = readLine(
-        `     Exact Project ID from Google Cloud [${GOOGLE_PROJECT_ID_DEFAULT}]: `,
-        false,
+      const entered = (
+        await readLine(
+          `     Exact Project ID from Google Cloud [${GOOGLE_PROJECT_ID_DEFAULT}]: `,
+          false,
+        )
       ).trim();
       const projectId = entered || GOOGLE_PROJECT_ID_DEFAULT;
       say(`     Using GCP project: ${projectId}`);
@@ -344,7 +380,7 @@ async function main() {
   const openOnly = process.argv.includes("--open") || process.argv.includes("--uris");
 
   if (openOnly) {
-    runCopyOnlyUrisWizard();
+    await runCopyOnlyUrisWizard();
     return;
   }
 
@@ -354,7 +390,9 @@ async function main() {
     const next = process.argv[jsonFlag + 1];
     const path = next && !next.startsWith("--") ? next : latestDownloadedClientJson();
     if (!path) {
-      stop("No client JSON given and none found in ~/Downloads (client_secret_*.json).");
+      stop(
+        `No client JSON given and none found in ${downloadsDir() ?? "a Downloads folder"} (client_secret_*.json): name it, --from-json <path>.`,
+      );
     }
     const file = readClientJson(path);
     say(`ok   read Web client ${file.clientId.split("-")[0]}-… from ${basename(file.path)}`);
@@ -395,7 +433,7 @@ async function main() {
 
   let jsonPath: string | null = null;
   if (!clientId || !clientSecret || forceWizard) {
-    const creds = runGuidedBrowserWizard();
+    const creds = await runGuidedBrowserWizard();
     clientId = creds.clientId;
     clientSecret = creds.clientSecret;
     jsonPath = creds.jsonPath;

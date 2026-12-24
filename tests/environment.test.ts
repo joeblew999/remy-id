@@ -279,7 +279,7 @@ describe("remove-all (cli/environment-plan.ts)", () => {
         target,
         {
           say: () => {},
-          ask: () => target.host,
+          ask: () => Promise.resolve(target.host),
           removeItem: async (id) => {
             ran.push(id);
             return [];
@@ -301,7 +301,7 @@ describe("remove-all (cli/environment-plan.ts)", () => {
       ODD_PRODUCTION,
       {
         say: () => {},
-        ask: () => ODD_PRODUCTION.host,
+        ask: () => Promise.resolve(ODD_PRODUCTION.host),
         removeItem: async (id) => {
           ran.push(id);
           return [];
@@ -334,7 +334,7 @@ describe("remove-all (cli/environment-plan.ts)", () => {
           ...plan,
           ask: (question: string) => {
             asked.push(question);
-            return answer;
+            return Promise.resolve(answer);
           },
         },
         {
@@ -350,7 +350,7 @@ describe("remove-all (cli/environment-plan.ts)", () => {
 
     const done = await removeAll(
       STAGING,
-      { ...plan, ask: () => ` ${STAGING.host.toUpperCase()} ` },
+      { ...plan, ask: () => Promise.resolve(` ${STAGING.host.toUpperCase()} `) },
       {
         yes: false,
         keepData: false,
@@ -365,7 +365,7 @@ describe("remove-all (cli/environment-plan.ts)", () => {
       STAGING,
       {
         say: () => {},
-        ask: () => "",
+        ask: () => Promise.resolve(""),
         removeItem: async (id) => {
           if (id === "google") {
             throw new Error("console step not done");

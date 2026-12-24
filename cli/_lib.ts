@@ -1,28 +1,38 @@
-// Shared CLI helpers for remy-id operational scripts (the vault + Void secrets + macOS UX).
-// Single source of truth so setup-google.ts, setup-secrets.ts, setup-turnstile.ts, and
-// register-client.ts don't duplicate subprocess, vault, or prompt code.
+// Shared CLI helpers for remy-id operational scripts (the secrets store + Void secrets + the
+// terminal). Single source of truth so setup-google.ts, setup-secrets.ts, setup-turnstile.ts, and
+// register-client.ts don't duplicate subprocess, store, or prompt code.
 //
 // The target (production or staging) comes from REMY_ID_TARGET, which the target runner
 // (cli/target.ts, `bun run <script> -- --target staging`) sets with the target's secrets: its host,
 // vault place and Worker come from src/lib/deploy-targets.ts through cliSite(), never written here.
 // `void secret …` reaches the same Worker: void.config.ts reads REMY_ID_TARGET.
 //
-// The vault is the one the runner read (REMY_ID_VAULT): NodeWarden through `mise run vault:*`, or
+// The secrets store is the one the runner read (REMY_ID_VAULT; cli/secret-store.ts): the env store
+// (the target's 0600 file beside the instance file), NodeWarden through `mise run vault:*`, or
 // Sigillo through its API with the token in this Mac's keychain (cli/sigillo.ts). vaultSet and
 // vaultRemove store and remove in that one, and cliVault() names it in messages.
 //
 // The same code runs from the checkout and as the remy-id binary (cli/runtime.ts): say() and stop()
 // write every `bun run …` command the way the person runs this CLI (`remy-id …` from the binary),
 // Void runs only from a checkout (voidRun), and a question with no terminal to answer it stops at
-// once, naming the flag that answers it up front (readLine).
+// once, naming the flag that answers it up front (readLine). Questions, links, the clipboard and
+// stopping a hung child work on any OS (cli/terminal.ts).
 import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../src/lib/admin-access";
 import { deployTarget, targetCommand } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { remyIdSite } from "../src/lib/setup-spec";
 import type { RemyIdSite } from "../src/lib/setup-spec";
+import { join } from "node:path";
+import { INSTANCE_FILE } from "../src/lib/instance";
+import { cloudflareApi } from "./cloudflare-api";
+import { envStoreFiles, shownPath } from "./env-store";
+import type { EnvStoreFiles } from "./env-store";
+import { instanceFilePath, instanceHome } from "./instance-file";
 import { macKeychain } from "./keychain";
-import { removeSecret, sigilloClient, sigilloToken, tokenHint } from "./sigillo";
+import { envStore, fnoxStore, sigilloStore } from "./secret-store";
+import type { RemoveResult, SecretStore } from "./secret-store";
+import { sigilloClient, sigilloToken, tokenHint } from "./sigillo";
 import type { SigilloClient } from "./sigillo";
 import {
   checkoutProblem,
@@ -31,6 +41,13 @@ import {
   interactive,
   unattendedProblem,
 } from "./runtime";
+import {
+  PromptCancelledError,
+  ask,
+  clipboardCommand,
+  openerCommand,
+  treeKillPlan,
+} from "./terminal";
 import { vaultKind, vaultWords } from "./vault-words";
 import type { VaultWords } from "./vault-words";
 
@@ -138,6 +155,13 @@ export function requireCheckout(what: string): string {
   if (!root) {
     stop(checkoutProblem(what));
   }
+  // Void reads the checkout's instance file: it must be the one this command runs as.
+  const own = join(root, INSTANCE_FILE);
+  if (instanceFilePath() !== own) {
+    stop(
+      `${what} runs Void from the checkout at ${root}, which reads ${own}, not the instance file this command uses (${instanceFilePath()}). Run it in that checkout without --instance, or from the checkout of the instance you mean.`,
+    );
+  }
   if (!Bun.which("bunx")) {
     stop(`${what} runs Void with Bun, and Bun is not installed here (https://bun.sh).`);
   }
@@ -162,27 +186,81 @@ export function targetLabel(): string {
   return `${target.name} (${target.host})`;
 }
 
-/** The target Worker's secret names, or null when `void secret list` fails (no Worker yet). */
-export function tryWorkerSecretNames(): { names: string } | { error: string } {
+/**
+ * The target Worker's secret names, or why they can't be read (no Worker yet). From a checkout,
+ * `void secret list`; outside one (the remy-id binary), Cloudflare's API with the target's token.
+ */
+export async function tryWorkerSecretNames(): Promise<{ names: string } | { error: string }> {
+  if (!checkoutRoot()) {
+    const api = cloudflareApi();
+    if (!api) {
+      return {
+        error:
+          "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing: can't ask Cloudflare for the Worker's secret names",
+      };
+    }
+    const worker = cliTarget().worker;
+    const res = await api
+      .request(
+        "GET",
+        `/accounts/${encodeURIComponent(api.account)}/workers/scripts/${encodeURIComponent(worker)}/secrets`,
+      )
+      .catch((error: unknown) => ({
+        ok: false,
+        status: 0,
+        result: null,
+        errors: error instanceof Error ? error.message : String(error),
+        totalPages: null,
+      }));
+    if (!res.ok || !Array.isArray(res.result)) {
+      return {
+        error: `Cloudflare answered ${res.status ? `HTTP ${res.status}` : "nothing"} reading the ${worker} Worker's secret names${res.errors ? `: ${res.errors}` : ""}`,
+      };
+    }
+    const rows: Array<unknown> = res.result;
+    return {
+      names: rows
+        .flatMap((row) =>
+          typeof row === "object" && row !== null && "name" in row && typeof row.name === "string"
+            ? [row.name]
+            : [],
+        )
+        .join("\n"),
+    };
+  }
   const listed = voidRun(["secret", "list"], {
     what: "Reading the Worker's secret names (`void secret list`)",
   });
   return listed.ok ? { names: listed.out } : { error: `${listed.err.trim()}${listed.out.trim()}` };
 }
 
-export function workerSecretNames(): string {
-  const listed = tryWorkerSecretNames();
+export async function workerSecretNames(): Promise<string> {
+  const listed = await tryWorkerSecretNames();
   if ("error" in listed) {
     stop(`void secret list failed:\n${listed.error}`);
   }
   return listed.names;
 }
 
-/** Kills a process and its children (a hung `mise run` / `bunx void` leaves grandchildren). */
+/**
+ * Kills a process and its children (a hung `mise run` / `bunx void` leaves grandchildren): the
+ * whole tree with `taskkill /T` on Windows, children found with `pgrep -P` where it is installed,
+ * else the process alone (cli/terminal.ts treeKillPlan).
+ */
 export function killTree(pid: number) {
-  const children = Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout.toString();
-  for (const child of children.split("\n").filter(Boolean)) {
-    killTree(Number(child));
+  const plan = treeKillPlan(process.platform, (tool) => Bun.which(tool) !== null);
+  if (plan === "taskkill") {
+    Bun.spawnSync(["taskkill", "/pid", String(pid), "/T", "/F"], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    return;
+  }
+  if (plan === "pgrep") {
+    const children = Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout.toString();
+    for (const child of children.split("\n").filter(Boolean)) {
+      killTree(Number(child));
+    }
   }
   try {
     process.kill(pid);
@@ -191,21 +269,25 @@ export function killTree(pid: number) {
   }
 }
 
-/** The vault the runner read for this command, in words (cli/vault-words.ts). */
+/** The env store's files for this command's target, beside the instance file. */
+export function cliEnvFiles(): EnvStoreFiles {
+  return envStoreFiles(instanceHome() ?? process.cwd(), cliTarget().name);
+}
+
+/** The store the runner read for this command, in words (cli/vault-words.ts). */
 export function cliVault(): VaultWords {
-  return vaultWords(vaultKind(process.env), cliTarget());
+  const files = cliEnvFiles();
+  return vaultWords(vaultKind(process.env), cliTarget(), {
+    values: shownPath(files.values),
+    removed: shownPath(files.removed),
+  });
 }
 
 let sigillo: SigilloClient | null = null;
 
 /** The client for the target's environment in Sigillo, with the remy-id token from the keychain. */
-function targetSigillo(folder: string): SigilloClient {
+function targetSigillo(): SigilloClient {
   const target = cliTarget();
-  if (folder !== target.vaultFolder) {
-    stop(
-      `Sigillo holds only ${target.name}'s own secrets for this command, not NodeWarden's ${folder}.`,
-    );
-  }
   if (!sigillo) {
     const token = sigilloToken(macKeychain, target.secrets.project);
     if (!token) {
@@ -218,59 +300,70 @@ function targetSigillo(folder: string): SigilloClient {
   return sigillo;
 }
 
-/** Runs a Sigillo call, stopping with its words when it (or the keychain) fails. */
-async function viaSigillo<T>(what: string, call: () => Promise<T>): Promise<T> {
-  try {
-    return await call();
-  } catch (error) {
-    if (error instanceof Error) {
-      stop(`Could not ${what}: ${error.message}`);
-    }
-    throw error;
+let store: SecretStore | null = null;
+
+/**
+ * The secrets store the runner read for this command (cli/secret-store.ts), with this process's
+ * effects: the env store's files, NodeWarden's tasks, or Sigillo with the keychain's token.
+ */
+export function cliStore(): SecretStore {
+  if (store) {
+    return store;
   }
+  const kind = cliVault().kind;
+  const target = cliTarget();
+  if (kind === "env") {
+    const files = cliEnvFiles();
+    store = envStore({
+      target,
+      files,
+      shown: shownPath(files.values),
+      say,
+      stop,
+      processEnv: process.env,
+    });
+  } else if (kind === "sigillo") {
+    store = sigilloStore({
+      target,
+      client: targetSigillo,
+      keychain: macKeychain,
+      place: cliVault().place,
+      say,
+      stop,
+      processEnv: process.env,
+    });
+  } else {
+    store = fnoxStore({
+      cwd: repoRoot,
+      env: process.env,
+      stdout: () => (humanFd === 2 ? 2 : "inherit"),
+      spawn: (cmd, options) => {
+        const proc = Bun.spawn(cmd, options);
+        return {
+          pid: proc.pid,
+          exited: proc.exited,
+          ...(options.stderr === "pipe" ? { stderr: new Response(proc.stderr).text() } : null),
+        };
+      },
+      killTree,
+      diagnosis: vaultDiagnosis,
+      say,
+      stop,
+      ownFolder: cliSite().vaultFolder,
+      processEnv: process.env,
+    });
+  }
+  return store;
 }
 
+/** Stores one value in the target's secrets store (the single doorway; cli/secret-store.ts). */
 export async function vaultSet(name: string, value: string, folder = cliSite().vaultFolder) {
-  if (cliVault().kind === "sigillo") {
-    const client = targetSigillo(folder);
-    say(`...  storing ${name} in ${cliVault().place}`);
-    await viaSigillo(`store ${name}`, () => client.set({ [name]: value }));
-    // Same reason as below: later steps in this run see the new value.
-    process.env[name] = value;
-    return;
-  }
-  say(`...  storing ${name} in NodeWarden (${folder})`);
-  const cleanEnv = { ...process.env, VAULT_VALUE: value, FNOX_NON_INTERACTIVE: "1" };
-  const proc = Bun.spawn(["mise", "run", "vault:set", name, "--folder", folder], {
-    cwd: repoRoot,
-    env: cleanEnv,
-    stdin: "inherit",
-    stdout: humanFd === 2 ? 2 : "inherit",
-    stderr: "inherit",
-  });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killTree(proc.pid);
-  }, 60_000);
-  const code = await proc.exited;
-  clearTimeout(timer);
-  if (timedOut) {
-    stop(`mise run vault:set ${name} timed out after 60s. ${await vaultDiagnosis()}`);
-  }
-  if (code !== 0) {
-    stop(`mise run vault:set ${name} failed (exit ${code}).`);
-  }
-  // fnox filled process.env when this process started: keep it in step with NodeWarden, so later
-  // steps in the same run (e.g. `bun run setup mcp` deciding whether to rotate) see the new value.
-  if (folder === cliSite().vaultFolder) {
-    process.env[name] = value;
-  }
+  await cliStore().set(name, value, folder);
 }
 
 /**
  * Why a vault call hung: NodeWarden locked on this Mac, or its server not answering (its API once
- * wedged while /alive still said 200). Names no secrets.
+ * wedged while /alive still said 200). Names no secrets. The fnox store's only.
  */
 export async function vaultDiagnosis(): Promise<string> {
   const status = run(["mise", "run", "vault:status"]);
@@ -295,58 +388,17 @@ export async function vaultDiagnosis(): Promise<string> {
 }
 
 /**
- * Removes one item from the vault, so it can be put back: NodeWarden moves it to its Trash with the
- * vault's own `vault:remove` task; Sigillo keeps no old value a token can read, so its value goes to
- * this Mac's keychain first (cli/sigillo.ts removeSecret; `bun run secrets:restore` puts it back).
+ * Removes one item from the target's secrets store, so it can be put back: the env store keeps it
+ * in the target's removed-values file, NodeWarden moves it to its Trash with the vault's own
+ * `vault:remove` task, and Sigillo (which keeps no old value a token can read) has its value kept
+ * in this Mac's keychain first (`bun run secrets:restore` puts the env store's and Sigillo's back).
  * "absent" when it isn't there; "unavailable" when this Mac's NodeWarden tooling has no remove task.
  */
 export async function vaultRemove(
   name: string,
   folder = cliSite().vaultFolder,
-): Promise<"removed" | "absent" | "unavailable"> {
-  if (cliVault().kind === "sigillo") {
-    const client = targetSigillo(folder);
-    say(`...  removing ${name} from ${cliVault().place}`);
-    const result = await viaSigillo(`remove ${name}`, () =>
-      removeSecret(client, macKeychain, name),
-    );
-    delete process.env[name];
-    return result;
-  }
-  say(`...  removing ${name} from NodeWarden (${folder})`);
-  const proc = Bun.spawn(["mise", "run", "vault:remove", name, "--folder", folder], {
-    cwd: repoRoot,
-    env: { ...process.env, FNOX_NON_INTERACTIVE: "1" },
-    stdin: "ignore",
-    stdout: humanFd === 2 ? 2 : "inherit",
-    stderr: "pipe",
-  });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killTree(proc.pid);
-  }, 60_000);
-  const err = new Response(proc.stderr).text();
-  const code = await proc.exited;
-  clearTimeout(timer);
-  if (timedOut) {
-    stop(`mise run vault:remove ${name} timed out after 60s. ${await vaultDiagnosis()}`);
-  }
-  if ((code === 0 || code === 3) && folder === cliSite().vaultFolder) {
-    // Same reason as vaultSet: later steps in this run must not see the old value.
-    delete process.env[name];
-  }
-  if (code === 3) {
-    return "absent";
-  }
-  const errText = (await err).trim();
-  if (code !== 0 && /no task|not found.*vault:remove|vault:remove.*not found/i.test(errText)) {
-    return "unavailable";
-  }
-  if (code !== 0) {
-    stop(`mise run vault:remove ${name} failed (exit ${code}):\n${errText}`);
-  }
-  return "removed";
+): Promise<RemoveResult> {
+  return cliStore().remove(name, folder);
 }
 
 /**
@@ -375,6 +427,36 @@ export async function removeFromVault(
     say(`ok   ${removed.join(", ")} removed from ${vault.place}; kept in ${vault.removedTo}`);
   }
   return removed;
+}
+
+/** The flag that shows a newly made BETTER_AUTH_SECRET once, in a terminal (handOverAuthSecret). */
+export const SHOW_SECRET_FLAG = "--show-secret";
+
+/**
+ * After a new BETTER_AUTH_SECRET is stored: with the env store it is the one value the person must
+ * keep (the Worker's copy can't be read back, and the vaults that keep ours aren't there), so say
+ * so plainly and where it is. `show` (SHOW_SECRET_FLAG) prints it once, only when both stdin and
+ * stdout are a terminal: never into a log, a pipe or an unattended run.
+ */
+export function handOverAuthSecret(secret: string, show: boolean) {
+  const vault = cliVault();
+  if (vault.kind !== "env") {
+    return;
+  }
+  say(
+    `\n!!   BETTER_AUTH_SECRET is the one value to keep safe. It signs every session and token, and Cloudflare can't give it back. It is in ${vault.place}, readable by you only: copy it into your password manager, or back that file up.`,
+  );
+  if (!show) {
+    say(`     To see it here once, run this again in a terminal with ${SHOW_SECRET_FLAG}.`);
+    return;
+  }
+  if (process.stdout.isTTY !== true || process.stdin.isTTY !== true) {
+    say(
+      `     ${SHOW_SECRET_FLAG} shows it only in a terminal, and this run's output is not one: it stays in the file.`,
+    );
+    return;
+  }
+  process.stdout.write(`     BETTER_AUTH_SECRET=${secret}\n`);
 }
 
 /** Deletes one Worker secret; false when it wasn't set. */
@@ -434,7 +516,7 @@ export function adminRpc(origin = remyIdOrigin()) {
   const secret = process.env.BETTER_AUTH_SECRET?.trim();
   if (!secret) {
     stop(
-      `BETTER_AUTH_SECRET is not in the environment: run this through the target runner (${cliCommand("bun run admin")} reads it from the target's vault).`,
+      `BETTER_AUTH_SECRET is not in the environment: run this through the target runner (${cliCommand("bun run admin")} reads it from the target's secrets store).`,
     );
   }
   return createRpcClient(origin, { signWith: secret, headers: accessHeaders(origin) });
@@ -459,27 +541,26 @@ export function requireAnswerable(question: string, flag?: string) {
 }
 
 /**
- * Asks in the terminal. Without one (stdin is not a terminal: CI, an agent, a pipe) it stops at
- * once with `flag`, the flag that answers this question up front, instead of waiting.
+ * Asks in the terminal (node:readline, any OS; `hidden` keeps a secret off the screen where the
+ * terminal allows, cli/terminal.ts). Without one (stdin is not a terminal: CI, an agent, a pipe) it
+ * stops at once with `flag`, the flag that answers this question up front, instead of waiting.
  */
-export function readLine(label: string, hidden = false, flag?: string): string {
+export async function readLine(label: string, hidden = false, flag?: string): Promise<string> {
   requireAnswerable(label, flag);
-  const script = hidden
-    ? `printf '%s' "$PROMPT" > /dev/tty; stty -echo < /dev/tty; IFS= read -r val < /dev/tty; stty echo < /dev/tty; printf '\\n' > /dev/tty; printf '%s' "$val"`
-    : `printf '%s' "$PROMPT" > /dev/tty; IFS= read -r val < /dev/tty; printf '%s' "$val"`;
-  const done = Bun.spawnSync(["sh", "-c", script], {
-    env: { ...process.env, PROMPT: label },
-    stdin: "inherit",
-    stderr: "inherit",
-  });
-  if (done.exitCode !== 0) {
-    stop("Cancelled.");
+  try {
+    return await ask(label, { hidden });
+  } catch (error) {
+    if (error instanceof PromptCancelledError) {
+      stop("Cancelled.");
+    }
+    throw error;
   }
-  return done.stdout.toString().trim();
 }
 
+/** Puts a value on the clipboard where macOS's pbcopy is there, else prints it to copy by hand. */
 export function copyValue(value: string, label: string) {
-  if (process.platform === "darwin" && run(["pbcopy"], { input: value }).ok) {
+  const clipboard = clipboardCommand(process.platform);
+  if (clipboard && run(clipboard, { input: value }).ok) {
     say(`     [COPIED] ${label}: ${value}  -> press Cmd+V to paste`);
     return;
   }
@@ -487,25 +568,25 @@ export function copyValue(value: string, label: string) {
 }
 
 /**
- * Opens a wizard link. REMY_ID_BROWSER picks the browser: an app name such as "Google Chrome"
- * (where the Google Cloud / Apple Developer sign-ins live), "none" to only print the link (agents
- * driving the CLI use their own browser), or unset for the system default.
+ * Opens a wizard link with the platform's opener (cli/terminal.ts openerCommand): `open` on macOS,
+ * where REMY_ID_BROWSER picks the app (e.g. "Google Chrome", where the Google Cloud / Apple
+ * Developer sign-ins live); `xdg-open` on Linux; `start` on Windows. REMY_ID_BROWSER=none only
+ * prints the link (agents driving the CLI use their own browser), as does a platform with no opener.
  */
 export function openUrl(url: string, label: string) {
   const browser = process.env.REMY_ID_BROWSER?.trim();
-  if (process.platform === "darwin" && browser?.toLowerCase() !== "none") {
-    const command = browser ? ["open", "-a", browser, url] : ["open", url];
-    if (run(command).ok) {
-      say(`     [OPENED] ${label}: ${url}${browser ? ` (in ${browser})` : ""}`);
-      return;
-    }
+  const command = openerCommand(url, process.platform, browser, (tool) => Bun.which(tool) !== null);
+  if (command && run(command).ok) {
+    const app = process.platform === "darwin" && browser ? ` (in ${browser})` : "";
+    say(`     [OPENED] ${label}: ${url}${app}`);
+    return;
   }
   say(`     [OPEN]   ${label}: ${url}`);
 }
 
-export function waitEnter(
+export async function waitEnter(
   message = "     Press Enter when ready for the next step... ",
   flag?: string,
 ) {
-  readLine(message, false, flag);
+  await readLine(message, false, flag);
 }

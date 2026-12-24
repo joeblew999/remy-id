@@ -8,6 +8,7 @@
   ],
   "workersDevSubdomain": "gedw99",
   "secretsOrigin": "https://secrets.ubuntusoftware.net",
+  "secrets": { "store": "fnox" },
   "privacyUrl": "https://ubuntusoftware.net/privacy-policy",
   "senderName": "remy-id"
 }

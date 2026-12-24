@@ -10,6 +10,7 @@ import {
   SETUP_STATUSES,
   SETUP_TIERS,
 } from "../lib/setup-checklist";
+import { SECRETS_STORE_KINDS } from "../lib/instance-schema";
 import { MCP_CLIENT_STATES } from "../lib/setup-spec";
 // Who may call each procedure (scopes in src/lib/scopes.ts) — see src/contract/access.ts.
 import { anonymous, audits, requires } from "./access";
@@ -60,12 +61,24 @@ export const NextActionSchema = z.object({
   command: z.string(),
 });
 
+/**
+ * Where the Setup CLI keeps this target's secrets: the instance's configured store (the Worker
+ * can't see which one a CLI run used), its words for staff, and the target's place in it.
+ */
+export const SecretsStoreSchema = z.object({
+  kind: z.enum(SECRETS_STORE_KINDS),
+  label: z.string(),
+  place: z.string(),
+});
+
 export const ProviderSetupSchema = z.object({
   id: ProviderIdSchema,
   name: z.string(),
   required: z.boolean(),
   state: ProviderStateSchema,
+  /** The fnox store's place (NodeWarden folder); secretsStore says which store the instance uses. */
   vaultFolder: z.string(),
+  secretsStore: SecretsStoreSchema,
   secretNames: z.array(z.string()),
   configuredKeys: z.array(z.string()),
   missingKeys: z.array(z.string()),
@@ -98,6 +111,7 @@ export const SetupStatusSchema = z.object({
   issuer: z.string(),
   origins: z.array(z.string()),
   vaultFolder: z.string(),
+  secretsStore: SecretsStoreSchema,
   emailOtpEnabled: z.boolean(),
   turnstileEnabled: z.boolean(),
   adminEmail: z.string().nullable(),
@@ -178,7 +192,7 @@ export const contract = {
           name: "setup_remove",
           title: "Remove one Remy ID setup item",
           description:
-            "Undo one setup item so it can be set up again from a clean slate (admins only, audited). The MCP connector client is removed by the server itself. Items stored as Worker secrets and in NodeWarden (turnstile, google, apple, access) can only be removed from an admin's terminal: the result's `command` says what to run, or what to ask a person to run. For google and apple, `steps` also lists what to undo in the provider's console (delete the Google OAuth client; remove the Apple Services ID and revoke its key): an agent with a signed-in browser can do the browser steps, then the terminal command confirms with Google that the client is gone before removing the secrets. `email-otp` is turned off by the server (setup_restore turns it back on; the web admin is unreachable meanwhile unless Google/Apple sign-in works for an admin). `core-secrets` only returns its terminal command: running it takes the whole Worker down (everyone signed out, MCP included) until `bun run setup secrets -- --sync`. Check setup_status first; removing `mcp` signs out connected MCP clients, this one included.",
+            "Undo one setup item so it can be set up again from a clean slate (admins only, audited). The MCP connector client is removed by the server itself. Items stored as Worker secrets and in the secrets store (turnstile, google, apple, access) can only be removed from an admin's terminal: the result's `command` says what to run, or what to ask a person to run. For google and apple, `steps` also lists what to undo in the provider's console (delete the Google OAuth client; remove the Apple Services ID and revoke its key): an agent with a signed-in browser can do the browser steps, then the terminal command confirms with Google that the client is gone before removing the secrets. `email-otp` is turned off by the server (setup_restore turns it back on; the web admin is unreachable meanwhile unless Google/Apple sign-in works for an admin). `core-secrets` only returns its terminal command: running it takes the whole Worker down (everyone signed out, MCP included) until `bun run setup secrets -- --sync`. Check setup_status first; removing `mcp` signs out connected MCP clients, this one included.",
         }),
       )
       .meta(audits({ input: "id" }))
@@ -190,7 +204,7 @@ export const contract = {
           name: "setup_restore",
           title: "Set one Remy ID setup item up again",
           description:
-            "Undo setup_remove (admins only, audited). Items with restoreVia server are restored by the server itself: email-otp turns 6-digit email sign-in codes back on. Items that need secrets saved in NodeWarden (core-secrets, turnstile, google, apple, mcp, access) return `outcome: terminal` and the `command` to run in an admin's terminal (or to ask a person to run). Safe to call again: email-otp answers `already` when codes are already on.",
+            "Undo setup_remove (admins only, audited). Items with restoreVia server are restored by the server itself: email-otp turns 6-digit email sign-in codes back on. Items that need secrets saved in the secrets store (core-secrets, turnstile, google, apple, mcp, access) return `outcome: terminal` and the `command` to run in an admin's terminal (or to ask a person to run). Safe to call again: email-otp answers `already` when codes are already on.",
         }),
       )
       .meta(audits({ input: "id" }))

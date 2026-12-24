@@ -21,6 +21,18 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   Every command picks its target with `--target <name>` through the same target runner as the
   `bun run` scripts. `deploy` and the steps that run Void from source (`void secret`, `void email`,
   `void db execute`) still need a Remy ID checkout and say so.
+- **Secrets without our vault**: a secrets store per instance (`"secrets": {"store": …}` in
+  `remy-id.instance.json`, or `REMY_ID_VAULT` for one run). `env`, the default, reads environment
+  variables and keeps what the setup makes in `.remy-id/<environment>.env` beside the instance
+  file, readable by you only; a removed value waits in `.remy-id/<environment>.removed.env` until
+  `remy-id setup restore-secrets` puts it back. `fnox` (NodeWarden, or Sigillo when this Mac's
+  keychain holds its tokens) and `sigillo` are the others. With the env store the Cloudflare account
+  is looked up from `CLOUDFLARE_API_TOKEN` when `CLOUDFLARE_ACCOUNT_ID` isn't set (`--account <id>`
+  picks one of several), and a new `BETTER_AUTH_SECRET` is named as the one value to keep
+  (`--show-secret` shows it once, in a terminal).
+- **The binary runs as your instance**: `remy-id` reads the `remy-id.instance.json` in the current
+  folder or one above it (or `--instance <path>`, `REMY_ID_INSTANCE`), and `remy-id init` writes a
+  starter one. Prompts, the browser opener and the clipboard work on macOS, Linux and Windows.
 - **Versions everywhere**: `/health` and the MCP server report the version and the git commit the
   Worker was built from; `remy-id --version` reports the binary's.
 - **Unattended runs**: the walk's optional steps take `--with google,apple,access` or `--without …`
@@ -54,6 +66,9 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   default environment too: `bun run setup -- --target <name>`), or after a person types the
   target's name in a terminal.
 - The MCP server reports Remy ID's version instead of `1.0.0`.
+- `register:client` prints the app's credentials once in a terminal, or writes them as JSON
+  (`--json` to stdout, `--out <file>` readable by you only). Writing another app's vault folder
+  (`--target-folder`) or its Worker secrets (`--target-dir`) happens only when asked.
 
 ### Upgrade notes
 
@@ -65,4 +80,10 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   `instance-state/<service>.<domain>.json`; the next deploy looks them up by name and writes the
   file. Commit it.
 - Removing an unprotected environment asks for its address (not its name) unless `--yes`.
+- An instance file without a `secrets` line now uses the env store. To keep reading fnox, add
+  `"secrets": { "store": "fnox" }` (Remy ID's own instance file has it).
+- `register:client` with neither `--target-folder`, `--target-dir`, `--json` nor `--out` now prints
+  the credentials (in a terminal; with no terminal it stops before registering). Setup scripts of
+  other apps that relied on it writing their vault folder must pass `--target-folder` and
+  `--target-dir`.
 - Nothing changes in the database or the Worker's secrets.

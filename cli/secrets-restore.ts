@@ -1,13 +1,19 @@
-// `bun run secrets:restore [-- NAME …] [--target <name>]`: puts values the Setup CLI removed from
-// Sigillo back into the target's environment (plans/secrets.md). Sigillo keeps every old value in
-// its event log, but no token can read one back, so a remove first keeps the value in this Mac's
-// keychain (service sigillo-removed; cli/sigillo.ts). Without names it restores every value kept
-// for the names fnox.toml lists. A name Sigillo already holds with another value is left alone (the
-// new value may be in use). Then the item's `-- --sync` puts the values on the Worker again. Never
-// prints a value.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { cliTarget, cliVault, repoRoot, say, stop, targetCmd } from "./_lib";
+// `bun run secrets:restore [-- NAME …] [--target <name>]` (`remy-id setup restore-secrets`): puts
+// values the Setup CLI removed back into the target's secrets store (the round-trip rule).
+//
+//   env      a remove kept each value in .remy-id/<target>.removed.env (cli/env-store.ts): it goes
+//            back into .remy-id/<target>.env.
+//   sigillo  Sigillo keeps every old value in its event log, but no token can read one back, so a
+//            remove first keeps the value in this Mac's keychain (service sigillo-removed;
+//            cli/sigillo.ts): it goes back into Sigillo.
+//   fnox     NodeWarden keeps removed items in its Trash: restore them in its web vault.
+//
+// Without names it restores every value kept for the target. A name the store already holds with
+// another value is left alone (the new value may be in use). Then the item's `-- --sync` puts the
+// values on the Worker again. Never prints a value.
+import { cliEnvFiles, cliTarget, cliVault, say, stop, targetCmd } from "./_lib";
+import { envFileKeptNames, envFileRestore } from "./env-store";
+import { FNOX_TOML } from "./fnox-file";
 import { macKeychain } from "./keychain";
 import {
   REMOVED_SERVICE,
@@ -19,47 +25,51 @@ import {
 } from "./sigillo";
 import { fnoxProjectNames } from "./target-args";
 
-async function main() {
-  const target = cliTarget();
-  if (cliVault().kind !== "sigillo") {
-    stop(
-      `${target.name}'s secrets come from NodeWarden here (Sigillo's tokens aren't in this Mac's keychain): restore removed items from NodeWarden's Trash in the web vault.`,
-    );
+type Restored = "restored" | "same" | "conflict" | "none";
+
+/** Says what happened to one name; true when it is back. */
+function report(name: string, result: Restored, keptWhere: string): boolean {
+  const place = cliVault().place;
+  if (result === "restored") {
+    say(`ok   ${name} put back into ${place}`);
+    return true;
   }
+  if (result === "same") {
+    say(`ok   ${name} was already back in ${place}`);
+    return true;
+  }
+  if (result === "conflict") {
+    say(
+      `warn ${name}: ${place} holds another value now; left as it is (the kept copy stays in ${keptWhere})`,
+    );
+    return false;
+  }
+  say(`warn ${name}: no removed value kept for ${cliTarget().name} in ${keptWhere}`);
+  return false;
+}
+
+async function restoreSigillo(given: ReadonlyArray<string>): Promise<boolean> {
+  const target = cliTarget();
   const token = sigilloToken(macKeychain, target.secrets.project);
   if (!token) {
     stop(`Sigillo's ${target.secrets.project} token is no longer in this Mac's keychain.`);
   }
-  const given = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
   const names =
     given.length > 0
       ? given
-      : fnoxProjectNames(readFileSync(join(repoRoot, "fnox.toml"), "utf8")).filter(
+      : fnoxProjectNames(FNOX_TOML).filter(
           (name) =>
             macKeychain.read(REMOVED_SERVICE, removedAccount(target.secrets, name)) !== null,
         );
   if (names.length === 0) {
     say(`--   nothing kept to put back into ${cliVault().place}`);
-    return;
+    return true;
   }
   const client = sigilloClient(target.secrets, token);
-  let failed = false;
+  let ok = true;
   for (const name of names) {
     try {
-      const result = await restoreSecret(client, macKeychain, name);
-      if (result === "restored") {
-        say(`ok   ${name} put back into ${cliVault().place}`);
-      } else if (result === "same") {
-        say(`ok   ${name} was already back in ${cliVault().place}`);
-      } else if (result === "conflict") {
-        failed = true;
-        say(
-          `warn ${name}: ${cliVault().place} holds another value now; left as it is (the kept copy stays in the keychain)`,
-        );
-      } else {
-        failed = true;
-        say(`warn ${name}: no removed value kept for ${target.name} on this Mac`);
-      }
+      ok = report(name, await restoreSecret(client, macKeychain, name), "the keychain") && ok;
     } catch (error) {
       if (error instanceof SigilloError) {
         stop(error.message);
@@ -67,10 +77,38 @@ async function main() {
       throw error;
     }
   }
+  return ok;
+}
+
+function restoreEnv(given: ReadonlyArray<string>): boolean {
+  const files = cliEnvFiles();
+  const kept = cliVault().removedTo.replace(/, until put back$/, "");
+  const names = given.length > 0 ? given : envFileKeptNames(files);
+  if (names.length === 0) {
+    say(`--   nothing kept to put back into ${cliVault().place}`);
+    return true;
+  }
+  let ok = true;
+  for (const name of names) {
+    ok = report(name, envFileRestore(files, name), kept) && ok;
+  }
+  return ok;
+}
+
+async function main() {
+  const target = cliTarget();
+  const kind = cliVault().kind;
+  if (kind === "nodewarden") {
+    stop(
+      `${target.name}'s secrets come from NodeWarden here (fnox): restore removed items from NodeWarden's Trash in the web vault.`,
+    );
+  }
+  const given = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
+  const ok = kind === "env" ? restoreEnv(given) : await restoreSigillo(given);
   say(
     `\nNext: the item's sync puts them on the Worker again, e.g. ${targetCmd("bun run setup secrets -- --sync")}`,
   );
-  process.exit(failed ? 1 : 0);
+  process.exit(ok ? 0 : 1);
 }
 
 await main();

@@ -73,7 +73,7 @@ export function StepActor({ actor }: { actor: "browser" | "terminal" }) {
       className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
       title={
         terminal
-          ? "Run this in a staff member's terminal, with NodeWarden unlocked"
+          ? "Run this in a staff member's terminal, with the secrets store unlocked"
           : "Do this in the browser, signed in to the provider's console"
       }
     >

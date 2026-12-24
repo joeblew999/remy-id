@@ -59,7 +59,7 @@ function requireApi(): CfApi {
   const api = cloudflareApi();
   if (!api) {
     stop(
-      "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from the vault's shared secrets).",
+      "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from the secrets store).",
     );
   }
   return api;
@@ -101,7 +101,7 @@ async function removeOne(
 ): Promise<Array<StepReport>> {
   const options = { yes: true, keepVault: false, keepProvider: false };
   const worker = await findWorker(api, target);
-  const listed = worker.kind === "deployed" ? tryWorkerSecretNames() : { error: "no Worker" };
+  const listed = worker.kind === "deployed" ? await tryWorkerSecretNames() : { error: "no Worker" };
   const onWorker = "names" in listed ? listed.names : "";
   const serving = worker.kind === "deployed" && /\bBETTER_AUTH_SECRET\b/.test(onWorker);
   switch (id) {
@@ -242,8 +242,8 @@ export async function environmentLeftovers(
 }
 
 /** A person typed the environment's address (what remy-id.instance.json derives for it). */
-function confirmedHost(target: DeployTarget): boolean {
-  const answer = readLine(
+async function confirmedHost(target: DeployTarget): Promise<boolean> {
+  const answer = await readLine(
     `     Type the environment's address (${target.host}) to confirm: `,
     false,
     "--yes",
@@ -294,7 +294,7 @@ export async function removeDeploymentItem(flags: RemoveAllFlags): Promise<boole
   say(
     `     queues, KV ${target.kvTitle}${flags.keepData ? "" : ` and D1 ${target.database.name} with every row`}.`,
   );
-  if (!flags.yes && !confirmedHost(target)) {
+  if (!flags.yes && !(await confirmedHost(target))) {
     stop("Cancelled: nothing removed.");
   }
   const api = requireApi();
@@ -322,7 +322,7 @@ export async function removeEmailItem(flags: Pick<RemoveAllFlags, "yes">): Promi
   say(
     `\nRemove ${target.host} from Cloudflare Email Sending (sending off, its DNS records deleted).`,
   );
-  if (!flags.yes && !confirmedHost(target)) {
+  if (!flags.yes && !(await confirmedHost(target))) {
     stop("Cancelled: nothing removed.");
   }
   const step = await removeEmailSending(target, { api: requireApi(), say });

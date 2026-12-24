@@ -63,7 +63,7 @@ export function removeAllList(
 export interface RemoveAllEffects {
   say(line: string): void;
   /** Asks a person; "" when there is no terminal. */
-  ask(prompt: string): string;
+  ask(prompt: string): Promise<string>;
   /** Runs one item's own remove (the same code as `bun run setup <item> -- --remove`). */
   removeItem(id: RemovableStep): Promise<Array<StepReport>>;
   /** The nothing-left check: everything of the target still in Cloudflare, the vault or providers. */
@@ -104,7 +104,9 @@ export async function removeAll(
     `  Left as they are: the Analytics Engine dataset (can't be deleted; counts only, kept 3 months), Workers Logs (kept 7 days), the removed vault values in ${vault.removedTo}.`,
   );
   if (!options.yes) {
-    const answer = effects.ask(`\nType the environment's address (${target.host}) to remove it: `);
+    const answer = await effects.ask(
+      `\nType the environment's address (${target.host}) to remove it: `,
+    );
     if (answer.trim().toLowerCase() !== target.host) {
       const refused = "Cancelled: nothing removed.";
       effects.say(refused);

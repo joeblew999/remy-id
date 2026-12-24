@@ -154,7 +154,7 @@ async function errorText(res: Response): Promise<string> {
 async function login() {
   process.stderr.write(`→ ${origin}\n`);
   const email = (
-    flags.get("email")?.at(-1) ?? readLine("Email: ", false, "--email <you@example.com>")
+    flags.get("email")?.at(-1) ?? (await readLine("Email: ", false, "--email <you@example.com>"))
   )
     .trim()
     .toLowerCase();
@@ -179,7 +179,7 @@ async function login() {
       say(`     finish with: bun run admin login --email ${email} --otp <code>`);
       return;
     }
-    otp = readLine("6-digit code: ", false, "--otp <code> (after --send-only)").trim();
+    otp = (await readLine("6-digit code: ", false, "--otp <code> (after --send-only)")).trim();
   }
   const res = await postJson("/api/auth/sign-in/email-otp", { email, otp });
   if (!res.ok) {

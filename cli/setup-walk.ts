@@ -4,8 +4,10 @@
 // Apple consoles). It starts only on a named target (cli/setup.ts). Each step looks first and skips
 // what is already done, so it can be run any time:
 //
-//    1 vault         NodeWarden answers (the Shared Cloudflare token came through fnox)
-//    2 core secrets  in NodeWarden: BETTER_AUTH_SECRET (made for a brand-new environment) and
+//    1 store         the secrets store answers with a Cloudflare token (cli/secret-store.ts: the
+//                    env store, NodeWarden through fnox, or Sigillo)
+//    2 core secrets  in the store: BETTER_AUTH_SECRET (made for a brand-new environment; with the
+//                    env store the one value the person keeps, handOverAuthSecret) and
 //                    ADMIN_EMAILS (asked, or `--admin a@x,b@y`)
 //    3 email         the sending subdomain ready (`void email status`; else `void email setup`,
 //                    which asks before it changes DNS)
@@ -38,6 +40,8 @@ import {
   stop,
   targetCmd,
   vaultDiagnosis,
+  SHOW_SECRET_FLAG,
+  handOverAuthSecret,
   vaultSet,
   voidRun,
   walkCmd,
@@ -57,6 +61,8 @@ export interface WalkFlags {
   choices?: WalkChoices;
   /** `--delete-empty-worker`: the first deploy deletes a Worker a failed deploy left empty. */
   deleteEmptyWorker?: boolean;
+  /** `--show-secret`: a BETTER_AUTH_SECRET the walk makes is shown once, in a terminal. */
+  showSecret?: boolean;
 }
 
 /** One of the CLI's own scripts, as its own process with the terminal attached; its exit code. */
@@ -88,12 +94,16 @@ function pause(message: string, rerun = walkCmd()): never {
  * An optional step's answer: the flags' (`--with` / `--without`), else y/N in a terminal. With no
  * terminal and no flag the walk stops at once, naming the flags (readLine).
  */
-function chosen(step: OptionalStep, choices: WalkChoices | undefined): boolean {
+async function chosen(step: OptionalStep, choices: WalkChoices | undefined): Promise<boolean> {
   const answered = choices?.[step];
   if (answered !== undefined) {
     return answered;
   }
-  const answer = readLine(`     ${OPTIONAL_QUESTION[step]} [y/N]: `, false, choiceFlags(step));
+  const answer = await readLine(
+    `     ${OPTIONAL_QUESTION[step]} [y/N]: `,
+    false,
+    choiceFlags(step),
+  );
   return answer.trim().toLowerCase() === "y";
 }
 
@@ -144,16 +154,23 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   requireCheckout("The walk (its email, deploy and secrets steps run Void from source)");
   say(`\n=== Remy ID from nothing: ${target.name} (https://${target.host}) ===`);
 
-  heading(1, "vault");
+  heading(1, "secrets store");
   const api = cloudflareApi();
   if (!api) {
+    const kind = cliVault().kind;
     pause(
-      cliVault().kind === "sigillo"
+      kind === "sigillo"
         ? "No Cloudflare token came from Sigillo's shared project."
-        : `No Cloudflare token came through fnox: NodeWarden is locked or unreachable. ${await vaultDiagnosis()}`,
+        : kind === "env"
+          ? `CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set: export them, or put them in ${cliVault().place}.`
+          : `No Cloudflare token came through fnox: NodeWarden is locked or unreachable. ${await vaultDiagnosis()}`,
     );
   }
-  say(`ok   ${cliVault().place} answers, with the shared Cloudflare token`);
+  say(
+    cliVault().kind === "env"
+      ? `ok   ${cliVault().place}, with a Cloudflare token`
+      : `ok   ${cliVault().place} answers, with the shared Cloudflare token`,
+  );
 
   const worker = await findWorker(api, target);
   if (worker.kind === "unknown") {
@@ -166,8 +183,10 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     say(`ok   BETTER_AUTH_SECRET is in ${cliVault().name}`);
   } else if (fresh && (await findDatabases(api, target)).items.length === 0) {
     // Brand new: no Worker and no database, so no signing key a new secret could orphan.
-    await vaultSet("BETTER_AUTH_SECRET", randomSecret());
+    const secret = randomSecret();
+    await vaultSet("BETTER_AUTH_SECRET", secret);
     say(`ok   made a new BETTER_AUTH_SECRET and stored it in ${cliVault().place}`);
+    handOverAuthSecret(secret, flags.showSecret === true);
   } else {
     say(
       `--   none in ${cliVault().name}: step 5 makes one and expires the signing keys it would orphan`,
@@ -180,7 +199,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     if (flags.admin && !fromFlag) {
       stop(`--admin "${flags.admin}" is not a comma-separated list of emails.`);
     }
-    const admins = fromFlag ?? promptAdminEmails();
+    const admins = fromFlag ?? (await promptAdminEmails());
     if (!admins) {
       pause(
         `ADMIN_EMAILS (the staff list) is not in ${cliVault().name}, and there is no terminal to ask in.`,
@@ -216,8 +235,11 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   // replaces it (--sync), then the signing keys made meanwhile with Void's are expired.
   const secretsArgs = justDeployed ? ["--sync"] : [];
   if (
-    runStep("setup-secrets", [...secretsArgs, ...(flags.admin ? ["--admin", flags.admin] : [])]) !==
-    0
+    runStep("setup-secrets", [
+      ...secretsArgs,
+      ...(flags.admin ? ["--admin", flags.admin] : []),
+      ...(flags.showSecret ? [SHOW_SECRET_FLAG] : []),
+    ]) !== 0
   ) {
     pause("Core secrets are not on the Worker yet: see above.");
   }
@@ -231,7 +253,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
 
   heading(7, "Google (optional)");
-  if (chosen("google", flags.choices)) {
+  if (await chosen("google", flags.choices)) {
     if (runStep("setup-google") !== 0) {
       pause("Google is not set up yet: see above.", targetCmd("bun run setup google"));
     }
@@ -240,7 +262,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
 
   heading(8, "Apple (optional)");
-  if (chosen("apple", flags.choices)) {
+  if (await chosen("apple", flags.choices)) {
     if (runStep("setup-apple") !== 0) {
       pause("Apple is not set up yet: see above.", targetCmd("bun run setup apple"));
     }
@@ -256,7 +278,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
 
   heading(10, "Cloudflare Access (optional)");
-  if (chosen("access", flags.choices)) {
+  if (await chosen("access", flags.choices)) {
     if (runStep("setup-access") !== 0) {
       pause("Cloudflare Access is not set up yet: see above.", targetCmd("bun run setup access"));
     }

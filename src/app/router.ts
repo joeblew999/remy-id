@@ -100,6 +100,7 @@ function buildGoogleProvider(
     required: false,
     state,
     vaultFolder: site.vaultFolder,
+    secretsStore: site.secretsStore,
     secretNames,
     configuredKeys,
     missingKeys,
@@ -129,6 +130,7 @@ function buildAppleProvider(
     required: false,
     state: facts.state,
     vaultFolder: site.vaultFolder,
+    secretsStore: site.secretsStore,
     secretNames: providerSecretNames("apple"),
     configuredKeys: facts.configuredKeys,
     missingKeys: facts.missingKeys,
@@ -301,7 +303,7 @@ export const router = nameProcedures(
         ]);
 
         // Same rows, order, labels and commands as `bun run doctor` (src/lib/setup-checklist.ts).
-        // The Worker cannot see NodeWarden, so drift between the two only shows in the CLI.
+        // The Worker cannot see the secrets store, so drift between the two only shows in the CLI.
         const readiness: Array<SetupCheck> = orderChecks([
           setupCheck(
             "email-otp",
@@ -336,6 +338,7 @@ export const router = nameProcedures(
           issuer: site.issuer,
           origins: [...site.origins],
           vaultFolder: site.vaultFolder,
+          secretsStore: site.secretsStore,
           emailOtpEnabled,
           turnstileEnabled,
           adminEmail,

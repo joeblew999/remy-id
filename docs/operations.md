@@ -44,6 +44,15 @@ owner's) makes a release: `.github/workflows/release.yml` checks the tag against
 gate and publishes the binaries, `SHA256SUMS` and the tag's [CHANGELOG.md](../CHANGELOG.md) section. Versions and
 upgrade notes: [CHANGELOG.md](../CHANGELOG.md).
 
+**The instance file.** The binary is built from our checkout, so it never runs as the instance compiled into it: it
+reads the operator's `remy-id.instance.json` at run time, from `--instance <path>`, else `REMY_ID_INSTANCE`, else the
+current folder or the nearest folder above it with one, else the checkout it runs in. To write a starter file, run
+`remy-id init --domain example.com` (also `--service`, `--environments production,staging`, `--protected`, `--zone`,
+`--store env|fnox|sigillo`, `--secrets-origin`, `--workers-dev`, `--privacy-url`, `--sender-name`, `--out`,
+`--force`; in a terminal it asks instead); it is checked with the same schema every command checks it with. From a
+checkout (`bun run …`) the instance is always that checkout's file, the one `void.config.ts` reads, and naming another
+is refused. The instance state (`instance-state/`) and the env store's `.remy-id/` live beside the file found.
+
 Three command-line tools, called the same everywhere:
 
 - **Setup CLI**: `bun run setup <item>` (and `bun run doctor`) sets Remy ID up and takes each item down again (secrets,
@@ -54,41 +63,64 @@ Three command-line tools, called the same everywhere:
 
 Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every other `bun run` command is a script.
 
-| Command                            | What it does                                                                                                                                                        |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mise install && bun install`      | Install toolchain and dependencies (`void prepare`)                                                                                                                 |
-| `bun run dev`                      | Local dev server (through the target runner); email codes in the Void inbox                                                                                         |
-| `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after                                                   |
-| `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                 |
-| `bun run deploy`                   | D1/KV ids by name → `check` → migrations → deploy to Cloudflare → `smoke` (`-- --target staging` first: prove it there)                                             |
-| `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (vault → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke); bare `setup` prints help  |
-| `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`)                                                           |
-| `bun run void <args>`              | Any `void` command on the target, with its secrets: `secret list`, `project logs`, `db execute --remote …`                                                          |
-| `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                 |
-| `bun run doctor`                   | Setup checklist: the vault vs Worker, live probes (Google, Turnstile, MCP), next action                                                                             |
-| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `access`, `email-otp` (`-- --wizard`, `-- --sync`)                                               |
-| `bun run setup <item> -- --remove` | Remove that item completely (Worker, the vault, provider side); `--keep-vault`, `--keep-provider`, `--yes`                                                          |
-| `bun run setup:selftest`           | Remove and set up again every ready item (`-- --live`, `--include-core-secrets`, `--json`); `-- --from-nothing`: the whole cycle                                    |
-| `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit` (incl. `audit health`), `keys` (incl. `keys revoke <id> --yes`); lists take `--limit`, `--cursor`, `--all` |
-| `bun run register:client`          | Register or re-sync an OAuth client for a downstream Remy app                                                                                                       |
-| `bun run secrets:move`             | Copy the target's secrets from NodeWarden into Sigillo, then compare the two by name and value hash (`-- --check` only compares)                                    |
-| `bun run secrets:restore`          | Put values removed from Sigillo back from this Mac's keychain (`-- NAME …`; none: every kept one)                                                                   |
-| `bun run setup app <action>`       | A Remy app: `add`, `check`, `update`, `remove`, `list` (its clients, bundle ids, the token-exchange grant)                                                          |
-| `bun run prove:exchange`           | Local proof of the token exchange (fake Apple via `bun run fake:providers`): sign-in, refusals, removal                                                             |
-| `bun run email:status`             | Check Cloudflare Email Sending status                                                                                                                               |
-| `bun run email:setup`              | Onboard the sender's domain for Cloudflare Email Sending (shows the DNS changes and asks first)                                                                     |
-| `bun run logs`                     | Remy ID's own log lines from Cloudflare (`--since 6h`, `--event 'auth.*'`, `--outcome`)                                                                             |
-| `bun run logs:tail`                | Live tail of the production Worker (`void project logs`)                                                                                                            |
-| `bun run client:check`             | The shared app-side client (`clients/`): Rust fmt, clippy, tests, and the TypeScript tests                                                                          |
-| `bun run scale:seed` / `measure`   | Fill a local D1 with 1M users and time the hot queries (`scale:indexes`, `scale:clean` removes it)                                                                  |
+| Command                            | What it does                                                                                                                                                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mise install && bun install`      | Install toolchain and dependencies (`void prepare`)                                                                                                                                                                                    |
+| `bun run dev`                      | Local dev server (through the target runner); email codes in the Void inbox                                                                                                                                                            |
+| `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after                                                                                                                      |
+| `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                                                                                    |
+| `bun run deploy`                   | D1/KV ids by name → `check` → migrations → deploy to Cloudflare → `smoke` (`-- --target staging` first: prove it there)                                                                                                                |
+| `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (secrets store → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke); bare `setup` prints help; `--show-secret`                                            |
+| `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`)                                                                                                                              |
+| `bun run void <args>`              | Any `void` command on the target, with its secrets: `secret list`, `project logs`, `db execute --remote …`                                                                                                                             |
+| `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                                                                                    |
+| `bun run doctor`                   | Setup checklist: the secrets store vs the Worker, live probes (Google, Turnstile, MCP), next action                                                                                                                                    |
+| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `access`, `email-otp` (`-- --wizard`, `-- --sync`)                                                                                                                  |
+| `bun run setup <item> -- --remove` | Remove that item completely (Worker, the secrets store, provider side); `--keep-vault`, `--keep-provider`, `--yes`                                                                                                                     |
+| `bun run setup:selftest`           | Remove and set up again every ready item (`-- --live`, `--include-core-secrets`, `--json`); `-- --from-nothing`: the whole cycle                                                                                                       |
+| `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit` (incl. `audit health`), `keys` (incl. `keys revoke <id> --yes`); lists take `--limit`, `--cursor`, `--all`                                                                    |
+| `bun run register:client`          | Register or re-sync an OAuth client for a downstream Remy app: the secret printed once in a terminal, or `--json`, or `--out <file>` (0600); `--target-folder`/`--target-dir` copy it to our vault or the app's Worker only when asked |
+| `bun run secrets:move`             | Copy the target's secrets from NodeWarden into Sigillo, then compare the two by name and value hash (`-- --check` only compares)                                                                                                       |
+| `bun run secrets:restore`          | Put values a remove took away back into the secrets store: from `.remy-id/<target>.removed.env` (env) or this Mac's keychain (Sigillo); `-- NAME …`, none: every kept one. Binary: `remy-id setup restore-secrets`                     |
+| `bun run setup app <action>`       | A Remy app: `add`, `check`, `update`, `remove`, `list` (its clients, bundle ids, the token-exchange grant)                                                                                                                             |
+| `bun run prove:exchange`           | Local proof of the token exchange (fake Apple via `bun run fake:providers`): sign-in, refusals, removal                                                                                                                                |
+| `bun run email:status`             | Check Cloudflare Email Sending status                                                                                                                                                                                                  |
+| `bun run email:setup`              | Onboard the sender's domain for Cloudflare Email Sending (shows the DNS changes and asks first)                                                                                                                                        |
+| `bun run logs`                     | Remy ID's own log lines from Cloudflare (`--since 6h`, `--event 'auth.*'`, `--outcome`)                                                                                                                                                |
+| `bun run logs:tail`                | Live tail of the production Worker (`void project logs`)                                                                                                                                                                               |
+| `bun run client:check`             | The shared app-side client (`clients/`): Rust fmt, clippy, tests, and the TypeScript tests                                                                                                                                             |
+| `bun run scale:seed` / `measure`   | Fill a local D1 with 1M users and time the hot queries (`scale:indexes`, `scale:clean` removes it)                                                                                                                                     |
 
 ## Setup
 
 `bun run doctor` shows what is ready and the next step; `bun run setup <item>` walks through it (browser steps open in
-`REMY_ID_BROWSER`, Chrome by default via `mise.toml`), stores secrets in the vault (NodeWarden `Projects/remy-id`, or
-Sigillo `remy-id/production` once its tokens are in the keychain; [plans/secrets.md](../plans/secrets.md)), syncs them to
-the Worker, and verifies with a live probe. The same checklist, with the same remove and restore actions, is at
-`/admin/setup` and in the MCP tools `setup_status`, `setup_remove`, `setup_restore`.
+`REMY_ID_BROWSER`, Chrome by default via `mise.toml`), stores secrets in the target's secrets store, syncs them to the
+Worker, and verifies with a live probe. The same checklist, with the same remove and restore actions, is at
+`/admin/setup` and in the MCP tools `setup_status`, `setup_remove`, `setup_restore`; the Worker can't see which store a
+CLI run used, so those screens say "the secrets store" and name the one the instance file names.
+
+Questions are asked in the terminal on macOS, Linux and Windows alike: what is typed for a secret is hidden where the
+terminal can hide it, links open with the system's own opener (`REMY_ID_BROWSER=none` only prints them), and a copy
+to the clipboard is offered only on macOS. With no terminal, a question no flag answered stops the run and names the
+flag.
+
+**The secrets store** holds what Cloudflare can't give back (the Worker's secrets are write-only) and carries values
+from one setup step to the next. The instance file names its kind (`"secrets": {"store": "env"}`, the default), and
+`REMY_ID_VAULT=env|fnox|sigillo` picks another for one run:
+
+- **env**, for anyone running their own Remy ID: nothing to install. The target's values come from the shell's
+  environment, over `.remy-id/<target>.env` beside the instance file (0600, in a 0700 folder with a `.gitignore` of
+  `*`); a value in the shell wins, and a different one in the file is named in a warning. What the Setup CLI makes
+  or is given is written to that file. A value a remove takes away moves to `.remy-id/<target>.removed.env` until
+  `bun run secrets:restore` (`remy-id setup restore-secrets`) puts it back. The one value to keep safe is
+  `BETTER_AUTH_SECRET`: the walk says so and where it is, and `--show-secret` shows it once, only in a terminal. It
+  needs `CLOUDFLARE_API_TOKEN`; the account is `CLOUDFLARE_ACCOUNT_ID` when set, else the one that token can use
+  (asked of Cloudflare), or `--account <id>` when it can use several.
+- **fnox**, ours: NodeWarden through fnox profiles (`Projects/remy-id`, `Projects/remy-id-staging`, `Shared`), or
+  Sigillo (`remy-id/<target>`) automatically once its tokens are in this Mac's keychain
+  ([plans/secrets.md](../plans/secrets.md)). Removed items go to NodeWarden's Trash, or from Sigillo into the
+  keychain until `bun run secrets:restore`.
+- **sigillo**: Sigillo only, its tokens in the keychain.
 
 **MCP connector:** `bun run setup mcp` registers `remy-id-mcp` (staff only, with a consent screen) for the default
 scopes `setup:read setup:write setup:remove clients:read apps:read users:read audit:read keys:read`;
@@ -99,7 +131,7 @@ The connector sees only the tools its token's scopes unlock. Its redirect URIs i
 
 **Cloudflare Access:** `bun run setup access` puts Cloudflare Access in front of `/admin` and the staff procedures
 (plans/admin-access.md): staff prove their email with Cloudflare's one-time PIN before Remy ID's own sign-in, and the
-CLIs send the target's service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` in NodeWarden). It needs Zero
+CLIs send the target's service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` in the secrets store). It needs Zero
 Trust on the Cloudflare account and the Access permissions on the Shared token; it says which dashboard step is missing.
 Until it is set up the Worker's Access check is off. `-- --remove` takes it all away again, from the terminal only.
 
@@ -110,7 +142,8 @@ it to the Trash), and checks with Google that the redirect URI and the client se
 ## Staging
 
 A second Remy ID to prove changes on before production: Worker `remy-id-staging`, its own D1, KV, queues, rate-limit
-namespaces, Analytics Engine dataset, sending subdomain, secrets (NodeWarden `Projects/remy-id-staging`) and provider
+namespaces, Analytics Engine dataset, sending subdomain, secrets (NodeWarden `Projects/remy-id-staging`, or Sigillo
+`remy-id/staging`) and provider
 pieces, test sign-in on. Every name follows from "staging" (AGENTS.md, _the naming convention_), and every script takes
 `-- --target staging` (AGENTS.md, _Staging: deploy there first_).
 
@@ -123,7 +156,7 @@ bun run setup:selftest -- --from-nothing --target staging   # remove-all, then s
 ```
 
 Then sign in at `https://remy-id-staging.ubuntusoftware.net/sign-in` with an `ADMIN_EMAILS` address. Another
-environment is a name in `DEPLOY_TARGET_NAMES` (`src/lib/deploy-targets.ts`) plus its fnox profile in `fnox.toml`.
+environment is a name in the instance file's `environments` plus, with ours, its fnox profile in `fnox.toml`.
 
 ## For Remy Apps
 

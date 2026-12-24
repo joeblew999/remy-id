@@ -119,6 +119,8 @@ const SCRIPT_MAP: Readonly<Record<string, CliScript>> = {
   app: "setup-app",
   smoke: "check-live",
   selftest: "setup-selftest",
+  // Puts removed values back into the env store or Sigillo (`bun run secrets:restore`).
+  "restore-secrets": "secrets-restore",
 };
 
 function hasWorkerKey(onWorker: string, key: string): boolean {
@@ -679,7 +681,7 @@ async function walk(args: ReadonlyArray<string>) {
     say(
       `\nThe walk takes ${target.name} (${target.host}) from nothing to fully set up. Done steps are skipped.`,
     );
-    const typed = readLine(
+    const typed = await readLine(
       `     Type the target's name (${target.name}) to start it: `,
       false,
       `--target ${target.name}`,
@@ -696,6 +698,7 @@ async function walk(args: ReadonlyArray<string>) {
     admin: flagValue(args, "--admin"),
     choices,
     deleteEmptyWorker: args.includes("--delete-empty-worker"),
+    showSecret: args.includes("--show-secret"),
   });
 }
 
@@ -775,17 +778,25 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
+      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
     );
   }
   const target = cliSite().target;
-  const listed = tryWorkerSecretNames();
+  const listed = await tryWorkerSecretNames();
   if ("error" in listed) {
     // No Worker yet, or a half-created one: the checklist can't be read, so say what to do.
     const problem = workerProblem(await workerState());
     say(`\n=== Remy ID Setup & Drift Report — ${target.name} (${target.host}) ===`);
-    say(problem ?? `void secret list failed:\n${listed.error}`);
-    say(`\nNext action: ${walkCmd()} (takes ${target.name} from nothing to set up)`);
+    if (problem) {
+      say(problem);
+      say(`\nNext action: ${walkCmd()} (takes ${target.name} from nothing to set up)`);
+    } else {
+      // Not a missing Worker: the read itself failed (a refused token, the API down).
+      say(`Could not read the Worker's secret names:\n${listed.error}`);
+      say(
+        `\nNext action: check CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (the token needs the account's Workers permissions), then run ${targetCmd("bun run doctor")} again.`,
+      );
+    }
     process.exit(1);
   }
   const onWorker = listed.names;
@@ -808,7 +819,7 @@ async function main() {
   ).map((row) => (row.command ? { ...row, command: targetCmd(row.command) } : row));
 
   say(`\n=== Remy ID Setup & Drift Report — ${target.name} ===`);
-  say(`Vault folder: ${cliSite().vaultFolder}`);
+  say(`Secrets store: ${cliVault().place}`);
   say(`Web GUI:      ${remyIdOrigin()}/admin/setup\n`);
 
   for (const tier of SETUP_TIERS) {

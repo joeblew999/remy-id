@@ -2,7 +2,7 @@
 //   - CLI:  `bun run setup` / `bun run doctor` (cli/setup.ts)
 //   - Web:  /admin/setup, via the oRPC `setup.status` handler (src/app/router.ts)
 //   - MCP:  the `setup_status` tool (same oRPC handler)
-// Each side fills in status/detail from what it can observe (CLI: NodeWarden + Worker secret names +
+// Each side fills in status/detail from what it can observe (CLI: the secrets store + Worker secret names +
 // live probes; Worker: its own env + D1). Item ids, order, labels, tiers, group titles, status words,
 // fix commands, next-action choice and progress counting live ONLY here, so CLI and Web cannot drift.
 
@@ -31,9 +31,9 @@ export const EMAIL_OTP_DETAIL = {
   off: "Turned off: email sign-in codes are refused",
 } as const;
 
-/** Read-only drift check between NodeWarden and the Worker; only the CLI can see NodeWarden. */
+/** Read-only drift check between the secrets store and the Worker; only the CLI can see the store. */
 export const DOCTOR_COMMAND = "bun run doctor";
-/** Interactive hub that saves secrets to NodeWarden and syncs them to the Worker. */
+/** Interactive hub that saves secrets to the secrets store and syncs them to the Worker. */
 export const SETUP_COMMAND = "bun run setup";
 
 /**
@@ -41,7 +41,7 @@ export const SETUP_COMMAND = "bun run setup";
  * Removal undoes the provider side too (Google OAuth client, Apple Services ID and key, Turnstile
  * widget): see removalGuide() in src/lib/setup-providers.ts.
  * - "server": the Worker can do it itself (Web Remove button, `setup_remove` MCP tool, CLI);
- * - "terminal": it lives in Worker secrets + NodeWarden, which only an admin's terminal can change
+ * - "terminal": it lives in Worker secrets + the secrets store, which only an admin's terminal can change
  *   (`bun run setup <item> -- --remove`); Web and MCP hand that command to a person or agent;
  * - "none": not removable (no item uses it today; kept so the contract stays additive).
  */
@@ -52,7 +52,7 @@ export type SetupRemoveVia = (typeof SETUP_REMOVE_VIA)[number];
  * How a removed item is set up again (oRPC `setup.restore`, MCP `setup_restore`, Web "Turn back on"):
  * - "server": the Worker restores it itself (email codes back on); the CLI's `command` calls the
  *   same procedure through the signed client, so it works even when nobody can sign in;
- * - "terminal": it needs values saved in NodeWarden (Worker secrets, the MCP client secret), so
+ * - "terminal": it needs values saved in the secrets store (Worker secrets, the MCP client secret), so
  *   Web and MCP hand over the item's `command`.
  */
 export const SETUP_RESTORE_VIA = ["server", "terminal"] as const;
@@ -85,11 +85,11 @@ export const SETUP_ITEMS = [
     removeKeys: ["BETTER_AUTH_SECRET", "ADMIN_EMAILS"],
     removeLabel: "Remove",
     removeNote:
-      "Deletes BETTER_AUTH_SECRET and ADMIN_EMAILS from the Worker, and from NodeWarden unless you pass --keep-vault. Until they are back, the Worker refuses every request: sign-in, the admin pages, MCP and the signed CLI stop working. If you kept the vault copy (--keep-vault), run `bun run setup secrets -- --sync` to restore the same values; nothing else changes. Otherwise `bun run setup secrets` creates a new secret and asks for ADMIN_EMAILS. Everyone is signed out, and every signing key is expired first (they are encrypted with the old secret), so new tokens get a new key while /jwks keeps the old public keys for 30 days. OAuth clients keep working because their secrets are stored as hashes, so no app needs a new client secret.",
+      "Deletes BETTER_AUTH_SECRET and ADMIN_EMAILS from the Worker, and from the secrets store unless you pass --keep-vault. Until they are back, the Worker refuses every request: sign-in, the admin pages, MCP and the signed CLI stop working. If you kept the stored copy (--keep-vault), run `bun run setup secrets -- --sync` to restore the same values; nothing else changes. Otherwise `bun run setup secrets` creates a new secret and asks for ADMIN_EMAILS. Everyone is signed out, and every signing key is expired first (they are encrypted with the old secret), so new tokens get a new key while /jwks keeps the old public keys for 30 days. OAuth clients keep working because their secrets are stored as hashes, so no app needs a new client secret.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "If NodeWarden kept the values (--keep-vault), run `bun run setup secrets -- --sync`; nothing else changes. Otherwise run `bun run setup secrets`: a new secret signs everyone out and expires every signing key first. OAuth clients keep working.",
+      "If the secrets store kept the values (--keep-vault), run `bun run setup secrets -- --sync`; nothing else changes. Otherwise run `bun run setup secrets`: a new secret signs everyone out and expires every signing key first. OAuth clients keep working.",
   },
   {
     id: "turnstile",
@@ -101,11 +101,11 @@ export const SETUP_ITEMS = [
     removeKeys: ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"],
     removeLabel: "Remove",
     removeNote:
-      "Deletes the remy-id Turnstile widget in Cloudflare and removes both keys from the Worker and NodeWarden. Sign-in then works without the bot check.",
+      "Deletes the remy-id Turnstile widget in Cloudflare and removes both keys from the Worker and the secrets store. Sign-in then works without the bot check.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Its keys are kept in Worker secrets and NodeWarden, so it is set up again from a terminal: run `bun run setup turnstile`.",
+      "Its keys are kept in Worker secrets and the secrets store, so it is set up again from a terminal: run `bun run setup turnstile`.",
   },
   {
     id: "google",
@@ -117,11 +117,11 @@ export const SETUP_ITEMS = [
     removeKeys: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
     removeLabel: "Remove",
     removeNote:
-      "Deletes the OAuth client in Google Cloud (it can be restored for about 30 days), checks with Google that it is gone, then removes both values from the Worker and NodeWarden. The Google button disappears from /sign-in.",
+      "Deletes the OAuth client in Google Cloud (it can be restored for about 30 days), checks with Google that it is gone, then removes both values from the Worker and the secrets store. The Google button disappears from /sign-in.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Its client ID and secret are kept in Worker secrets and NodeWarden, so it is set up again from a terminal: run `bun run setup google`.",
+      "Its client ID and secret are kept in Worker secrets and the secrets store, so it is set up again from a terminal: run `bun run setup google`.",
   },
   {
     id: "apple",
@@ -133,11 +133,11 @@ export const SETUP_ITEMS = [
     removeKeys: ["APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"],
     removeLabel: "Remove",
     removeNote:
-      "Removes the Services ID and revokes the Sign in with Apple key in Apple Developer (the terminal waits until Apple refuses the Services ID), then removes the Services ID, Team ID, Key ID and key from the Worker and NodeWarden. The Apple button disappears, and so does Sign in with Apple in the apps; to remove each app, run `bun run setup app remove`.",
+      "Removes the Services ID and revokes the Sign in with Apple key in Apple Developer (the terminal waits until Apple refuses the Services ID), then removes the Services ID, Team ID, Key ID and key from the Worker and the secrets store. The Apple button disappears, and so does Sign in with Apple in the apps; to remove each app, run `bun run setup app remove`.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Its Services ID, Team ID, Key ID and .p8 key are kept in Worker secrets and NodeWarden, so it is set up again from a terminal: run `bun run setup apple`. If NodeWarden kept its copy, add `-- --sync` to put them back.",
+      "Its Services ID, Team ID, Key ID and .p8 key are kept in Worker secrets and the secrets store, so it is set up again from a terminal: run `bun run setup apple`. If the secrets store kept its copy, add `-- --sync` to put them back.",
   },
   {
     id: "mcp",
@@ -149,11 +149,11 @@ export const SETUP_ITEMS = [
     removeKeys: ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"],
     removeLabel: "Remove",
     removeNote:
-      "Deletes the MCP connector's OAuth client with its consents and tokens, so connected MCP clients are signed out. Removing it from the terminal also deletes its copy in NodeWarden.",
+      "Deletes the MCP connector's OAuth client with its consents and tokens, so connected MCP clients are signed out. Removing it from the terminal also deletes its copy in the secrets store.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Set it up again from a terminal with `bun run setup mcp`: it registers the client again and stores its new secret in NodeWarden.",
+      "Set it up again from a terminal with `bun run setup mcp`: it registers the client again and stores its new secret in the secrets store.",
   },
   {
     // Optional until proven on both targets (plans/admin-access.md), then required.
@@ -163,16 +163,16 @@ export const SETUP_ITEMS = [
     command: "bun run setup access",
     nextTitle: "Put Cloudflare Access in front of the staff pages (optional)",
     removeVia: "terminal",
-    // The Worker values (the check is off without them); the service token's NodeWarden copy goes too.
+    // The Worker values (the check is off without them); the service token's copy in the secrets store goes too.
     removeKeys: ["ACCESS_CLI_CLIENT_ID", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD"],
     optionalKeys: ["CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"],
     removeLabel: "Remove",
     removeNote:
-      "Takes ACCESS_AUD, ACCESS_TEAM_DOMAIN and ACCESS_CLI_CLIENT_ID off the Worker first, so it stops checking Access tokens, then deletes the Access application, its two policies and the CLI's service token in Cloudflare, and the token's copy in NodeWarden. The staff pages are then protected by Remy ID's own sign-in alone. Only a terminal can do this: the Worker holds no token that could change its own protection.",
+      "Takes ACCESS_AUD, ACCESS_TEAM_DOMAIN and ACCESS_CLI_CLIENT_ID off the Worker first, so it stops checking Access tokens, then deletes the Access application, its two policies and the CLI's service token in Cloudflare, and the token's copy in the secrets store. The staff pages are then protected by Remy ID's own sign-in alone. Only a terminal can do this: the Worker holds no token that could change its own protection.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Set it up again from a terminal with `bun run setup access`: it creates the Access application, its policies and a new service token, stores the token in NodeWarden, and puts the Access values on the Worker last.",
+      "Set it up again from a terminal with `bun run setup access`: it creates the Access application, its policies and a new service token, stores the token in the secrets store, and puts the Access values on the Worker last.",
   },
 ] as const satisfies ReadonlyArray<SetupItemSpec<string>>;
 
@@ -184,7 +184,7 @@ interface SetupItemSpec<Id extends string> {
   command: string | null;
   nextTitle: string | null;
   removeVia: SetupRemoveVia;
-  /** Worker secret / NodeWarden names the terminal removes (all needed for the item to work). */
+  /** Worker secret / secrets store names the terminal removes (all needed for the item to work). */
   removeKeys: ReadonlyArray<string>;
   /** Names the item may also have set (removed with it, but not needed to restore it). */
   optionalKeys?: ReadonlyArray<string>;

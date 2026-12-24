@@ -45,6 +45,7 @@ export const CLI_SCRIPTS = [
   "email-setup",
   "logs",
   "prove-exchange",
+  "secrets-restore",
   "setup",
   "setup-access",
   "setup-app",
@@ -142,6 +143,7 @@ const BINARY_FORMS: Readonly<Record<string, string>> = {
   "setup:apple": "setup apple",
   "setup:apple:open": "setup apple --open",
   "email:setup": "setup email",
+  "secrets:restore": "setup restore-secrets",
 };
 
 /**

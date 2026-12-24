@@ -5,7 +5,13 @@
 //
 //   remy-id                         help (so does --help, and `<command> --help`)
 //   remy-id --version               the version and the commit it was built from
-//   remy-id <command> [args] [--target <name>]
+//   remy-id init --domain <domain>  a starter remy-id.instance.json (cli/instance-init.ts)
+//   remy-id <command> [args] [--target <name>] [--instance <path>]
+//
+// The instance is the operator's own remy-id.instance.json, found at run time before anything reads
+// it (cli/instance-file.ts): `--instance`, REMY_ID_INSTANCE, the current folder or a parent, else a
+// checkout's. So this file imports nothing that reads the instance until it is found: the rest
+// loads once it is (loadCommands).
 //
 // A command goes through the target runner (cli/target.ts) exactly as its package.json script
 // does: `--target` picks the target, the shell's target values are dropped, and the target's
@@ -16,28 +22,32 @@
 //
 // Help and the version never reach a vault. Neither does a bare `setup`: it prints help, and the
 // walk refuses to start, before the runner, when no target was named and no terminal can ask.
-import {
-  COMMANDS,
-  commandHelp,
-  isCommandName,
-  isWalk,
-  mainHelp,
-  walkGate,
-} from "./remy-id-commands";
-import type { CommandName } from "./remy-id-commands";
+import { installInstance } from "./instance-file";
+import { COMMAND_NAMES, COMMAND_SUMMARIES, INIT_SUMMARY } from "./remy-id-names";
+import type { CommandName } from "./remy-id-names";
 import {
   BINARY_NAME,
   COMPILED,
   INTERNAL_COMMAND,
   checkoutProblem,
   checkoutRoot,
+  cliVersion,
   interactive,
   isCliScript,
   selfCommand,
   versionLine,
 } from "./runtime";
 import type { CliScript } from "./runtime";
-import { asksForHelp, pickTarget } from "./target-args";
+
+/** The modules that read the instance, loaded once it is found. */
+async function loadCommands() {
+  const [commands, args] = await Promise.all([
+    import("./remy-id-commands"),
+    import("./target-args"),
+  ]);
+  return { ...commands, asksForHelp: args.asksForHelp, pickTarget: args.pickTarget };
+}
+type Commands = Awaited<ReturnType<typeof loadCommands>>;
 
 /**
  * Each script, loaded and run in this process. Most run on import (top-level `await main()`); the
@@ -59,6 +69,9 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   },
   "prove-exchange": async () => {
     await import("./prove-exchange");
+  },
+  "secrets-restore": async () => {
+    await import("./secrets-restore");
   },
   setup: async () => {
     await import("./setup");
@@ -102,13 +115,13 @@ async function runScript(script: string | undefined, args: ReadonlyArray<string>
 }
 
 /** `<command> --help`: printed here, without the runner (no vault, no secret). */
-async function printHelp(name: CommandName, args: ReadonlyArray<string>) {
+async function printHelp(c: Commands, name: CommandName, args: ReadonlyArray<string>) {
   if (name !== "admin") {
-    out(commandHelp(name));
+    out(c.commandHelp(name));
     return;
   }
   // The admin CLI's help is its capability table, for the target --target names (no secret).
-  const pick = pickTarget(args);
+  const pick = c.pickTarget(args);
   if ("error" in pick) {
     fail(pick.error);
   }
@@ -120,20 +133,20 @@ async function printHelp(name: CommandName, args: ReadonlyArray<string>) {
 }
 
 /** Refuses what can't run before anything reaches a vault: no checkout, or a walk nobody named. */
-function preflight(name: CommandName, args: ReadonlyArray<string>) {
-  const spec = COMMANDS[name];
+function preflight(c: Commands, name: CommandName, args: ReadonlyArray<string>) {
+  const spec = c.COMMANDS[name];
   if (spec.checkout && !checkoutRoot()) {
     fail(checkoutProblem(spec.checkout));
   }
   if (name === "setup") {
-    const pick = pickTarget(args);
+    const pick = c.pickTarget(args);
     if ("error" in pick) {
       fail(pick.error);
     }
-    if (isWalk(pick.rest)) {
-      const gate = walkGate(pick.rest, pick.explicit, interactive(), pick.target.name);
+    if (c.isWalk(pick.rest)) {
+      const gate = c.walkGate(pick.rest, pick.explicit, interactive(), pick.target.name);
       if (gate.kind === "help") {
-        out(commandHelp("setup"));
+        out(c.commandHelp("setup"));
         process.exit(0);
       }
       if (gate.kind === "refuse") {
@@ -143,34 +156,76 @@ function preflight(name: CommandName, args: ReadonlyArray<string>) {
   }
 }
 
+/**
+ * Help with no instance found: the commands, and exactly how to make an instance file (the help
+ * that names environments needs one).
+ */
+function helpWithoutInstance(missing: string): string {
+  const width = Math.max(...[...COMMAND_NAMES, "init"].map((name) => name.length));
+  return [
+    `Remy ID ${cliVersion()}: set up, check and run a Remy ID identity provider.`,
+    "",
+    `Usage: ${BINARY_NAME} <command> [options] [--target <name>] [--instance <path>]`,
+    "",
+    "Commands:",
+    `  ${"init".padEnd(width)}  ${INIT_SUMMARY}`,
+    ...COMMAND_NAMES.map((name) => `  ${name.padEnd(width)}  ${COMMAND_SUMMARIES[name]}`),
+    "",
+    missing,
+  ].join("\n");
+}
+
 async function main() {
-  const [first, ...rest] = process.argv.slice(2);
-  if (first === INTERNAL_COMMAND) {
-    await runScript(rest[0], rest.slice(1));
-    return;
-  }
-  if (first === undefined || first === "help" || first === "--help" || first === "-h") {
-    out(mainHelp());
-    return;
-  }
+  const [first, ...given] = process.argv.slice(2);
   if (first === "--version" || first === "-v" || first === "version") {
     out(versionLine());
     return;
   }
-  if (!isCommandName(first)) {
-    process.stderr.write(`${mainHelp()}\n`);
+  if (first === "init") {
+    const { initMain } = await import("./instance-init");
+    process.exit(await initMain(given));
+  }
+  // The instance, before any module reads it (cli/instance-file.ts).
+  const installed = installInstance(given);
+  if ("error" in installed) {
+    fail(installed.error);
+  }
+  const bare = first === undefined || first === "help" || first === "--help" || first === "-h";
+  if ("missing" in installed) {
+    if (bare || given.includes("--help") || given.includes("-h")) {
+      out(helpWithoutInstance(installed.missing));
+      return;
+    }
+    if (first !== INTERNAL_COMMAND && !(COMMAND_NAMES as ReadonlyArray<string>).includes(first)) {
+      process.stderr.write(`${helpWithoutInstance(installed.missing)}\n`);
+      fail(`Unknown command: ${first}.`);
+    }
+    fail(installed.missing);
+  }
+  const rest = installed.rest;
+  if (first === INTERNAL_COMMAND) {
+    await runScript(rest[0], rest.slice(1));
+    return;
+  }
+  const c = await loadCommands();
+  if (bare) {
+    out(c.mainHelp());
+    return;
+  }
+  if (!c.isCommandName(first)) {
+    process.stderr.write(`${c.mainHelp()}\n`);
     fail(`Unknown command: ${first}. Run ${COMPILED ? BINARY_NAME : "bun cli/remy-id.ts"} --help.`);
   }
-  if (asksForHelp(rest)) {
-    await printHelp(first, rest);
+  if (c.asksForHelp(rest)) {
+    await printHelp(c, first, rest);
     return;
   }
   if (rest.includes("--version")) {
     out(versionLine());
     return;
   }
-  preflight(first, rest);
-  const spec = COMMANDS[first];
+  preflight(c, first, rest);
+  const spec = c.COMMANDS[first];
   // The target runner, as package.json's scripts use it (cli/target.ts).
   const { runTarget } = await import("./target");
   const code = await runTarget([

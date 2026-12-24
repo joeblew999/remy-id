@@ -83,7 +83,7 @@ function printSummaryUrls() {
   say("");
 }
 
-function runCopyOnlyUrisWizard() {
+async function runCopyOnlyUrisWizard() {
   say("\n=== Remy ID — Sign in with Apple URLs ===");
   openUrl(
     "https://developer.apple.com/account/resources/identifiers/list/serviceId",
@@ -92,18 +92,18 @@ function runCopyOnlyUrisWizard() {
   printSummaryUrls();
   for (const domain of DOMAINS) {
     copyValue(domain, "Domain");
-    waitEnter("     Paste in Apple Developer, then press Enter... ");
+    await waitEnter("     Paste in Apple Developer, then press Enter... ");
   }
   for (const uri of REDIRECT_URIS) {
     copyValue(uri, "Return URL");
-    waitEnter("     Paste in Apple Developer, then press Enter... ");
+    await waitEnter("     Paste in Apple Developer, then press Enter... ");
   }
   say("\nClick Save & Continue in Apple Developer.");
 }
 
-function promptRequired(label: string): string {
+async function promptRequired(label: string): Promise<string> {
   while (true) {
-    const val = readLine(label, false);
+    const val = await readLine(label, false);
     if (val) {
       return val;
     }
@@ -112,17 +112,17 @@ function promptRequired(label: string): string {
 }
 
 /** Walks one console step: open its page, then copy each field to the clipboard in turn. */
-function walkBrowserStep(step: GuideStep) {
+async function walkBrowserStep(step: GuideStep) {
   if (step.actionUrl && step.actionLabel) {
     openUrl(step.actionUrl, step.actionLabel);
   }
   if (step.fields.length === 0) {
-    waitEnter("     Done? Press Enter... ");
+    await waitEnter("     Done? Press Enter... ");
     return;
   }
   for (const field of step.fields) {
     copyValue(field.value, field.label);
-    waitEnter("     Paste it, then press Enter... ");
+    await waitEnter("     Paste it, then press Enter... ");
   }
 }
 
@@ -159,10 +159,10 @@ async function promptImport() {
   while (true) {
     const result = await prepareAppleImport(
       {
-        teamId: promptRequired("     Apple Team ID (10 characters, Membership details): "),
-        keyId: promptRequired("     Key ID (10 characters, from AuthKey_<KEY_ID>.p8): "),
-        p8Path: promptRequired("     Path to the downloaded AuthKey_<KEY_ID>.p8: "),
-        servicesId: promptRequired("     Services ID identifier (not the App ID): "),
+        teamId: await promptRequired("     Apple Team ID (10 characters, Membership details): "),
+        keyId: await promptRequired("     Key ID (10 characters, from AuthKey_<KEY_ID>.p8): "),
+        p8Path: await promptRequired("     Path to the downloaded AuthKey_<KEY_ID>.p8: "),
+        servicesId: await promptRequired("     Services ID identifier (not the App ID): "),
       },
       FILES,
     );
@@ -229,7 +229,7 @@ async function runWizard(onWorker: string) {
       const accepted = await probe(imported.settings);
       if (
         !accepted &&
-        readLine("     Store these values anyway? [y/N]: ", false).toLowerCase() !== "y"
+        (await readLine("     Store these values anyway? [y/N]: ", false)).toLowerCase() !== "y"
       ) {
         stop("Nothing stored. Fix the step Apple refused and run this again.");
       }
@@ -240,7 +240,7 @@ async function runWizard(onWorker: string) {
       );
       return;
     }
-    walkBrowserStep(step);
+    await walkBrowserStep(step);
   }
   stop("Apple guide has no save step.");
 }
@@ -304,7 +304,7 @@ async function main() {
   const argv = new Set(process.argv.slice(2));
   const flag = (name: string) => argv.has(name);
   if (flag("--open") || flag("--uris")) {
-    runCopyOnlyUrisWizard();
+    await runCopyOnlyUrisWizard();
     return;
   }
   const onWorker = await requireWorkerSecretNames();

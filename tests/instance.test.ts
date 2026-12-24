@@ -13,7 +13,12 @@ import { AUTH_LIMITERS } from "../src/lib/auth-rate-limits";
 import { DEPLOY_TARGETS, deriveTarget, targetRateLimits } from "../src/lib/deploy-targets";
 import { INSTANCE, parseInstance } from "../src/lib/instance";
 import { instanceStateFile } from "../src/lib/instance-state";
-import { REMY_ID_PRIVACY_URL, remyIdSite } from "../src/lib/setup-spec";
+import {
+  REMY_ID_PRIVACY_URL,
+  claudeCodeCommand,
+  remyIdSite,
+  secretsStoreFacts,
+} from "../src/lib/setup-spec";
 import { ACME, ACME_PRODUCTION, ACME_STAGING, ODD, ODD_LIVE, ODD_PRODUCTION } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -51,6 +56,8 @@ describe("our instance: every derived name is the live one (a fork puts its own 
       ],
       workersDevSubdomain: "gedw99",
       secretsOrigin: "https://secrets.ubuntusoftware.net",
+      // Ours stays on fnox (NodeWarden, or Sigillo when this Mac's keychain holds its tokens).
+      secretsStore: "fnox",
       privacyUrl: "https://ubuntusoftware.net/privacy-policy",
       senderName: "remy-id",
     });
@@ -123,6 +130,16 @@ describe("our instance: every derived name is the live one (a fork puts its own 
     ]);
     expect(staging.mcpUrl).toBe("https://remy-id-staging.ubuntusoftware.net/api/mcp");
     expect(staging.mcpClaudeCodeCommand).toContain("fnox -P staging exec");
+    // Staff read where each target's secrets live; the Worker can't see which store a run used.
+    expect(production.secretsStore).toEqual({
+      kind: "fnox",
+      label: "NodeWarden (through fnox)",
+      place:
+        "Projects/remy-id, or Sigillo remy-id/production when this Mac's keychain holds its tokens",
+    });
+    expect(staging.secretsStore.place).toMatch(
+      /^Projects\/remy-id-staging, or Sigillo remy-id\/staging /,
+    );
     // Production sends from its own sending subdomain; never id.ubuntusoftware.net, another
     // identity provider's.
     expect(production.target.sender).not.toContain("@id.ubuntusoftware.net");
@@ -146,6 +163,32 @@ describe("our instance: every derived name is the live one (a fork puts its own 
 });
 
 describe("another instance derives every name from its own settings", () => {
+  it("names its secrets store and the place each target's secrets live in it", () => {
+    expect(secretsStoreFacts(ACME_STAGING, "env", null)).toEqual({
+      kind: "env",
+      label: "the env store",
+      place: ".remy-id/staging.env",
+    });
+    expect(secretsStoreFacts(ACME_STAGING, "sigillo", "https://secrets.example.com")).toEqual({
+      kind: "sigillo",
+      label: "Sigillo",
+      place: "acme-id/staging",
+    });
+    expect(secretsStoreFacts(ACME_STAGING, "fnox", null)).toEqual({
+      kind: "fnox",
+      label: "NodeWarden (through fnox)",
+      place: "Projects/acme-id-staging",
+    });
+  });
+
+  it("connects Claude Code under fnox only on a fnox instance", () => {
+    const bare =
+      "claude mcp add --transport http --client-id remy-id-mcp --client-secret --callback-port 33418 acme-id-staging https://acme-id-staging.id.example.com/api/mcp";
+    expect(claudeCodeCommand(ACME_STAGING, "env")).toBe(bare);
+    expect(claudeCodeCommand(ACME_STAGING, "sigillo")).toBe(bare);
+    expect(claudeCodeCommand(ACME_STAGING, "fnox")).toBe(`fnox -P staging exec -- ${bare}`);
+  });
+
   it("another domain in a parent zone, its own service, workers.dev subdomain and sender", () => {
     expect(ACME_PRODUCTION).toEqual({
       name: "production",
@@ -220,10 +263,14 @@ describe("the settings file is checked", () => {
       secretsOrigin: null,
       privacyUrl: null,
       senderName: "acme-id",
+      // A stranger's instance keeps its secrets in the env store unless it names another.
+      secretsStore: "env",
     });
   });
 
   it("refuses what would make a broken or ambiguous instance, naming the field", () => {
+    expect(problem({ ...base, secrets: { store: "bitwarden" } })).toContain("secrets");
+    expect(problem({ ...base, secrets: { store: "sigillo" } })).toContain("secretsOrigin");
     expect(problem({ ...base, zone: "other.com" })).toContain("zone");
     expect(problem({ ...base, domain: "Example.COM" })).toContain("domain");
     expect(problem({ ...base, service: "Acme ID" })).toContain("service");

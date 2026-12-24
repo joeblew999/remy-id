@@ -62,7 +62,7 @@ export { MCP_CLIENT_DETAIL } from "./setup-spec";
  * Deletes the MCP client and everything hanging off it (consents, tokens, staff-only policy), so
  * connected MCP clients are signed out. Returns false when there was nothing to delete.
  * Same deletion as `clients.delete` (src/lib/clients.ts `deleteClient`), without its safeguards:
- * setup owns this client, and `bun run setup mcp -- --remove` also clears its NodeWarden copy.
+ * setup owns this client, and `bun run setup mcp -- --remove` also clears its copy in the secrets store.
  */
 export async function deleteMcpClient(
   actorEmail: string,

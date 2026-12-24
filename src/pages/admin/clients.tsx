@@ -174,7 +174,8 @@ function SecretBox({
         <div className="min-w-0">
           <p className="text-sm font-medium break-all">Client secret for {clientId}</p>
           <p className="text-xs text-muted-foreground">
-            This secret is shown only once. Store it now in NodeWarden or as a Worker secret.
+            This secret is shown only once. Store it now in your secrets store or as a Worker
+            secret.
           </p>
         </div>
         <button

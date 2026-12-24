@@ -20,15 +20,9 @@ import {
   readIdpHint,
   readLoginHint,
 } from "../lib/sign-in-hints";
+import type { SignInError } from "../lib/sign-in-errors";
 import { cn } from "../lib/utils";
 import type { Props } from "./sign-in.server";
-
-const KNOWN_APPS: Record<string, string> = {
-  "remy-workforce": "Remy Workforce",
-  "remy-remotion": "Remy Remotion",
-  "remy-social": "Remy Social",
-  "remy-sport": "Remy Sport",
-};
 
 interface TurnstileApi {
   render(
@@ -52,21 +46,6 @@ declare global {
   interface Window {
     turnstile?: TurnstileApi;
   }
-}
-
-/** The app the OAuth request is for (its client_id), by name when it is one of Remy's. */
-function readAppName(search: string): string | null {
-  const clientId = new URLSearchParams(search).get("client_id")?.trim();
-  if (!clientId) {
-    return null;
-  }
-  return KNOWN_APPS[clientId] ?? clientId;
-}
-
-/** Plain words for ?error=<code> when Google/Apple (or Better Auth) sends someone back here. */
-function readSocialError(search: string): string | null {
-  const code = new URLSearchParams(search).get("error");
-  return code ? socialErrorMessage(code) : null;
 }
 
 function loadTurnstileScript(): Promise<void> {
@@ -93,18 +72,27 @@ function loadTurnstileScript(): Promise<void> {
   });
 }
 
-/** Plain words for the error codes social sign-in can come back with. */
-function socialErrorMessage(code: string): string {
-  if (code === "access_denied") {
-    return m.sign_in_cancelled();
+/**
+ * Plain words for the `?error=` Google or Apple (or Better Auth) sent the person back with, as the
+ * loader sorted it (src/lib/sign-in-errors.ts). A failure's reference is shown after these words.
+ */
+function socialErrorMessage(error: SignInError): string {
+  switch (error.kind) {
+    case "cancelled":
+      return m.sign_in_cancelled();
+    case "disabled":
+      return m.account_disabled();
+    case "restart":
+      return m.sign_in_restart();
+    case "no_email":
+      return m.sign_in_no_email();
+    case "unverified":
+      return m.sign_in_email_unverified();
+    case "not_linked":
+      return m.sign_in_not_linked();
+    case "failed":
+      return m.sign_in_failed();
   }
-  if (code === "account_disabled") {
-    return m.account_disabled();
-  }
-  if (code === "state_mismatch" || code === "please_restart_the_process") {
-    return m.sign_in_restart();
-  }
-  return m.sign_in_incomplete({ reason: code.replaceAll("_", " ") });
 }
 
 /**
@@ -117,9 +105,10 @@ function sendWasDelayed(data: unknown): boolean {
 
 const PROVIDER_NAME = { google: "Google", apple: "Apple" } as const;
 
-export default function SignInPage({ config }: Props) {
+export default function SignInPage({ config, appName, signInError }: Props) {
   // The OAuth request's query, from the router: the same on the server and in the browser, so the
-  // app's name and hints are in the first HTML.
+  // app's hints are in the first HTML. The app's name (`appName`, its registered client_name, for
+  // a request Better Auth signed) and the meaning of a provider's `?error=` come from the loader.
   const search = useRouter().url.search;
   const [step, setStep] = useState<"email" | "code">("email");
   // What the person typed; until then the app's login_hint (N3), so the address is filled in.
@@ -132,16 +121,16 @@ export default function SignInPage({ config }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<string | null>(null);
   // Coming back from Google/Apple with ?error=<code>: shown until the person does something else
-  // (every action sets or clears the error). Read from the URL, so no effect is needed.
-  const socialError = readSocialError(search);
+  // (every action sets or clears the error). From the loader, so no effect is needed.
   const [socialErrorSeen, setSocialErrorSeen] = useState(false);
-  const error = errorState ?? (socialErrorSeen ? null : socialError);
+  const socialError = errorState === null && !socialErrorSeen ? signInError : null;
+  const error = errorState ?? (socialError ? socialErrorMessage(socialError) : null);
+  // An unknown code's reference, for staff to find it (src/pages/sign-in.server.ts).
+  const errorReference = socialError?.kind === "failed" ? socialError.reference : null;
   function setError(message: string | null) {
     setSocialErrorSeen(true);
     setErrorState(message);
   }
-  // The OAuth request's client_id (from the URL).
-  const appName = readAppName(search);
   // The ways in (oRPC `public.config`, from the loader): email codes unless an admin turned them off.
   const turnstileSiteKey = config.turnstileSiteKey ?? null;
   const googleEnabled = Boolean(config.googleEnabled);
@@ -365,6 +354,7 @@ export default function SignInPage({ config }: Props) {
   // Each message split around its value, so the value can be bold in any word order.
   const codeSentTo = around((value) => m.code_sent_to({ email: value }));
   const continueTo = around((value) => m.continue_to_app({ app: value }));
+  const referenceLine = around((value) => m.error_reference({ reference: value }));
   const inputClass =
     "h-10 w-full rounded-md border border-input bg-background px-3 text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 sm:text-sm";
   const textButtonClass =
@@ -431,6 +421,16 @@ export default function SignInPage({ config }: Props) {
           className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
         >
           {error}
+          {errorReference ? (
+            <>
+              {" "}
+              {referenceLine[0]}
+              <bdi dir="ltr" className="font-mono text-xs break-all">
+                {errorReference}
+              </bdi>
+              {referenceLine[1]}
+            </>
+          ) : null}
         </p>
       ) : null}
 

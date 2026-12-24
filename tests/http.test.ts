@@ -336,13 +336,13 @@ describe("pages arrive filled in (loaders call the router in-process, src/app/pa
     expect(html).toMatch(/<a [^>]*href="\/account"/);
   });
 
-  it("/sign-in has its ways in (public.config) and the app's name in its first HTML", async () => {
+  it("/sign-in has its ways in (public.config) in its first HTML", async () => {
+    // The app's registered name for a signed request: tests/public-screens.test.ts.
     const page = await app.fetch(at("/sign-in?client_id=remy-sport"), { redirect: "manual" });
     expect(page.status, errorLogs()).toBe(200);
     const html = await page.text();
     // Google is configured for this Worker (vars above).
     expect(html).toContain("Continue with Google");
-    expect(html).toContain("Remy Sport");
   });
 
   it("/consent has the app, its scopes and who is signed in, in its first HTML", async () => {
@@ -353,7 +353,8 @@ describe("pages arrive filled in (loaders call the router in-process, src/app/pa
     });
     expect(page.status, errorLogs()).toBe(200);
     const html = await page.text();
-    expect(html).toContain("remy-unknown-app");
+    // No app is registered as remy-unknown-app, so the page names none (tests/public-screens.test.ts).
+    expect(html).toContain("Allow this Remy app to use your Remy ID account?");
     expect(html).toContain("consenting@remy-id.test");
   });
 });

@@ -49,12 +49,12 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 1. Public screens a stranger's people see (no decision needed)
 
-- [ ] The app's name from its registered `client_name` on `/sign-in` (as `/consent` does), not the hard-coded
+- [x] The app's name from its registered `client_name` on `/sign-in` (as `/consent` does), not the hard-coded
       `KNOWN_APPS` lists in `src/pages/sign-in.tsx` and `src/pages/consent.tsx`.
-- [ ] `_not-found` and `_error` pages in the layout, translated, with a way back; the staff-only 403 as a page, not
+- [x] `_not-found` and `_error` pages in the layout, translated, with a way back; the staff-only 403 as a page, not
       plain text naming `ADMIN_EMAILS`.
-- [ ] A title per page (`titleTemplate` and a translated `head()` title), not "remy-id" on every tab.
-- [ ] Readable sign-in errors: known codes mapped to sentences, a reference for the rest.
+- [x] A title per page (`titleTemplate` and a translated `head()` title), not "remy-id" on every tab.
+- [x] Readable sign-in errors: known codes mapped to sentences, a reference for the rest.
 
 ### 2. Settings, not our constants
 

@@ -6,13 +6,6 @@ import { consentText } from "../lib/consent-text";
 import { around, m, serverOr } from "../lib/i18n";
 import type { Props } from "./consent.server";
 
-const KNOWN_APPS: Record<string, string> = {
-  "remy-workforce": "Remy Workforce",
-  "remy-remotion": "Remy Remotion",
-  "remy-social": "Remy Social",
-  "remy-sport": "Remy Sport",
-};
-
 const DEFAULT_SCOPES = ["openid", "profile", "email"];
 
 /** Only http(s) URLs from client metadata are shown; anything else is dropped. */
@@ -28,7 +21,7 @@ function safeUrl(uri: string | undefined): URL | null {
   }
 }
 
-export default function ConsentPage({ clientId, scope: rawScope, client, accountEmail }: Props) {
+export default function ConsentPage({ appName, scope: rawScope, client, accountEmail }: Props) {
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,8 +33,6 @@ export default function ConsentPage({ clientId, scope: rawScope, client, account
     return parsed.length > 0 ? parsed : DEFAULT_SCOPES;
   }, [rawScope]);
 
-  const appName =
-    client?.client_name?.trim() || (clientId ? (KNOWN_APPS[clientId] ?? clientId) : null);
   // Each message split around its value, so the value keeps its own direction in any word order.
   const title = around((value) => m.consent_title({ app: value }));
   const signedInAs = around((value) => m.signed_in_as({ email: value }));

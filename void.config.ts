@@ -34,7 +34,10 @@ export default defineConfig({
     },
   },
   head: {
-    title: "remy-id",
+    // Each page's head() names it (translated on the public pages, English on staff pages); the
+    // tab reads "<page> · Remy ID", and "Remy ID" alone where a page names nothing.
+    title: "Remy ID",
+    titleTemplate: "%s · Remy ID",
     htmlAttrs: { lang: "en", "data-theme": "light" },
     meta: [
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },

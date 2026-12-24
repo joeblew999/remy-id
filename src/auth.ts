@@ -210,6 +210,11 @@ export default defineAuth(({ defaults, env, origin }) => {
     // this hook and, without one, let any signed-in session create, read, change and delete
     // clients; they are also off in `disabledPaths`. Remy ID writes clients itself (src/lib/clients.ts).
     clientPrivileges: () => false,
+    // /sign-in names the app from its registered client_name before anyone is signed in
+    // (src/pages/sign-in.server.ts), through this endpoint called server side: it answers only for
+    // an OAuth request Better Auth signed, for that request's own client. Over HTTP it stays off
+    // (`disabledPaths`).
+    allowPublicClientPrelogin: true,
     // OIDC scopes for every app, plus the Remy ID scopes an MCP token may carry (src/lib/scopes.ts);
     // a client only gets the ones it is registered for. Discovery advertises the OIDC ones only:
     // /api/mcp's own metadata says which Remy ID scopes the connector can ask for.
@@ -648,7 +653,7 @@ export default defineAuth(({ defaults, env, origin }) => {
       "/unlink-account",
       // The oauth-provider's client and consent management (tests/oauth-client-endpoints.test.ts):
       // apps are registered through `clients.register` and managed on /account (`account.apps.*`).
-      // The consent page reads the app's public fields server side; /oauth2/consent and
+      // The sign-in and consent pages read the app's public fields server side; /oauth2/consent and
       // /oauth2/continue stay for the sign-in flow.
       "/oauth2/create-client",
       "/oauth2/get-client",

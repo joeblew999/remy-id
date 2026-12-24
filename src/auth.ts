@@ -205,6 +205,11 @@ export default defineAuth(({ defaults, env, origin }) => {
   const provider = oauthProvider({
     loginPage: "/sign-in",
     consentPage: "/consent",
+    // Apps are registered only through the contract (`clients.register`: staff, the redirect rules,
+    // the audit door) and people manage theirs on /account. The plugin's own client endpoints ask
+    // this hook and, without one, let any signed-in session create, read, change and delete
+    // clients; they are also off in `disabledPaths`. Remy ID writes clients itself (src/lib/clients.ts).
+    clientPrivileges: () => false,
     // OIDC scopes for every app, plus the Remy ID scopes an MCP token may carry (src/lib/scopes.ts);
     // a client only gets the ones it is registered for. Discovery advertises the OIDC ones only:
     // /api/mcp's own metadata says which Remy ID scopes the connector can ask for.
@@ -641,6 +646,22 @@ export default defineAuth(({ defaults, env, origin }) => {
       // callback (/callback/<provider>) stays.
       "/link-social",
       "/unlink-account",
+      // The oauth-provider's client and consent management (tests/oauth-client-endpoints.test.ts):
+      // apps are registered through `clients.register` and managed on /account (`account.apps.*`).
+      // The consent page reads the app's public fields server side; /oauth2/consent and
+      // /oauth2/continue stay for the sign-in flow.
+      "/oauth2/create-client",
+      "/oauth2/get-client",
+      "/oauth2/get-clients",
+      "/oauth2/update-client",
+      "/oauth2/client/rotate-secret",
+      "/oauth2/delete-client",
+      "/oauth2/get-consent",
+      "/oauth2/get-consents",
+      "/oauth2/update-consent",
+      "/oauth2/delete-consent",
+      "/oauth2/public-client",
+      "/oauth2/public-client-prelogin",
     ],
     plugins: [
       emailOTP({

@@ -119,6 +119,20 @@ if (updateUserRes.status !== 404) {
 }
 say("OK /api/auth/update-user closed (404)");
 
+// Apps are registered through clients.register only: Better Auth's own client endpoints are closed
+// (open, they let any signed-in session make an OAuth client of its own).
+for (const path of ["/api/auth/oauth2/create-client", "/api/auth/oauth2/get-clients"]) {
+  const res = await fetch(`${base}${path}`, {
+    method: path.endsWith("create-client") ? "POST" : "GET",
+    headers: { "content-type": "application/json", origin: base },
+    body: path.endsWith("create-client") ? "{}" : undefined,
+  });
+  if (res.status !== 404) {
+    throw new Error(`${path} must be closed (404), got ${res.status}`);
+  }
+}
+say("OK Better Auth's client endpoints closed (404)");
+
 // Cloudflare Access: is it in front of the staff paths, and does this run hold the service token?
 const serviceToken = accessHeaders(base);
 const behindAccess = isDeployedTarget(base) && (await askEdge(`${base}/admin`)) === "access";

@@ -51,6 +51,8 @@ Rule kinds: **anonymous** (anyone; fuller answer if the caller holds a scope), *
 | clients.list                                                      | clients:read                          | read                       | clients_list (default)              |
 | clients.register / clients.update                                 | clients:write                         | write                      | never                               |
 | clients.delete                                                    | clients:delete                        | destructive                | clients_delete (opt-in)             |
+| clients.credentials.list                                          | clients:read                          | read                       | clients_credentials_list (default)  |
+| clients.credentials.issue / clients.credentials.revoke            | clients:write                         | write                      | never                               |
 | users.list                                                        | users:read                            | read                       | users_list (default)                |
 | users.revokeSessions                                              | users:revoke                          | destructive                | never                               |
 | users.disable / users.enable                                      | users:disable                         | destructive                | never                               |
@@ -70,6 +72,7 @@ New procedures get a scope here the same way (the identity lifecycle ones above 
 | Browser session, staff (ADMIN_EMAILS)          | account:* + all admin scopes                                        |
 | Signed CLI (oRPC HMAC with BETTER_AUTH_SECRET) | all admin scopes                                                    |
 | Legacy HMAC (only `POST /api/clients`)         | clients:write only                                                  |
+| Registration credential (`POST /api/clients`)  | clients:write, for `clients.register` of its one client only        |
 | MCP token for `remy-id-mcp`, user is staff     | token scopes ∩ bearer scopes (7 defaults + opt-in `clients:delete`) |
 
 `oauthProvider.scopes` = OIDC scopes + the 8 bearer scopes only; "never" and self scopes are not OAuth scopes.

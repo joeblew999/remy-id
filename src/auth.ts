@@ -1,5 +1,6 @@
 // Minimal Better Auth OAuth 2.1 / OIDC identity provider through Void (`defineAuth`).
-// Identity + coarse internal `staff` claim (from ADMIN_EMAILS).
+// Identity + coarse internal `staff` claim (from ADMIN_EMAILS), for first-party clients only
+// (src/lib/staff-claim.ts).
 // Every Remy app keeps its own domain permissions (`remy-sport` keeps ReBAC; `remy-workforce` keeps roles).
 import { oauthProvider } from "@better-auth/oauth-provider";
 import type { BetterAuthOptions } from "better-auth";
@@ -7,7 +8,7 @@ import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "bette
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
-import { isAdminEmail, isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin";
+import { isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin";
 import { AUDIT_ACTIONS } from "./lib/admin-catalog";
 import {
   appleAudiences,
@@ -21,12 +22,15 @@ import type { RemyIdEnv } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
 import { assertAuthSecret } from "./lib/auth-secret";
 import { databaseIndexes } from "./lib/db-indexes-plugin";
+import { honestDiscovery } from "./lib/discovery-plugin";
+import { TOKEN_ENDPOINT_AUTH_METHODS } from "./lib/discovery-spec";
 import { SIGNING_JWKS, signingKeyring } from "./lib/jwt-keyring";
 import { countRefusal, grantKindOf, oauthClientOf, reasonOf, recordMetric } from "./lib/metrics";
 import { authRequestLocale } from "./lib/locale";
 import { requestPlace, sessionPlaceHook } from "./lib/place";
 import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
 import { APPLE_TRUSTED_ORIGIN, REMY_ID_MCP_CLIENT_NAME, readStringProp } from "./lib/setup-spec";
+import { staffClaim, staffClaimFor, tokenClientId } from "./lib/staff-claim";
 import { enforceStaffOnlyClients } from "./lib/staff-gate";
 import { TEST_SIGN_IN_CODE, enforceTestSignIn, isTestIdentity } from "./lib/test-sign-in";
 import { isAccountDisabledRefusal } from "./lib/account-disabled";
@@ -43,14 +47,6 @@ import { m } from "./paraglide/messages.js";
 export const CODE_MINUTES = 10;
 /** How long a just-rotated refresh token still gets the same answer (oauthProvider below). */
 export const REFRESH_REUSE_SECONDS = 30;
-
-async function staffClaimsFor(
-  email: string | null | undefined,
-  env: RemyIdEnv | undefined,
-): Promise<{ staff: boolean }> {
-  const staff = await isAdminEmail(email, env);
-  return { staff };
-}
 
 /**
  * Cloudflare's siteverify, plus the hostname check its docs ask for: a token solved on another
@@ -247,20 +243,19 @@ export default defineAuth(({ defaults, env, origin }) => {
     // DPoP key), new tokens are not minted. Any other reuse still ends the whole token family.
     // Costs one more write per refresh (the encrypted answer, kept on the rotated row).
     refreshTokenReuseInterval: REFRESH_REUSE_SECONDS,
-    // `staff`, plus the standard `locale` claim (the person's language, BCP 47) with the profile
-    // scope: in the id_token and at userinfo (plans/languages.md).
-    customIdTokenClaims: async ({ user, scopes }) => ({
-      ...(await staffClaimsFor(user.email, remyEnv)),
-      ...localeClaim(user, scopes),
-    }),
-    customUserInfoClaims: async ({ user, scopes }) => ({
-      ...(await staffClaimsFor(user.email, remyEnv)),
+    // The standard `locale` claim (the person's language, BCP 47) with the profile scope, in the
+    // id_token and at userinfo (plans/languages.md). `staff` only for first-party clients
+    // (src/lib/staff-claim.ts): userinfo here, by the token's client id; the id_token through the
+    // staffClaim extension below, which is handed the client.
+    customIdTokenClaims: ({ user, scopes }) => localeClaim(user, scopes),
+    customUserInfoClaims: async ({ user, scopes, jwt }) => ({
+      ...(await staffClaimFor(tokenClientId(jwt), user.email, remyEnv)),
       ...localeClaim(user, scopes),
     }),
     // RFC 8693 token exchange for Remy apps' native sign-in sheets (src/lib/token-exchange.ts):
     // only native clients registered through "add app" with a provider on; discovery lists it in
     // grant_types_supported, which the shared client checks before using the native sheet.
-    extensions: [tokenExchangeGrant({ env, defer: waitUntil })],
+    extensions: [tokenExchangeGrant({ env, defer: waitUntil }), staffClaim(remyEnv)],
     advertisedMetadata: {
       scopes_supported: [...OIDC_SCOPES],
       claims_supported: [
@@ -280,14 +275,11 @@ export default defineAuth(({ defaults, env, origin }) => {
         "azp",
         "staff",
       ],
-      // Native clients are public (PKCE, no secret): say so, so OIDC libraries in the apps
-      // accept `none` at /oauth2/token and /oauth2/revoke (plans/native-apps.md).
-      token_endpoint_auth_methods_supported: [
-        "none",
-        "client_secret_basic",
-        "client_secret_post",
-        "private_key_jwt",
-      ],
+      // What registration gives apps (src/lib/discovery-spec.ts): native clients are public
+      // (PKCE, no secret), so OIDC libraries in the apps accept `none` at /oauth2/token and
+      // /oauth2/revoke (plans/native-apps.md); web and service clients use HTTP Basic. Not
+      // client_secret_post or private_key_jwt: no app can be registered for them.
+      token_endpoint_auth_methods_supported: [...TOKEN_ENDPOINT_AUTH_METHODS],
     },
   });
 
@@ -728,6 +720,9 @@ export default defineAuth(({ defaults, env, origin }) => {
         // (src/lib/jwt-keyring.ts, src/lib/key-schedule.ts).
         adapter: signingKeyring,
       }),
+      // Discovery trimmed to what registration can do (src/lib/discovery-spec.ts): before the
+      // provider, whose own onRequest serves the documents.
+      honestDiscovery(provider),
       provider,
       // Server-only token check for /api/mcp (src/lib/bearer-plugin.ts).
       remyBearer(provider.options),

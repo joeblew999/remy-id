@@ -6,6 +6,7 @@ export { appleNotice, appleRelayOff } from "./schema/apple-relay";
 export { auditLog } from "./schema/audit";
 export { clientPolicy } from "./schema/policy";
 export { providerRevocation } from "./schema/provider-revocation";
+export { registrationCredential } from "./schema/registration";
 export { runtimeSetting } from "./schema/settings";
 export {
   clientEventReceiver,

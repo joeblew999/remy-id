@@ -50,14 +50,19 @@ import { TOKEN_EXCHANGE_GRANT } from "./grant-types";
 import {
   forgetClientPolicy,
   getClientPolicyMap,
+  getFirstPartyClients,
   getTestSignInClients,
   isClientStaffOnly,
+  readClientFirstParty,
   readClientTestSignIn,
+  setClientFirstParty,
   setClientStaffOnly,
   setClientTestSignIn,
 } from "./policy";
 import { cappedCount, keyset, pageLimit } from "./keyset";
 import { primaryDb } from "./primary-db";
+import { registrationRule, revokeClientCredentials } from "./registration-credentials";
+import type { RegistrationGrant } from "./registration-credentials";
 
 /** The columns a client is shown and re-synced from (never its secret). */
 const CLIENT_COLUMNS = {
@@ -181,6 +186,7 @@ function serializeClient(
   row: OAuthClientRow,
   staffOnly: boolean,
   testSignIn: boolean,
+  firstParty: boolean,
 ): OAuthClient {
   const redirectUris = safeParseStringArray(row.redirectUris);
   const postLogoutRedirectUris = safeParseStringArray(row.postLogoutRedirectUris);
@@ -196,6 +202,7 @@ function serializeClient(
     skipConsent: Boolean(row.skipConsent),
     staffOnly: applicationType === "service" ? false : staffOnly,
     testSignIn: applicationType === "service" ? false : testSignIn,
+    firstParty: applicationType === "service" ? false : firstParty,
     redirectUris,
     postLogoutRedirectUris,
     scopes,
@@ -234,7 +241,7 @@ export async function listClients(opts: ListClientsOptions = {}): Promise<{
   const limit = pageLimit(opts.limit);
   const only = opts.clientId ? eq(oauthClientTable.clientId, opts.clientId) : undefined;
   const after = CLIENT_ORDER.after(opts.cursor);
-  const [rows, [[registered], [disabled]], policyMap, testSignIn] = await Promise.all([
+  const [rows, [[registered], [disabled]], policyMap, testSignIn, firstParty] = await Promise.all([
     primaryDb()
       .select(CLIENT_COLUMNS)
       .from(oauthClientTable)
@@ -247,11 +254,17 @@ export async function listClients(opts: ListClientsOptions = {}): Promise<{
     ]),
     getClientPolicyMap(),
     getTestSignInClients(),
+    getFirstPartyClients(),
   ]);
   const page = CLIENT_ORDER.page(rows, limit);
   return {
     items: page.items.map((row) =>
-      serializeClient(row, policyMap.get(row.clientId) ?? false, testSignIn.has(row.clientId)),
+      serializeClient(
+        row,
+        policyMap.get(row.clientId) ?? false,
+        testSignIn.has(row.clientId),
+        firstParty.has(row.clientId),
+      ),
     ),
     nextCursor: page.nextCursor,
     summary: { registered: Number(registered?.n ?? 0), disabled: Number(disabled?.n ?? 0) },
@@ -281,6 +294,7 @@ interface StoredClient {
   applicationType: AppClientType;
   staffOnly: boolean;
   testSignIn: boolean;
+  firstParty: boolean;
 }
 
 async function findStoredClient(clientId: string): Promise<StoredClient | null> {
@@ -293,6 +307,7 @@ async function findStoredClient(clientId: string): Promise<StoredClient | null> 
     applicationType: normalizeClientType(row.applicationType, safeParseStringArray(row.grantTypes)),
     staffOnly: await isClientStaffOnly(clientId),
     testSignIn: await readClientTestSignIn(clientId),
+    firstParty: await readClientFirstParty(clientId),
   };
 }
 
@@ -444,6 +459,10 @@ function scopeChangeNote(
  * caller sends them explicitly; only a create applies REGISTER_CLIENT_DEFAULTS (plans/alignment.md D2),
  * where a native client asks for consent and the others skip it (`defaultSkipConsent`).
  * New scopes end the client's issued tokens (endTokensOnScopeChange).
+ *
+ * `grant`: the caller is a registration credential (src/lib/registration-credentials.ts), so the
+ * client id defaults to its own and registrationRule keeps it to that client and away from staff's
+ * settings, before anything is written.
  */
 export async function registerClient(
   input: RegisterClientInput,
@@ -451,12 +470,35 @@ export async function registerClient(
   meta: RequestMeta,
   redirects: RedirectContext = PRODUCTION_REDIRECTS,
   note?: AuditNote,
+  grant?: RegistrationGrant,
 ): Promise<RegisterClientResult> {
   const { name, rotate } = input;
+  const wantedId = input.clientId ?? grant?.clientId;
   // A new random id cannot exist yet: validate before touching the database.
-  const stored = input.clientId ? await findStoredClient(input.clientId) : null;
-  const clientId = input.clientId ?? randomToken(24);
+  const stored = wantedId ? await findStoredClient(wantedId) : null;
+  const clientId = wantedId ?? randomToken(24);
   const applicationType = resolveApplicationType(input, stored, clientId);
+  if (grant) {
+    registrationRule({
+      grant,
+      clientId,
+      applicationType,
+      scopes: input.scopes,
+      storedScopes: stored ? safeParseStringArray(stored.row.scopes) : null,
+      sent: {
+        skipConsent: input.skipConsent,
+        staffOnly: input.staffOnly,
+        testSignIn: input.testSignIn,
+        firstParty: input.firstParty,
+      },
+      current: {
+        skipConsent: stored ? Boolean(stored.row.skipConsent) : defaultSkipConsent(applicationType),
+        staffOnly: stored?.staffOnly ?? REGISTER_CLIENT_DEFAULTS.staffOnly,
+        testSignIn: stored?.testSignIn ?? REGISTER_CLIENT_DEFAULTS.testSignIn,
+        firstParty: stored?.firstParty ?? REGISTER_CLIENT_DEFAULTS.firstParty,
+      },
+    });
+  }
   const shape = resolveClientShape(input, applicationType, stored, {
     local: redirects.local,
     clientId,
@@ -473,10 +515,18 @@ export async function registerClient(
     applicationType === "service"
       ? false
       : (input.testSignIn ?? stored?.testSignIn ?? REGISTER_CLIENT_DEFAULTS.testSignIn);
+  // First party (the `staff` claim) only where staff say so: off on create, kept on re-sync.
+  const firstParty =
+    applicationType === "service"
+      ? false
+      : (input.firstParty ?? stored?.firstParty ?? REGISTER_CLIENT_DEFAULTS.firstParty);
   const accessNote =
     (staffOnly ? ` (${CLIENT_ACCESS_LABEL.staff.toLowerCase()})` : "") +
     (testSignIn && input.testSignIn !== undefined ? "; test sign-in on" : "") +
-    (!testSignIn && stored?.testSignIn ? "; test sign-in off" : "");
+    (!testSignIn && stored?.testSignIn ? "; test sign-in off" : "") +
+    (firstParty !== Boolean(stored?.firstParty) && (stored || firstParty)
+      ? `; first party ${firstParty ? "on" : "off"}`
+      : "");
   const now = Date.now();
 
   const isPublicClient = applicationType === "native";
@@ -520,6 +570,9 @@ export async function registerClient(
     if (input.testSignIn !== undefined && applicationType !== "service") {
       await setClientTestSignIn(clientId, testSignIn);
     }
+    if (input.firstParty !== undefined && applicationType !== "service") {
+      await setClientFirstParty(clientId, firstParty);
+    }
     const storedScopes = safeParseStringArray(stored.row.scopes);
     const ended = await endTokensOnScopeChange(clientId, storedScopes, shape.scopes);
     const scopeNote = scopeChangeNote(storedScopes, shape.scopes, ended);
@@ -557,6 +610,9 @@ export async function registerClient(
   if (testSignIn) {
     await setClientTestSignIn(clientId, true);
   }
+  if (firstParty) {
+    await setClientFirstParty(clientId, true);
+  }
 
   await recordAudit(note, {
     action: AUDIT_ACTIONS.clientCreated,
@@ -584,6 +640,7 @@ export async function updateClient(
     skipConsent,
     staffOnly,
     testSignIn,
+    firstParty,
     redirectUris,
     postLogoutRedirectUris,
     scopes,
@@ -644,6 +701,14 @@ export async function updateClient(
   if (testSignIn && applicationType === "service") {
     throw new AdminError(400, "Test sign-in is for apps people sign in to, not service clients.");
   }
+  const currentFirstParty = await readClientFirstParty(clientId);
+  const nextFirstParty = applicationType === "service" ? false : (firstParty ?? currentFirstParty);
+  if (firstParty && applicationType === "service") {
+    throw new AdminError(
+      400,
+      "First party is for apps people sign in to: a service client never receives the staff claim.",
+    );
+  }
   const now = Date.now();
   const fieldValues = {
     name: nextName,
@@ -686,9 +751,13 @@ export async function updateClient(
     if (testSignIn !== undefined && applicationType !== "service") {
       await setClientTestSignIn(clientId, nextTestSignIn);
     }
+    if (firstParty !== undefined && applicationType !== "service") {
+      await setClientFirstParty(clientId, nextFirstParty);
+    }
     const policyNotes = [
       staffOnly !== undefined ? `set to ${nextStaffOnly ? "staff only" : "open to all"}` : null,
       testSignIn !== undefined ? `test sign-in ${nextTestSignIn ? "on" : "off"}` : null,
+      firstParty !== undefined ? `first party ${nextFirstParty ? "on" : "off"}` : null,
     ].filter((note) => note !== null);
     await recordAudit(note, {
       action:
@@ -719,6 +788,7 @@ export async function updateClient(
       },
       nextStaffOnly,
       nextTestSignIn,
+      nextFirstParty,
     ),
     clientSecret: newSecret,
   };
@@ -734,7 +804,8 @@ export interface DeletedClientRows {
 /**
  * Deletes one OAuth client and everything hanging off it (access and refresh tokens, consents,
  * resource links, staff-only policy), so everyone signed in to that app through Remy ID is signed
- * out of it, then audits `client.deleted` with `detail`. No safeguards: callers decide whether the
+ * out of it, and revokes its registration credentials (they could register it again), then audits
+ * `client.deleted` with `detail`. No safeguards: callers decide whether the
  * client may go (`deleteDisabledClient` for clients.delete, `deleteMcpClient` for setup.remove).
  * Returns null when there was no such client.
  */
@@ -771,6 +842,7 @@ export async function deleteClient(
       .returning({ id: oauthConsentTable.id }),
     db.delete(oauthClientResourceTable).where(eq(oauthClientResourceTable.clientId, clientId)),
     db.delete(clientPolicy).where(eq(clientPolicy.clientId, clientId)),
+    revokeClientCredentials(clientId, actorEmail, Date.now()),
     db.delete(oauthClientTable).where(eq(oauthClientTable.clientId, clientId)),
   ]);
   forgetClientPolicy(clientId);

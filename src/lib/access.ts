@@ -1,11 +1,14 @@
 // Who is calling, and which scopes (src/lib/scopes.ts) that caller holds (plans/scopes.md).
 // The transports build the credential (/api/rpc: browser session, signed CLI or anonymous;
-// /api/mcp: an OAuth token or a browser session; the REST face: also the legacy HMAC on
-// POST /api/clients) and the `authorize` middleware (src/app/rpc.ts) asks effectiveScopes().
+// /api/mcp: an OAuth token or a browser session; the REST face: also a registration credential and
+// the legacy HMAC on POST /api/clients) and the `authorize` middleware (src/app/rpc.ts) asks
+// effectiveScopes().
 //
 //   Anonymous                                     → none
 //   Browser session                               → account:* (+ every admin scope for staff)
 //   Signed CLI (oRPC HMAC with BETTER_AUTH_SECRET) → every admin scope
+//   Registration credential (POST /api/clients)   → clients:write, for clients.register of its one
+//                                                   client only (src/lib/registration-credentials.ts)
 //   Legacy HMAC (POST /api/clients only)          → clients:write
 //   OAuth token for the MCP connector, user staff → the token's scopes that may ride on a token
 //
@@ -13,6 +16,7 @@
 // is a separate thing and stays separate.
 import { isAdminEmail } from "./admin";
 import type { RemyIdEnv } from "./admin";
+import { registrationActor } from "./admin-catalog";
 import { ADMIN_SCOPES, SELF_SCOPES, isBearerScope, isScope } from "./scopes";
 import type { Scope } from "./scopes";
 
@@ -32,6 +36,11 @@ export type Credential =
   | { kind: "signed-cli"; email: string | null }
   /** The historical `${ts}.${body}` HMAC that `bun run register:client` used on POST /api/clients. */
   | { kind: "legacy-hmac" }
+  /**
+   * A registration credential staff issued for one client (`Authorization: Bearer remyid_reg_…` on
+   * POST /api/clients): it may register or update that client only.
+   */
+  | { kind: "registration"; credentialId: string; clientId: string }
   /** An OAuth access token Remy ID issued to `clientId` for this user, with its granted scopes. */
   | {
       kind: "user-token";
@@ -48,7 +57,10 @@ export const ANONYMOUS: Credential = { kind: "anonymous" };
 /** The audit actor for the legacy HMAC (unchanged from the old REST route). */
 export const LEGACY_HMAC_ACTOR = "cli/hmac";
 
-/** The email a credential acts as (lower-cased), the legacy HMAC's actor name, or null. */
+/**
+ * The email a credential acts as (lower-cased), the legacy HMAC's actor name, a registration
+ * credential's (`registration/<id>`), or null.
+ */
 export function credentialEmail(credential: Credential): string | null {
   switch (credential.kind) {
     case "anonymous": {
@@ -62,6 +74,9 @@ export function credentialEmail(credential: Credential): string | null {
     }
     case "legacy-hmac": {
       return LEGACY_HMAC_ACTOR;
+    }
+    case "registration": {
+      return registrationActor(credential.credentialId);
     }
     case "user-token": {
       return credential.email.trim().toLowerCase();
@@ -95,7 +110,10 @@ export async function effectiveScopes(
     case "signed-cli": {
       return new Set(ADMIN_SCOPES);
     }
-    case "legacy-hmac": {
+    case "legacy-hmac":
+    case "registration": {
+      // A registration credential only ever reaches clients.register (authorize in src/app/rpc.ts),
+      // and there only its own client (registerClient).
       return new Set<Scope>(["clients:write"]);
     }
     case "user-token": {

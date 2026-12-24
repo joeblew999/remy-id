@@ -57,6 +57,11 @@ A library that takes the issuer finds the first one by itself. The endpoints it 
 Remy ID supports the authorization code flow only (`response_type=code`, `response_mode=query`), with PKCE. There is
 no implicit flow and no password grant.
 
+The document lists only what an app can be registered for. Apps authenticate with `client_secret_basic` or `none`
+(`token_endpoint_auth_methods_supported`); `client_secret_post` and `private_key_jwt` are not offered. There is no
+back-channel logout (`backchannel_logout_supported` is `false`): Remy ID sends [notices](/docs/notices) to your
+events URL instead.
+
 ## Register your app
 
 Today, the staff of the Remy ID you use register apps for you in its admin area. There is no self-service
@@ -80,6 +85,38 @@ If it is lost or leaks, staff can rotate it.
 
 Staff also decide whether people see a consent screen for your app. Native apps show it the first time a person
 signs in, and again if the app asks for more scopes. Web apps registered as the operator's own usually skip it.
+Staff decide, too, whether your app is **first party**: run by the operator of this Remy ID. Only first-party apps
+receive the `staff` claim ([below](#claims)).
+
+### Register from a setup script
+
+If your app has a setup script that registers it (so its redirect URIs stay in step with its code), ask staff for a
+**registration credential** for your client ID. It is shown to them once; keep it in your app's secrets store. With
+it your script can register or update that one client, and nothing else:
+
+```http
+POST https://id.example.com/api/clients
+Authorization: Bearer remyid_reg_…
+Content-Type: application/json
+
+{
+  "clientId": "notes",
+  "name": "Notes",
+  "applicationType": "web",
+  "redirectUris": ["https://notes.example.com/callback"],
+  "eventsUri": "https://notes.example.com/remy-id/events"
+}
+```
+
+- The first call creates the client and answers `201` with `{ "client_id": "notes", "client_secret": "…" }`. Keep
+  the secret: it is shown only this once.
+- Later calls update the name, redirect URIs, sign-out redirect URIs and events URL, and answer `200` with
+  `"already_exists": true`. Add `"rotate": true` for a new client secret (`"rotated": true`).
+- The credential can't change what staff decide (staff only, consent, test sign-in, first party), ask for scopes
+  beyond `openid profile email offline_access`, or register a service client. Leave those fields out. A call that
+  tries gets `403` with the reason, and so does a different `clientId`.
+- A credential staff have revoked gets `401` `{ "error": "Invalid registration credential" }`. Deleting the client
+  revokes its credentials too.
 
 ### Redirect URI rules
 
@@ -139,19 +176,19 @@ Ask for `openid profile email offline_access` unless you need less. A request wi
 
 ### In the ID token
 
-| Claim        | Value                                                                                                                         |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `iss`        | Your issuer, `https://id.example.com/api/auth`.                                                                               |
-| `sub`        | The person's Remy ID: stable, and the same in every app on this Remy ID. Link your records to it, never to the email address. |
-| `aud`        | Your client ID.                                                                                                               |
-| `iat`, `exp` | When it was issued and when it expires (10 hours later).                                                                      |
-| `auth_time`  | When the person last signed in at Remy ID.                                                                                    |
-| `nonce`      | The `nonce` you sent. Check it.                                                                                               |
-| `sid`        | The person's Remy ID session.                                                                                                 |
-| `at_hash`    | A hash of the access token issued with it.                                                                                    |
-| `acr`        | Always `"0"`.                                                                                                                 |
-| `locale`     | The person's language (BCP 47, for example `th` or `zh-TW`), with the `profile` scope, once they have one.                    |
-| `staff`      | `true` when the person is on this Remy ID's staff list. It is about Remy ID itself: don't use it for your app's permissions.  |
+| Claim        | Value                                                                                                                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iss`        | Your issuer, `https://id.example.com/api/auth`.                                                                                                                                  |
+| `sub`        | The person's Remy ID: stable, and the same in every app on this Remy ID. Link your records to it, never to the email address.                                                    |
+| `aud`        | Your client ID.                                                                                                                                                                  |
+| `iat`, `exp` | When it was issued and when it expires (10 hours later).                                                                                                                         |
+| `auth_time`  | When the person last signed in at Remy ID.                                                                                                                                       |
+| `nonce`      | The `nonce` you sent. Check it.                                                                                                                                                  |
+| `sid`        | The person's Remy ID session.                                                                                                                                                    |
+| `at_hash`    | A hash of the access token issued with it.                                                                                                                                       |
+| `acr`        | Always `"0"`.                                                                                                                                                                    |
+| `locale`     | The person's language (BCP 47, for example `th` or `zh-TW`), with the `profile` scope, once they have one.                                                                       |
+| `staff`      | First-party apps only: `true` when the person is on this Remy ID's staff list. It is about Remy ID itself: don't use it for your app's permissions. Other apps never receive it. |
 
 The ID token does **not** carry the email address or name. They come from userinfo.
 
@@ -168,7 +205,7 @@ Call the userinfo endpoint with the access token (`Authorization: Bearer …`):
 | `given_name`, `family_name` | `profile` | Split from `name` when it has two or more words (the last word becomes `family_name`). A guess: prefer `name`. |
 | `picture`                   | `profile` | A profile photo address, when the sign-in provider gave one.                                                   |
 | `locale`                    | `profile` | The person's language, once they have one.                                                                     |
-| `staff`                     | always    | As in the ID token.                                                                                            |
+| `staff`                     | always    | First-party apps only, as in the ID token.                                                                     |
 
 Remy ID answers only who the person is. Roles, teams and permissions belong in your app.
 

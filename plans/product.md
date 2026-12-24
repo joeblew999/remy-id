@@ -4,6 +4,8 @@ Status: **building** — reviewed 2026-12-24 (install and operate, app developer
 client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
 docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built, and the binary reads the operator's own instance file (`remy-id init` writes one; left: the first tag, the owner's); stage 3's secrets store (the env store by default, fnox and Sigillo as options), cross-platform prompts and `register:client`'s output are in (left: Cloudflare credentials from the Void/cf login, Turnstile keys read back, the preflight);
 stage 8's security emails, data export and sign-in history for the person are in (left: email change by code, passkeys);
+stage 7's registration credentials, first-party `staff` claim, honest discovery and runnable examples are in (left:
+retiring the legacy HMAC, consent by default for outside apps, examples in CI, the client library release, RS256);
 waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -172,13 +174,35 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 7. App developers
 
-- [ ] Per-app registration credentials in place of the `BETTER_AUTH_SECRET` HMAC on `POST /api/clients`.
+- [x] Per-app registration credentials in place of the `BETTER_AUTH_SECRET` HMAC on `POST /api/clients`
+      (`src/lib/registration-credentials.ts`): staff issue one for a client id (`clients.credentials.issue`, on
+      `/admin/clients`, `bun run admin clients issue-credential`), shown once and stored as a SHA-256; the app sends
+      it as `Authorization: Bearer remyid_reg_…`. It registers or updates that one client only, can't touch staff's
+      settings (staff only, consent, test sign-in, first party, scopes beyond OpenID Connect, service clients), and
+      reaches no other procedure. Revoking it (`clients.credentials.revoke`) or deleting its client stops it at once.
+      `register:client` takes it as `REMY_ID_REGISTRATION_CREDENTIAL`; documented on `/docs/add-sign-in`.
+- [ ] Retire the legacy HMAC on `POST /api/clients` once no app sends it: each use is logged as `rest.legacy_hmac`;
+      when the logs show none for a release cycle, issue the remaining apps credentials, remove the HMAC path from
+      `src/app/rest-face.ts` (and `legacy-hmac` from `src/lib/access.ts`), and say so in `CHANGELOG.md`.
+- [x] The `staff` claim only for first-party clients (`client_policy.firstParty`, `src/lib/staff-claim.ts`): in the
+      ID token through an oauth-provider extension, at userinfo by the token's client id. Every client registered
+      before the flag was marked first party by its migration; new registrations start without it unless staff say
+      so (`--first-party`, the checkbox on `/admin/clients`, `bun run admin clients first-party <id>`).
+- [ ] A consent screen by default for clients that aren't first party (today web clients skip it by default, as
+      the operator's own apps did): a decision for the owner before outside apps register.
 - [ ] The client library released (`clients-vX.Y.Z`, the owner's), then on crates.io and npm; the token verifier as
       its own TS package; Tauri 2 support or a clear "Tauri 3 alpha" note pointing at the core crate.
-- [ ] Examples run against staging in CI: Hono with openid-client, Next.js with Auth.js, Go, Python, a browser app,
-      AppAuth for iOS and Android.
-- [ ] Discovery says only what registration can do (`private_key_jwt`, back-channel logout); look into RS256/ES256
-      next to EdDSA for .NET and Spring.
+- [x] Runnable examples in `examples/`, set by environment variables, with pinned dependencies and a README each:
+      a Node web app (Hono with openid-client 6), an API checking access tokens (jose), Python (Authlib with Flask)
+      and Go (go-oidc). `bun run examples:check` (local only) signs in through each against a local Remy ID; Go and
+      the Python sign-in are skipped with a reason when the tools aren't installed.
+- [ ] Examples run against staging in CI, and more of them: Next.js with Auth.js, a browser app (backend for
+      frontend), AppAuth for iOS and Android.
+- [x] Discovery says only what registration can do (`src/lib/discovery-spec.ts`): token and revocation auth
+      `none` and `client_secret_basic`, introspection `client_secret_basic`, no JWT client-auth algorithms, no
+      `private_key_jwt` or `client_secret_post`, `backchannel_logout_supported: false`; the same at all four
+      discovery addresses.
+- [ ] Look into RS256/ES256 next to EdDSA for .NET and Spring.
 
 ### 8. Operators and the people signing in
 

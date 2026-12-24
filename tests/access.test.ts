@@ -6,14 +6,26 @@ import { call, implement } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { router } from "../src/app/router";
-import { authorize, grantAccess } from "../src/app/rpc";
+import {
+  REGISTRATION_ONLY_MESSAGE,
+  REGISTRATION_PROCEDURE,
+  authorize,
+  grantAccess,
+} from "../src/app/rpc";
 import type { RpcContext } from "../src/app/rpc";
 import { getAccessRule } from "../src/contract/access";
 import type { AccessRule } from "../src/contract/access";
 import { contractProcedures } from "../src/lib/mcp-tools";
 import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../src/lib/scopes";
 import type { Scope } from "../src/lib/scopes";
-import { asAnonymous, asLegacyHmac, asSession, asSignedCli, asToken } from "./_callers";
+import {
+  asAnonymous,
+  asLegacyHmac,
+  asRegistration,
+  asSession,
+  asSignedCli,
+  asToken,
+} from "./_callers";
 
 const ADMIN = "admin@remy-id.test";
 const MEMBER = "member@example.test";
@@ -45,6 +57,9 @@ const PLAN_RULES: Record<string, string> = {
   "clients.register": "clients:write",
   "clients.update": "clients:write",
   "clients.delete": "clients:delete",
+  "clients.credentials.list": "clients:read",
+  "clients.credentials.issue": "clients:write",
+  "clients.credentials.revoke": "clients:write",
   "users.list": "users:read",
   "users.revokeSessions": "users:revoke",
   "users.disable": "users:disable",
@@ -102,6 +117,9 @@ const SAMPLE_INPUT: Record<string, Readonly<Record<string, string | ReadonlyArra
   "clients.register": { name: "x", redirectUris: ["https://x.example.test/cb"] },
   "clients.update": { clientId: "x" },
   "clients.delete": { clientId: "x" },
+  "clients.credentials.list": {},
+  "clients.credentials.issue": { clientId: "x" },
+  "clients.credentials.revoke": { credentialId: "rc_x" },
   "users.list": {},
   "users.revokeSessions": { userId: "u" },
   "users.disable": { userId: "u" },
@@ -310,6 +328,27 @@ describe("access rules", () => {
     await expect(
       call(procedure("users.list"), {}, { context: asLegacyHmac(ENV) }),
     ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Missing scope: users:read" });
+  });
+});
+
+describe("a registration credential", () => {
+  it("reaches clients.register only: every other procedure is refused before the audit door", async () => {
+    const context = asRegistration("x", ENV);
+    for (const path of PATHS.filter((p) => p !== REGISTRATION_PROCEDURE)) {
+      const rule = RULES.get(path);
+      if (rule?.kind !== "scope") {
+        continue; // Anyone's procedures: it is anyone there.
+      }
+      if (rule.scope !== "clients:write") {
+        // Without the scope it is refused like the legacy HMAC: the scope is missing.
+        expect(await outcome(path, context), path).not.toBe("ok");
+        continue;
+      }
+      await expect(
+        call(procedure(path), SAMPLE_INPUT[path], { context }),
+        path,
+      ).rejects.toMatchObject({ code: "FORBIDDEN", message: REGISTRATION_ONLY_MESSAGE });
+    }
   });
 });
 

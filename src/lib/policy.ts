@@ -1,6 +1,7 @@
 // Lightweight per-client access policy stored outside Better Auth's oauthClient table: `clientPolicy`
-// in @schema (created by the migrations). The gates' reads (staff-only, test sign-in) go to the D1
-// primary (src/lib/primary-db.ts): a lagging replica must not let anyone through a gate just closed.
+// in @schema (created by the migrations). The gates' reads (staff-only, test sign-in, first party)
+// go to the D1 primary (src/lib/primary-db.ts): a lagging replica must not let anyone through a gate
+// just closed, nor send the `staff` claim to an app just marked as not first party.
 // One read per request (src/lib/request-memo.ts): the staff-only and test sign-in gates run on the
 // same /oauth2/authorize and /oauth2/token request and share the row; every write forgets it.
 import { clientPolicy } from "@schema";
@@ -11,6 +12,7 @@ import { requestMemo } from "./request-memo";
 interface PolicyRow {
   staffOnly: boolean;
   testSignIn: boolean;
+  firstParty: boolean;
 }
 
 const policyRows = requestMemo<PolicyRow>();
@@ -19,12 +21,29 @@ const policyRows = requestMemo<PolicyRow>();
 function readPolicyRow(clientId: string): Promise<PolicyRow> {
   return policyRows.get(clientId, async () => {
     const row = await primaryDb()
-      .select({ staffOnly: clientPolicy.staffOnly, testSignIn: clientPolicy.testSignIn })
+      .select({
+        staffOnly: clientPolicy.staffOnly,
+        testSignIn: clientPolicy.testSignIn,
+        firstParty: clientPolicy.firstParty,
+      })
       .from(clientPolicy)
       .where(eq(clientPolicy.clientId, clientId))
       .get();
-    return { staffOnly: Boolean(row?.staffOnly), testSignIn: Boolean(row?.testSignIn) };
+    return {
+      staffOnly: Boolean(row?.staffOnly),
+      testSignIn: Boolean(row?.testSignIn),
+      firstParty: Boolean(row?.firstParty),
+    };
   });
+}
+
+/** Every client's first-party flag (clients without a policy row are not first party). */
+export async function getFirstPartyClients(): Promise<Set<string>> {
+  const rows = await db
+    .select({ clientId: clientPolicy.clientId })
+    .from(clientPolicy)
+    .where(eq(clientPolicy.firstParty, 1));
+  return new Set(rows.map((row) => row.clientId));
 }
 
 export async function getClientPolicyMap(): Promise<Map<string, boolean>> {
@@ -96,6 +115,32 @@ export async function setClientStaffOnly(clientId: string, staffOnly: boolean): 
   await db
     .insert(clientPolicy)
     .values({ clientId, ...changed })
+    .onConflictDoUpdate({ target: clientPolicy.clientId, set: changed });
+  policyRows.forget(clientId);
+}
+
+// First party (plans/product.md stage 7): the operator's own apps, which get the `staff` claim.
+
+/**
+ * Whether the client is first party, so its ID tokens and userinfo carry `staff`. False when it
+ * can't be read: an app never learns who is staff by accident (fail closed).
+ */
+export async function readClientFirstParty(clientId: string | null | undefined): Promise<boolean> {
+  if (!clientId) {
+    return false;
+  }
+  try {
+    return (await readPolicyRow(clientId)).firstParty;
+  } catch {
+    return false;
+  }
+}
+
+export async function setClientFirstParty(clientId: string, firstParty: boolean): Promise<void> {
+  const changed = { firstParty: firstParty ? 1 : 0, updatedAt: Date.now() };
+  await db
+    .insert(clientPolicy)
+    .values({ clientId, staffOnly: 0, ...changed })
     .onConflictDoUpdate({ target: clientPolicy.clientId, set: changed });
   policyRows.forget(clientId);
 }

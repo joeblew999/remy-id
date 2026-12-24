@@ -8,8 +8,9 @@
 //
 // authorize: no rule → INTERNAL; anonymous rule → continue; a session caller's write from another
 // site → FORBIDDEN "Invalid origin"; scope missing → UNAUTHORIZED (no caller, or a self scope
-// without a browser session) / FORBIDDEN (not staff, or the token lacks the scope); otherwise
-// continue with `admin` (admin scopes) or `self` (account scopes), read with adminOf / selfOf.
+// without a browser session) / FORBIDDEN (not staff, or the token lacks the scope); a registration
+// credential on anything but clients.register → FORBIDDEN; otherwise continue with `admin` (admin
+// scopes) or `self` (account scopes), read with adminOf / selfOf.
 //
 // Then the audit door (plans/void-follow-ups.md item 2, after Void's executeAuditedMutation): a
 // procedure whose scope is write or destructive writes a `pending` audit row (actor, procedure
@@ -34,6 +35,7 @@ import { recordMetric } from "../lib/metrics";
 import { SCOPES } from "../lib/scopes";
 import type { AuthWithContext } from "../lib/security-events";
 import type { Scope } from "../lib/scopes";
+import type { RegistrationGrant } from "../lib/registration-credentials";
 import type { AccountAuthPort } from "./account-auth";
 
 /** What every transport hands oRPC. Only server code builds it, so no client can set it. */
@@ -56,9 +58,17 @@ export interface RpcContext {
 
 /** An admin procedure's caller: the audit actor and the request's audit meta (queries use `void/db`). */
 export interface AdminScope {
-  /** Lower-cased email the caller acts as (`cli/hmac` for the legacy HMAC). */
+  /**
+   * Lower-cased email the caller acts as (`cli/hmac` for the legacy HMAC, `registration/<id>` for
+   * a registration credential).
+   */
   email: string;
   meta: RequestMeta;
+  /**
+   * Set for a registration credential: the one client it may register (clients.register hands it
+   * to registerClient, which keeps the call to that client).
+   */
+  registration?: RegistrationGrant;
 }
 
 /** The person behind a browser session, and the session (device) the request was made with. */
@@ -190,16 +200,36 @@ export async function grantAccess(context: RpcContext, rule: AccessRule): Promis
   if (!email) {
     throw refusal(credential, scope);
   }
+  if (credential.kind === "registration") {
+    const registration = { credentialId: credential.credentialId, clientId: credential.clientId };
+    return { scopes, admin: { email, meta, registration } };
+  }
   return { scopes, admin: { email, meta } };
 }
 
-export const authorize = base.middleware(async ({ context, procedure, next }) => {
+/** The one procedure a registration credential may call (the REST face's POST /api/clients). */
+export const REGISTRATION_PROCEDURE = "clients.register";
+
+export const REGISTRATION_ONLY_MESSAGE =
+  "A registration credential can only register or update its own client.";
+
+/** Each procedure's path in the root router ("clients.update"), recorded by nameProcedures. */
+const procedurePaths = new WeakMap<object, string>();
+
+export const authorize = base.middleware(async ({ context, procedure, path, next }) => {
   const rule = getAccessRule(procedure);
   if (!rule) {
     // Default deny: tests/unity.test.ts fails on a procedure without a rule before it ships.
     throw new ORPCError("INTERNAL_SERVER_ERROR", { message: "This procedure has no access rule" });
   }
   const access = await grantAccess(context, rule);
+  // Before the audit door: a registration credential that strays writes no row.
+  if (
+    access.admin?.registration &&
+    (procedurePaths.get(procedure) ?? path.join(".")) !== REGISTRATION_PROCEDURE
+  ) {
+    throw new ORPCError("FORBIDDEN", { message: REGISTRATION_ONLY_MESSAGE });
+  }
   return next({ context: { access } });
 });
 
@@ -257,9 +287,6 @@ function changeOutcome(status: "success" | "failed", code: string | null | undef
   }
   return code === "INTERNAL_SERVER_ERROR" ? "error" : "failed";
 }
-
-/** Each procedure's path in the root router ("clients.update"), recorded by nameProcedures. */
-const procedurePaths = new WeakMap<object, string>();
 
 /**
  * Records every procedure's path for the audit door (router.ts wraps the root router in it):

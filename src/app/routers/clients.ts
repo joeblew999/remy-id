@@ -1,5 +1,7 @@
 // oRPC `clients.*` — same logic as /api/clients (src/lib/clients.ts). `list` is also the MCP
 // `clients_list` tool and `delete` the MCP `clients_delete` tool (disabled clients only, D12).
+// `credentials.*`: registration credentials (src/lib/registration-credentials.ts), what an app's
+// setup script sends on POST /api/clients; `register` keeps such a caller to its own client.
 // Access: the contract's rules (clients:read / clients:write / clients:delete), enforced by `os`.
 // Each client's events URL (where Remy ID pushes notices about its people; src/lib/security-events.ts,
 // plans/identity-lifecycle.md) is kept beside the client and joined in here.
@@ -14,6 +16,11 @@ import {
   registerClient,
   updateClient,
 } from "../../lib/clients";
+import {
+  issueRegistrationCredential,
+  listRegistrationCredentials,
+  revokeRegistrationCredential,
+} from "../../lib/registration-credentials";
 import {
   deleteClientEventRows,
   getClientEventsUri,
@@ -70,6 +77,7 @@ export const clientsRouter = {
         admin.meta,
         redirectsFor(context),
         context.audit,
+        admin.registration,
       );
       if (eventsUri !== undefined) {
         await saveClientEventsUri(
@@ -132,4 +140,28 @@ export const clientsRouter = {
       return result;
     });
   }),
+  credentials: {
+    // One page, newest first; a bad cursor is BAD_REQUEST.
+    list: os.clients.credentials.list.handler(({ input }) =>
+      runAdminAsync(() =>
+        listRegistrationCredentials({
+          cursor: input.cursor,
+          limit: input.limit,
+          clientId: input.clientId,
+        }),
+      ),
+    ),
+    issue: os.clients.credentials.issue.handler(({ context, input }) => {
+      const admin = adminOf(context);
+      return runAdminAsync(() =>
+        issueRegistrationCredential(input, admin.email, admin.meta, context.audit),
+      );
+    }),
+    revoke: os.clients.credentials.revoke.handler(({ context, input }) => {
+      const admin = adminOf(context);
+      return runAdminAsync(() =>
+        revokeRegistrationCredential(input.credentialId, admin.email, admin.meta, context.audit),
+      );
+    }),
+  },
 };

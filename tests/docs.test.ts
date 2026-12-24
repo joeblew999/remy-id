@@ -19,6 +19,12 @@ import { z } from "zod";
 import { CODE_MINUTES, REFRESH_REUSE_SECONDS } from "../src/auth";
 import { APP_ACCESS_TOKEN_SECONDS } from "../src/lib/app-resource";
 import { registerClient } from "../src/lib/clients";
+import {
+  DiscoveryDocumentSchema,
+  INTROSPECTION_AUTH_METHODS,
+  JWT_AUTH_ALG_FIELDS,
+  TOKEN_ENDPOINT_AUTH_METHODS,
+} from "../src/lib/discovery-spec";
 import { JWKS_GRACE_DAYS, KEY_PREPUBLISH_HOURS, KEY_ROTATION_DAYS } from "../src/lib/key-spec";
 import { AUDIT_RETENTION_DAYS } from "../src/lib/retention";
 import { OIDC_SCOPES } from "../src/lib/scopes";
@@ -196,7 +202,8 @@ describe("docs: the sign-in they describe", () => {
     expect(Number(idToken.exp) - Number(idToken.iat)).toBe(10 * 60 * 60);
     expect(idToken).not.toHaveProperty("email");
     expect(idToken).not.toHaveProperty("name");
-    expect(idToken).toHaveProperty("staff", false);
+    // docs-app is not first party, so it never learns who is on staff (tests/staff-claim.test.ts).
+    expect(idToken).not.toHaveProperty("staff");
     const [refresh] = z
       .array(z.object({ createdAt: z.number(), expiresAt: z.number() }))
       .parse(await rows(w.db, "SELECT createdAt, expiresAt FROM oauthRefreshToken"));
@@ -348,5 +355,49 @@ describe("docs: over HTTP", () => {
     for (const claim of discovery.claims_supported.filter((name) => name !== "nbf")) {
       expect(signIn, claim).toContain(`\`${claim}\``);
     }
+  });
+
+  it("advertises only what an app can be registered for, the same at every discovery address", async () => {
+    const paths = [
+      "/.well-known/openid-configuration",
+      "/api/auth/.well-known/openid-configuration",
+      "/.well-known/oauth-authorization-server",
+      "/api/auth/.well-known/oauth-authorization-server",
+    ];
+    const docs = new Map<string, z.infer<typeof DiscoveryDocumentSchema>>();
+    for (const path of paths) {
+      const res = await get(path);
+      expect(res.status, path).toBe(200);
+      docs.set(path, DiscoveryDocumentSchema.parse(await res.json()));
+    }
+    const signIn = doc("add-sign-in.md");
+    for (const [path, found] of docs) {
+      expect(found.token_endpoint_auth_methods_supported, path).toEqual([
+        ...TOKEN_ENDPOINT_AUTH_METHODS,
+      ]);
+      expect(found.introspection_endpoint_auth_methods_supported, path).toEqual([
+        ...INTROSPECTION_AUTH_METHODS,
+      ]);
+      expect(found.revocation_endpoint_auth_methods_supported, path).toEqual([
+        ...TOKEN_ENDPOINT_AUTH_METHODS,
+      ]);
+      for (const field of JWT_AUTH_ALG_FIELDS) {
+        expect(found, `${path} ${field}`).not.toHaveProperty(field);
+      }
+      expect(JSON.stringify(found), path).not.toContain("private_key_jwt");
+      expect(JSON.stringify(found), path).not.toContain("client_secret_post");
+      if ("backchannel_logout_supported" in found) {
+        expect(found.backchannel_logout_supported, path).toBe(false);
+        expect(found.backchannel_logout_session_supported, path).toBe(false);
+      }
+    }
+    // The two OpenID Connect addresses serve one document, and so do the two RFC 8414 ones.
+    expect(docs.get(paths[0])).toEqual(docs.get(paths[1]));
+    expect(docs.get(paths[2])).toEqual(docs.get(paths[3]));
+    // The docs say the same: the methods apps may use, and no back-channel logout.
+    for (const method of TOKEN_ENDPOINT_AUTH_METHODS) {
+      expect(signIn, method).toContain(`\`${method}\``);
+    }
+    expect(signIn).toContain("back-channel logout");
   });
 });

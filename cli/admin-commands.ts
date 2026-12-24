@@ -4,7 +4,7 @@
 // No Bun-only imports here so tests/admin-alignment.test.ts can import the table.
 import type { ContractRouterClient } from "@orpc/contract";
 import type { Contract } from "../src/contract";
-import type { AdminUser, OAuthClient } from "../src/contract/admin";
+import type { AdminUser, OAuthClient, RegistrationCredential } from "../src/contract/admin";
 import {
   DELIVERY_RETRY_HOURS,
   DELIVERY_STATUSES,
@@ -33,6 +33,10 @@ import {
   KEY_SIGNING_HINT,
   KEY_SIGNING_LABEL,
   KEY_STATUS_LABEL,
+  REGISTRATION_CREDENTIAL_EFFECT,
+  REGISTRATION_CREDENTIAL_STATUS_LABEL,
+  REGISTRATION_REVOKE_EFFECT,
+  SKIP_CONSENT_LABEL,
   TEST_IDENTITY_LABEL,
   TEST_SIGN_IN_LABEL,
   USER_DELETE_EFFECT,
@@ -46,6 +50,7 @@ import {
   capability,
   clientAccess,
   clientConsentText,
+  clientFirstPartyText,
   clientTestSignInText,
   clientDeleteBlocker,
   clientStatus,
@@ -198,8 +203,9 @@ function printClientRow(ctx: CommandContext, client: OAuthClient) {
     ...(client.applicationType === "service"
       ? []
       : [badge(CLIENT_ACCESS_LABEL[clientAccess(client)])]),
+    ...(client.firstParty ? [badge(FIRST_PARTY_LABEL)] : []),
     ...(client.skipConsent && client.applicationType !== "service"
-      ? [badge(FIRST_PARTY_LABEL)]
+      ? [badge(SKIP_CONSENT_LABEL)]
       : []),
     ...(client.testSignIn ? [badge(TEST_SIGN_IN_LABEL)] : []),
   ];
@@ -222,6 +228,7 @@ function printClient(ctx: CommandContext, client: OAuthClient) {
   ctx.print(`      Scopes:         ${client.scopes.join(" ") || "—"}`);
   ctx.print(`      Consent:        ${clientConsentText(client)}`);
   ctx.print(`      Test sign-in:   ${clientTestSignInText(client)}`);
+  ctx.print(`      First party:    ${clientFirstPartyText(client)}`);
   ctx.print(`      Events URL:     ${client.eventsUri ?? "—"}`);
 }
 
@@ -238,10 +245,24 @@ async function findClient(ctx: CommandContext, clientId: string): Promise<OAuthC
   return items[0] ?? null;
 }
 
-/** clients.update with a fixed patch (disable/enable/staff-only/open/rotate). */
+/** One registration credential, as on /admin/clients: status, id, client, note, dates. */
+function printCredential(ctx: CommandContext, credential: RegistrationCredential) {
+  const label = credential.label ? `  "${credential.label}"` : "";
+  ctx.print(
+    `  ${badge(REGISTRATION_CREDENTIAL_STATUS_LABEL[credential.status])} ${credential.id}  for ${credential.clientId}${label}`,
+  );
+  const revoked = credential.revokedAt
+    ? ` · revoked ${when(credential.revokedAt)}${credential.revokedBy ? ` by ${credential.revokedBy}` : ""}`
+    : "";
+  ctx.print(
+    `      issued ${when(credential.createdAt)}${credential.createdBy ? ` by ${credential.createdBy}` : ""} · last used ${when(credential.lastUsedAt)}${revoked}`,
+  );
+}
+
+/** clients.update with a fixed patch (disable/enable/staff-only/open/rotate/first party). */
 function clientToggle(
   id: AdminCapabilityId,
-  patch: { disabled?: boolean; staffOnly?: boolean; rotate?: boolean },
+  patch: { disabled?: boolean; staffOnly?: boolean; rotate?: boolean; firstParty?: boolean },
 ): AdminCommand {
   return {
     capability: id,
@@ -372,6 +393,8 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
               postLogoutRedirectUris: logout.length > 0 ? logout : undefined,
               scopes: scopes.length > 0 ? scopes : undefined,
               staffOnly: ctx.flags.has("staff-only"),
+              // Omitted: off, so the app never gets the staff claim (plans/product.md stage 7).
+              firstParty: ctx.flags.has("first-party"),
               // Omitted: web skips consent, native asks (REGISTER_CLIENT_DEFAULTS).
               skipConsent: parseBool(flag(ctx, "skip-consent"), id, "skip-consent"),
               // Omitted: off (plans/remy-sport-on-remy-id.md N2).
@@ -427,6 +450,73 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
   "clients staff-only": clientToggle("clients.staff-only", { staffOnly: true }),
   "clients open": clientToggle("clients.open", { staffOnly: false }),
   "clients rotate": clientToggle("clients.rotate", { rotate: true }),
+  "clients first-party": clientToggle("clients.first-party", { firstParty: true }),
+  "clients not-first-party": clientToggle("clients.not-first-party", { firstParty: false }),
+  "clients credentials": {
+    capability: "clients.credentials.list",
+    run: async (ctx) => {
+      const id = "clients.credentials.list";
+      const clientId = flag(ctx, "client-id")?.trim() || undefined;
+      const data = await readPages(ctx, id, (page) =>
+        ctx.rpc.clients.credentials.list({ ...page, clientId }),
+      );
+      if (ctx.json) {
+        printJson(ctx, data);
+        return;
+      }
+      heading(
+        ctx,
+        "clients",
+        `${capability(id).label}${clientId ? ` for ${clientId}` : ""} · ${data.items.length} shown`,
+      );
+      for (const credential of data.items) {
+        printCredential(ctx, credential);
+      }
+      printMore(ctx, id, data.nextCursor);
+    },
+  },
+  "clients issue-credential": {
+    capability: "clients.credentials.issue",
+    run: async (ctx) => {
+      const id = "clients.credentials.issue";
+      const clientId = requireArg(ctx, id, "<clientId>");
+      const label = flag(ctx, "label");
+      if (label === "true") {
+        usage(id, '--label needs a note, for example --label "Remy Notes setup script".');
+      }
+      const result = await ctx.rpc.clients.credentials.issue({ clientId, label });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(`ok   ${capability(id).label}: ${result.credential.id} for ${clientId}`);
+      ctx.print(
+        `  Registration credential for ${clientId} (shown once — give it to the app's setup script now):`,
+      );
+      ctx.print(`  ${result.token}`);
+      ctx.print(`     ${REGISTRATION_CREDENTIAL_EFFECT}`);
+    },
+  },
+  "clients revoke-credential": {
+    capability: "clients.credentials.revoke",
+    run: async (ctx) => {
+      const id = "clients.credentials.revoke";
+      const cap = capability(id);
+      const credentialId = requireArg(ctx, id, "<credentialId>");
+      if (!ctx.flags.has("yes")) {
+        throw new UsageError(
+          `Not revoked: ${credentialId}.\n${REGISTRATION_REVOKE_EFFECT}\nTo revoke it: ${cap.cli} ${credentialId} --yes`,
+        );
+      }
+      const result = await ctx.rpc.clients.credentials.revoke({ credentialId });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(`ok   ${cap.label}: ${result.id} for ${result.clientId}`);
+      printCredential(ctx, result);
+    },
+  },
   "clients delete": {
     capability: "clients.delete",
     run: async (ctx) => {

@@ -116,12 +116,13 @@ const PROCEDURES = contractProcedures();
 const LISTS = PROCEDURES.filter(({ path, procedure }) => isList(path, procedure));
 
 describe("paging is a contract rule", () => {
-  it("finds the lists that can grow (users, audit, notices, clients, sign-ins) and they are paged", () => {
+  it("finds the lists that can grow (users, audit, notices, clients, registration credentials, sign-ins) and they are paged", () => {
     const paged = LISTS.filter(({ procedure }) => isPaged(procedure)).map(({ path }) => path);
     expect(paged.sort()).toEqual([
       "account.signIns.list",
       "audit.list",
       "audit.notices",
+      "clients.credentials.list",
       "clients.list",
       "users.list",
     ]);

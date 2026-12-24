@@ -7,7 +7,7 @@
 // Names and labels come from src/lib/admin-catalog.ts.
 import { jwksTable, oauthClientTable, userTable } from "@auth-schema";
 import { oc } from "@orpc/contract";
-import { auditLog } from "@schema";
+import { auditLog, registrationCredential } from "@schema";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
 import {
@@ -22,6 +22,9 @@ import {
   DEFAULT_USER_SCOPES,
   KEY_STATUSES,
   MCP_CONNECTOR_CLIENT_ID,
+  REGISTRATION_CLIENT_ID_PATTERN,
+  REGISTRATION_CREDENTIAL_STATUSES,
+  REGISTRATION_LABEL_MAX,
 } from "../lib/admin-catalog";
 import { audits, requires } from "./access";
 import { HealthReportSchema } from "./health";
@@ -70,6 +73,11 @@ export const RegisterClientInputSchema = z.object({
    * create, unchanged on re-sync. Never on unless an admin sets it.
    */
   testSignIn: z.boolean().optional(),
+  /**
+   * First party (plans/product.md stage 7): an app the operator runs itself, whose ID tokens and
+   * userinfo carry the `staff` claim. Omitted: off on create, unchanged on re-sync.
+   */
+  firstParty: z.boolean().optional(),
   rotate: z.boolean().default(false),
   /**
    * Where Remy ID pushes notices about people who used the app (account disabled, enabled,
@@ -92,6 +100,8 @@ export const REGISTER_CLIENT_DEFAULTS = {
   nativeSkipConsent: false,
   staffOnly: false,
   testSignIn: false,
+  /** Outside apps never learn who is staff unless staff mark the app as their own. */
+  firstParty: false,
 } as const;
 
 /** PATCH /api/clients body and `clients.update` input. */
@@ -103,6 +113,8 @@ export const UpdateClientInputSchema = z.object({
   staffOnly: z.boolean().optional(),
   /** Test sign-in on or off (see RegisterClientInputSchema). */
   testSignIn: z.boolean().optional(),
+  /** First party on or off: whether the app gets the `staff` claim (see RegisterClientInputSchema). */
+  firstParty: z.boolean().optional(),
   redirectUris: z.array(z.string().min(1)).optional(),
   postLogoutRedirectUris: z.array(z.string().min(1)).optional(),
   scopes: z.array(z.string()).min(1).optional(),
@@ -134,6 +146,8 @@ export const ClientSchema = createSelectSchema(oauthClientTable, {
     staffOnly: z.boolean(),
     /** Test identities may sign in to it on a production Remy ID (N2; false for service clients). */
     testSignIn: z.boolean(),
+    /** The operator's own app: its ID tokens and userinfo carry `staff` (false for service clients). */
+    firstParty: z.boolean(),
     launchUrl: z.string().nullable(),
     /** Where Remy ID pushes notices about the app's people (null: none); set by clients.list/update. */
     eventsUri: z.string().nullable().optional(),
@@ -146,6 +160,7 @@ export const ClientSchema = createSelectSchema(oauthClientTable, {
     skipConsent: true,
     staffOnly: true,
     testSignIn: true,
+    firstParty: true,
     redirectUris: true,
     postLogoutRedirectUris: true,
     scopes: true,
@@ -194,6 +209,61 @@ export const DeleteClientResultSchema = z.object({
   accessTokens: z.number(),
   refreshTokens: z.number(),
   consents: z.number(),
+});
+
+// ---------------------------------------------------------------------------------------------
+// Registration credentials (plans/product.md stage 7)
+// ---------------------------------------------------------------------------------------------
+
+export const RegistrationCredentialStatusSchema = z.enum(REGISTRATION_CREDENTIAL_STATUSES);
+
+/**
+ * A `registration_credential` row (from the table, plans/typed-data.md; never the token or its
+ * hash), plus whether it still works. Times in milliseconds.
+ */
+export const RegistrationCredentialSchema = createSelectSchema(registrationCredential)
+  .pick({
+    id: true,
+    clientId: true,
+    label: true,
+    createdAt: true,
+    createdBy: true,
+    lastUsedAt: true,
+    revokedAt: true,
+    revokedBy: true,
+  })
+  .extend({ status: RegistrationCredentialStatusSchema });
+
+/** `clients.credentials.list` input: a page, every credential or one client's. */
+export const RegistrationCredentialListInputSchema = PageInputSchema.extend({
+  clientId: z.string().min(1).optional(),
+});
+
+/** A page of credentials, newest first (same millisecond: id order). */
+export const RegistrationCredentialListSchema = pageOf(RegistrationCredentialSchema);
+
+/**
+ * `clients.credentials.issue` input: the one client id the credential may register or update (it
+ * need not be registered yet), and a note for staff.
+ */
+export const IssueRegistrationCredentialInputSchema = z.object({
+  clientId: z
+    .string()
+    .regex(
+      REGISTRATION_CLIENT_ID_PATTERN,
+      "Use 1 to 128 letters, digits, dots, dashes or underscores.",
+    ),
+  label: z.string().trim().max(REGISTRATION_LABEL_MAX).optional(),
+});
+
+export const IssueRegistrationCredentialResultSchema = z.object({
+  credential: RegistrationCredentialSchema,
+  /** The credential itself, shown exactly once: only its hash is kept. */
+  token: z.string(),
+});
+
+export const RevokeRegistrationCredentialInputSchema = z.object({
+  credentialId: z.string().min(1),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -414,6 +484,35 @@ export const adminContract = {
       .meta(audits({ input: "clientId" }))
       .input(DeleteClientInputSchema)
       .output(DeleteClientResultSchema),
+    /**
+     * Registration credentials: what an app's setup script sends on POST /api/clients instead of
+     * BETTER_AUTH_SECRET, good for one client id only (src/lib/registration-credentials.ts).
+     */
+    credentials: {
+      list: oc
+        .meta(
+          requires(
+            "clients:read",
+            pagedTool({
+              name: "clients_credentials_list",
+              title: "Remy ID registration credentials",
+              description:
+                "List registration credentials, newest first: the one client id each may register or update on POST /api/clients, its note, who issued it and when, when it was last used, and whether it is active or revoked. Never returns a credential or its hash. Give `clientId` for one client's credentials.",
+            }),
+          ),
+        )
+        .input(RegistrationCredentialListInputSchema)
+        .output(RegistrationCredentialListSchema),
+      issue: oc
+        .meta(requires("clients:write"), audits({ input: "clientId" }))
+        .input(IssueRegistrationCredentialInputSchema)
+        .output(IssueRegistrationCredentialResultSchema),
+      /** Target: the credential's client id, learnt from the output (the input names the credential). */
+      revoke: oc
+        .meta(requires("clients:write"), audits({ input: "clientId" }))
+        .input(RevokeRegistrationCredentialInputSchema)
+        .output(RegistrationCredentialSchema),
+    },
   },
   users: {
     list: oc
@@ -542,6 +641,11 @@ export type UpdateClientInput = z.infer<typeof UpdateClientInputSchema>;
 export type RegisterClientResult = z.infer<typeof RegisterClientResultSchema>;
 export type UpdateClientResult = z.infer<typeof UpdateClientResultSchema>;
 export type DeleteClientResult = z.infer<typeof DeleteClientResultSchema>;
+export type RegistrationCredential = z.infer<typeof RegistrationCredentialSchema>;
+export type RegistrationCredentialList = z.infer<typeof RegistrationCredentialListSchema>;
+export type IssueRegistrationCredentialResult = z.infer<
+  typeof IssueRegistrationCredentialResultSchema
+>;
 export type AdminUser = z.infer<typeof AdminUserSchema>;
 export type UserList = z.infer<typeof UserListSchema>;
 export type UserListInput = z.infer<typeof UserListInputSchema>;

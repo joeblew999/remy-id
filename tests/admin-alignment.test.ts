@@ -121,6 +121,7 @@ const ADMIN_MCP_TOOLS = [
   "setup_remove",
   "setup_restore",
   "clients_list",
+  "clients_credentials_list",
   "clients_delete",
   "users_list",
   "audit_list",

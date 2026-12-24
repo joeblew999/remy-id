@@ -76,3 +76,12 @@ export function asToken(
 export function asLegacyHmac(env: unknown = {}): RpcContext {
   return { credential: { kind: "legacy-hmac" }, env };
 }
+
+/** A registration credential on POST /api/clients: clients.register of `clientId` only. */
+export function asRegistration(
+  clientId: string,
+  env: unknown = {},
+  credentialId: string = `rc_test_${clientId}`,
+): RpcContext {
+  return { credential: { kind: "registration", credentialId, clientId }, env };
+}

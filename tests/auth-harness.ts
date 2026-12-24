@@ -12,7 +12,7 @@ import { createEmailTestHarness } from "void/email/testing";
 import type { EmailTestHarness } from "void/email/testing";
 import { adapterSchema } from "../.void/better-auth-schema";
 import type { D1DatabaseLike } from "../cli/d1";
-import { setClientStaffOnly } from "../src/lib/policy";
+import { setClientFirstParty, setClientStaffOnly } from "../src/lib/policy";
 import { storedTokenHash } from "../src/lib/staff-gate";
 import { TEST_SECRET, exec } from "./_env";
 import type { Fixture, TestWorkerEnv } from "./_env";
@@ -54,7 +54,7 @@ export interface Client {
 export async function insertClient(
   db: D1DatabaseLike,
   clientId: string,
-  options: { staffOnly?: boolean; skipConsent?: boolean; name?: string } = {},
+  options: { staffOnly?: boolean; skipConsent?: boolean; name?: string; firstParty?: boolean } = {},
 ): Promise<Client> {
   const secret = randomBytes(24).toString("base64url");
   const redirectUri = `https://${clientId}.example/callback`;
@@ -79,6 +79,9 @@ export async function insertClient(
     JSON.stringify([redirectUri]),
   );
   await setClientStaffOnly(clientId, options.staffOnly ?? false);
+  if (options.firstParty !== undefined) {
+    await setClientFirstParty(clientId, options.firstParty);
+  }
   return { clientId, secret, redirectUri };
 }
 

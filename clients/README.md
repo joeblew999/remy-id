@@ -51,6 +51,23 @@ bun run admin clients register --name "<App>" --type native --client-id <app>-na
 Native clients are public: there is no secret, and PKCE is required. Remove one with
 `bun run admin clients disable <client id>`, then `bun run admin clients delete <client id> --yes`.
 
+Add `--first-party` only for an app the operator runs itself: only first-party clients receive the `staff` claim
+(`bun run admin clients first-party <client id>` marks one later). Every client registered before 2026-12-24 was marked
+first party when the flag arrived, so no existing app lost the claim. The library doesn't read `staff`; an app that
+does finds it in the ID token's extra claims, and finds it missing for a client that isn't first party.
+
+If the app's own setup script registers its client, staff issue it a **registration credential** instead of handing
+it Remy ID's `BETTER_AUTH_SECRET`:
+
+```sh
+bun run admin clients issue-credential <client id> --label "<App> setup script"
+```
+
+The script sends it as `Authorization: Bearer <credential>` on `POST /api/clients` (or sets
+`REMY_ID_REGISTRATION_CREDENTIAL` for `bun run register:client`). It registers or updates that one client and nothing
+else; `bun run admin clients revoke-credential <credential id> --yes` stops it. The request and its answers are on
+[Add sign-in to your app](../src/pages/docs/add-sign-in.md#register-from-a-setup-script).
+
 **2. Rust dependency** (`src-tauri/Cargo.toml`). The repo is private, so cargo needs your git
 credentials. Set `CARGO_NET_GIT_FETCH_WITH_CLI=true` (or `net.git-fetch-with-cli = true` in
 `.cargo/config.toml`):

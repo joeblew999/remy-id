@@ -134,12 +134,12 @@ Every Remy app and app server depends on these. A change here changes every app:
 the app side and the server side in the same change, and test them against each other. Releasing `clients/` (git tag
 `clients-vX.Y.Z`) is the owner's.
 
-| Piece                    | App side (`clients/`, what apps install)                                                  | Server side (`src/`, what apps talk to)                                                            |
-| ------------------------ | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Sign-in (OpenID Connect) | `clients/remy-id-client/src/` (Rust core), `clients/tauri-plugin-remy-id/`, `clients/js/` | `src/auth.ts`, `src/routes/.well-known/`                                                           |
-| App registration         | the app's setup script                                                                    | `POST /api/clients` (`src/routes/api/clients.ts`, `src/lib/clients.ts`), `src/lib/app-registry.ts` |
-| Token checking           | `clients/remy-id-client/src/jwt.rs`                                                       | `/api/auth/jwks` (`src/lib/keys.ts`), `src/lib/token-exchange.ts` (native Apple)                   |
-| Notices to apps          | the app's events URL                                                                      | `src/lib/security-events.ts`, `src/queues/notices.ts`                                              |
+| Piece                    | App side (`clients/`, what apps install)                                                  | Server side (`src/`, what apps talk to)                                                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in (OpenID Connect) | `clients/remy-id-client/src/` (Rust core), `clients/tauri-plugin-remy-id/`, `clients/js/` | `src/auth.ts`, `src/routes/.well-known/`                                                                                                  |
+| App registration         | the app's setup script, with its registration credential                                  | `POST /api/clients` (`src/routes/api/clients.ts`, `src/lib/clients.ts`, `src/lib/registration-credentials.ts`), `src/lib/app-registry.ts` |
+| Token checking           | `clients/remy-id-client/src/jwt.rs`                                                       | `/api/auth/jwks` (`src/lib/keys.ts`), `src/lib/token-exchange.ts` (native Apple)                                                          |
+| Notices to apps          | the app's events URL                                                                      | `src/lib/security-events.ts`, `src/queues/notices.ts`                                                                                     |
 
 Everything else in `src/` (admin pages, `/account`, the contract at `/api/rpc` and `/api/mcp`) is Remy ID's own and
 is not for apps. Roles, teams and permissions stay in each app (identity only).
@@ -170,7 +170,7 @@ The pattern every capability follows ([`plans/scopes.md`](plans/scopes.md)); `te
 5. **Surfaces.** Pages call `rpc.<path>()` and show the action only when `can(useViewer(), scope)` (the server still decides). The CLI uses `adminRpc()` from `cli/_lib.ts` and a `bun run admin` subcommand. MCP exposure follows from a bearer scope. No REST route.
 6. **Tests.** Add it to `PLAN_RULES` in `tests/access.test.ts` (and `SAMPLE_INPUT` when it takes input), then test behaviour on Void's local D1: `setupTestEnv()` from `tests/_env.ts` (Void's `createTestEnv()`, reset before each test, every test inside `t.run()`), callers from `tests/_callers.ts`, Better Auth over HTTP with `authWorld(fx, …)` from `tests/auth-harness.ts`, sent mail through `Mailbox` (`void/email/testing`). No `vi.mock` of `void` or `void/email`.
 
-Who holds which scope: anonymous, none. A browser session holds `account:*`, plus every admin scope when its email is in `ADMIN_EMAILS`. The signed CLI holds every admin scope. Legacy HMAC holds only `clients:write`, and only on `POST /api/clients`. An MCP token holds its scopes ∩ bearer scopes ∩ what `remy-id-mcp` is registered for now (`bun run setup mcp -- --grant <scope>` / `--revoke <scope>`), and only for staff.
+Who holds which scope: anonymous, none. A browser session holds `account:*`, plus every admin scope when its email is in `ADMIN_EMAILS`. The signed CLI holds every admin scope. Legacy HMAC holds only `clients:write`, and only on `POST /api/clients`. A registration credential (`src/lib/registration-credentials.ts`) holds `clients:write` there too, for `clients.register` of its one client only. An MCP token holds its scopes ∩ bearer scopes ∩ what `remy-id-mcp` is registered for now (`bun run setup mcp -- --grant <scope>` / `--revoke <scope>`), and only for staff.
 
 ## Changing the database
 

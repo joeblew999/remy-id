@@ -122,7 +122,7 @@ export const ADMIN_CAPABILITIES = [
     label: "Register client",
     rpc: "clients.register",
     cli: "bun run admin clients register",
-    args: "--name <name> [--type web|native|service] [--client-id <id>] [--redirect <uri>]... [--logout-redirect <uri>]... [--scope <scope>]... [--staff-only] [--skip-consent true|false] [--test-sign-in true|false] [--events-uri <url>]",
+    args: "--name <name> [--type web|native|service] [--client-id <id>] [--redirect <uri>]... [--logout-redirect <uri>]... [--scope <scope>]... [--staff-only] [--first-party] [--skip-consent true|false] [--test-sign-in true|false] [--events-uri <url>]",
     rest: "POST /api/clients",
   },
   {
@@ -187,6 +187,53 @@ export const ADMIN_CAPABILITIES = [
     rpc: "clients.delete",
     cli: "bun run admin clients delete",
     args: "<clientId> --yes   (disabled clients only: disable first)",
+    rest: null,
+  },
+  {
+    // plans/product.md stage 7: what an app's setup script sends on POST /api/clients instead of
+    // BETTER_AUTH_SECRET. Good for one client id; stored hashed; revocable.
+    id: "clients.credentials.list",
+    area: "clients",
+    label: "Registration credentials",
+    rpc: "clients.credentials.list",
+    cli: "bun run admin clients credentials",
+    args: "[--client-id <id>] [--limit <n>] [--cursor <c>] [--all]",
+    rest: null,
+  },
+  {
+    id: "clients.credentials.issue",
+    area: "clients",
+    label: "Issue registration credential",
+    rpc: "clients.credentials.issue",
+    cli: "bun run admin clients issue-credential",
+    args: "<clientId> [--label <note>]",
+    rest: null,
+  },
+  {
+    id: "clients.credentials.revoke",
+    area: "clients",
+    label: "Revoke credential",
+    rpc: "clients.credentials.revoke",
+    cli: "bun run admin clients revoke-credential",
+    args: "<credentialId> --yes",
+    rest: null,
+  },
+  {
+    id: "clients.first-party",
+    area: "clients",
+    label: "Mark as first party",
+    rpc: "clients.update",
+    cli: "bun run admin clients first-party",
+    args: "<clientId>",
+    rest: null,
+  },
+  {
+    id: "clients.not-first-party",
+    area: "clients",
+    label: "Mark as not first party",
+    rpc: "clients.update",
+    cli: "bun run admin clients not-first-party",
+    args: "<clientId>",
     rest: null,
   },
   {
@@ -647,8 +694,25 @@ export const CLIENT_SAVE_OUTCOME_LABEL: Record<ClientSaveOutcome, string> = {
   rotated: "Rotated",
 };
 
-/** Badge for clients with skipConsent (first-party apps skip the consent screen). */
-export const FIRST_PARTY_LABEL = "First-party";
+/**
+ * Badge for a first-party client (plans/product.md stage 7): an app the operator runs itself. Only
+ * these get the `staff` claim; clients registered before the flag were marked first party.
+ */
+export const FIRST_PARTY_LABEL = "First party";
+
+/** What first party means (Web Manage panel and register form, CLI details). */
+export const FIRST_PARTY_EFFECT =
+  "Its ID tokens and userinfo say whether the person is on this Remy ID's staff list (the staff claim). Mark only apps you run yourself: other apps should not learn who your staff are.";
+
+/** A client's first-party setting in words (Web Manage panel, CLI details). */
+export function clientFirstPartyText(client: { firstParty: boolean }): string {
+  return client.firstParty
+    ? "Yes. Its ID tokens and userinfo carry the staff claim."
+    : "No. It never receives the staff claim.";
+}
+
+/** Badge for clients with skipConsent (no consent screen). */
+export const SKIP_CONSENT_LABEL = "No consent screen";
 
 /** Badge for a client with test sign-in on (N2), Web and CLI. */
 export const TEST_SIGN_IN_LABEL = "Test sign-in";
@@ -670,7 +734,7 @@ export function clientTestSignInText(client: { testSignIn: boolean }): string {
  */
 export function clientConsentText(client: { skipConsent: boolean }): string {
   return client.skipConsent
-    ? "Skipped (first-party app, no consent screen)"
+    ? "Skipped (no consent screen)"
     : "Asked once for each set of scopes, on the consent screen";
 }
 
@@ -717,7 +781,7 @@ export const MCP_CONNECTOR_CLIENT_ID = "remy-id-mcp";
 
 /** What "Delete" does to a client (Web confirmation, CLI output, MCP tool description; D12). */
 export const CLIENT_DELETE_EFFECT =
-  "Deletes the OAuth client with its tokens and consents. Everyone signed in to that app through Remy ID is signed out of it. This can't be undone. To bring the app back, register it again (for example, run `bun run setup:client` in its repo); it gets a new client secret.";
+  "Deletes the OAuth client with its tokens and consents, and revokes its registration credentials. Everyone signed in to that app through Remy ID is signed out of it. This can't be undone. To bring the app back, register it again (or issue a new registration credential for its setup script); it gets a new client secret.";
 
 /**
  * Why `clients.delete` refuses a client, or null when it may be deleted (D12). Only a disabled
@@ -735,6 +799,32 @@ export function clientDeleteBlocker(client: {
     return `Disable ${client.clientId} before you delete it. Disabling can be undone; deleting can't.`;
   }
   return null;
+}
+
+/**
+ * Registration credentials (plans/product.md stage 7): the client ids one may be issued for, the
+ * note's length, its states, and what it lets an app do (Web, CLI and the docs say the same).
+ */
+export const REGISTRATION_CLIENT_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+export const REGISTRATION_LABEL_MAX = 200;
+export const REGISTRATION_CREDENTIAL_STATUSES = ["active", "revoked"] as const;
+export type RegistrationCredentialStatus = (typeof REGISTRATION_CREDENTIAL_STATUSES)[number];
+export const REGISTRATION_CREDENTIAL_STATUS_LABEL: Record<RegistrationCredentialStatus, string> = {
+  active: "Active",
+  revoked: "Revoked",
+};
+
+/** What a registration credential allows (Web issue form, CLI output). */
+export const REGISTRATION_CREDENTIAL_EFFECT =
+  "The app's setup script sends it on POST /api/clients (Authorization: Bearer …) to register or update this one client: its name, type, redirect URIs, OIDC scopes and events URL, and to rotate its secret. It can't change the client's consent, staff-only, test sign-in or first-party settings, and it can't touch any other client. It works until it is revoked, or until the client is deleted.";
+
+/** What revoking a registration credential does (Web confirmation, CLI output). */
+export const REGISTRATION_REVOKE_EFFECT =
+  "The credential stops working at once. The client itself is not changed. Issue a new credential if the app still needs one.";
+
+/** The audit actor for a registration credential, `registration/<credential id>`. */
+export function registrationActor(credentialId: string): string {
+  return `registration/${credentialId}`;
 }
 
 /** Default user scopes for web/native clients (REST, oRPC, Web form and register:client). */
@@ -895,6 +985,9 @@ export const AUDIT_ACTIONS = {
   clientEnabled: "client.enabled",
   clientPolicyUpdated: "client.policy_updated",
   clientDeleted: "client.deleted",
+  /** Registration credentials (plans/product.md stage 7). */
+  credentialIssued: "client.credential_issued",
+  credentialRevoked: "client.credential_revoked",
   userSessionsRevoked: "user.sessions_revoked",
   userDisabled: "user.disabled",
   userEnabled: "user.enabled",

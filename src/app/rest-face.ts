@@ -4,10 +4,16 @@
 // request and response shapes those scripts were built against. Its route file is:
 //   export const { POST } = restFace("/api/clients");
 //
-// One request: the caller (the legacy `${ts}.${body}` HMAC, else the browser session, else
-// anonymous) → its access is checked first, so "sign in" still comes before "bad input" → the JSON
-// body is read as before (400 `{ error, issues }`) → the procedure runs → the historical snake_case
-// answer. Errors answer `{ error: message }` with the procedure's status. Never cached.
+// One request: the caller (the legacy `${ts}.${body}` HMAC, else a registration credential in
+// `Authorization: Bearer remyid_reg_…`, else the browser session, else anonymous) → its access is
+// checked first, so "sign in" still comes before "bad input" → the JSON body is read as before
+// (400 `{ error, issues }`) → the procedure runs → the historical snake_case answer. Errors answer
+// `{ error: message }` with the procedure's status. Never cached.
+//
+// A registration credential (src/lib/registration-credentials.ts) is staff's answer to "an app's
+// setup script holds BETTER_AUTH_SECRET": it registers or updates its one client and nothing else.
+// The HMAC still works for the apps that haven't moved (plans/product.md stage 7 plans its
+// retirement); each use is logged as `rest.legacy_hmac`, so staff can see when none is left.
 import { COMMON_ERROR_STATUSES, createRouterClient } from "@orpc/server";
 import { defineHandler } from "void";
 import { RegisterClientInputSchema } from "../contract/admin";
@@ -18,6 +24,8 @@ import { hasAdminSignature, verifyLegacyBodySignature } from "../lib/admin-signa
 import { procedureAccess } from "../lib/capability-access";
 import { REST_FACE, restDoor } from "../lib/rest-face-spec";
 import type { RestFacePath } from "../lib/rest-face-spec";
+import { logEvent } from "../lib/log";
+import { verifyRegistrationToken } from "../lib/registration-credentials";
 import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { readStringProp } from "../lib/setup-spec";
 import { invalidSignatureResponse, sessionCredential } from "./callers";
@@ -93,10 +101,43 @@ type Caller =
   | { ok: true; credential: Credential; request: Request }
   | { ok: false; response: Response };
 
-/** The legacy HMAC (it reads the body, so `request` is a fresh copy), else the session. */
+/** The bearer value of `Authorization: Bearer …`, or null when the header is absent or another kind. */
+function bearerOf(headers: Headers): string | null {
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(headers.get("authorization") ?? "");
+  return match?.[1] ?? null;
+}
+
+/** 401 for a registration credential that is unknown, malformed or revoked. */
+function invalidCredentialResponse(): Response {
+  return Response.json(
+    {
+      error: "Invalid registration credential",
+      reason:
+        "The credential is unknown or has been revoked. Ask the staff of this Remy ID for a new one.",
+    },
+    {
+      status: 401,
+      headers: { "www-authenticate": 'Bearer error="invalid_token"', ...NO_STORE_HEADERS },
+    },
+  );
+}
+
+/**
+ * The legacy HMAC (it reads the body, so `request` is a fresh copy), else a registration
+ * credential, else the session.
+ */
 async function callerOf(req: Request, env: unknown): Promise<Caller> {
   if (!hasAdminSignature(req.headers)) {
-    return { ok: true, credential: sessionCredential(), request: req };
+    const bearer = bearerOf(req.headers);
+    if (bearer === null) {
+      return { ok: true, credential: sessionCredential(), request: req };
+    }
+    const grant = await verifyRegistrationToken(bearer);
+    if (!grant) {
+      logEvent("rest.registration", { outcome: "failed", code: "invalid_credential" });
+      return { ok: false, response: invalidCredentialResponse() };
+    }
+    return { ok: true, credential: { kind: "registration", ...grant }, request: req };
   }
   const raw = await req.text();
   const check = await verifyLegacyBodySignature(
@@ -107,6 +148,8 @@ async function callerOf(req: Request, env: unknown): Promise<Caller> {
   if (!check.ok) {
     return { ok: false, response: invalidSignatureResponse(check.reason) };
   }
+  // Counted, so staff know when the last app has moved to a registration credential.
+  logEvent("rest.legacy_hmac", { outcome: "ok" });
   return {
     ok: true,
     credential: { kind: "legacy-hmac" },

@@ -12,6 +12,7 @@ import {
   metaLine,
   plural,
   usePageRefresh,
+  useWhen,
 } from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
 import { ConfirmAction } from "../../components/ConfirmAction";
@@ -19,7 +20,7 @@ import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Noti
 import { Pager } from "../../components/Pager";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
-import type { OAuthClient } from "../../contract/admin";
+import type { OAuthClient, RegistrationCredential } from "../../contract/admin";
 import {
   CLIENT_ACCESS_LABEL,
   CLIENT_DELETE_EFFECT,
@@ -29,13 +30,19 @@ import {
   CLIENT_TYPE_HINT,
   CLIENT_TYPE_LABEL,
   DEFAULT_USER_SCOPES,
+  FIRST_PARTY_EFFECT,
   FIRST_PARTY_LABEL,
+  REGISTRATION_CREDENTIAL_EFFECT,
+  REGISTRATION_CREDENTIAL_STATUS_LABEL,
+  REGISTRATION_REVOKE_EFFECT,
+  SKIP_CONSENT_LABEL,
   TEST_SIGN_IN_EFFECT,
   TEST_SIGN_IN_LABEL,
   adminArea,
   capability,
   capabilityLabel,
   clientConsentText,
+  clientFirstPartyText,
   clientTestSignInText,
   clientDeleteBlocker,
   clientSummary,
@@ -281,6 +288,237 @@ function EventsUriField({
   );
 }
 
+/**
+ * Registration credentials (plans/product.md stage 7): what an app's setup script sends on
+ * POST /api/clients instead of Remy ID's master secret, good for one client id. Issued here, shown
+ * once, revoked here; the CLI pages through every one.
+ */
+function CredentialsSection({
+  credentials,
+  more,
+  loadError,
+  canWrite,
+  onChanged,
+}: {
+  credentials: ReadonlyArray<RegistrationCredential> | null;
+  more: boolean;
+  loadError: string | null;
+  canWrite: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  const when = useWhen();
+  const feedback = useFeedback();
+  const [showIssue, setShowIssue] = useState(false);
+  const [clientId, setClientId] = useState("");
+  const [label, setLabel] = useState("");
+  const [issuing, setIssuing] = useState(false);
+  const [issued, setIssued] = useState<{ clientId: string; token: string } | null>(null);
+
+  async function issue(e: FormEvent) {
+    e.preventDefault();
+    setIssuing(true);
+    feedback.clear();
+    try {
+      const data = await rpc.clients.credentials.issue({
+        clientId: clientId.trim(),
+        label: label.trim() || undefined,
+      });
+      setIssued({ clientId: data.credential.clientId, token: data.token });
+      setClientId("");
+      setLabel("");
+      setShowIssue(false);
+      feedback.success(
+        "credentials",
+        `Issued ${data.credential.id} for ${data.credential.clientId}. Copy it now: it won't be shown again.`,
+      );
+      await onChanged();
+    } catch (error_) {
+      feedback.error("credentials", rpcErrorMessage(error_));
+    } finally {
+      setIssuing(false);
+    }
+  }
+
+  async function revoke(credential: RegistrationCredential) {
+    try {
+      const data = await rpc.clients.credentials.revoke({ credentialId: credential.id });
+      if (issued?.clientId === data.clientId) {
+        setIssued(null);
+      }
+      feedback.success("credentials", `Revoked ${data.id} for ${data.clientId}.`);
+      await onChanged();
+    } catch (error_) {
+      feedback.error("credentials", rpcErrorMessage(error_));
+    }
+  }
+
+  const list = credentials ?? [];
+  return (
+    <section aria-labelledby="credentials-heading" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 space-y-0.5">
+          <h2 id="credentials-heading" className="text-base font-semibold tracking-tight">
+            {capabilityLabel("clients.credentials.list")}
+          </h2>
+          <p className="text-xs text-muted-foreground">{REGISTRATION_CREDENTIAL_EFFECT}</p>
+        </div>
+        {canWrite ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={showIssue}
+            onClick={() => setShowIssue((v) => !v)}
+          >
+            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+            {capabilityLabel("clients.credentials.issue")}
+          </Button>
+        ) : null}
+      </div>
+      {showIssue && canWrite ? (
+        <Card className="p-4">
+          <form onSubmit={(e) => void issue(e)} className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="credential-client-id" className="text-sm font-medium">
+                  Client ID
+                </label>
+                <input
+                  id="credential-client-id"
+                  className={cn(fieldClass, "font-mono")}
+                  required
+                  value={clientId}
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder="remy-notes"
+                  aria-describedby="credential-client-id-hint"
+                />
+                <p id="credential-client-id-hint" className="text-xs text-muted-foreground">
+                  The one OAuth client it may register or update. It doesn&apos;t need to be
+                  registered yet.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="credential-label" className="text-sm font-medium">
+                  Note <span className="font-normal text-muted-foreground">(optional)</span>
+                </label>
+                <input
+                  id="credential-label"
+                  className={fieldClass}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder="Remy Notes setup script"
+                />
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button type="submit" disabled={issuing}>
+                {issuing ? "Issuing…" : "Issue credential"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={issuing}
+                onClick={() => setShowIssue(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
+      ) : null}
+      <FeedbackNotice feedback={feedback.at("credentials")} onDismiss={feedback.clear} />
+      {issued ? (
+        <div
+          role="status"
+          className="space-y-2 rounded-md border border-amber-200 bg-amber-50/60 p-3"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-sm font-medium break-all">
+                Registration credential for {issued.clientId}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                This credential is shown only once. Give it to the app&apos;s setup script now,
+                through its secrets store.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIssued(null)}
+              aria-label="Dismiss credential"
+              className="-mr-1 shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <code className="min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs break-all">
+              {issued.token}
+            </code>
+            <CopyTextButton
+              text={issued.token}
+              onFail={() => feedback.error("credentials", COPY_FAILED)}
+            />
+          </div>
+        </div>
+      ) : null}
+      {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
+      {!credentials ? null : list.length > 0 ? (
+        <ListCard busy={false}>
+          {list.map((credential) => (
+            <li key={credential.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p
+                  className={cn(
+                    "font-medium",
+                    credential.status === "revoked" && "text-muted-foreground",
+                  )}
+                >
+                  <span className="font-mono">{credential.clientId}</span>
+                  {credential.label ? ` · ${credential.label}` : null}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {metaLine([
+                    credential.id,
+                    REGISTRATION_CREDENTIAL_STATUS_LABEL[credential.status],
+                    `issued ${when(credential.createdAt)}${credential.createdBy ? ` by ${credential.createdBy}` : ""}`,
+                    `last used ${when(credential.lastUsedAt)}`,
+                    credential.revokedAt
+                      ? `revoked ${when(credential.revokedAt)}${credential.revokedBy ? ` by ${credential.revokedBy}` : ""}`
+                      : null,
+                  ])}
+                </p>
+              </div>
+              {canWrite && credential.status === "active" ? (
+                <ConfirmAction
+                  align="end"
+                  icon={Ban}
+                  label={capabilityLabel("clients.credentials.revoke")}
+                  question={`Revoke ${credential.id} for ${credential.clientId}?`}
+                  effect={REGISTRATION_REVOKE_EFFECT}
+                  confirmLabel="Revoke credential"
+                  busyLabel="Revoking…"
+                  onConfirm={() => revoke(credential)}
+                />
+              ) : null}
+            </li>
+          ))}
+        </ListCard>
+      ) : (
+        <EmptyState>No registration credentials have been issued yet.</EmptyState>
+      )}
+      {more ? (
+        <p className="text-xs text-muted-foreground">
+          These are the newest. Run{" "}
+          <code className="font-mono text-foreground">
+            {capability("clients.credentials.list").cli} --all
+          </code>{" "}
+          to see every credential.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export default function AdminClientsPage({
   viewer,
   paging,
@@ -288,6 +526,9 @@ export default function AdminClientsPage({
   nextCursor,
   summary,
   loadError,
+  credentials,
+  moreCredentials,
+  credentialsError,
 }: Props) {
   const { refreshing, refresh, reload } = usePageRefresh();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -307,6 +548,7 @@ export default function AdminClientsPage({
   const [newLogoutUris, setNewLogoutUris] = useState("");
   const [newM2mScopes, setNewM2mScopes] = useState("");
   const [newStaffOnly, setNewStaffOnly] = useState(false);
+  const [newFirstParty, setNewFirstParty] = useState(false);
   const [creating, setCreating] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -389,6 +631,24 @@ export default function AdminClientsPage({
     }
   }
 
+  /** First party on or off: whether the app gets the staff claim (plans/product.md stage 7). */
+  async function setFirstParty(client: OAuthClient, firstParty: boolean) {
+    const at = `client:${client.clientId}`;
+    setBusyId(`first-party:${client.clientId}`);
+    try {
+      const data = await rpc.clients.update({ clientId: client.clientId, firstParty });
+      await reload();
+      feedback.success(
+        at,
+        `${data.client.name} is ${data.client.firstParty ? "now" : "no longer"} marked as first party.`,
+      );
+    } catch (error_) {
+      feedback.error(at, rpcErrorMessage(error_));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   /** Test sign-in on or off (clients.update testSignIn; plans/remy-sport-on-remy-id.md N2). */
   async function setTestSignIn(client: OAuthClient, testSignIn: boolean) {
     const at = `client:${client.clientId}`;
@@ -453,6 +713,7 @@ export default function AdminClientsPage({
     setNewLogoutUris("");
     setNewM2mScopes("");
     setNewStaffOnly(false);
+    setNewFirstParty(false);
   }
 
   async function createClient(e: FormEvent) {
@@ -492,6 +753,7 @@ export default function AdminClientsPage({
           : {
               redirectUris,
               staffOnly: newStaffOnly,
+              firstParty: newFirstParty,
               postLogoutRedirectUris:
                 postLogoutRedirectUris.length > 0 ? postLogoutRedirectUris : undefined,
             }),
@@ -676,6 +938,18 @@ export default function AdminClientsPage({
                     </span>
                   </span>
                 </label>
+                <label className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 accent-primary"
+                    checked={newFirstParty}
+                    onChange={(e) => setNewFirstParty(e.target.checked)}
+                  />
+                  <span>
+                    {FIRST_PARTY_LABEL}{" "}
+                    <span className="text-muted-foreground">({FIRST_PARTY_EFFECT})</span>
+                  </span>
+                </label>
               </>
             )}
             <FeedbackNotice feedback={feedback.at("register")} onDismiss={feedback.clear} />
@@ -746,7 +1020,8 @@ export default function AdminClientsPage({
             // Access and consent policy words, only when they differ from the default.
             const tags = metaLine([
               client.staffOnly && CLIENT_ACCESS_LABEL.staff,
-              client.skipConsent && !isService && FIRST_PARTY_LABEL,
+              client.firstParty && FIRST_PARTY_LABEL,
+              client.skipConsent && !isService && SKIP_CONSENT_LABEL,
               client.testSignIn && TEST_SIGN_IN_LABEL,
             ]);
             const summary = clientSummary(client);
@@ -830,6 +1105,10 @@ export default function AdminClientsPage({
                             {TEST_SIGN_IN_LABEL}
                           </dt>
                           <dd>{clientTestSignInText(client)}</dd>
+                          <dt className="mt-1 text-muted-foreground sm:mt-0">
+                            {FIRST_PARTY_LABEL}
+                          </dt>
+                          <dd>{clientFirstPartyText(client)}</dd>
                           <dt className="mt-1 text-muted-foreground sm:mt-0">Events URL</dt>
                           <dd className="font-mono break-all">{client.eventsUri ?? "—"}</dd>
                         </>
@@ -904,6 +1183,29 @@ export default function AdminClientsPage({
                             confirmLabel="Turn on"
                             busyLabel="Saving…"
                             onConfirm={() => setTestSignIn(client, true)}
+                          />
+                        )
+                      ) : null}
+                      {!isService && canWrite ? (
+                        client.firstParty ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busyId === `first-party:${client.clientId}`}
+                            onClick={() => void setFirstParty(client, false)}
+                          >
+                            {busyId === `first-party:${client.clientId}`
+                              ? "Saving…"
+                              : capabilityLabel("clients.not-first-party")}
+                          </Button>
+                        ) : (
+                          <ConfirmAction
+                            label={capabilityLabel("clients.first-party")}
+                            question={`Mark ${client.name} as first party?`}
+                            effect={FIRST_PARTY_EFFECT}
+                            confirmLabel="Mark as first party"
+                            busyLabel="Saving…"
+                            onConfirm={() => setFirstParty(client, true)}
                           />
                         )
                       ) : null}
@@ -1010,6 +1312,13 @@ export default function AdminClientsPage({
         label="Client pages"
         backHref={clientsPageHref(pages.back)}
         nextHref={clientsPageHref(pages.next)}
+      />
+      <CredentialsSection
+        credentials={credentials}
+        more={moreCredentials}
+        loadError={credentialsError}
+        canWrite={canWrite}
+        onChanged={reload}
       />
     </AdminLayout>
   );

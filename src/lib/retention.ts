@@ -22,10 +22,11 @@ import {
 } from "@auth-schema";
 import { appleNotice, auditLog, tokenExchangeRedemption } from "@schema";
 import { db, inArray, lt } from "void/db";
+import { AUDIT_RETENTION_DAYS } from "./admin-catalog";
 import { APPLE_NOTICE_MAX_AGE_SECONDS } from "./apple-protocol";
 
-/** Audit rows are kept this long (owner decision 2026-12-24). */
-export const AUDIT_RETENTION_DAYS = 30;
+/** Audit rows are kept this long: one constant with the prune's default (src/lib/admin-catalog.ts). */
+export { AUDIT_RETENTION_DAYS };
 /** Most rows one DELETE removes. */
 export const CLEANUP_BATCH = 500;
 /** Wall time one run may spend; the rest waits for the next run. */

@@ -24,7 +24,7 @@ How plans work (rule in AGENTS.md; `tests/plans.test.ts` fails when this index a
 | [fate-gui.md](fate-gui.md)                           | parked   | fate for the GUI: decided against for now (loaders instead); prototype kept on the `fate-prototype` branch. Look again when pages share records or staff want live lists. |
 | [environments.md](environments.md)                   | done     | Target runner, names by convention, ids by name, the walk and remove-all; proven for real on staging: nothing left, rebuilt from nothing, smoke passed.                   |
 | [admin-access.md](admin-access.md)                   | building | Cloudflare Access in front of Admin and the staff procedures, built on fakes; left: the owner's Zero Trust step, then the live proof on staging, then production.         |
-| [secrets.md](secrets.md)                             | building | Sigillo live; Remy ID reads and writes it when the keychain holds its tokens (built on fakes). Left: the owner's environments and tokens, the move, staging, fnox out.    |
+| [secrets.md](secrets.md)                             | building | Sigillo on our own Cloudflare in place of NodeWarden; Remy ID runs on it, staging proven from nothing; left: Access in front, the cut-over, the other repos.              |
 | [typed-data.md](typed-data.md)                       | done     | The data layer the way Void wants it: `void/db`, derived outputs, `createTestEnv()`/`createTestApp()`, read replicas and bookmarks; deployed 2026-12-24.                  |
 
 ## Done

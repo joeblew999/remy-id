@@ -1,8 +1,8 @@
 # Secrets: Sigillo on our own Cloudflare, in place of NodeWarden
 
-Status: **building** — Sigillo is live (v0.15.0) and Remy ID's side is built on fakes (the runner reads Sigillo when
-the keychain holds its tokens, the Setup CLI stores and removes there, `bun run secrets:move`); left: the owner's
-sign-in, environments and two tokens, running the move, the staging cycle on Sigillo, then fnox and NodeWarden out.
+Status: **building** — Remy ID runs on Sigillo (2026-12-24): tokens made without the web page, web sign-in off,
+every value moved and checked, staging proven from nothing on it; left: Access in front (the token's Access
+permissions), the cut-over (fnox and NodeWarden out of Remy ID), then the other repos and NodeWarden retired.
 
 NodeWarden makes people unlock a vault, signs everyone out when its API key changes, and breaks when two commands use
 it at once. The owner decided (2026-12-24) to replace it with **Sigillo** (github.com/remorses/sigillo, MIT), a
@@ -49,22 +49,23 @@ Remy ID is identity only, and Remy ID's own secrets live in Sigillo, so Sigillo 
 1. Agent: the repo and its scripts. **Done** (2026-12-24).
 2. Deploy Sigillo (keychain token from the Shared Cloudflare token), then `bun run status`. **Live** at
    `https://secrets.ubuntusoftware.net` (v0.15.0).
-3. Owner, once: turn on Zero Trust (free) and give the token the Access permissions; then `bun run access`.
-4. Owner, once: sign in at `https://secrets.ubuntusoftware.net`, create the organization, and a token for each machine
-   project (Sigillo makes tokens only on its web page).
+3. Owner, once: give the token the Access permissions (Zero Trust is already on); then `bun run access`. Until then
+   web sign-in is off (below), so the only way in is a token.
+4. Tokens without the web page: `bun run bootstrap` (secrets repo) writes the rows Sigillo's own code writes, through
+   Cloudflare's D1 API: a machine user that can't sign in, organization `Remy`, projects `remy-id` (production,
+   staging) and `shared` (production), one token per project straight into the keychain, each proven against
+   Sigillo's API. And web sign-in off: our deploy hands Sigillo the pinned release with `PROVIDER_URL` pointed at an
+   address that can never resolve, so nobody signs in through its author's service. **Done** (2026-12-24).
 5. Copy every value each repo's `fnox.toml` lists from NodeWarden into Sigillo (the last NodeWarden session), never
-   printing one. Remy ID's: `bun run secrets:move` (step 6).
+   printing one. Remy ID's: `bun run secrets:move` (step 6). **Done** for production and staging (2026-12-24), every
+   value the same in both.
 6. Remy ID: the target runner reads Sigillo instead of `fnox -P` when the keychain holds its tokens; the Setup CLI
    stores and removes through Sigillo's API; AGENTS.md, README and tests follow. **Built on fakes** (2026-12-24;
    _Remy ID on Sigillo_ below). Left, in order:
-   - [ ] Owner: in project `remy-id`, environments with the slugs `production` and `staging` (Sigillo's defaults are
-         `dev`, `preview`, `prod`; the runner looks for the target's name); project `shared` with `production`.
-   - [ ] Owner: a token for each project (Tokens page), stored once with
-         `security add-generic-password -U -s sigillo-token -a remy-id -w` (and `-a shared`).
-   - [ ] `bun run secrets:move -- --target staging`, then `bun run secrets:move` (production), each ending "the same
-         in both"; `-- --check` again any time.
-   - [ ] The staging cycle on Sigillo: `bun run setup:selftest -- --from-nothing --target staging` with the tokens in
-         the keychain (remove-all keeps removed values in the keychain; `bun run secrets:restore` puts them back).
+   - [x] Projects, environments and tokens (`bun run bootstrap`, step 4).
+   - [x] `bun run secrets:move` for staging and production: the same in both.
+   - [x] The staging cycle on Sigillo: remove-all (values kept in the keychain), nothing left, the walk from nothing
+         writing to Sigillo, smoke passed (2026-12-24).
    - [ ] Cut-over: the names move from `fnox.toml` into Remy ID's own list, fnox and the NodeWarden helpers
          (`mise run vault:*`, `vaultDiagnosis`, the `--fnox` runner option, `secrets:move`) go, and the staff screens
          that say NodeWarden (`src/lib/setup-checklist.ts`, `/admin/setup`, the setup tool texts) say Sigillo. Until

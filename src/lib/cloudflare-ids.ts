@@ -16,7 +16,7 @@ export const CLOUDFLARE_IDS: Readonly<Partial<Record<DeployTargetName, Cloudflar
     kv: "a44d1eece0254be699723283723b8245",
   },
   staging: {
-    database: "ae115065-6fc0-4c69-be2f-8145dfbb8e3e",
-    kv: "1471b03cd7ef4b938f2fc233deac1bf1",
+    database: "75600349-cea1-4a86-8524-e223676c166c",
+    kv: "768c5b09a4984ed395abd036ee465d22",
   },
 };

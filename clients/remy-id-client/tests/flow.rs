@@ -658,6 +658,7 @@ async fn native_apple_sign_in_trades_the_code_for_remy_id_tokens_as_a_public_cli
         .await
         .unwrap();
     assert_eq!(user.sub, "user-apple");
+    assert!(!user.is_new);
     assert_eq!(stored_refresh(&store).as_deref(), Some("rt-native"));
     assert_eq!(client.access_token(false).await.unwrap(), "access-native");
 
@@ -686,6 +687,30 @@ async fn native_apple_sign_in_trades_the_code_for_remy_id_tokens_as_a_public_cli
         nonce.hash()
     );
     assert_eq!(field(form, "client_secret"), None);
+}
+
+#[tokio::test]
+async fn native_sign_in_says_when_it_created_the_remy_id() {
+    let idp = Idp::start_offering_token_exchange().await;
+    idp.mount_token_exchange_as("user-new", "rt-new", true)
+        .await;
+    idp.mount_userinfo("user-new").await;
+    let (client, _) = idp.memory_client();
+    let user = client
+        .sign_in_with_provider(
+            ProviderCredential::Google {
+                id_token: "google-id-token".into(),
+            },
+            &ProviderNonce::generate().unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(user.sub, "user-new");
+    assert!(user.is_new);
+    // Only the returned user: the session's user is the person, not this sign-in.
+    assert!(!client.current_user().await.unwrap().unwrap().is_new);
+    // Serialized for the page as camelCase `isNew`.
+    assert_eq!(serde_json::to_value(&user).unwrap()["isNew"], json!(true));
 }
 
 #[tokio::test]

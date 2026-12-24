@@ -54,6 +54,7 @@ const TokensSchema = z.object({
   token_type: z.string(),
   scope: z.string(),
   issued_token_type: z.string().optional(),
+  remy_identity_created: z.literal(true).optional(),
 });
 const ErrorSchema = z.object({ error: z.string(), error_description: z.string().optional() });
 const ClaimsSchema = z.record(z.string(), z.json());
@@ -320,8 +321,13 @@ describe("token exchange: Sign in with Apple in the app", () => {
 
   it("signs the same person in again (Apple leaves the name out after the first time)", async () => {
     const t = await world();
-    expect((await appleExchange(t, { name: "Somchai" })).status).toBe(200);
-    expect((await appleExchange(t)).status).toBe(200);
+    const first = await appleExchange(t, { name: "Somchai" });
+    expect(first.status).toBe(200);
+    // The sign-in that created the Remy ID says so (the shared client's isNew); later ones don't.
+    expect(TokensSchema.parse(await first.json()).remy_identity_created).toBe(true);
+    const again = await appleExchange(t);
+    expect(again.status).toBe(200);
+    expect(TokensSchema.parse(await again.json())).not.toHaveProperty("remy_identity_created");
     expect(rows(t, "SELECT id FROM user")).toHaveLength(1);
     expect(rows(t, "SELECT name FROM user")).toEqual([{ name: "Somchai" }]);
   });

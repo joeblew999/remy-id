@@ -69,6 +69,14 @@ describe("createRemyId", () => {
     ]);
   });
 
+  it("hands the page isNew from a sign-in that created the Remy ID", async () => {
+    const created: User = { ...user, isNew: true };
+    const remyId = createRemyId(fake(() => created).invoke);
+    const signedIn = await remyId.signIn({ provider: "google" });
+    expect(signedIn.isNew).toBe(true);
+    expect(user.isNew).toBeUndefined();
+  });
+
   it("turns the plugin's { code, message } into a RemyIdError", async () => {
     const invoke = failing({ code: "signed_out", message: "signed out: nobody is signed in" });
     const error = await createRemyId(invoke)

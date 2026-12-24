@@ -1,5 +1,5 @@
 // Schemas for the identity lifecycle procedures (plans/identity-lifecycle.md): users.disable,
-// users.enable, users.delete (src/contract/admin.ts), account.delete (src/contract/account.ts) and
+// users.enable, users.delete, users.merge (src/contract/admin.ts), account.delete (src/contract/account.ts) and
 // audit.notices. Kept here so those files only name the procedures. Same shapes for Web, CLI, MCP.
 import { z } from "zod";
 import { DELIVERY_STATUSES, SECURITY_EVENT_TYPES } from "../lib/security-event-types";
@@ -55,6 +55,30 @@ export const UserDeleteResultSchema = z.object({
   refreshTokens: z.number(),
   consents: z.number(),
   providers: z.array(ProviderRevokeSchema),
+  ...NoticeSummaryShape,
+});
+
+export const UserMergeInputSchema = z.object({
+  /** The Remy ID that stays (its `sub` is the one apps keep). */
+  keepUserId: z.string().min(1),
+  /** The Remy ID merged into it and deleted. */
+  mergeUserId: z.string().min(1),
+  /** Staff confirmed merging although one of the two is disabled (the second step). */
+  includeDisabled: z.boolean().optional(),
+});
+
+const UserRefShape = z.object({ userId: z.string(), email: z.string() });
+
+export const UserMergeResultSchema = z.object({
+  ok: z.literal(true),
+  kept: UserRefShape,
+  merged: UserRefShape,
+  links: z.number(),
+  apps: z.number(),
+  sessions: z.number(),
+  accessTokens: z.number(),
+  refreshTokens: z.number(),
+  consents: z.number(),
   ...NoticeSummaryShape,
 });
 
@@ -123,6 +147,7 @@ export const NoticeListSchema = z.object({
 export type UserDisableResult = z.infer<typeof UserDisableResultSchema>;
 export type UserEnableResult = z.infer<typeof UserEnableResultSchema>;
 export type UserDeleteResult = z.infer<typeof UserDeleteResultSchema>;
+export type UserMergeResult = z.infer<typeof UserMergeResultSchema>;
 export type NoticeItem = z.infer<typeof NoticeSchema>;
 export type NoticeList = z.infer<typeof NoticeListSchema>;
 export type ProviderRevocationItem = z.infer<typeof ProviderRevocationSchema>;

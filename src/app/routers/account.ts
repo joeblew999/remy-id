@@ -6,17 +6,41 @@
 // `selfOf(context).caller`: the session's own user and session id, never input. Same lib functions
 // as the legacy REST routes (/api/me, /api/apps, /api/grants), so the staff-only launcher rule and
 // the grant audit are identical.
+import { ORPCError } from "@orpc/server";
 import { meOf } from "../../lib/access";
 import { isAdminEmail } from "../../lib/admin";
 import { updateOwnName } from "../../lib/account";
+import {
+  disconnectMethod,
+  listMethods,
+  startConnect,
+  useMethodAddress,
+} from "../../lib/account-methods";
 import { listLauncherApps } from "../../lib/apps";
 import { remyIdEnv } from "../../lib/env";
 import { listGrants, revokeGrant } from "../../lib/grants";
 import { deleteOwnIdentity, sessionSignedInAt } from "../../lib/identity-lifecycle";
 import { listOwnSessions, revokeOtherOwnSessions, revokeOwnSession } from "../../lib/sessions";
 import { setUserLocale } from "../../lib/user-locale";
+import type { AccountAuthPort } from "../account-auth";
 import { lifecycleDeps } from "../lifecycle";
 import { os, runAdminAsync, selfOf } from "../rpc";
+import type { RpcContext } from "../rpc";
+
+/** This request's account linking (src/app/account-auth.ts); only /api/rpc sessions have it. */
+function accountPort(context: RpcContext): AccountAuthPort {
+  if (!context.account) {
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "This transport can't connect sign-in methods; use /account.",
+    });
+  }
+  return context.account;
+}
+
+/** Providers on offer; none when the transport has no linking (the list still shows the links). */
+async function offered(context: RpcContext): Promise<ReadonlyArray<string>> {
+  return context.account ? context.account.providers() : [];
+}
 
 export const accountRouter = {
   me: os.account.me.handler(({ context }) => meOf(context.credential, remyIdEnv(context.env))),
@@ -64,6 +88,59 @@ export const accountRouter = {
     }),
   },
   /** "Delete my Remy ID" (src/lib/identity-lifecycle.ts): typed email, recent sign-in, apps told. */
+  methods: {
+    list: os.account.methods.list.handler(async ({ context }) => {
+      const { caller, db } = selfOf(context);
+      return runAdminAsync(async () =>
+        listMethods(db, remyIdEnv(context.env), {
+          userId: caller.userId,
+          sessionCreatedAt: await sessionSignedInAt(db, caller.userId, caller.sessionId),
+          offered: await offered(context),
+        }),
+      );
+    }),
+    connect: os.account.methods.connect.handler(({ context, input }) => {
+      const { caller, db } = selfOf(context);
+      const port = accountPort(context);
+      return runAdminAsync(async () =>
+        startConnect(db, {
+          userId: caller.userId,
+          provider: input.provider,
+          offered: await port.providers(),
+          starter: port,
+        }),
+      );
+    }),
+    disconnect: os.account.methods.disconnect.handler(({ context, input }) => {
+      const { caller, db, meta } = selfOf(context);
+      return runAdminAsync(async () =>
+        disconnectMethod(
+          {
+            db,
+            env: remyIdEnv(context.env),
+            meta,
+            requestUrl: context.request?.url ?? null,
+          },
+          {
+            userId: caller.userId,
+            methodId: input.methodId,
+            sessionCreatedAt: await sessionSignedInAt(db, caller.userId, caller.sessionId),
+          },
+        ),
+      );
+    }),
+  },
+  email: {
+    use: os.account.email.use.handler(({ context, input }) => {
+      const self = selfOf(context);
+      return runAdminAsync(() =>
+        useMethodAddress(lifecycleDeps(context, self), {
+          userId: self.caller.userId,
+          methodId: input.methodId,
+        }),
+      );
+    }),
+  },
   delete: os.account.delete.handler(({ context, input }) => {
     const self = selfOf(context);
     const { caller, db } = self;

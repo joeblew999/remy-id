@@ -76,6 +76,7 @@ const SAMPLE_INPUT: Record<string, SampleInput> = {
   "users.disable": { userId: "u" },
   "users.enable": { userId: "u" },
   "users.delete": { userId: "u" },
+  "users.merge": { keepUserId: "u", mergeUserId: "v" },
   "audit.list": {},
   "audit.prune": {},
   "audit.notices": {},

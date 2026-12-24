@@ -62,6 +62,8 @@ import { STAFF_ONLY_DENIED_ACTION, STAFF_ONLY_MESSAGE } from "./staff-gate";
 
 /** The only token type the grant issues (and the only `requested_token_type` it accepts). */
 export const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
+/** Token response field: this sign-in created the Remy ID (the shared client's `isNew`). */
+export const IDENTITY_CREATED_FIELD = "remy_identity_created";
 /** Google's subject: its ID token. */
 export const ID_TOKEN_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:id_token";
 /**
@@ -514,14 +516,19 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
       }
       // 10. Identity notices reach this app from now on.
       await recordClientUse(db, user.id, clientId, now());
-      // 11. The same tokens authorization_code gives.
+      // 11. The same tokens authorization_code gives. On the sign-in that created the Remy ID,
+      // `remy_identity_created: true` lets the app offer "Used Remy before with another sign-in?"
+      // (plans/mobile-sign-in.md, "One person, several sign-in methods"); absent otherwise.
       const tokens: OAuthTokenResponse = await provider.issueTokens({
         client,
         scopes: scopes.length > 0 ? scopes : (client.scopes ?? []),
         user,
         sessionId: session.id,
         authTime: new Date(now()),
-        tokenResponse: { issued_token_type: ACCESS_TOKEN_TYPE },
+        tokenResponse: {
+          issued_token_type: ACCESS_TOKEN_TYPE,
+          ...(result.isRegister ? { [IDENTITY_CREATED_FIELD]: true } : null),
+        },
       });
       // 12. Audit.
       await audit(db, ctx, {

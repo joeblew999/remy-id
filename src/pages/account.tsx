@@ -1,4 +1,4 @@
-import { ArrowUpRight, Trash2 } from "lucide-react";
+import { ArrowUpRight, Link as LinkIcon, Trash2, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Badge } from "../components/ui/badge";
@@ -8,7 +8,14 @@ import { LanguagePicker } from "../components/LanguagePicker";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
 import { Card } from "../components/ui/card";
 import { DISPLAY_NAME_MAX } from "../contract/account";
-import type { AccountSession, Grant, LauncherAppItem, MeUser } from "../contract/account";
+import type {
+  AccountSession,
+  Grant,
+  LauncherAppItem,
+  MeUser,
+  SignInMethodItem,
+  SignInMethodList,
+} from "../contract/account";
 import type { UserDeleteResult } from "../contract/identity";
 import { authClient } from "../lib/auth-client";
 import { deviceParts } from "../lib/device";
@@ -26,6 +33,13 @@ import type { Locale } from "../lib/locale";
 import { placeLabel } from "../lib/place";
 import { rpc } from "../lib/rpc-client";
 import { rpcAccessProblem, rpcErrorMessage } from "../lib/rpc-errors";
+import {
+  LINK_CONFLICT_CODE,
+  METHODS_ANCHOR,
+  isConnectableProvider,
+  isMaskedEmail,
+} from "../lib/sign-in-method-types";
+import type { ConnectableProvider } from "../lib/sign-in-method-types";
 import { useViewer } from "../lib/use-viewer";
 import { can, loadViewer } from "../lib/viewer";
 
@@ -58,19 +72,98 @@ function metaLine(parts: Array<string | null | undefined | false>): string {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** Google and Apple keep their names in every language. */
+const PROVIDER_NAMES: Record<ConnectableProvider, string> = { google: "Google", apple: "Apple" };
+
+function providerName(provider: string): string {
+  return isConnectableProvider(provider) ? PROVIDER_NAMES[provider] : provider;
+}
+
+/** "Google", "Apple" or "Apple · Hide My Email" in the page's language. */
+function methodLabel(method: SignInMethodItem): string {
+  return method.relayAddress ? m.methods_hide_my_email() : providerName(method.provider);
+}
+
+/** Why email codes are no way in, in the page's language; null when they are. */
+function codesProblem(codes: SignInMethodList["emailCodes"]): string | null {
+  if (codes.usable) {
+    return null;
+  }
+  switch (codes.reason) {
+    case "off":
+      return m.methods_codes_off();
+    case "relay_forwarding_off":
+      return m.methods_codes_relay_off();
+    default:
+      return m.methods_codes_relay_unlinked();
+  }
+}
+
+/** Why a method can't be disconnected, in the page's language. */
+function blockedText(method: SignInMethodItem): string {
+  return method.blockedReason === "relay_needs_apple"
+    ? m.methods_relay_needs_apple()
+    : m.methods_last_way_in();
+}
+
+/** The "Used Remy before with another sign-in?" hint shows once per person. */
+const HINT_KEY = "remy-id.connect-hint-dismissed";
+
+function hintDismissed(userId: string): boolean {
+  try {
+    return window.localStorage.getItem(HINT_KEY)?.split(",").includes(userId) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function dismissHint(userId: string): void {
+  try {
+    const seen = window.localStorage.getItem(HINT_KEY)?.split(",") ?? [];
+    window.localStorage.setItem(HINT_KEY, [...seen, userId].slice(-20).join(","));
+  } catch {
+    // Private mode: the hint shows again next time, nothing worse.
+  }
+}
+
+/**
+ * What a provider round trip came back with (/account?connected=… or ?link=…&error=…), as the
+ * methods section's feedback; the query is then dropped so a reload doesn't repeat it.
+ */
+function linkOutcome(): { tone: "success" | "error"; text: string } | null {
+  const params = new URLSearchParams(window.location.search);
+  const connected = params.get("connected");
+  const link = params.get("link");
+  if (!connected && !link) {
+    return null;
+  }
+  window.history.replaceState(null, "", `${window.location.pathname}#${METHODS_ANCHOR}`);
+  if (connected) {
+    return { tone: "success", text: m.methods_connected({ provider: providerName(connected) }) };
+  }
+  const provider = providerName(link ?? "");
+  const description = params.get("error_description") ?? "";
+  if (params.get("error") === LINK_CONFLICT_CODE && isMaskedEmail(description)) {
+    return { tone: "error", text: m.methods_link_conflict({ provider, email: description }) };
+  }
+  return { tone: "error", text: m.methods_connect_failed({ provider }) };
+}
+
 function Section({
+  id,
   title,
   hint,
   action,
   children,
 }: {
+  id?: string;
   title: string;
   hint?: string;
   action?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-3" aria-label={title}>
+    <section id={id} className="flex scroll-mt-6 flex-col gap-3" aria-label={title}>
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold tracking-tight">{title}</h2>
@@ -109,6 +202,9 @@ export default function AccountPage() {
   const [signingOut, setSigningOut] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [deleted, setDeleted] = useState<UserDeleteResult | null>(null);
+  const [methods, setMethods] = useState<SignInMethodList | null>(null);
+  const [connecting, setConnecting] = useState<ConnectableProvider | null>(null);
+  const [showHint, setShowHint] = useState(false);
   // Load failures show under the header; each action's outcome shows in its own section.
   const [loadError, setLoadError] = useState<string | null>(null);
   const feedback = useFeedback();
@@ -126,10 +222,11 @@ export default function AccountPage() {
         if (!active || !me.user || !can(me, "account:read")) {
           return;
         }
-        const [appsRes, grantsRes, sessionsRes] = await Promise.all([
+        const [appsRes, grantsRes, sessionsRes, methodsRes] = await Promise.all([
           rpc.account.apps({}).catch(() => null),
           rpc.account.grants.list({}).catch(() => null),
           rpc.account.sessions.list({}).catch(() => null),
+          rpc.account.methods.list({}).catch(() => null),
         ]);
         if (!active) {
           return;
@@ -140,7 +237,19 @@ export default function AccountPage() {
         setApps(appsRes?.apps ?? []);
         setGrants(grantsRes?.grants ?? []);
         setSessions(sessionsRes?.sessions ?? []);
-        if (!appsRes || !grantsRes || !sessionsRes) {
+        setMethods(methodsRes);
+        setShowHint(
+          Boolean(
+            methodsRes?.newIdentity &&
+            methodsRes.connectable.length > 0 &&
+            !hintDismissed(me.user.id),
+          ),
+        );
+        const outcome = linkOutcome();
+        if (outcome) {
+          feedback.show("methods", outcome.tone, outcome.text);
+        }
+        if (!appsRes || !grantsRes || !sessionsRes || !methodsRes) {
           setLoadError(m.account_partial_load_failed());
         }
       } catch (error_) {
@@ -157,7 +266,59 @@ export default function AccountPage() {
     return () => {
       active = false;
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, on load (feedback is per render)
   }, []);
+
+  // Back from a provider (/account#methods): the section exists only once the page has loaded.
+  useEffect(() => {
+    if (!loading && window.location.hash === `#${METHODS_ANCHOR}`) {
+      document.getElementById(METHODS_ANCHOR)?.scrollIntoView();
+    }
+  }, [loading]);
+
+  async function reloadMethods() {
+    setMethods(await rpc.account.methods.list({}).catch(() => null));
+  }
+
+  async function connectMethod(provider: ConnectableProvider) {
+    setConnecting(provider);
+    feedback.clear();
+    try {
+      const { url } = await rpc.account.methods.connect({ provider });
+      window.location.assign(url);
+    } catch (error_) {
+      setConnecting(null);
+      feedback.error(
+        "methods",
+        failure(error_, m.methods_connect_failed({ provider: providerName(provider) })),
+      );
+    }
+  }
+
+  async function disconnectMethod(method: SignInMethodItem) {
+    feedback.clear();
+    try {
+      await rpc.account.methods.disconnect({ methodId: method.id });
+      await reloadMethods();
+      feedback.success("methods", m.methods_disconnected({ provider: methodLabel(method) }));
+    } catch (error_) {
+      await reloadMethods();
+      feedback.error("methods", failure(error_, m.methods_disconnect_failed()));
+    }
+  }
+
+  async function switchAddress(method: SignInMethodItem) {
+    feedback.clear();
+    try {
+      const done = await rpc.account.email.use({ methodId: method.id });
+      setUser((prev) => (prev ? { ...prev, email: done.email, emailVerified: true } : prev));
+      await reloadMethods();
+      feedback.success("methods", m.methods_address_used({ email: done.email }));
+    } catch (error_) {
+      await reloadMethods();
+      feedback.error("methods", failure(error_, m.methods_address_failed()));
+    }
+  }
 
   async function saveName(e: FormEvent) {
     e.preventDefault();
@@ -365,6 +526,112 @@ export default function AccountPage() {
           </div>
         ) : null}
       </Section>
+
+      {methods ? (
+        <Section id={METHODS_ANCHOR} title={m.methods_title()} hint={m.methods_hint()}>
+          {showHint ? (
+            <InlineNotice
+              tone="info"
+              onDismiss={() => {
+                dismissHint(user.id);
+                setShowHint(false);
+              }}
+            >
+              {m.methods_new_hint()}
+            </InlineNotice>
+          ) : null}
+          <FeedbackNotice feedback={feedback.at("methods")} onDismiss={feedback.clear} />
+          <Card>
+            <ul className="divide-y divide-border">
+              <Row>
+                <p className="text-sm font-medium">{m.methods_email_code()}</p>
+                <p dir="ltr" className="text-start text-xs break-all text-muted-foreground">
+                  {methods.email}
+                </p>
+                {codesProblem(methods.emailCodes) ? (
+                  <p className="text-xs text-foreground/80">{codesProblem(methods.emailCodes)}</p>
+                ) : null}
+              </Row>
+              {methods.methods.map((method) => (
+                <Row
+                  key={method.id}
+                  action={
+                    canWrite && method.canDisconnect && methods.signInFresh ? (
+                      <ConfirmAction
+                        align="end"
+                        variant="ghost"
+                        icon={Unlink}
+                        label={m.methods_disconnect()}
+                        question={m.methods_disconnect_question({ provider: methodLabel(method) })}
+                        effect={
+                          method.provider === "apple"
+                            ? m.methods_disconnect_apple_effect()
+                            : m.methods_disconnect_effect()
+                        }
+                        confirmLabel={m.methods_disconnect()}
+                        busyLabel={m.methods_disconnecting()}
+                        cancelLabel={m.cancel()}
+                        onConfirm={() => disconnectMethod(method)}
+                      />
+                    ) : null
+                  }
+                >
+                  <p className="text-sm font-medium">{methodLabel(method)}</p>
+                  <p className="text-xs break-words text-muted-foreground">
+                    {metaLine([
+                      method.address ? method.address : null,
+                      m.methods_connected_on({ when: formatDateTime(method.linkedAt) }),
+                    ])}
+                  </p>
+                  {!method.canDisconnect ? (
+                    <p className="text-xs text-foreground/80">{blockedText(method)}</p>
+                  ) : null}
+                  {method.addressBlockedReason === "taken" && method.address ? (
+                    <p className="text-xs text-foreground/80">
+                      {m.methods_address_taken({ email: method.address })}
+                    </p>
+                  ) : null}
+                  {canWrite && method.canUseAddress && method.address ? (
+                    <ConfirmAction
+                      variant="ghost"
+                      label={m.methods_use_address()}
+                      question={m.methods_use_address_question({ email: method.address })}
+                      effect={m.methods_use_address_effect()}
+                      confirmLabel={m.methods_use_address()}
+                      busyLabel={m.methods_using_address()}
+                      cancelLabel={m.cancel()}
+                      onConfirm={() => switchAddress(method)}
+                      className="-ms-3 mt-1"
+                    />
+                  ) : null}
+                </Row>
+              ))}
+            </ul>
+          </Card>
+          {methods.methods.length === 0 ? <Empty>{m.methods_none()}</Empty> : null}
+          {canWrite && !methods.signInFresh && methods.methods.some((x) => x.canDisconnect) ? (
+            <p className="text-xs text-muted-foreground">{m.methods_stale_sign_in()}</p>
+          ) : null}
+          {canWrite && methods.connectable.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {methods.connectable.map((provider) => (
+                <Button
+                  key={provider}
+                  variant="outline"
+                  size="sm"
+                  disabled={connecting !== null}
+                  onClick={() => void connectMethod(provider)}
+                >
+                  <LinkIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {connecting === provider
+                    ? m.methods_connecting({ provider: providerName(provider) })
+                    : m.methods_connect({ provider: providerName(provider) })}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+        </Section>
+      ) : null}
 
       <Section title={m.remy_apps()}>
         {apps.length > 0 ? (

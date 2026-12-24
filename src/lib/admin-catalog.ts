@@ -236,6 +236,16 @@ export const ADMIN_CAPABILITIES = [
     rest: null,
   },
   {
+    // plans/mobile-sign-in.md "One person, several sign-in methods": two Remy IDs of one person.
+    id: "users.merge",
+    area: "users",
+    label: "Merge into another Remy ID",
+    rpc: "users.merge",
+    cli: "bun run admin users merge",
+    args: "<keep email|userId> <merge email|userId> [--include-disabled] --yes",
+    rest: null,
+  },
+  {
     id: "audit.list",
     area: "audit",
     label: "List events",
@@ -466,6 +476,43 @@ export const SELF_CAPABILITIES = [
     area: "account",
     label: "Sign out other sessions",
     rpc: "account.sessions.revokeOthers",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    // plans/mobile-sign-in.md, "One person, several sign-in methods".
+    id: "account.methods.list",
+    area: "account",
+    label: "Sign-in methods",
+    rpc: "account.methods.list",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.methods.connect",
+    area: "account",
+    label: "Connect a sign-in method",
+    rpc: "account.methods.connect",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.methods.disconnect",
+    area: "account",
+    label: "Disconnect a sign-in method",
+    rpc: "account.methods.disconnect",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.email.use",
+    area: "account",
+    label: "Use this address",
+    rpc: "account.email.use",
     cli: null,
     args: "",
     rest: null,
@@ -713,6 +760,32 @@ export function userDisableBlockerText(user: {
   return null;
 }
 
+/** What "Merge" does (Web confirmation, CLI output; plans/mobile-sign-in.md). */
+export const USER_MERGE_EFFECT =
+  "Moves the merged Remy ID's Google and Apple sign-ins to the kept one, signs it out everywhere, deletes its app tokens and consents, then deletes it. This can't be undone. Each app that knew it is told which Remy ID it now is and merges its own data. Audit entries are kept.";
+
+/** Why `users.merge` refuses, or null when staff may merge (same as the server). */
+export function userMergeBlockerText(input: {
+  same: boolean;
+  keep?: { email: string; disabled: boolean };
+  merge?: { email: string; disabled: boolean; isAdmin: boolean };
+  includeDisabled?: boolean;
+}): string | null {
+  if (input.same) {
+    return "Pick two different Remy IDs: one to keep and one to merge into it.";
+  }
+  if (input.merge?.isAdmin) {
+    return `${input.merge.email} is in ADMIN_EMAILS and merging deletes it. Keep it and merge the other one into it, or remove it from ADMIN_EMAILS first.`;
+  }
+  const disabled = [input.keep, input.merge].flatMap((user) =>
+    user?.disabled ? [user.email] : [],
+  );
+  if (disabled.length > 0 && !input.includeDisabled) {
+    return `${disabled.join(" and ")} ${disabled.length === 1 ? "is" : "are"} disabled. Confirm merging a disabled Remy ID (--include-disabled), or enable it first.`;
+  }
+  return null;
+}
+
 /** Badge for a disabled user (Web and CLI). */
 export const USER_DISABLED_LABEL = "Disabled";
 
@@ -795,4 +868,11 @@ export const AUDIT_ACTIONS = {
   appRemoved: "app.removed",
   providerRevoked: "provider.revoked",
   providerRevokeFailed: "provider.revoke_failed",
+  // Sign-in methods of one person (plans/mobile-sign-in.md, "One person, several sign-in methods").
+  methodConnected: "account.method_connected",
+  methodConnectFailed: "account.method_connect_failed",
+  methodDisconnected: "account.method_disconnected",
+  linkConflict: "account.link_conflict",
+  emailChanged: "account.email_changed",
+  userMerged: "user.merged",
 } as const;

@@ -28,6 +28,8 @@ import {
   UserDisableInputSchema,
   UserDisableResultSchema,
   UserEnableResultSchema,
+  UserMergeInputSchema,
+  UserMergeResultSchema,
   UserRefInputSchema,
 } from "./identity";
 
@@ -371,6 +373,14 @@ export const adminContract = {
       .meta(requires("users:delete"))
       .input(UserRefInputSchema)
       .output(UserDeleteResultSchema),
+    /**
+     * Two Remy IDs of one person: the merged one's sign-in methods move to the kept one, then it is
+     * deleted and its apps are told (`identity-merged`); never an ADMIN_EMAILS identity merged away.
+     */
+    merge: oc
+      .meta(requires("users:merge"))
+      .input(UserMergeInputSchema)
+      .output(UserMergeResultSchema),
   },
   audit: {
     list: oc
@@ -394,7 +404,7 @@ export const adminContract = {
           name: "audit_notices",
           title: "Remy ID notices to apps",
           description:
-            "List the notices Remy ID sent apps about people (account disabled, enabled, deleted) with their delivery status (pending, delivered, failed, superseded), attempts and last error, plus counts by status. Filter by status. Notices are retried for 24 hours. Also lists the Sign in with Apple revokes a deletion could not finish yet (retried for 24 hours; never the token).",
+            "List the notices Remy ID sent apps about people (account disabled, enabled, deleted, email changed, merged) with their delivery status (pending, delivered, failed, superseded), attempts and last error, plus counts by status. Filter by status. Notices are retried for 24 hours. Also lists the Sign in with Apple revokes a deletion or disconnect could not finish yet (retried for 24 hours; never the token).",
         }),
       )
       .input(NoticeListInputSchema)

@@ -769,6 +769,12 @@ export interface AppleRevokeDeps {
    * queues it for the cron's retries (the purge then deletes the rows the token came from).
    */
   onFailure?: (failure: AppleRevokeFailure) => Promise<void>;
+  /**
+   * Only one Apple link (account.methods.disconnect): that `account` row's token, and the apps'
+   * per-client tokens (`apple_grant`) only when `grants` (it is the person's only Apple link: the
+   * grants carry no Apple user id, so with two links they can't be told apart).
+   */
+  link?: { accountRowId: string; grants: boolean };
 }
 
 interface AppleAccountRow {
@@ -793,12 +799,13 @@ export async function revokeAppleForUser(
 ): Promise<AppleRevokeResult> {
   const res = await db
     .prepare(
-      "SELECT accountId, accessToken, refreshToken, idToken FROM account WHERE userId = ? AND providerId = ?",
+      `SELECT accountId, accessToken, refreshToken, idToken FROM account
+       WHERE userId = ?1 AND providerId = ?2 AND (?3 IS NULL OR id = ?3)`,
     )
-    .bind(userId, APPLE_PROVIDER_ID)
+    .bind(userId, APPLE_PROVIDER_ID, deps.link?.accountRowId ?? null)
     .all<AppleAccountRow>();
   const rows = res.results ?? [];
-  const grants = await appleGrantRows(db, userId);
+  const grants = !deps.link || deps.link.grants ? await appleGrantRows(db, userId) : [];
   if (rows.length === 0 && grants.length === 0) {
     return { revoked: 0, skipped: 0 };
   }

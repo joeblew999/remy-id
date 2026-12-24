@@ -27,6 +27,7 @@ import type {
   AppleNotificationType,
   AppleReplayStore,
 } from "./apple";
+import { recordRelayForwarding } from "./apple-relay";
 import { extractRequestMeta, logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
 import { disableUser } from "./identity-lifecycle";
@@ -114,6 +115,25 @@ export async function handleAppleNotification(
   const subject = await findSubject(deps.db, deps.env, event.sub);
   const plan = planAppleNotice(event.type, subject);
   let disableRefused: string | null = null;
+  if (subject && (event.type === "email-disabled" || event.type === "email-enabled")) {
+    // While forwarding is off, email codes to the relay address are no way in (/account says so,
+    // and disconnecting the last other method is refused; src/lib/account-methods.ts).
+    try {
+      await recordRelayForwarding(
+        deps.db,
+        {
+          appleSub: event.sub,
+          userId: subject.userId,
+          email: event.email ?? subject.email,
+          forwarding: event.type === "email-enabled",
+        },
+        deps.now,
+      );
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- the audit entry below still records the notice
+      console.error("remy-id: could not record Apple relay forwarding", error);
+    }
+  }
   if (subject && plan.unlink) {
     await deps.db
       .prepare("DELETE FROM account WHERE providerId = ? AND accountId = ? AND userId = ?")

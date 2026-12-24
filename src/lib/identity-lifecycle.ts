@@ -48,6 +48,7 @@ import {
 import type { FetchRedirect } from "./staff-gate";
 import { providerRevokeDetail, revokeProviders } from "./provider-revokers";
 import type { ProviderRevokeOutcome, ProviderRevoker } from "./provider-revokers";
+import { forgetRelayState } from "./apple-relay";
 import { revokeUserSessions } from "./users";
 
 /** Error code a refused sign-in carries (Google/Apple: /sign-in?error=account_disabled). */
@@ -201,12 +202,12 @@ export interface LifecycleDeps {
   requestUrl?: string | null;
 }
 
-interface UserRow {
+export interface UserRow {
   id: string;
   email: string;
 }
 
-async function findUser(db: D1DatabaseLike, userId: string): Promise<UserRow> {
+export async function findUser(db: D1DatabaseLike, userId: string): Promise<UserRow> {
   const user = await db
     .prepare("SELECT id, email FROM user WHERE id = ?")
     .bind(userId)
@@ -234,10 +235,15 @@ export function noticeDetail(summary: NoticeSummary): string {
   return `${told}${missing}`;
 }
 
-async function planNotices(
+/**
+ * Signs one notice per app that knew `user` (nothing is written, so a signing failure changes
+ * nothing). identity-merged names the kept identity as `intoUserId`.
+ */
+export async function planNotices(
   deps: LifecycleDeps,
   user: UserRow,
   event: SecurityEventType,
+  intoUserId?: string,
 ): Promise<PreparedNotices> {
   const apps = await appsThatKnow(deps.db, user.id);
   return prepareNotices(deps.signer, {
@@ -245,12 +251,13 @@ async function planNotices(
     userId: user.id,
     email: user.email,
     apps,
+    intoUserId,
     now: deps.now,
   });
 }
 
 /** Stores the signed notices and hands their first delivery attempt to `defer`. */
-async function sendNotices(deps: LifecycleDeps, prepared: PreparedNotices): Promise<void> {
+export async function sendNotices(deps: LifecycleDeps, prepared: PreparedNotices): Promise<void> {
   const ids = await queueNotices(deps.db, prepared, deps.now);
   if (ids.length > 0) {
     deps.defer(deliverSecurityEvents(deps.db, { ids, fetch: deps.fetch, now: deps.now }));
@@ -378,7 +385,7 @@ async function deleteCounting(db: D1DatabaseLike, sql: string, ...values: Array<
  * a failure part-way leaves an identity to delete again. Apps it registered are kept (their
  * oauthClient.userId is cleared: the foreign key would otherwise delete them with the user).
  */
-async function purgeIdentity(db: D1DatabaseLike, user: UserRow): Promise<PurgedRows> {
+export async function purgeIdentity(db: D1DatabaseLike, user: UserRow): Promise<PurgedRows> {
   await ensureSecurityEventTables(db);
   await ensureDisabledTable(db);
   // Access tokens before refresh tokens: deleting a refresh token cascades to its access tokens.
@@ -429,6 +436,7 @@ async function purgeIdentity(db: D1DatabaseLike, user: UserRow): Promise<PurgedR
   // The per-app Apple refresh tokens (src/lib/token-exchange.ts): revoked (or queued for a retry,
   // src/lib/provider-revocations.ts) before this runs.
   await db.prepare("DELETE FROM apple_grant WHERE userId = ?").bind(user.id).run();
+  await forgetRelayState(db, user.id);
   await db.prepare("UPDATE oauthClient SET userId = NULL WHERE userId = ?").bind(user.id).run();
   await db.prepare("DELETE FROM user WHERE id = ?").bind(user.id).run();
   return { sessions, accounts, accessTokens, refreshTokens, consents };
@@ -528,6 +536,11 @@ export async function withDisabledState<T extends { id: string }>(
 
 export const DELETE_CONFIRM_MISMATCH = "Type your email address exactly as shown to confirm.";
 export const STALE_SIGN_IN_MESSAGE = `For your safety, sign in again before deleting your Remy ID: this device signed in more than ${FRESH_SIGN_IN_HOURS} hours ago.`;
+
+/** Whether this device signed in within FRESH_SIGN_IN_HOURS (account.delete, disconnecting a method). */
+export function isFreshSignIn(sessionCreatedAt: number, now: number = Date.now()): boolean {
+  return now - sessionCreatedAt <= FRESH_SIGN_IN_HOURS * 60 * 60 * 1000;
+}
 export const LAST_STAFF_MESSAGE =
   "You are the only staff account, so you can't delete your Remy ID: another address in ADMIN_EMAILS must sign in first.";
 
@@ -560,8 +573,7 @@ export async function deleteOwnIdentity(
   if (input.confirm.trim().toLowerCase() !== user.email.toLowerCase()) {
     throw new AdminError(400, DELETE_CONFIRM_MISMATCH);
   }
-  const now = deps.now ?? Date.now();
-  if (now - input.sessionCreatedAt > FRESH_SIGN_IN_HOURS * 60 * 60 * 1000) {
+  if (!isFreshSignIn(input.sessionCreatedAt, deps.now)) {
     throw new AdminError(403, STALE_SIGN_IN_MESSAGE);
   }
   if (

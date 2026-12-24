@@ -1,6 +1,6 @@
 # Phones sign in with Apple and Google through Remy ID
 
-Status: **building** — the owner said yes 2026-12-23 to building the rest, with the default "system sign-in sheet everywhere plus native Apple on iPhone". Built and deployed 2026-12-23 (proven against fake Apple and Google, not yet real Apple): the token-exchange grant, the "add app" item (`apps.*`: CLI `bun run setup app`, `/admin/apps`, MCP), `apple_grant`, and the `provider_revocation` retry for a failed Apple revoke; `bun run prove:exchange` and `bun run client:prove` (native-apple phase) prove it locally. Left: the day-7 Apple checklist (real Apple's answers, the per-app App IDs once the owner picks the ids), the phone runs (G2/G3; native Google stays off for now), G4 (Google per app), Remy Sport.
+Status: **building** — the owner said yes 2026-12-23 to building the rest, with the default "system sign-in sheet everywhere plus native Apple on iPhone". Built and deployed 2026-12-23 (proven against fake Apple and Google, not yet real Apple): the token-exchange grant, the "add app" item (`apps.*`: CLI `bun run setup app`, `/admin/apps`, MCP), `apple_grant`, and the `provider_revocation` retry for a failed Apple revoke; `bun run prove:exchange` and `bun run client:prove` (native-apple phase) prove it locally. Built and deployed 2026-12-23: account linking ("One person, several sign-in methods": `account.methods.*`, `account.email.use`, staff `users.merge`, the `identity-merged` event, `remy_identity_created`/`isNew`), proven against fake Google and Apple with a headless browser. Left: the day-7 Apple checklist (real Apple's answers, the per-app App IDs once the owner picks the ids), the phone runs (G2/G3; native Google stays off for now), G4 (Google per app), Remy Sport.
 
 The phone part of [apps-on-remy-id.md](apps-on-remy-id.md). It builds on [native-apps.md](native-apps.md), where a
 public client with PKCE was proven with a real Tauri 3.0.0-alpha.6 app (custom-scheme deep link and loopback). Remy ID
@@ -525,7 +525,51 @@ One person is not one email (remy-sport-on-remy-id.md, "People, roles and childr
 Apple (often with "Hide My Email", a `@privaterelay.appleid.com` address) and an email code. Phones make this sharper:
 the iPhone button is Apple and the Android button is Google.
 
-**Today** (Better Auth 1.7.31, no `account.accountLinking` in `src/auth.ts`, read in the installed source):
+**Built and deployed 2026-12-23** (proven against fake Google and Apple). What follows is the design as built;
+"Before" is the state it replaced. Code: `src/lib/account-methods.ts` (rules), `src/lib/identity-merge.ts`,
+`src/app/account-auth.ts` (the Better Auth port), `src/app/routers/account.ts` and `users.ts`, `/account#methods`,
+`/admin/users`. Tests: `tests/account-methods.test.ts` on the real `src/auth.ts`. End to end: a headless Playwright
+script against the local Remy ID and `bun run fake:providers` connected Google and Apple (Hide My Email) from
+`/account`, hit the link conflict from a second identity, disconnected both (the fake Apple saw the revoke), and merged
+two identities from `/admin/users` and from `bun run admin users merge`.
+
+**Where the build departs from the design below, and why:**
+
+- **The Better Auth call is `auth.api.linkSocialAccount`** (the HTTP path is `/link-social`; there is no
+  `api.linkSocial`). It binds the OAuth state to the browser with a signed `state` cookie set on its own response, so
+  the procedure calls it with `returnHeaders: true` and the `/api/rpc` route forwards those `Set-Cookie` headers with
+  `{ url }`. Without them the callback fails `state_mismatch`. Server-side calls are unaffected by `disabledPaths`
+  (checked in the installed router), so `/link-social` and `/unlink-account` are disabled over HTTP and the procedures
+  still work.
+- **Callbacks:** success returns to `/account?connected=<provider>#methods`, errors to
+  `/account?link=<provider>&error=…#methods`. The page names the outcome, then drops the query.
+- **The link conflict is caught in `user.validateUserInfo`**, which Better Auth's link path calls with
+  `action: "link-account"` (sign-in never reaches it with that action). It answers `error=link_conflict` with the
+  other identity's address masked (`b…@example.com`) as `error_description`, and audits `account.link_conflict` with
+  both emails and ids. `allowDifferentEmails` is read only on that link path, never in `handleOAuthUserInfo`
+  (sign-in), so implicit linking is unchanged.
+- **Email codes to an Apple relay address count only while that Apple link exists** and Apple hasn't reported
+  forwarding off. The design counted only `email-disabled`. Once the Apple link is gone, Remy has left the person's
+  Apple settings and the relay can't be relied on. So disconnecting Apple is refused (`relay_needs_apple`) when the
+  identity's address is that relay and nothing else gets in. Apple's `email-disabled`/`email-enabled` notifications
+  now land in a new table, `apple_relay_off` (migration `20261223131116_wealthy_lightspeed`); deleting or merging an
+  identity removes or moves its rows.
+- **`account.email.use` and `users.merge` refuse staff addresses** (`ADMIN_EMAILS`): staff access goes by email, so
+  switching an address could grant or drop it, and a merge would delete a staff identity. `account.email.use` also
+  takes only a verified address that isn't already the identity's.
+- **Apple revoke on disconnect:** the link's own refresh token is revoked at Apple. The per-app native tokens
+  (`apple_grant`) are revoked and deleted only when it was the identity's only Apple link. A failure queues the revoke
+  in `provider_revocation`, as deletion does.
+- **The new-identity hint** shows on `/account` while the identity is less than 24 hours old (`newIdentity` in
+  `account.methods.list`), once per browser.
+- **Fixed on the way:** the social sign-in after-hook audited every successful Google/Apple sign-in as
+  `auth.sign_in_failed` (Better Auth ends the callback with a thrown 302), counted Apple's form_post relay leg as a
+  second sign-in, and used the route pattern (`:id`) as the audit target.
+- **Dev only:** `bun run fake:providers` also answers the web authorize and token endpoints (a plain redirect, not
+  Apple's form_post), and `src/lib/dev-social.ts` points Better Auth's Google and Apple at it, only under local
+  `void dev` and only while the fake is registered.
+
+**Before** (Better Auth 1.7.31, no `account.accountLinking` in `src/auth.ts`, read in the installed source):
 
 - Signing in with a provider links to an existing identity only when the provider says its email is verified **and**
   it equals that identity's email (`handleOAuthUserInfo`). The token-exchange grant inherits this unchanged (proven in
@@ -572,13 +616,13 @@ the iPhone button is Apple and the Android button is Google.
 `/unlink-account` go into `disabledPaths`; the provider callback `/api/auth/callback/<provider>` stays, as a protocol
 endpoint):
 
-| Procedure                    | Scope           | What it does                                                                                                                                                                                                                                                                                                        |
-| ---------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `account.methods.list`       | `account:read`  | `{ email, emailIsRelay, emailCodes: { usable, reason? }, methods: [{ id, provider, label, relayAddress?, linkedAt, canDisconnect, blockedReason? }] }`.                                                                                                                                                             |
-| `account.methods.connect`    | `account:write` | `{ provider: "google" \| "apple" }` → `{ url }`: the provider's authorize URL for linking. Built through `AccountAuthPort.linkSocial` = `auth.api.linkSocial` with the caller's headers, `disableRedirect`, `callbackURL: "/account#methods"`. Errors come back to `/account` as `?error=` and the page names them. |
-| `account.methods.disconnect` | `account:write` | `{ methodId }`. Checks fresh sign-in and the last-way-in rule, then deletes the link, queues the Apple revoke if it was Apple, and audits `account.method_disconnected`.                                                                                                                                            |
-| `account.email.use`          | `account:write` | `{ methodId }`. Makes that linked method's verified address the identity's address. Refused when it belongs to another identity. Audits, and sends RISC `identifier-changed` to the apps that know the person (the identity-lifecycle pipeline).                                                                    |
-| `users.merge`                | `users:merge`   | Staff only. Destructive, `bearer: never`, two-step confirm in `/admin/users`; `bun run admin users merge <keep> <merge> --yes`. Details below.                                                                                                                                                                      |
+| Procedure                    | Scope           | What it does                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account.methods.list`       | `account:read`  | `{ email, emailIsRelay, emailCodes: { usable, reason? }, methods: [{ id, provider, label, relayAddress?, linkedAt, canDisconnect, blockedReason? }] }`.                                                                                                                                                                                                  |
+| `account.methods.connect`    | `account:write` | `{ provider: "google" \| "apple" }` → `{ url }`: the provider's authorize URL for linking. Built through `AccountAuthPort` = `auth.api.linkSocialAccount` with the caller's headers, `disableRedirect` and `returnHeaders` (its state cookie goes back on the `/api/rpc` response). Errors come back to `/account` as `?error=` and the page names them. |
+| `account.methods.disconnect` | `account:write` | `{ methodId }`. Checks fresh sign-in and the last-way-in rule, then deletes the link, queues the Apple revoke if it was Apple, and audits `account.method_disconnected`.                                                                                                                                                                                 |
+| `account.email.use`          | `account:write` | `{ methodId }`. Makes that linked method's verified address the identity's address. Refused when it belongs to another identity. Audits, and sends RISC `identifier-changed` to the apps that know the person (the identity-lifecycle pipeline).                                                                                                         |
+| `users.merge`                | `users:merge`   | Staff only. Destructive, `bearer: never`, two-step confirm in `/admin/users`; `bun run admin users merge <keep> <merge> --yes`. Details below.                                                                                                                                                                                                           |
 
 **`users.merge`**, which coordinates with [identity-lifecycle.md](identity-lifecycle.md) and is identity-only:
 
@@ -612,6 +656,9 @@ only locally with a placeholder id and the fakes.
 7. The bridge into the webview cookie, as native-apps.md step 7.
 8. "Delete account" in the app, per open question 4.
 9. Play App Signing's SHA-1 goes into the app item when the Play listing exists (finish-line item 62).
+10. Its events receiver handles the two new events: RISC `identifier-changed` (the person switched their Remy ID
+    address; read it from userinfo) and Remy ID `identity-merged` (re-point or merge the user for `subject` into the
+    one for `into`, by `sub`).
 
 ## Build order
 

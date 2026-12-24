@@ -6,6 +6,7 @@
 import { RPCHandler } from "@orpc/server/fetch";
 import { defineHandler } from "void";
 import { getAuth } from "void/auth";
+import { accountAuthPort } from "../../../app/account-auth";
 import { rpcCaller } from "../../../app/callers";
 import { router } from "../../../app/router";
 
@@ -16,21 +17,35 @@ const serve = defineHandler(async (c) => {
   if (!caller.ok) {
     return caller.response;
   }
+  const auth = getAuth(c);
+  // Cookies Better Auth sets during a procedure (account.methods.connect's OAuth state).
+  const setCookies: Array<string> = [];
   const { matched, response } = await handler.handle(caller.request, {
     prefix: "/api/rpc",
     // `request`: the Origin check for session writes and the audit's request meta. `auth`: signs
-    // the notices identity changes send apps.
+    // the notices identity changes send apps. `account`: a session's account linking.
     context: {
       credential: caller.credential,
       env: c.env,
       request: caller.request,
-      auth: getAuth(c),
+      auth,
+      account:
+        caller.credential.kind === "session"
+          ? accountAuthPort(auth, caller.request.headers, (cookie) => setCookies.push(cookie))
+          : undefined,
     },
   });
   if (!matched) {
     return c.notFound();
   }
-  return response;
+  if (setCookies.length === 0) {
+    return response;
+  }
+  const withCookies = new Response(response.body, response);
+  for (const cookie of setCookies) {
+    withCookies.headers.append("set-cookie", cookie);
+  }
+  return withCookies;
 });
 
 export const GET = serve;

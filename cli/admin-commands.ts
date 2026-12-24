@@ -34,6 +34,7 @@ import {
   TEST_IDENTITY_LABEL,
   TEST_SIGN_IN_LABEL,
   USER_DELETE_EFFECT,
+  USER_MERGE_EFFECT,
   USER_DISABLED_LABEL,
   USER_DISABLE_EFFECT,
   USER_ENABLE_EFFECT,
@@ -48,6 +49,7 @@ import {
   clientStatus,
   clientSummary,
   userDeleteBlockerText,
+  userMergeBlockerText,
   userDisableBlockerText,
   userRole,
 } from "../src/lib/admin-catalog";
@@ -230,7 +232,11 @@ function clientToggle(
 
 /** A user by email (case-insensitive) or id, from users.list (same rows the Web shows). */
 async function findUser(ctx: CommandContext, id: AdminCapabilityId): Promise<AdminUser> {
-  const ref = requireArg(ctx, id, "<email|userId>");
+  return lookUpUser(ctx, requireArg(ctx, id, "<email|userId>"));
+}
+
+/** One user by email or id (exact match), through users.list. */
+async function lookUpUser(ctx: CommandContext, ref: string): Promise<AdminUser> {
   const { users } = await ctx.rpc.users.list({ search: ref });
   const match = ref.includes("@")
     ? users.find((u) => u.email.toLowerCase() === ref.toLowerCase())
@@ -556,6 +562,48 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
             : `     Could not revoke ${provider.label} sign-in: ${provider.error ?? "unknown error"}`,
         );
       }
+      ctx.print(`     ${appsTold(result)}`);
+    },
+  },
+  "users merge": {
+    capability: "users.merge",
+    run: async (ctx) => {
+      const id = "users.merge";
+      const cap = capability(id);
+      const keepRef = ctx.args[0]?.trim();
+      const mergeRef = ctx.args[1]?.trim();
+      if (!keepRef || !mergeRef) {
+        usage(id, "Missing <keep email|userId> and <merge email|userId>.");
+      }
+      const keep = await lookUpUser(ctx, keepRef);
+      const merge = await lookUpUser(ctx, mergeRef);
+      const includeDisabled = ctx.flags.has("include-disabled");
+      const blocker = userMergeBlockerText({
+        same: keep.id === merge.id,
+        keep: { email: keep.email, disabled: keep.disabled ?? false },
+        merge: { email: merge.email, disabled: merge.disabled ?? false, isAdmin: merge.isAdmin },
+        includeDisabled,
+      });
+      if (blocker) {
+        throw new UsageError(blocker);
+      }
+      if (!ctx.flags.has("yes")) {
+        throw new UsageError(
+          `Not merged: ${merge.email} (${merge.id}) into ${keep.email} (${keep.id}).\n${USER_MERGE_EFFECT}\nTo merge: ${cap.cli} ${keep.email} ${merge.email}${includeDisabled ? " --include-disabled" : ""} --yes`,
+        );
+      }
+      const result = await ctx.rpc.users.merge({
+        keepUserId: keep.id,
+        mergeUserId: merge.id,
+        ...(includeDisabled ? { includeDisabled: true } : null),
+      });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(
+        `ok   Merged ${result.merged.email} (${result.merged.userId}) into ${result.kept.email} (${result.kept.userId}) — moved ${plural(result.links, "sign-in link")} and ${plural(result.apps, "registered app")}; removed ${plural(result.sessions, "session")}, ${plural(result.accessTokens, "access token")}, ${plural(result.refreshTokens, "refresh token")} and ${plural(result.consents, "consent")}.`,
+      );
       ctx.print(`     ${appsTold(result)}`);
     },
   },

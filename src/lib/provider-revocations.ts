@@ -2,7 +2,8 @@
 // them (plans/mobile-sign-in.md, "Account deletion and Apple revoke").
 //
 // Deleting an identity asks Apple to revoke every token Remy ID holds for the person (Apple
-// requires it; src/lib/provider-revokers.ts). An Apple outage must neither block the deletion nor
+// requires it; src/lib/provider-revokers.ts), and disconnecting an Apple link from /account asks
+// for that link's (account.methods.disconnect). An Apple outage must neither block either nor
 // lose the revoke, so a token Apple did not revoke is queued here, encrypted with
 // BETTER_AUTH_SECRET, BEFORE the purge deletes the `account` and `apple_grant` rows it came from.
 // The 5-minute cron (src/crons/security-events.ts) sends due rows with the notices' backoff
@@ -190,7 +191,7 @@ export async function retryProviderRevocations(
         action: PROVIDER_REVOCATION_ACTIONS.revoked,
         actorEmail: null,
         target: row.clientId,
-        detail: `${label} revoked ${row.clientId} for deleted ${who} (id ${row.userId}) after ${attempts} attempts`,
+        detail: `${label} revoked ${row.clientId} for ${who} (id ${row.userId}) after ${attempts} attempts`,
       });
       continue;
     }
@@ -212,7 +213,7 @@ export async function retryProviderRevocations(
       actorEmail: null,
       target: row.clientId,
       // Audit details hold 240 characters: the hint first, the error last.
-      detail: `Gave up asking ${label} to revoke ${row.clientId} for deleted ${who} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h (they can remove Remy in Apple Account → Sign in with Apple): ${error}`,
+      detail: `Gave up asking ${label} to revoke ${row.clientId} for ${who} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h (they can remove Remy in Apple Account → Sign in with Apple): ${error}`,
     });
   }
   return run;

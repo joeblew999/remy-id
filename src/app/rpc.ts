@@ -24,6 +24,7 @@ import { remyIdEnv } from "../lib/env";
 import { SCOPES } from "../lib/scopes";
 import type { AuthWithContext } from "../lib/security-events";
 import type { Scope } from "../lib/scopes";
+import type { AccountAuthPort } from "./account-auth";
 
 /** What every transport hands oRPC. Only server code builds it, so no client can set it. */
 export interface RpcContext {
@@ -36,6 +37,11 @@ export interface RpcContext {
    * apps (users.disable/enable/delete, account.delete; src/app/lifecycle.ts).
    */
   auth?: AuthWithContext;
+  /**
+   * Better Auth's account linking for a browser session (account.methods.*; src/app/account-auth.ts).
+   * Absent on other transports.
+   */
+  account?: AccountAuthPort;
 }
 
 /** An admin procedure's caller: the audit actor, the database and the request's audit meta. */

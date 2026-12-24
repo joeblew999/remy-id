@@ -1,6 +1,7 @@
 // oRPC `users.*` — same logic as /api/users (src/lib/users.ts). `list` is also the MCP `users_list` tool.
-// Access: users:read / users:revoke / users:disable / users:delete (src/contract/admin.ts), enforced
-// by `os`. disable/enable/delete: src/lib/identity-lifecycle.ts (plans/identity-lifecycle.md).
+// Access: users:read / users:revoke / users:disable / users:delete / users:merge
+// (src/contract/admin.ts), enforced by `os`. disable/enable/delete: src/lib/identity-lifecycle.ts
+// (plans/identity-lifecycle.md); merge: src/lib/identity-merge.ts (plans/mobile-sign-in.md).
 import { remyIdEnv } from "../../lib/env";
 import {
   countDisabledUsers,
@@ -9,6 +10,7 @@ import {
   enableUser,
   withDisabledState,
 } from "../../lib/identity-lifecycle";
+import { mergeUsers } from "../../lib/identity-merge";
 import { listUsers, revokeUserSessions } from "../../lib/users";
 import { lifecycleDeps } from "../lifecycle";
 import { adminOf, os, runAdminAsync } from "../rpc";
@@ -51,6 +53,17 @@ export const usersRouter = {
     return runAdminAsync(() =>
       deleteUserByAdmin(lifecycleDeps(context, admin), {
         userId: input.userId,
+        actorEmail: admin.email,
+      }),
+    );
+  }),
+  merge: os.users.merge.handler(({ context, input }) => {
+    const admin = adminOf(context);
+    return runAdminAsync(() =>
+      mergeUsers(lifecycleDeps(context, admin), {
+        keepUserId: input.keepUserId,
+        mergeUserId: input.mergeUserId,
+        includeDisabled: input.includeDisabled,
         actorEmail: admin.email,
       }),
     );

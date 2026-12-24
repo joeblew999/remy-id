@@ -7,9 +7,15 @@
 // Sign-out stays on Better Auth's own endpoint (/api/auth).
 import { oc } from "@orpc/contract";
 import { z } from "zod";
+import {
+  ADDRESS_BLOCKERS,
+  CONNECTABLE_PROVIDERS,
+  DISCONNECT_BLOCKERS,
+  EMAIL_CODE_REASONS,
+} from "../lib/sign-in-method-types";
 import { locales } from "../lib/locale";
 import { anonymous, requires } from "./access";
-import { AccountDeleteInputSchema, UserDeleteResultSchema } from "./identity";
+import { AccountDeleteInputSchema, ProviderRevokeSchema, UserDeleteResultSchema } from "./identity";
 
 /** Longest display name `account.profile.update` accepts. */
 export const DISPLAY_NAME_MAX = 100;
@@ -80,6 +86,42 @@ export const AccountSessionSchema = z.object({
   expiresAt: z.number(),
 });
 
+/** One sign-in method (a linked Google or Apple account) of the caller's Remy ID. */
+export const SignInMethodSchema = z.object({
+  id: z.string(),
+  /** Better Auth provider id: "google", "apple". */
+  provider: z.string(),
+  /** "Google", "Apple", "Apple · Hide My Email". */
+  label: z.string(),
+  /** The address the provider gave with this link, if any. */
+  address: z.string().optional(),
+  addressVerified: z.boolean(),
+  /** An Apple Hide My Email address. */
+  relayAddress: z.string().optional(),
+  linkedAt: z.number(),
+  canDisconnect: z.boolean(),
+  /** Why not: it is the last way in, or sign-in codes go to the relay this Apple link carries. */
+  blockedReason: z.enum(DISCONNECT_BLOCKERS).optional(),
+  /** Its address can become the one Remy ID uses (account.email.use). */
+  canUseAddress: z.boolean(),
+  addressBlockedReason: z.enum(ADDRESS_BLOCKERS).optional(),
+});
+
+export const SignInMethodsSchema = z.object({
+  /** The address Remy ID uses: sign-in codes go there and apps get it as `email`. */
+  email: z.string(),
+  emailIsRelay: z.boolean(),
+  /** Whether sign-in codes to that address are a way in right now, and if not, why. */
+  emailCodes: z.object({ usable: z.boolean(), reason: z.enum(EMAIL_CODE_REASONS).optional() }),
+  methods: z.array(SignInMethodSchema),
+  /** Providers this Remy ID offers that aren't connected yet. */
+  connectable: z.array(z.enum(CONNECTABLE_PROVIDERS)),
+  /** This device signed in within 24 hours (disconnecting needs it). */
+  signInFresh: z.boolean(),
+  /** Created within 24 hours: /account offers to connect a sign-in used before. */
+  newIdentity: z.boolean(),
+});
+
 export const accountContract = {
   /** Who is calling: signed in or not, staff or not, and the caller's scopes. Anyone may ask. */
   me: oc.meta(anonymous()).input(z.object({})).output(AccountMeSchema),
@@ -131,6 +173,57 @@ export const accountContract = {
       .output(z.object({ ok: z.literal(true), revoked: z.number() })),
   },
   /**
+   * The caller's sign-in methods (plans/mobile-sign-in.md, "One person, several sign-in methods"):
+   * the linked providers, whether each may be disconnected, and whether email codes are a way in.
+   */
+  methods: {
+    list: oc.meta(requires("account:read")).input(z.object({})).output(SignInMethodsSchema),
+    /**
+     * Starts connecting another provider: the provider's sign-in URL, which comes back to
+     * /account#methods (or `/account?link=<provider>&error=…` when it fails, `link_conflict` when
+     * that account is another Remy ID).
+     */
+    connect: oc
+      .meta(requires("account:write"))
+      .input(z.object({ provider: z.enum(CONNECTABLE_PROVIDERS) }))
+      .output(z.object({ url: z.string() })),
+    /**
+     * Disconnects one method: the session must have signed in within 24 hours, never the last way
+     * in. Apple is asked to revoke the link (retried for 24 hours when Apple fails).
+     */
+    disconnect: oc
+      .meta(requires("account:write"))
+      .input(z.object({ methodId: z.string().min(1) }))
+      .output(
+        z.object({
+          ok: z.literal(true),
+          methodId: z.string(),
+          provider: z.string(),
+          label: z.string(),
+          providers: z.array(ProviderRevokeSchema),
+        }),
+      ),
+  },
+  email: {
+    /**
+     * Uses a linked method's verified address as the Remy ID's (sign-in codes, the `email` claim);
+     * the caller's apps are told (`identifier-changed`). Never a staff address, never another
+     * Remy ID's.
+     */
+    use: oc
+      .meta(requires("account:write"))
+      .input(z.object({ methodId: z.string().min(1) }))
+      .output(
+        z.object({
+          ok: z.literal(true),
+          email: z.string(),
+          previousEmail: z.string(),
+          notified: z.array(z.object({ clientId: z.string(), name: z.string() })),
+          noEventsUri: z.array(z.object({ clientId: z.string(), name: z.string() })),
+        }),
+      ),
+  },
+  /**
    * Deletes the caller's own Remy ID ("Delete my Remy ID"): `confirm` is their email address, the
    * session must have signed in within 24 hours, never the last staff account. The apps they used
    * are told (plans/identity-lifecycle.md). The session goes with it.
@@ -147,3 +240,5 @@ export type AccountMe = z.infer<typeof AccountMeSchema>;
 export type AccountSession = z.infer<typeof AccountSessionSchema>;
 export type Grant = z.infer<typeof GrantSchema>;
 export type LauncherAppItem = z.infer<typeof LauncherAppSchema>;
+export type SignInMethodItem = z.infer<typeof SignInMethodSchema>;
+export type SignInMethodList = z.infer<typeof SignInMethodsSchema>;

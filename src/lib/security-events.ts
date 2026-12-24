@@ -22,9 +22,11 @@ import { toBase64Url } from "./clients";
 import {
   DELIVERY_RETRY_HOURS,
   SECURITY_EVENT_LABEL,
+  SECURITY_EVENT_PHRASE,
   SET_JWT_TYP,
   SET_MEDIA_TYPE,
-  riscEventUri,
+  SUPERSEDES,
+  securityEventUri,
 } from "./security-event-types";
 import type { DeliveryStatus, SecurityEventType } from "./security-event-types";
 
@@ -309,6 +311,13 @@ export interface IssSubSubject {
   sub: string;
 }
 
+/** One event in a SET: its subject, and for `identity-merged` the Remy ID it now lives on. */
+export interface SecurityEventBody {
+  subject: IssSubSubject;
+  /** identity-merged: the kept identity (the merged `sub` no longer exists). */
+  into?: IssSubSubject;
+}
+
 export interface SecurityEventClaims {
   iss: string;
   aud: string;
@@ -316,8 +325,8 @@ export interface SecurityEventClaims {
   iat: number;
   /** Shared Signals Framework subject (top-level). */
   sub_id: IssSubSubject;
-  /** One RISC event, keyed by its URI; the subject is repeated inside (RISC style). */
-  events: Record<string, { subject: IssSubSubject }>;
+  /** One event, keyed by its URI; the subject is repeated inside (RISC style). */
+  events: Record<string, SecurityEventBody>;
 }
 
 /**
@@ -330,17 +339,22 @@ export function buildSecurityEvent(input: {
   clientId: string;
   sub: string;
   type: SecurityEventType;
+  /** identity-merged: the kept identity's `sub`. */
+  intoSub?: string;
   jti?: string;
   now?: number;
 }): SecurityEventClaims {
   const subject: IssSubSubject = { format: "iss_sub", iss: input.issuer, sub: input.sub };
+  const body: SecurityEventBody = input.intoSub
+    ? { subject, into: { format: "iss_sub", iss: input.issuer, sub: input.intoSub } }
+    : { subject };
   return {
     iss: input.issuer,
     aud: input.clientId,
     jti: input.jti ?? crypto.randomUUID(),
     iat: Math.floor((input.now ?? Date.now()) / 1000),
     sub_id: subject,
-    events: { [riscEventUri(input.type)]: { subject } },
+    events: { [securityEventUri(input.type)]: body },
   };
 }
 
@@ -517,6 +531,8 @@ export async function prepareNotices(
     userId: string;
     email: string | null;
     apps: ReadonlyArray<KnownApp>;
+    /** identity-merged: the kept identity's `sub` (the SET's `into`). */
+    intoUserId?: string;
     now?: number;
   },
 ): Promise<PreparedNotices> {
@@ -535,6 +551,7 @@ export async function prepareNotices(
       clientId: app.clientId,
       sub: input.userId,
       type: input.event,
+      intoSub: input.intoUserId,
       now: input.now,
     });
     notices.push({
@@ -554,8 +571,9 @@ export const SUPERSEDED_NOTE = "Replaced by a newer notice about the same person
 
 /**
  * Stores prepared SETs as pending, due now. An older pending notice about the same person for the
- * same app is closed as `superseded` first: the app only needs the latest state (enabled after a
- * disable it never received, or deleted). Returns the ids to send.
+ * same app that this one makes pointless (SUPERSEDES) is closed as `superseded` first: the app only
+ * needs the latest state (enabled after a disable it never received, or deleted), while an email
+ * change never hides a disable. Returns the ids to send.
  */
 export async function queueNotices(
   db: D1DatabaseLike,
@@ -570,9 +588,15 @@ export async function queueNotices(
     await db
       .prepare(
         `UPDATE security_event_delivery SET status = 'superseded', lastError = ?
-         WHERE clientId = ? AND subject = ? AND status = 'pending'`,
+         WHERE clientId = ? AND subject = ? AND status = 'pending'
+           AND event IN (SELECT value FROM json_each(?))`,
       )
-      .bind(SUPERSEDED_NOTE, notice.clientId, notice.subject)
+      .bind(
+        SUPERSEDED_NOTE,
+        notice.clientId,
+        notice.subject,
+        JSON.stringify(SUPERSEDES[notice.event]),
+      )
       .run();
     await db
       .prepare(
@@ -773,12 +797,14 @@ export async function deliverSecurityEvents(
         .bind(attempts, result.status, result.error, at, row.id)
         .run();
       const app = names.get(row.clientId) ?? row.clientId;
-      const event = isSecurityEventType(row.event) ? SECURITY_EVENT_LABEL[row.event] : row.event;
+      const phrase = isSecurityEventType(row.event)
+        ? SECURITY_EVENT_PHRASE[row.event]
+        : `had a ${row.event} event`;
       await logAudit(db, {
         action: DELIVERY_FAILED_ACTION,
         actorEmail: null,
         target: row.clientId,
-        detail: `Gave up telling ${app} that ${row.email ?? row.subject} was ${event.toLowerCase()} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h: ${result.error ?? "unknown error"}`,
+        detail: `Gave up telling ${app} that ${row.email ?? row.subject} ${phrase} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h: ${result.error ?? "unknown error"}`,
       });
     }),
   );

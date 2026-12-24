@@ -125,6 +125,9 @@ export const SCOPES = {
   // (plans/identity-lifecycle.md).
   "users:disable": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
   "users:delete": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
+  // Merge two Remy IDs of one person (plans/mobile-sign-in.md, "One person, several sign-in
+  // methods"): the merged one is deleted and its apps told, so a person decides, never a token.
+  "users:merge": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
   "audit:read": {
     kind: "read",
     holder: "admin",

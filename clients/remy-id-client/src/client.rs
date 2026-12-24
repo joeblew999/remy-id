@@ -95,6 +95,12 @@ pub struct User {
     pub picture: Option<String>,
     #[serde(default)]
     pub locale: Option<String>,
+    /// This sign-in created the Remy ID: Remy ID had not seen this person (with this sign-in
+    /// method) before. Set only on the user a native sign-in returns, from the token-exchange
+    /// grant's `remy_identity_created`; false everywhere else. An app may then offer "Used Remy
+    /// before with another sign-in? Connect it" (Remy ID's /account#methods).
+    #[serde(default)]
+    pub is_new: bool,
 }
 
 /// What signing out did.
@@ -209,6 +215,9 @@ struct TokenResponse {
     refresh_token: Option<String>,
     #[serde(default)]
     id_token: Option<String>,
+    /// The token-exchange grant's sign-in created the Remy ID.
+    #[serde(default)]
+    remy_identity_created: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -481,9 +490,12 @@ impl Client {
             form.push(("name", name));
         }
         let tokens = self.token_request(&form).await?;
+        let is_new = tokens.remy_identity_created == Some(true);
         // Remy ID's id_token from this grant is checked like any other (issuer, audience = this
         // client, expiry, signature); the nonce was the provider token's, checked by Remy ID.
-        self.accept_sign_in(tokens, None).await
+        let user = self.accept_sign_in(tokens, None).await?;
+        // Only the returned user says so: the session's user (current_user) stays false.
+        Ok(User { is_new, ..user })
     }
 
     /// A valid access token: the one in memory while it has more than `refresh_margin` left,
@@ -724,6 +736,7 @@ impl Client {
             name: info.name,
             picture: info.picture,
             locale: info.locale,
+            is_new: false,
         };
         state.user = Some(user.clone());
         Ok(user)

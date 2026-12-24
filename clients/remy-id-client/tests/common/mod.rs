@@ -208,12 +208,20 @@ impl Idp {
     /// Answers the token exchange (native sign-in) for `sub`: Remy ID's own tokens, its id_token
     /// without a nonce (the nonce belonged to the provider's token).
     pub async fn mount_token_exchange(&self, sub: &str, refresh: &str) {
-        let body = self.tokens(
+        self.mount_token_exchange_as(sub, refresh, false).await;
+    }
+
+    /// The same, with `remy_identity_created: true` when `created` (the sign-in made the Remy ID).
+    pub async fn mount_token_exchange_as(&self, sub: &str, refresh: &str, created: bool) {
+        let mut body = self.tokens(
             "access-native",
             Some(refresh),
             Some(self.id_token(&self.claims(sub, None))),
             3600,
         );
+        if created {
+            body["remy_identity_created"] = json!(true);
+        }
         Mock::given(method("POST"))
             .and(path("/api/auth/oauth2/token"))
             .and(body_string_contains(

@@ -3,14 +3,17 @@
 // Every Remy app keeps its own domain permissions (`remy-sport` keeps ReBAC; `remy-workforce` keeps roles).
 import { oauthProvider } from "@better-auth/oauth-provider";
 import type { BetterAuthOptions } from "better-auth";
-import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api";
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
+import { PROVIDER_NAME, refuseLinkConflict } from "./lib/account-methods";
 import { isAdminEmail, isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin";
+import { AUDIT_ACTIONS } from "./lib/admin-catalog";
 import { appleAudiences, appleClientSecret, readAppleSettings } from "./lib/apple";
 import { registryAppleBundleIds } from "./lib/app-registry";
 import { appleNotifications } from "./lib/apple-notifications";
+import { devSocialSignIn } from "./lib/dev-social";
 import type { D1DatabaseLike, RemyIdEnv } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
 import { assertAuthSecret } from "./lib/auth-secret";
@@ -35,6 +38,7 @@ import { remyBearer } from "./lib/bearer-plugin";
 import { tokenExchange } from "./lib/token-exchange";
 import { refuseForeignMcpCallback } from "./lib/mcp-callback-gate";
 import { BEARER_SCOPES, OIDC_SCOPES } from "./lib/scopes";
+import { LINK_CONFLICT_CODE } from "./lib/sign-in-method-types";
 import { localeClaim, setUserLocaleIfUnset } from "./lib/user-locale";
 import { m } from "./paraglide/messages.js";
 
@@ -96,6 +100,29 @@ function isResponse(value: unknown): value is Response {
     "ok" in value &&
     typeof value.ok === "boolean"
   );
+}
+
+/** Where an auth endpoint's result redirects to: a redirect Response, or a thrown `c.redirect`. */
+function redirectLocationOf(returned: unknown): string {
+  if (isResponse(returned)) {
+    return returned.headers.get("location") ?? "";
+  }
+  if (isAPIError(returned)) {
+    return new Headers(returned.headers).get("location") ?? "";
+  }
+  return "";
+}
+
+/** The `error` query parameter of a redirect location, if any. */
+function redirectError(location: string): string | null {
+  if (!location) {
+    return null;
+  }
+  try {
+    return new URL(location, "http://remy-id.invalid").searchParams.get("error");
+  } catch {
+    return null;
+  }
 }
 
 /** An auth endpoint's result that means it failed: an APIError, or a non-2xx Response. */
@@ -256,7 +283,23 @@ export default defineAuth(({ defaults, env, request }) => {
     // Errors on browser-facing auth routes (e.g. a cancelled Google/Apple consent) go back to
     // /sign-in?error=<code> with a plain message, not Better Auth's generic error page.
     onAPIError: { errorURL: "/sign-in" },
+    // Connecting another sign-in method from /account (account.methods.connect; plans/mobile-sign-in.md
+    // "One person, several sign-in methods"): both sides are proved there (this session, and the
+    // provider round trip), so the provider's email may differ from the Remy ID's. Better Auth reads
+    // allowDifferentEmails only when linking explicitly, never at sign-in: implicit linking (a
+    // verified, equal email) stays as it was.
+    account: {
+      ...defaults.account,
+      accountLinking: { ...defaults.account?.accountLinking, allowDifferentEmails: true },
+    },
     user: {
+      // A provider account that is already another Remy ID is never linked to this one: refused as
+      // `link_conflict` (naming the other Remy ID, masked) and audited, so staff can merge the two.
+      validateUserInfo: (data, ctx) =>
+        refuseLinkConflict(data, {
+          db: db ?? getDbFromCtx(ctx),
+          meta: extractRequestMeta(ctx?.headers ?? null),
+        }),
       // The person's language (one of src/lib/locale.ts's codes), sent to apps as the `locale`
       // claim. `input: false`: set on sign-in when the account has none yet, and by the person
       // through oRPC `account.setLocale` (src/lib/user-locale.ts), never by a client directly.
@@ -425,18 +468,48 @@ export default defineAuth(({ defaults, env, request }) => {
           return;
         }
         if (ctx.path === "/callback/google" || ctx.path.startsWith("/callback/")) {
-          const provider = ctx.path.slice("/callback/".length) || "oauth";
+          // ctx.path is the route ("/callback/:id"); the provider is its parameter.
+          const param: unknown = ctx.params?.id;
+          const provider =
+            typeof param === "string" && param ? param : ctx.path.slice("/callback/".length);
           const newSessionEmail = ctx.context.newSession?.user?.email?.toLowerCase() ?? null;
           const returned = ctx.context.returned;
-          const redirectLocation = isResponse(returned)
-            ? (returned.headers.get("location") ?? "")
-            : "";
+          const redirectLocation = redirectLocationOf(returned);
+          // Apple answers with a form POST, which Better Auth only relays to the GET leg (audited
+          // there): nothing happened yet.
+          if (ctx.method === "POST" && redirectLocation.includes(`/callback/${provider}?`)) {
+            return;
+          }
+          // Connecting a method from /account (the state carries `link`), not a sign-in.
+          const link = (await getOAuthState().catch(() => null))?.link;
+          if (link) {
+            const error = redirectError(redirectLocation);
+            if (error === LINK_CONFLICT_CODE) {
+              return; // audited as account.link_conflict by validateUserInfo
+            }
+            const email = link.email.toLowerCase();
+            const name = PROVIDER_NAME[provider] ?? provider;
+            waitUntil(
+              logAudit(targetDb, {
+                action: error ? AUDIT_ACTIONS.methodConnectFailed : AUDIT_ACTIONS.methodConnected,
+                actorEmail: email,
+                target: provider,
+                detail: error
+                  ? `Could not connect ${name} to ${email}: ${error}`
+                  : `Connected ${name} to ${email}`,
+                meta,
+              }),
+            );
+            return;
+          }
           if (isAccountDisabledRefusal(returned, redirectLocation)) {
             return; // audited as auth.sign_in_blocked
           }
           const redirectHasError = redirectLocation.includes("error=");
+          // Better Auth ends a callback by throwing a redirect (an APIError with status 302), on
+          // success too: only a 4xx/5xx is a failure in itself.
           const failed =
-            isAPIError(returned) ||
+            (isAPIError(returned) && returned.statusCode >= 400) ||
             redirectHasError ||
             (isResponse(returned) && returned.status >= 400) ||
             !newSessionEmail;
@@ -475,6 +548,11 @@ export default defineAuth(({ defaults, env, request }) => {
       "/revoke-session",
       "/revoke-sessions",
       "/revoke-other-sessions",
+      // Sign-in methods go through oRPC `account.methods.*` (last-way-in rule, fresh sign-in,
+      // Apple revoke, audit): connect calls auth.api.linkSocialAccount server side; the provider's
+      // callback (/callback/<provider>) stays.
+      "/link-social",
+      "/unlink-account",
     ],
     plugins: [
       emailOTP({
@@ -534,6 +612,11 @@ export default defineAuth(({ defaults, env, request }) => {
             : null,
         defer: waitUntil,
       }),
+      // Local dev with `bun run fake:providers`: Google and Apple web sign-in against the fakes
+      // (src/lib/dev-social.ts). Never on a deployed Remy ID.
+      ...(local
+        ? [devSocialSignIn({ db, requestUrl: (request as Request | undefined)?.url })]
+        : []),
     ],
   };
 });

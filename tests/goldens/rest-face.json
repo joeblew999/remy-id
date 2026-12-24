@@ -945,6 +945,7 @@
         "users:revoke",
         "users:disable",
         "users:delete",
+        "users:merge",
         "audit:read",
         "audit:prune",
         "keys:read",

@@ -30,6 +30,12 @@ export interface User {
   name: string | null;
   picture: string | null;
   locale: string | null;
+  /**
+   * This sign-in created the Remy ID (a native sign-in that Remy ID had not seen before). Only on
+   * the user `signIn` returns; offer "Used Remy before with another sign-in? Connect it"
+   * (Remy ID's /account#methods). Absent or false otherwise.
+   */
+  isNew?: boolean;
 }
 
 /**

@@ -60,6 +60,10 @@ const SAMPLE_INPUT: Record<string, Record<string, string>> = {
   "account.sessions.revoke": { sessionId: "s" },
   "account.sessions.revokeOthers": {},
   "account.delete": { confirm: "me@remy-id.test" },
+  "account.methods.list": {},
+  "account.methods.connect": { provider: "google" },
+  "account.methods.disconnect": { methodId: "m" },
+  "account.email.use": { methodId: "m" },
 };
 const WRITES = new Set([
   "account.profile.update",
@@ -68,6 +72,9 @@ const WRITES = new Set([
   "account.sessions.revoke",
   "account.sessions.revokeOthers",
   "account.delete",
+  "account.methods.connect",
+  "account.methods.disconnect",
+  "account.email.use",
 ]);
 
 const ME: AccountCaller = {

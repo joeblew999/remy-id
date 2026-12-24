@@ -15,17 +15,42 @@
 //   POST /control/apple-code   {"bundleId", "nonceHash", "sub"?, "email"?}  → {"code"}
 //   POST /control/google-token {"aud", "azp", "nonceHash", "email"?}         → {"idToken"}
 // `bun run client:prove` and `bun run prove:exchange` start the same fakes in-process.
+//
+// Web sign-in too (src/lib/dev-social.ts): a local Remy ID sends "Continue with Google/Apple" and
+// /account's "Connect" to /web/<provider>/authorize here, which signs in as the next web identity
+// at once and redirects back with a code; the code exchange then runs against the fakes' token
+// endpoints. Pick who signs in next (otherwise a default person per provider):
+//   POST /control/web-identity {"provider": "google"|"apple", "sub", "email", "isPrivateEmail"?}
 import { z } from "zod";
 import { DEV_PROVIDERS_KEY } from "../src/lib/dev-providers";
 import type { DevProviders } from "../src/lib/dev-providers";
 import { FAKE_APPLE_ORIGIN, createFakeApple } from "../tests/_fake-apple";
 import type { FakeApple } from "../tests/_fake-apple";
-import { createFakeGoogle } from "../tests/_fake-google";
+import { FAKE_GOOGLE_TOKEN_URL, createFakeGoogle } from "../tests/_fake-google";
 import type { FakeGoogle } from "../tests/_fake-google";
 
 const GOOGLE_ORIGIN = "https://www.googleapis.com";
-/** The fake team's Services ID (web sign-in is not faked; the grant needs only the key). */
+/** The fake team's Services ID (web sign-in, src/lib/dev-social.ts). */
 const FAKE_SERVICES_ID = "net.ubuntusoftware.remy-id.fake";
+
+const WebIdentitySchema = z.object({
+  provider: z.enum(["google", "apple"]),
+  sub: z.string().min(1),
+  email: z.string().min(3),
+  isPrivateEmail: z.boolean().optional(),
+});
+type WebIdentity = z.infer<typeof WebIdentitySchema>;
+
+/** Who signs in at the fake's web authorize page when nobody was picked. */
+const DEFAULT_WEB_IDENTITY: Record<WebIdentity["provider"], WebIdentity> = {
+  google: { provider: "google", sub: "108000000000000000001", email: "proof@gmail.test" },
+  apple: {
+    provider: "apple",
+    sub: "001234.fakeproviders0web.0001",
+    email: "proof-web@privaterelay.appleid.com",
+    isPrivateEmail: true,
+  },
+};
 
 export interface RunningFakes {
   url: string;
@@ -97,8 +122,40 @@ export async function startFakeProviders(opts: {
   if (!isLocal(opts.origin)) {
     throw new Error(`Refusing ${opts.origin}: the fake providers are for a local Remy ID only.`);
   }
-  const apple = await createFakeApple({ servicesId: FAKE_SERVICES_ID });
+  const apple = await createFakeApple({
+    servicesId: FAKE_SERVICES_ID,
+    returnUrls: [`${opts.origin}/api/auth/callback/apple`],
+  });
   const google = await createFakeGoogle();
+  const nextWebIdentity: Partial<Record<WebIdentity["provider"], WebIdentity>> = {};
+  /** The provider's sign-in page, answered at once: back to redirect_uri with a code. */
+  const webAuthorize = (provider: WebIdentity["provider"], url: URL): Response => {
+    const clientId = url.searchParams.get("client_id") ?? "";
+    const redirectUri = url.searchParams.get("redirect_uri") ?? "";
+    const state = url.searchParams.get("state") ?? "";
+    if (!redirectUri.startsWith(`${opts.origin}/api/auth/callback/${provider}`)) {
+      return Response.json(
+        { error: "invalid_request", redirect_uri: redirectUri },
+        { status: 400 },
+      );
+    }
+    const who = nextWebIdentity[provider] ?? DEFAULT_WEB_IDENTITY[provider];
+    delete nextWebIdentity[provider];
+    const code =
+      provider === "google"
+        ? google.issueCode({ clientId, redirectUri, sub: who.sub, email: who.email })
+        : apple.issueCode({
+            clientId,
+            redirectUri,
+            sub: who.sub,
+            email: who.email,
+            isPrivateEmail: who.isPrivateEmail ?? false,
+          });
+    const back = new URL(redirectUri);
+    back.searchParams.set("code", code);
+    back.searchParams.set("state", state);
+    return Response.redirect(back.toString(), 302);
+  };
   const appleCode: RunningFakes["appleCode"] = ({ bundleId, nonceHash, sub, email }) => {
     apple.now = Date.now();
     if (!apple.clients.has(bundleId)) {
@@ -131,6 +188,20 @@ export async function startFakeProviders(opts: {
       }
       if (url.pathname.startsWith("/google/")) {
         return google.fetch(`${GOOGLE_ORIGIN}${url.pathname.slice(7)}${url.search}`);
+      }
+      if (url.pathname === "/google-oauth/token" && req.method === "POST") {
+        return google.fetch(FAKE_GOOGLE_TOKEN_URL, { method: "POST", body });
+      }
+      if (url.pathname === "/web/google/authorize" || url.pathname === "/web/apple/authorize") {
+        return webAuthorize(url.pathname === "/web/google/authorize" ? "google" : "apple", url);
+      }
+      if (url.pathname === "/control/web-identity" && req.method === "POST") {
+        const input = WebIdentitySchema.safeParse(JSON.parse(body ?? "null"));
+        if (!input.success) {
+          return Response.json({ error: input.error.message }, { status: 400 });
+        }
+        nextWebIdentity[input.data.provider] = input.data;
+        return Response.json({ ok: true });
       }
       if (url.pathname === "/control/apple-code" && req.method === "POST") {
         const input = AppleCodeSchema.safeParse(JSON.parse(body ?? "null"));
@@ -186,6 +257,8 @@ if (import.meta.main) {
   process.stdout.write(
     `ok   fake Apple and Google at ${fakes.url}, registered with ${origin} (local D1)\n` +
       `     Apple code: curl -s -X POST ${fakes.url}/control/apple-code -d '{"bundleId":"…","nonceHash":"…"}'\n` +
+      "     Web sign-in: Google/Apple buttons and /account's Connect sign in at once as the next web identity:\n" +
+      `       curl -s -X POST ${fakes.url}/control/web-identity -d '{"provider":"google","sub":"…","email":"…"}'\n` +
       "     Ctrl+C stops them and removes the registration.\n",
   );
   const stop = () => {

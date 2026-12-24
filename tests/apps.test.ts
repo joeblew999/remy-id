@@ -3,33 +3,28 @@
 // changes, and the client side staying in step (clients.register keeps the grant, clients.delete
 // leaves the app showing the client as missing). Plus `bun run setup app` argument parsing.
 import { createRouterClient } from "@orpc/server";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { parseAppCommand } from "../cli/app-args";
 import { router } from "../src/app/router";
 import { TOKEN_EXCHANGE_GRANT, registryAppleBundleIds } from "../src/lib/app-registry";
-import { resetSecurityEventTablesForTests } from "../src/lib/security-events";
 import { asSession } from "./_callers";
-import { d1, freshSqlite } from "./_d1";
+import { rows, setupTestEnv } from "./_env";
 
 const ADMIN = "admin@remy-id.test";
 const BUNDLE = "net.ubuntusoftware.remyid.example";
 const NO_APPLE =
   "Native Sign in with Apple is on, but Sign in with Apple isn't set up on Remy ID (bun run setup apple).";
 
-beforeEach(() => {
-  resetSecurityEventTablesForTests();
-});
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
 
 function world() {
-  const sqlite = freshSqlite();
-  const db = d1(sqlite);
-  const env = { ADMIN_EMAILS: ADMIN, DB: db, BETTER_AUTH_SECRET: "apps-test-secret-0123456789" };
-  const request = new Request("http://localhost:5174/api/rpc/apps/add", { method: "POST" });
+  const { db, env } = fx;
+  const request = new Request("http://localhost:5174/api/rpc/apps/add", {
+    method: "POST",
+    headers: { origin: "http://localhost:5174" },
+  });
   const rpc = createRouterClient(router, { context: asSession(ADMIN, env, { request }) });
-  const rows = <T>(sql: string, ...values: Array<string>) =>
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test reads its own rows
-    sqlite.prepare(sql).all(...values) as Array<T>;
-  return { db, env, rpc, rows };
+  return { db, env, rpc, rows: <T>(query: string) => rows<T>(db, query) };
 }
 
 const EXAMPLE = {
@@ -61,7 +56,7 @@ describe("apps.add / apps.list", () => {
     expect(added.steps.map((s) => s.id)).toContain("app-apple-app-id");
     expect(added.webClientSecret).toBeNull();
 
-    const [client] = t.rows<{ grantTypes: string }>(
+    const [client] = await t.rows<{ grantTypes: string }>(
       "SELECT grantTypes FROM oauthClient WHERE clientId = 'example-app'",
     );
     expect(JSON.parse(client.grantTypes)).toEqual([
@@ -69,18 +64,18 @@ describe("apps.add / apps.list", () => {
       "refresh_token",
       TOKEN_EXCHANGE_GRANT,
     ]);
-    expect(await registryAppleBundleIds(t.db)).toEqual([BUNDLE]);
+    expect(await registryAppleBundleIds()).toEqual([BUNDLE]);
     const { apps } = await t.rpc.apps.list({});
     // Remy ID has no Apple key in this world: the app says so (bun run setup apple).
     expect(apps.map((a) => [a.id, a.problems])).toEqual([["example", [NO_APPLE]]]);
-    expect(t.rows("SELECT action FROM audit_log WHERE action = 'app.added'")).toHaveLength(1);
+    expect(await t.rows("SELECT action FROM audit_log WHERE action = 'app.added'")).toHaveLength(1);
   });
 
   it("is idempotent, and refuses a bundle id or package another app has", async () => {
     const t = world();
     await t.rpc.apps.add(EXAMPLE);
     expect((await t.rpc.apps.add(EXAMPLE)).outcome).toBe("updated");
-    expect(t.rows("SELECT clientId FROM oauthClient")).toHaveLength(1);
+    expect(await t.rows("SELECT clientId FROM oauthClient")).toHaveLength(1);
     await expect(
       t.rpc.apps.add({ id: "other", name: "Other", native: { ios: { bundleId: BUNDLE } } }),
     ).rejects.toMatchObject({ message: expect.stringContaining(BUNDLE) });
@@ -96,7 +91,7 @@ describe("apps.add / apps.list", () => {
     const updated = await t.rpc.apps.update({ id: "example", ios: { bundleId: next } });
     expect(updated.app.redirectUris[0]).toBe(`${next}:/oauth/callback`);
     expect(updated.app.nativeClientId).toBe("example-app");
-    expect(await registryAppleBundleIds(t.db)).toEqual([next]);
+    expect(await registryAppleBundleIds()).toEqual([next]);
 
     // A re-sync through clients.register (as `bun run register:client` would) keeps the grant.
     await t.rpc.clients.register({
@@ -105,7 +100,7 @@ describe("apps.add / apps.list", () => {
       applicationType: "native",
       redirectUris: updated.app.redirectUris,
     });
-    const [client] = t.rows<{ grantTypes: string }>(
+    const [client] = await t.rows<{ grantTypes: string }>(
       "SELECT grantTypes FROM oauthClient WHERE clientId = 'example-app'",
     );
     expect(JSON.parse(client.grantTypes)).toContain(TOKEN_EXCHANGE_GRANT);
@@ -135,10 +130,12 @@ describe("apps.remove", () => {
     expect(removed.clients.map((c) => c.clientId)).toEqual(["example-app"]);
     expect(removed.steps.map((s) => s.id)).toContain("app-apple-off");
     for (const table of ["app", "app_platform", "oauthClient"]) {
-      expect(t.rows(`SELECT * FROM ${table}`), table).toHaveLength(0);
+      expect(await t.rows(`SELECT * FROM ${table}`), table).toHaveLength(0);
     }
-    expect(await registryAppleBundleIds(t.db)).toEqual([]);
-    expect(t.rows("SELECT action FROM audit_log WHERE action = 'app.removed'")).toHaveLength(1);
+    expect(await registryAppleBundleIds()).toEqual([]);
+    expect(await t.rows("SELECT action FROM audit_log WHERE action = 'app.removed'")).toHaveLength(
+      1,
+    );
     // And it can be added again from a clean slate.
     expect((await t.rpc.apps.add(EXAMPLE)).outcome).toBe("created");
   });

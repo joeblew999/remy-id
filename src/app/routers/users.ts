@@ -17,20 +17,19 @@ import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const usersRouter = {
   list: os.users.list.handler(async ({ context, input }) => {
-    const { db } = adminOf(context);
-    const list = await listUsers(db, remyIdEnv(context.env), {
+    const list = await listUsers(remyIdEnv(context.env), {
       search: input.search,
       limit: input.limit,
     });
     return {
       ...list,
-      users: await withDisabledState(db, list.users),
-      summary: { ...list.summary, disabledUsers: await countDisabledUsers(db) },
+      users: await withDisabledState(list.users),
+      summary: { ...list.summary, disabledUsers: await countDisabledUsers() },
     };
   }),
   revokeSessions: os.users.revokeSessions.handler(({ context, input }) => {
     const admin = adminOf(context);
-    return runAdminAsync(() => revokeUserSessions(admin.db, input.userId, admin.email, admin.meta));
+    return runAdminAsync(() => revokeUserSessions(input.userId, admin.email, admin.meta));
   }),
   disable: os.users.disable.handler(({ context, input }) => {
     const admin = adminOf(context);

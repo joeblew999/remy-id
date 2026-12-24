@@ -37,12 +37,8 @@ function onlyEventsUri(input: UpdateClientInput): boolean {
 }
 
 export const clientsRouter = {
-  list: os.clients.list.handler(async ({ context }) => {
-    const { db } = adminOf(context);
-    const [{ clients }, eventsUris] = await Promise.all([
-      listClients(db),
-      getClientEventsUriMap(db),
-    ]);
+  list: os.clients.list.handler(async () => {
+    const [{ clients }, eventsUris] = await Promise.all([listClients(), getClientEventsUriMap()]);
     return {
       clients: clients.map((client) =>
         withEventsUri(client, eventsUris.get(client.clientId) ?? null),
@@ -55,16 +51,9 @@ export const clientsRouter = {
       // A bad events URL is refused before anything is registered.
       const eventsUri =
         input.eventsUri === undefined ? undefined : parseEventsUriInput(input.eventsUri);
-      const result = await registerClient(
-        admin.db,
-        input,
-        admin.email,
-        admin.meta,
-        redirectsFor(context),
-      );
+      const result = await registerClient(input, admin.email, admin.meta, redirectsFor(context));
       if (eventsUri !== undefined) {
         await saveClientEventsUri(
-          admin.db,
           { clientId: result.clientId, name: input.name, eventsUri },
           admin.email,
           admin.meta,
@@ -80,26 +69,19 @@ export const clientsRouter = {
         input.eventsUri === undefined ? undefined : parseEventsUriInput(input.eventsUri);
       let result;
       if (eventsUri !== undefined && onlyEventsUri(input)) {
-        const { clients } = await listClients(admin.db);
+        const { clients } = await listClients();
         const client = clients.find((candidate) => candidate.clientId === input.clientId);
         if (!client) {
-          return updateClient(admin.db, input, admin.email, admin.meta, redirectsFor(context)); // its 404
+          return updateClient(input, admin.email, admin.meta, redirectsFor(context)); // its 404
         }
         result = { client, clientSecret: null };
       } else {
-        result = await updateClient(
-          admin.db,
-          input,
-          admin.email,
-          admin.meta,
-          redirectsFor(context),
-        );
+        result = await updateClient(input, admin.email, admin.meta, redirectsFor(context));
       }
       const stored =
         eventsUri === undefined
-          ? await getClientEventsUri(admin.db, input.clientId)
+          ? await getClientEventsUri(input.clientId)
           : await saveClientEventsUri(
-              admin.db,
               { clientId: input.clientId, name: result.client.name, eventsUri },
               admin.email,
               admin.meta,
@@ -110,11 +92,11 @@ export const clientsRouter = {
   delete: os.clients.delete.handler(({ context, input }) => {
     const admin = adminOf(context);
     return runAdminAsync(async () => {
-      const result = await deleteDisabledClient(admin.db, input.clientId, admin.email, admin.meta);
+      const result = await deleteDisabledClient(input.clientId, admin.email, admin.meta);
       // Its events URL, which people used it, and its notices go with it; an app that used it
       // shows the client as missing (apps.add registers it again).
-      await deleteClientEventRows(admin.db, input.clientId);
-      await forgetAppClient(admin.db, input.clientId);
+      await deleteClientEventRows(input.clientId);
+      await forgetAppClient(input.clientId);
       return result;
     });
   }),

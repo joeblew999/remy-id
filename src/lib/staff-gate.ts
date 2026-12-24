@@ -7,12 +7,14 @@
 //   Non-staff go back to the app with error=access_denied, never with a code.
 // - /oauth2/token, for authorization_code and refresh_token grants: a code issued before someone
 //   lost staff, or a refresh token they still hold, gets invalid_grant.
-// hooks.before runs before the endpoint loads the session, so the gate resolves it itself.
+// hooks.before runs before the endpoint loads the session, so the gate resolves it itself. The
+// staff-only flag is read from the D1 primary (src/lib/policy.ts readClientStaffOnly): a lagging
+// replica must not let anyone through a client just made staff-only.
 import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
 import { z } from "zod";
 import { isAdminEmail, safeParseStringArray } from "./admin";
-import type { D1DatabaseLike, RemyIdEnv } from "./admin";
+import type { RemyIdEnv } from "./admin";
 import { extractRequestMeta, logAudit } from "./audit";
 import { readClientStaffOnly } from "./policy";
 
@@ -21,7 +23,6 @@ export const STAFF_ONLY_MESSAGE = "This application is restricted to Remy staff 
 export const STAFF_ONLY_DENIED_ACTION = "auth.access_denied";
 
 export interface StaffGateDeps {
-  db: D1DatabaseLike | undefined;
   env: RemyIdEnv | undefined;
 }
 
@@ -70,12 +71,9 @@ export function accessDeniedUrl(
 }
 
 /** Staff-only, failing closed: a policy table that can't be read counts as staff-only. */
-async function isStaffOnly(db: D1DatabaseLike | undefined, clientId: string): Promise<boolean> {
-  if (!db) {
-    return false;
-  }
+async function isStaffOnly(clientId: string): Promise<boolean> {
   try {
-    return await readClientStaffOnly(db, clientId);
+    return await readClientStaffOnly(clientId);
   } catch {
     return true;
   }
@@ -83,12 +81,11 @@ async function isStaffOnly(db: D1DatabaseLike | undefined, clientId: string): Pr
 
 async function audit(
   ctx: GenericEndpointContext,
-  deps: StaffGateDeps,
   actorEmail: string | null,
   clientId: string,
   detail: string,
 ): Promise<void> {
-  await logAudit(deps.db, {
+  await logAudit({
     action: STAFF_ONLY_DENIED_ACTION,
     actorEmail,
     target: clientId,
@@ -125,7 +122,7 @@ async function authorizeGate(
   const clientId = (
     stringField(ctx.query, "client_id") ?? stringField(ctx.body, "client_id")
   )?.trim();
-  if (!clientId || !(await isStaffOnly(deps.db, clientId))) {
+  if (!clientId || !(await isStaffOnly(clientId))) {
     return undefined;
   }
   const session = ctx.context.session ?? (await getSessionFromCtx(ctx));
@@ -137,7 +134,7 @@ async function authorizeGate(
   if (await isAdminEmail(email, deps.env)) {
     return undefined;
   }
-  await audit(ctx, deps, email, clientId, "Blocked non-staff access to staff-only OAuth client");
+  await audit(ctx, email, clientId, "Blocked non-staff access to staff-only OAuth client");
   const redirectUri = stringField(ctx.query, "redirect_uri");
   if (!redirectUri || !(await isRegisteredRedirectUri(ctx, clientId, redirectUri))) {
     throw new APIError("FORBIDDEN", {
@@ -208,7 +205,7 @@ export async function grantOwner(
 
 async function tokenGate(ctx: GenericEndpointContext, deps: StaffGateDeps): Promise<void> {
   const owner = await grantOwner(ctx);
-  if (!owner || !(await isStaffOnly(deps.db, owner.clientId))) {
+  if (!owner || !(await isStaffOnly(owner.clientId))) {
     return;
   }
   const user = await ctx.context.internalAdapter.findUserById(owner.userId);
@@ -218,7 +215,6 @@ async function tokenGate(ctx: GenericEndpointContext, deps: StaffGateDeps): Prom
   }
   await audit(
     ctx,
-    deps,
     email,
     owner.clientId,
     owner.grant === "refresh_token"

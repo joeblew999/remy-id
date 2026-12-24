@@ -12,8 +12,7 @@
 //     removed (apps.remove), the plain client deleted, the fakes' registration removed.
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { TOKEN_EXCHANGE_GRANT } from "../src/lib/clients";
-import { APPLE_CODE_TOKEN_TYPE } from "../src/lib/token-exchange";
+import { APPLE_CODE_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT } from "../src/lib/grant-types";
 import { adminRpc } from "./_lib";
 import { startFakeProviders } from "./fake-providers";
 

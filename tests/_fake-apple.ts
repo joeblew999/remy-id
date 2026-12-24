@@ -19,7 +19,8 @@
 //   on the authorize page; Apple tolerates no iat in the future (the strictest choice).
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AppleFetch, AppleNotificationType, AppleSettings } from "../src/lib/apple";
+import type { AppleFetch, AppleNotificationType, AppleSettings } from "../src/lib/apple-protocol";
+import { fromBase64Url, textOfBase64Url, toBase64, toBase64Url } from "./_bytes";
 
 export const FAKE_APPLE_ORIGIN = "https://appleid.apple.com";
 const MAX_SECRET_SECONDS = 15_777_000;
@@ -28,9 +29,8 @@ const EC_P256 = { name: "ECDSA", namedCurve: "P-256" } as const;
 const ES256 = { name: "ECDSA", hash: "SHA-256" } as const;
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
-const b64url = (bytes: ArrayBuffer | Uint8Array | string) =>
-  Buffer.from(typeof bytes === "string" ? bytes : new Uint8Array(bytes)).toString("base64url");
-const fromB64url = (value: string) => new Uint8Array(Buffer.from(value, "base64url"));
+const b64url = toBase64Url;
+const fromB64url = fromBase64Url;
 const json = (value: unknown) => b64url(JSON.stringify(value));
 
 const SegmentSchema = z.record(z.string(), z.json());
@@ -41,9 +41,7 @@ function parseSegment(segment: string | undefined): Segment | null {
     return null;
   }
   try {
-    const parsed = SegmentSchema.safeParse(
-      JSON.parse(Buffer.from(segment, "base64url").toString("utf8")),
-    );
+    const parsed = SegmentSchema.safeParse(JSON.parse(textOfBase64Url(segment)));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -64,10 +62,7 @@ function appleShapedCode(): string {
 const APPLE_SHAPED_CODE = /^c[0-9a-f]{32}\.\d\.[a-z]{4}\.[A-Za-z0-9_-]{22}$/;
 
 function toPem(der: ArrayBuffer): string {
-  const lines =
-    Buffer.from(der)
-      .toString("base64")
-      .match(/.{1,64}/g) ?? [];
+  const lines = toBase64(der).match(/.{1,64}/g) ?? [];
   return `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----\n`;
 }
 

@@ -40,8 +40,11 @@ export interface LinkingAuth {
 export function accountAuthPort(
   auth: LinkingAuth,
   headers: Headers,
-  /** Receives each Set-Cookie value Better Auth wants the browser to keep (the OAuth state). */
-  setCookie: (value: string) => void,
+  /**
+   * Receives each Set-Cookie value Better Auth sets (the OAuth state), for callers outside Void's
+   * HTTP layer (tests). Over /api/rpc, Void forwards them itself (tests/http.test.ts).
+   */
+  setCookie?: (value: string) => void,
 ): AccountAuthPort {
   return {
     providers: async () => (await auth.$context).socialProviders.map((provider) => provider.id),
@@ -55,8 +58,8 @@ export function accountAuthPort(
         headers,
         returnHeaders: true,
       });
-      for (const cookie of res.headers?.getSetCookie() ?? []) {
-        setCookie(cookie);
+      for (const cookie of setCookie ? (res.headers?.getSetCookie() ?? []) : []) {
+        setCookie?.(cookie);
       }
       return { url: res.response.url };
     },

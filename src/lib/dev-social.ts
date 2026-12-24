@@ -13,10 +13,9 @@ import type { BetterAuthPlugin } from "better-auth";
 import { validateAuthorizationCode } from "better-auth/oauth2";
 import type { OAuthProvider } from "better-auth/oauth2";
 import { socialProviders } from "better-auth/social-providers";
-import type { D1DatabaseLike } from "./admin";
-import { appleClientSecret } from "./apple";
+import { appleClientSecret } from "./apple-protocol";
 import { devProviders } from "./dev-providers";
-import type { DevProviders } from "./dev-providers";
+import type { DevProviders } from "./dev-providers-spec";
 
 /** The client id a local Remy ID without Google credentials uses with the fake Google. */
 export const DEV_GOOGLE_CLIENT_ID = "remy-id-local.apps.googleusercontent.test";
@@ -54,14 +53,11 @@ function viaFake(
 }
 
 /** The dev-only plugin; `requestUrl` decides (a deployed Remy ID never adds it anyway). */
-export function devSocialSignIn(input: {
-  db: D1DatabaseLike | undefined;
-  requestUrl: string | null | undefined;
-}) {
+export function devSocialSignIn(input: { requestUrl: string | null | undefined }) {
   return {
     id: "remy-dev-social",
     init: async (ctx) => {
-      const dev = await devProviders(input.db, input.requestUrl);
+      const dev = await devProviders(input.requestUrl);
       if (!dev) {
         return {};
       }

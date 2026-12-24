@@ -3,8 +3,11 @@
 // takes away, the same from CLI (`bun run setup app …`), Web (/admin/apps) and MCP (apps_list,
 // apps_check by default; apps_remove opt-in; adding and changing never on a token).
 // Logic: src/lib/app-registry.ts. No app id is final yet: changing one is apps.update (keeps the
-// clients and their tokens) or apps.remove + apps.add.
+// clients and their tokens) or apps.remove + apps.add. An app's own columns are derived from its
+// table in @schema (plans/typed-data.md); its platforms and the rest are computed.
 import { oc } from "@orpc/contract";
+import { app } from "@schema";
+import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
 import { requires } from "./access";
 import { SetupStepSchema } from "./steps";
@@ -88,41 +91,45 @@ export const AppClientStateSchema = z.object({
   detail: z.string(),
 });
 
-export const AppSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  webClientId: z.string().nullable(),
-  nativeClientId: z.string().nullable(),
-  ios: z
-    .object({
-      bundleId: z.string(),
-      apple: z.boolean(),
-      googleIosClientId: z.string().nullable(),
-    })
-    .nullable(),
-  android: z
-    .object({
-      packageName: z.string(),
-      googleClientIds: z.array(z.string()),
-      certSha1s: z.array(z.string()),
-    })
-    .nullable(),
-  desktop: z.object({ loopback: z.boolean() }).nullable(),
-  /** Derived, never typed in: the native client's redirect URIs and grants. */
-  redirectUris: z.array(z.string()),
-  grantTypes: z.array(z.string()),
-  /** Derived: the `aud` values the token-exchange grant accepts for this app. */
-  appleAudiences: z.array(z.string()),
-  googleAudiences: z.array(z.string()),
-  /** Derived: the Google `azp` values (which app asked) the grant accepts. */
-  googleAuthorizedParties: z.array(z.string()),
-  /** The Remy ID side of each client. */
-  clients: z.array(AppClientStateSchema),
-  /** What is wrong on the Remy ID side (empty when nothing). */
-  problems: z.array(z.string()),
-  createdAt: z.number(),
-  updatedAt: z.number(),
-});
+/** An `app` row (its key, name and client ids), plus its platforms and what is derived from them. */
+export const AppSchema = createSelectSchema(app)
+  .pick({
+    id: true,
+    name: true,
+    webClientId: true,
+    nativeClientId: true,
+    createdAt: true,
+    updatedAt: true,
+  })
+  .extend({
+    ios: z
+      .object({
+        bundleId: z.string(),
+        apple: z.boolean(),
+        googleIosClientId: z.string().nullable(),
+      })
+      .nullable(),
+    android: z
+      .object({
+        packageName: z.string(),
+        googleClientIds: z.array(z.string()),
+        certSha1s: z.array(z.string()),
+      })
+      .nullable(),
+    desktop: z.object({ loopback: z.boolean() }).nullable(),
+    /** Derived, never typed in: the native client's redirect URIs and grants. */
+    redirectUris: z.array(z.string()),
+    grantTypes: z.array(z.string()),
+    /** Derived: the `aud` values the token-exchange grant accepts for this app. */
+    appleAudiences: z.array(z.string()),
+    googleAudiences: z.array(z.string()),
+    /** Derived: the Google `azp` values (which app asked) the grant accepts. */
+    googleAuthorizedParties: z.array(z.string()),
+    /** The Remy ID side of each client. */
+    clients: z.array(AppClientStateSchema),
+    /** What is wrong on the Remy ID side (empty when nothing). */
+    problems: z.array(z.string()),
+  });
 
 export const AppListSchema = z.object({ apps: z.array(AppSchema) });
 

@@ -9,7 +9,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { router } from "../src/app/router";
 import { accessMeta, requires } from "../src/contract/access";
-import type { D1DatabaseLike } from "../src/lib/admin";
 import { assertAuthSecret } from "../src/lib/auth-secret";
 import { MCP_WRITE_TOOL_RULES, isExposedMcpTool } from "../src/lib/mcp-tools";
 import { EMAIL_OTP_DETAIL, removeCommand, setupItem } from "../src/lib/setup-checklist";
@@ -20,63 +19,19 @@ import {
   setEmailOtpEnabled,
 } from "../src/lib/settings";
 import { asSession } from "./_callers";
+import { exec, row, rows, setupTestEnv } from "./_env";
 
 const ADMIN = "admin@remy-id.test";
 const META = { ip: null, country: null, userAgent: null };
 
-interface FakeD1 extends D1DatabaseLike {
-  settings: Map<string, { value: string; updatedBy: string | null }>;
-  audit: Array<{ action: string; actorEmail: string | null; target: string | null }>;
-}
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
 
-const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-
-/**
- * In-memory stand-in for the D1 queries settings.ts and audit.ts run. Any other query (e.g. the
- * MCP client lookup in setup.status) throws, which those callers treat as "not there".
- */
-function fakeD1(): FakeD1 {
-  const settings: FakeD1["settings"] = new Map();
-  const audit: FakeD1["audit"] = [];
-  function exec(query: string, values: Array<unknown>) {
-    const sql = query.replaceAll(/\s+/g, " ").trim();
-    if (sql.startsWith("CREATE TABLE IF NOT EXISTS") || sql.startsWith("ALTER TABLE audit_log")) {
-      return { row: null };
-    }
-    if (sql.startsWith("SELECT value FROM runtime_setting WHERE key = ?")) {
-      const row = settings.get(String(values[0]));
-      return { row: row ? { value: row.value } : null };
-    }
-    if (sql.startsWith("INSERT INTO runtime_setting")) {
-      settings.set(String(values[0]), { value: String(values[1]), updatedBy: str(values[3]) });
-      return { row: null };
-    }
-    if (sql.startsWith("INSERT INTO audit_log")) {
-      audit.push({ action: String(values[1]), actorEmail: str(values[2]), target: str(values[3]) });
-      return { row: null };
-    }
-    throw new Error(`fake D1: unexpected query: ${sql}`);
-  }
-  return {
-    settings,
-    audit,
-    prepare(query: string) {
-      const bound = (values: Array<unknown>) => ({
-        first: async <T>() => {
-          const { row } = exec(query, values);
-          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double
-          return row as T | null;
-        },
-        all: async <T>() => {
-          exec(query, values);
-          const results: Array<T> = [];
-          return { results };
-        },
-        run: async () => exec(query, values),
-      });
-      return { bind: (...values: Array<unknown>) => bound(values), all: bound([]).all };
-    },
-  };
+/** The audit rows, oldest first, as the switch writes them. */
+function auditRows() {
+  return rows<{ action: string; actorEmail: string | null; target: string | null }>(
+    fx.db,
+    "SELECT action, actorEmail, target FROM audit_log ORDER BY rowid",
+  );
 }
 
 describe("email codes switch (D1)", () => {
@@ -104,28 +59,29 @@ describe("email codes switch (D1)", () => {
     }
   });
 
-  it("is on by default: no database, no row, or an unreadable table", async () => {
-    expect(await isEmailOtpEnabled(undefined)).toBe(true);
-    expect(await isEmailOtpEnabled(fakeD1())).toBe(true);
-    const broken: D1DatabaseLike = {
-      prepare() {
-        throw new Error("D1 down");
-      },
-    };
-    expect(await isEmailOtpEnabled(broken)).toBe(true);
+  it("is on by default: no row, or an unreadable table", async () => {
+    expect(await isEmailOtpEnabled()).toBe(true);
+    await exec(fx.db, "DROP TABLE runtime_setting");
+    expect(await isEmailOtpEnabled()).toBe(true);
   });
 
   it("turns off and back on, says when nothing changed, and audits each change", async () => {
-    const db = fakeD1();
-    expect(await setEmailOtpEnabled(db, false, ADMIN, META)).toBe(true);
-    expect(await isEmailOtpEnabled(db)).toBe(false);
-    expect(await setEmailOtpEnabled(db, false, ADMIN, META)).toBe(false);
-    expect(await setEmailOtpEnabled(db, true, ADMIN, META)).toBe(true);
-    expect(await isEmailOtpEnabled(db)).toBe(true);
-    expect(await setEmailOtpEnabled(db, true, ADMIN, META)).toBe(false);
+    const db = fx.db;
+    expect(await setEmailOtpEnabled(false, ADMIN, META)).toBe(true);
+    expect(await isEmailOtpEnabled()).toBe(false);
+    expect(await setEmailOtpEnabled(false, ADMIN, META)).toBe(false);
+    expect(await setEmailOtpEnabled(true, ADMIN, META)).toBe(true);
+    expect(await isEmailOtpEnabled()).toBe(true);
+    expect(await setEmailOtpEnabled(true, ADMIN, META)).toBe(false);
 
-    expect(db.settings.get(EMAIL_OTP_SETTING_KEY)).toEqual({ value: "on", updatedBy: ADMIN });
-    expect(db.audit).toEqual([
+    expect(
+      await row(
+        db,
+        "SELECT value, updatedBy FROM runtime_setting WHERE key = ?",
+        EMAIL_OTP_SETTING_KEY,
+      ),
+    ).toEqual({ value: "on", updatedBy: ADMIN });
+    expect(await auditRows()).toEqual([
       { action: "setup.email_otp_disabled", actorEmail: ADMIN, target: "email-otp" },
       { action: "setup.email_otp_enabled", actorEmail: ADMIN, target: "email-otp" },
     ]);
@@ -199,25 +155,24 @@ describe("MCP write tools", () => {
 });
 
 /** Everything required is set up, so the email-code switch decides what comes next. */
-function adminContext(db: D1DatabaseLike) {
+function adminContext() {
   return asSession(ADMIN, {
+    ...fx.env,
     ADMIN_EMAILS: ADMIN,
     BETTER_AUTH_SECRET: "test-only",
     TURNSTILE_SITE_KEY: "site",
     TURNSTILE_SECRET_KEY: "secret",
-    DB: db,
   });
 }
 
 describe("setup.remove / setup.restore (Web, MCP and the signed CLI share these)", () => {
   it("turns email codes off and on again, and setup.status follows", async () => {
-    const db = fakeD1();
-    const context = adminContext(db);
+    const context = adminContext();
 
     const off = await call(router.setup.remove, { id: "email-otp" }, { context });
     expect(off).toMatchObject({ id: "email-otp", outcome: "removed", steps: [] });
     expect(off.message).toContain("setup.restore");
-    expect(await isEmailOtpEnabled(db)).toBe(false);
+    expect(await isEmailOtpEnabled()).toBe(false);
     expect((await call(router.setup.remove, { id: "email-otp" }, { context })).outcome).toBe(
       "absent",
     );
@@ -249,14 +204,14 @@ describe("setup.remove / setup.restore (Web, MCP and the signed CLI share these)
       detail: EMAIL_OTP_DETAIL.on,
       command: null,
     });
-    expect(db.audit.map((e) => e.action)).toEqual([
+    expect((await auditRows()).map((e) => e.action)).toEqual([
       "setup.email_otp_disabled",
       "setup.email_otp_enabled",
     ]);
   });
 
   it("hands core secrets (and every NodeWarden item) to the terminal, never their values", async () => {
-    const context = adminContext(fakeD1());
+    const context = adminContext();
     const removed = await call(router.setup.remove, { id: "core-secrets" }, { context });
     expect(removed).toMatchObject({
       outcome: "terminal",

@@ -1,105 +1,47 @@
 // A whole remy-id for tests: the REAL Better Auth config (src/auth.ts, with its hooks, emailOTP,
-// jwt and oauth-provider options) over the production D1 schema (src/db/migrations) on
-// node:sqlite, driven over HTTP like a browser and an app would. Same approach as
-// tests/staff-gate.test.ts. The caller mocks `void` and `void/email` (see MAIL_MOCK below).
+// jwt and oauth-provider options) over Void's local D1 (tests/_env.ts, every migration applied),
+// driven over HTTP like a browser and an app would. Each request runs in its own Void request scope
+// (fx.run), so `waitUntil` work finishes before the response is read; mail is captured by
+// void/email/testing. Nothing is mocked.
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { betterAuth } from "better-auth";
 import type { BetterAuthOptions } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import type { AsyncRemoteCallback } from "drizzle-orm/sqlite-proxy";
-import { drizzle } from "drizzle-orm/sqlite-proxy";
+import { createDb } from "void/db";
+import { createEmailTestHarness } from "void/email/testing";
+import type { EmailTestHarness } from "void/email/testing";
 import { adapterSchema } from "../.void/better-auth-schema";
-import type { D1DatabaseLike } from "../src/lib/admin";
+import type { D1DatabaseLike } from "../cli/d1";
 import { setClientStaffOnly } from "../src/lib/policy";
 import { storedTokenHash } from "../src/lib/staff-gate";
+import { TEST_SECRET, exec } from "./_env";
+import type { Fixture, TestWorkerEnv } from "./_env";
 
 export const BASE = "http://localhost:5199";
 export const ISSUER = `${BASE}/api/auth`;
-export const SECRET = "identity-lifecycle-test-secret-0123456789abcdefghij";
+export const SECRET = TEST_SECRET;
 export const SCOPE = "openid profile email offline_access";
-const MIGRATIONS = new URL("../src/db/migrations/", import.meta.url);
 
-/** Emails the mocked `void/email` received (the test file's vi.mock pushes into it). */
-export interface Mailbox {
-  sent: Array<{ to: string; text: string }>;
-}
+/** The mail remy-id sent, captured by Void's email test harness (create it per test or file). */
+export class Mailbox {
+  private readonly harness: EmailTestHarness = createEmailTestHarness();
 
-type SqlValue = null | number | bigint | string;
-
-function toSqlValues(values: ReadonlyArray<unknown>): Array<SqlValue> {
-  return values.map((v) => {
-    if (v === null || typeof v === "number" || typeof v === "bigint" || typeof v === "string") {
-      return v;
-    }
-    if (typeof v === "boolean") {
-      return v ? 1 : 0;
-    }
-    throw new Error(`Unsupported bind value: ${String(v)}`);
-  });
-}
-
-export function freshSqlite(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const name of readdirSync(MIGRATIONS)
-    .filter((n) => n.endsWith(".sql"))
-    .sort()) {
-    for (const statement of readFileSync(new URL(name, MIGRATIONS), "utf8").split(
-      "--> statement-breakpoint",
-    )) {
-      if (statement.trim()) {
-        sqlite.exec(statement);
-      }
-    }
+  /** Every captured message, as { to, text }. */
+  get sent(): Array<{ to: string; text: string; subject: string }> {
+    return this.harness.messages.map((m) => ({
+      to: m.to[0]?.email ?? "",
+      text: m.text ?? "",
+      subject: m.subject,
+    }));
   }
-  return sqlite;
-}
 
-/** The D1 API subset remy-id's own code uses (src/lib/*), over node:sqlite. */
-export function d1(sqlite: DatabaseSync): D1DatabaseLike {
-  const bound = (query: string, raw: ReadonlyArray<unknown>) => {
-    const values = toSqlValues(raw);
-    return {
-      async first<T>(): Promise<T | null> {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test adapter, row shape is the caller's
-        return (sqlite.prepare(query).get(...values) ?? null) as T | null;
-      },
-      async all<T>(): Promise<{ results: Array<T> }> {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test adapter, row shape is the caller's
-        return { results: sqlite.prepare(query).all(...values) as Array<T> };
-      },
-      async run(): Promise<object> {
-        return sqlite.prepare(query).run(...values);
-      },
-    };
-  };
-  return {
-    prepare(query: string) {
-      return {
-        bind: (...values: Array<unknown>) => bound(query, values),
-        all: <T>() => bound(query, []).all<T>(),
-      };
-    },
-  };
-}
+  clear(): void {
+    this.harness.clear();
+  }
 
-function drizzleOver(sqlite: DatabaseSync) {
-  const callback: AsyncRemoteCallback = async (sql, params, method) => {
-    const statement = sqlite.prepare(sql);
-    const values = toSqlValues(params);
-    if (method === "run") {
-      statement.run(...values);
-      return { rows: [] };
-    }
-    statement.setReturnArrays(true);
-    if (method === "get") {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- setReturnArrays(true): one row as an array
-      return { rows: (statement.get(...values) ?? []) as Array<unknown> };
-    }
-    return { rows: statement.all(...values) };
-  };
-  return drizzleAdapter(drizzle(callback), { provider: "sqlite", schema: adapterSchema });
+  dispose(): void {
+    this.harness.dispose();
+  }
 }
 
 export interface Client {
@@ -110,35 +52,33 @@ export interface Client {
 
 /** A web client as cli/register-client.ts makes it (hashed secret, PKCE, client_secret_post). */
 export async function insertClient(
-  sqlite: DatabaseSync,
+  db: D1DatabaseLike,
   clientId: string,
   options: { staffOnly?: boolean; skipConsent?: boolean; name?: string } = {},
 ): Promise<Client> {
   const secret = randomBytes(24).toString("base64url");
   const redirectUri = `https://${clientId}.example/callback`;
   const now = Date.now();
-  sqlite
-    .prepare(
-      `INSERT INTO oauthClient (
+  await exec(
+    db,
+    `INSERT INTO oauthClient (
         id, clientId, clientSecret, disabled, skipConsent, enableEndSession, scopes,
         clientCredentialsScopes, createdAt, updatedAt, name, redirectUris, postLogoutRedirectUris,
         tokenEndpointAuthMethod, applicationType, grantTypes, responseTypes, requirePKCE,
         dpopBoundAccessTokens
       ) VALUES (?, ?, ?, 0, ?, 1, ?, '[]', ?, ?, ?, ?, '[]', 'client_secret_post', 'web',
         '["authorization_code","refresh_token"]', '["code"]', 1, 0)`,
-    )
-    .run(
-      crypto.randomUUID(),
-      clientId,
-      await storedTokenHash(secret),
-      (options.skipConsent ?? true) ? 1 : 0,
-      JSON.stringify(SCOPE.split(" ")),
-      now,
-      now,
-      options.name ?? clientId,
-      JSON.stringify([redirectUri]),
-    );
-  await setClientStaffOnly(d1(sqlite), clientId, options.staffOnly ?? false);
+    crypto.randomUUID(),
+    clientId,
+    await storedTokenHash(secret),
+    (options.skipConsent ?? true) ? 1 : 0,
+    JSON.stringify(SCOPE.split(" ")),
+    now,
+    now,
+    options.name ?? clientId,
+    JSON.stringify([redirectUri]),
+  );
+  await setClientStaffOnly(clientId, options.staffOnly ?? false);
   return { clientId, secret, redirectUri };
 }
 
@@ -172,24 +112,33 @@ async function loadAuthConfig(): Promise<AuthConfigFactory> {
 }
 
 /** The Worker env src/auth.ts reads (BETTER_AUTH_SECRET, ADMIN_EMAILS, the D1 binding). */
-export type TestEnv = { BETTER_AUTH_SECRET: string; ADMIN_EMAILS: string; DB: D1DatabaseLike };
+export interface TestEnv extends TestWorkerEnv {
+  BETTER_AUTH_SECRET: string;
+  ADMIN_EMAILS: string;
+}
 
-/** One remy-id; ADMIN_EMAILS lives in `env` and can change between requests. */
+/** One remy-id over the file's test env; ADMIN_EMAILS lives in `env` and can change between requests. */
 export async function authWorld(
+  fx: Fixture,
   adminEmails: string,
   /** More Worker secrets for this world, e.g. the Apple settings (tests/apple-auth.test.ts). */
   extraEnv: Readonly<Record<string, string>> = {},
   /** Where this remy-id runs: BASE is a local one (http://localhost); pass an https origin for production rules. */
   base: string = BASE,
 ) {
-  const sqlite = freshSqlite();
-  const env: TestEnv = Object.assign(
-    { BETTER_AUTH_SECRET: SECRET, ADMIN_EMAILS: adminEmails, DB: d1(sqlite) },
-    extraEnv,
-  );
+  const env: TestEnv = {
+    ...fx.env,
+    ...extraEnv,
+    ADMIN_EMAILS: adminEmails,
+    BETTER_AUTH_SECRET: SECRET,
+  };
   const authConfig = await loadAuthConfig();
   const options = authConfig({
-    defaults: { secret: SECRET, baseURL: base, database: drizzleOver(sqlite) },
+    defaults: {
+      secret: SECRET,
+      baseURL: base,
+      database: drizzleAdapter(createDb(fx.db), { provider: "sqlite", schema: adapterSchema }),
+    },
     env,
     dialect: "sqlite",
     origin: base,
@@ -200,7 +149,9 @@ export async function authWorld(
     rateLimit: { enabled: false },
     logger: { disabled: true },
   });
-  return { sqlite, env, db: env.DB, auth, base };
+  /** Handles `request` in its own Void request scope, as the Worker would. */
+  const handle = (request: Request): Promise<Response> => fx.run(() => auth.handler(request));
+  return { env, db: fx.db, auth, handle, base, run: <T>(fn: () => T | Promise<T>) => fx.run(fn) };
 }
 
 export type AuthWorld = Awaited<ReturnType<typeof authWorld>>;
@@ -223,7 +174,7 @@ export class Browser {
         [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
       );
     }
-    const res = await this.w.auth.handler(
+    const res = await this.w.handle(
       new Request(`${this.w.base}/api/auth${path}`, { ...init, headers, redirect: "manual" }),
     );
     for (const cookie of res.headers.getSetCookie()) {
@@ -244,7 +195,7 @@ export class Browser {
 
   /** Email-code sign-in as the /sign-in page does it. */
   async signIn(email: string): Promise<Response> {
-    this.mail.sent.length = 0;
+    this.mail.clear();
     const sent = await this.postJson("/email-otp/send-verification-otp", {
       email,
       type: "sign-in",
@@ -289,7 +240,7 @@ export function tokenRequest(
   client: Client,
   params: Record<string, string>,
 ): Promise<Response> {
-  return w.auth.handler(
+  return w.handle(
     new Request(`${w.base}/api/auth/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },

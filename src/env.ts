@@ -1,4 +1,7 @@
-// Worker secrets for remy-id, managed via NodeWarden/fnox and pushed with `bun run setup:secrets`.
+// Every Worker secret and var Remy ID reads (Void's guide/env-vars.md), managed via NodeWarden/fnox and
+// pushed by `bun run setup`. All optional: setup adds and removes them one by one (setup.remove), and
+// `void deploy` refuses a required key that is missing. BETTER_AUTH_SECRET stays in NodeWarden (the
+// signed CLI signs with it), so Void never makes one.
 import { defineEnv, string } from "void/env";
 
 export default defineEnv({
@@ -14,4 +17,14 @@ export default defineEnv({
   GOOGLE_CLIENT_ID: string().optional(),
   /** Optional Google OAuth client secret for upstream "Sign in with Google". */
   GOOGLE_CLIENT_SECRET: string().optional(),
+  /** Sign in with Apple: the Services ID (web client id), from `bun run setup apple`. */
+  APPLE_CLIENT_ID: string().optional(),
+  /** Sign in with Apple: the Apple Developer team id. */
+  APPLE_TEAM_ID: string().optional(),
+  /** Sign in with Apple: the key id of the .p8 key. */
+  APPLE_KEY_ID: string().optional(),
+  /** Sign in with Apple: the .p8 private key (PEM). */
+  APPLE_PRIVATE_KEY: string().optional(),
+  /** "on" lets the published test identities sign in on production (plans/remy-sport-on-remy-id.md N2). */
+  TEST_SIGN_IN: string().optional(),
 });

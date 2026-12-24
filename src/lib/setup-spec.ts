@@ -131,3 +131,12 @@ export function readStringProp(obj: unknown, key: string): string {
 export function hasNonEmptyStringProp(obj: unknown, key: string): boolean {
   return readStringProp(obj, key).length > 0;
 }
+
+/** What `setup mcp` and the checklist say about the MCP client in each state. */
+export const MCP_CLIENT_DETAIL: Record<McpClientState, string> = {
+  missing: `No MCP client yet: bun run setup mcp registers ${REMY_ID_MCP_CLIENT_ID}`,
+  ok: `${REMY_ID_MCP_CLIENT_ID} registered, staff-only`,
+  open: `${REMY_ID_MCP_CLIENT_ID} is open to every user: make it staff-only in /admin/clients`,
+  disabled: `${REMY_ID_MCP_CLIENT_ID} is disabled: enable it in /admin/clients`,
+  stale: `${REMY_ID_MCP_CLIENT_ID} has no Remy ID scopes yet: bun run setup mcp grants them (then reconnect)`,
+};

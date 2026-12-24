@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { serveMcp } from "../src/app/mcp-door";
 import type { Credential } from "../src/lib/access";
-import type { D1DatabaseLike } from "../src/lib/admin";
+import type { D1DatabaseLike } from "../cli/d1";
 import { bearerFacts, mcpBearerDecision, mcpScopesSupported } from "../src/lib/bearer";
 import type { BearerFacts } from "../src/lib/bearer";
 import { registerClient } from "../src/lib/clients";
@@ -25,19 +25,16 @@ import {
   REMY_ID_MCP_REDIRECT_URIS,
   REMY_ID_MCP_URL,
 } from "../src/lib/setup-spec";
-import { freshDb } from "./_d1";
-import type { SqliteDatabase } from "./_d1";
+import { exec, row, setupTestEnv } from "./_env";
 
-vi.mock("void", () => ({
-  defineHandler: <T>(handler: T) => handler,
-  waitUntil: (promise: Promise<unknown>) => promise,
-}));
 vi.mock("void/auth", () => ({ getSession: () => null }));
 
 const STAFF = "staff@example.test";
 const MEMBER = "member@example.test";
 const META = { ip: null, country: null, userAgent: null };
 const ANONYMOUS: Credential = { kind: "anonymous" };
+
+const fx = setupTestEnv({ ADMIN_EMAILS: STAFF });
 
 function facts(overrides: Partial<BearerFacts> = {}): BearerFacts {
   return {
@@ -52,7 +49,6 @@ function facts(overrides: Partial<BearerFacts> = {}): BearerFacts {
 
 async function registerMcp(db: D1DatabaseLike, scopes: ReadonlyArray<string>) {
   return registerClient(
-    db,
     {
       clientId: REMY_ID_MCP_CLIENT_ID,
       name: "Remy ID MCP",
@@ -175,75 +171,86 @@ describe("what bun run setup mcp registers", () => {
   });
 });
 
+/** remy-id-mcp's tokens in `table`. */
+async function count(table: "oauthAccessToken" | "oauthRefreshToken"): Promise<number> {
+  const found = await row<{ n: number }>(
+    fx.db,
+    `SELECT COUNT(*) AS n FROM ${table} WHERE clientId = ?`,
+    REMY_ID_MCP_CLIENT_ID,
+  );
+  return Number(found?.n ?? 0);
+}
+
+/** One more access and refresh token for remy-id-mcp (and its staff person). */
+async function seedTokens() {
+  const now = Date.now();
+  await exec(
+    fx.db,
+    "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING",
+    "user-staff",
+    "Staff",
+    STAFF,
+    now,
+    now,
+  );
+  const n = await count("oauthAccessToken");
+  await exec(
+    fx.db,
+    "INSERT INTO oauthRefreshToken (id, token, clientId, userId, expiresAt, createdAt, scopes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    `r${n}`,
+    `rt${n}`,
+    REMY_ID_MCP_CLIENT_ID,
+    "user-staff",
+    now + 60_000,
+    now,
+    "[]",
+  );
+  await exec(
+    fx.db,
+    "INSERT INTO oauthAccessToken (id, token, clientId, userId, expiresAt, createdAt, scopes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    `a${n}`,
+    `at${n}`,
+    REMY_ID_MCP_CLIENT_ID,
+    "user-staff",
+    now + 60_000,
+    now,
+    "[]",
+  );
+}
+
 describe("the MCP client in the database", () => {
-  let sqlite: SqliteDatabase;
-  let db: D1DatabaseLike;
-
-  beforeEach(() => {
-    ({ sqlite, db } = freshDb());
-  });
-
-  function count(table: "oauthAccessToken" | "oauthRefreshToken"): number {
-    const row = sqlite
-      .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE clientId = ?`)
-      .get(REMY_ID_MCP_CLIENT_ID);
-    return Number(row?.n ?? 0);
-  }
-
-  function seedTokens() {
-    const now = Date.now();
-    sqlite
-      .prepare(
-        "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING",
-      )
-      .run("user-staff", "Staff", STAFF, now, now);
-    const n = count("oauthAccessToken");
-    sqlite
-      .prepare(
-        "INSERT INTO oauthRefreshToken (id, token, clientId, userId, expiresAt, createdAt, scopes) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(`r${n}`, `rt${n}`, REMY_ID_MCP_CLIENT_ID, "user-staff", now + 60_000, now, "[]");
-    sqlite
-      .prepare(
-        "INSERT INTO oauthAccessToken (id, token, clientId, userId, expiresAt, createdAt, scopes) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(`a${n}`, `at${n}`, REMY_ID_MCP_CLIENT_ID, "user-staff", now + 60_000, now, "[]");
-  }
-
   it("is stale while registered for no Remy ID scope, ok once setup grants them", async () => {
-    expect(await mcpClientState(db)).toBe("missing");
-    expect(await mcpRegisteredScopes(db)).toEqual([...OIDC_SCOPES]);
-    await registerMcp(db, OIDC_SCOPES);
-    expect(await mcpClientState(db)).toBe("stale");
-    await registerMcp(db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
-    expect(await mcpClientState(db)).toBe("ok");
-    expect(await mcpRegisteredScopes(db)).toEqual([...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
+    expect(await mcpClientState()).toBe("missing");
+    expect(await mcpRegisteredScopes()).toEqual([...OIDC_SCOPES]);
+    await registerMcp(fx.db, OIDC_SCOPES);
+    expect(await mcpClientState()).toBe("stale");
+    await registerMcp(fx.db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
+    expect(await mcpClientState()).toBe("ok");
+    expect(await mcpRegisteredScopes()).toEqual([...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
   });
 
   it("ends the client's tokens when its scopes change, and only then (R6)", async () => {
-    await registerMcp(db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
-    seedTokens();
-    await registerMcp(db, [...DEFAULT_CONNECTOR_SCOPES, ...OIDC_SCOPES]);
-    expect([count("oauthAccessToken"), count("oauthRefreshToken")]).toEqual([1, 1]);
-    await registerMcp(db, [...OIDC_SCOPES, "setup:read"]);
-    expect([count("oauthAccessToken"), count("oauthRefreshToken")]).toEqual([0, 0]);
-    const audit = sqlite
-      .prepare("SELECT detail FROM audit_log WHERE target = ? ORDER BY rowid DESC LIMIT 1")
-      .get(REMY_ID_MCP_CLIENT_ID);
+    await registerMcp(fx.db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
+    await seedTokens();
+    await registerMcp(fx.db, [...DEFAULT_CONNECTOR_SCOPES, ...OIDC_SCOPES]);
+    expect([await count("oauthAccessToken"), await count("oauthRefreshToken")]).toEqual([1, 1]);
+    await registerMcp(fx.db, [...OIDC_SCOPES, "setup:read"]);
+    expect([await count("oauthAccessToken"), await count("oauthRefreshToken")]).toEqual([0, 0]);
+    const audit = await row<{ detail: string }>(
+      fx.db,
+      "SELECT detail FROM audit_log WHERE target = ? ORDER BY rowid DESC LIMIT 1",
+      REMY_ID_MCP_CLIENT_ID,
+    );
     expect(String(audit?.detail)).toContain("scopes changed, 2 token(s) ended");
   });
 });
 
 describe("the /api/mcp door", () => {
-  let db: D1DatabaseLike;
-  let env: { DB: D1DatabaseLike; ADMIN_EMAILS: string };
   let session: Credential;
 
   beforeEach(async () => {
-    ({ db } = freshDb());
-    env = { DB: db, ADMIN_EMAILS: STAFF };
     session = ANONYMOUS;
-    await registerMcp(db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
+    await fx.run(() => registerMcp(fx.db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]));
   });
 
   async function post(method: string, params: object, token?: BearerFacts | null) {
@@ -256,7 +263,7 @@ describe("the /api/mcp door", () => {
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
-    return serveMcp(req, env, { verify: async () => token ?? null, session: () => session });
+    return serveMcp(req, fx.env, { verify: async () => token ?? null, session: () => session });
   }
 
   interface ListedTool {
@@ -319,7 +326,7 @@ describe("the /api/mcp door", () => {
       scopes: [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES, "clients:delete"],
     });
     expect(await toolNames(withDelete)).not.toContain("clients_delete");
-    await registerMcp(db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES, "clients:delete"]);
+    await registerMcp(fx.db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES, "clients:delete"]);
     expect(await toolNames(withDelete)).toContain("clients_delete");
     expect(await toolNames(facts())).not.toContain("clients_delete");
   });

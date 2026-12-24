@@ -8,7 +8,15 @@
 // client's redirect URIs and grants, and the audiences the grant accepts. apps.add creates what
 // apps.remove takes away; no app id is final yet, so changing one is apps.update (keeps the clients)
 // or apps.remove + apps.add.
+//
+// On Void's `db` (plans/typed-data.md): the registry is `app` / `app_platform` in @schema, each
+// write of an app one `db.batch`. What a stale read would get wrong reads the D1 primary
+// (src/lib/primary-db.ts): the clients' state in Better Auth's `oauthClient` (written right before
+// it is read back), the Apple refresh tokens a removal revokes, and the token-exchange records.
+import { oauthClientTable, userTable } from "@auth-schema";
+import { app as appTable, appPlatform, appleGrant, tokenExchangeRedemption } from "@schema";
 import { symmetricDecrypt } from "better-auth/crypto";
+import { and, asc, db, eq, inArray, lt, ne, or } from "void/db";
 import type {
   AddAppInput,
   AddAppResult,
@@ -21,20 +29,21 @@ import type {
   UpdateAppResult,
 } from "../contract/apps";
 import { AdminError, PRODUCTION_REDIRECTS, safeParseStringArray } from "./admin";
-import type { D1DatabaseLike, RedirectContext } from "./admin";
+import type { RedirectContext } from "./admin";
 import {
   appleClientSecret,
   isAppleIdentifier,
   probeAppleBundleId,
   readAppleSettings,
   revokeAppleToken,
-} from "./apple";
-import type { AppleFetch, AppleSettings } from "./apple";
+} from "./apple-protocol";
+import type { AppleFetch, AppleSettings } from "./apple-protocol";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { queueProviderRevocation } from "./provider-revocations";
 import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
 import { TOKEN_EXCHANGE_GRANT, deleteClient, registerClient } from "./clients";
+import { primaryDb } from "./primary-db";
 import { DOCTOR_COMMAND } from "./setup-checklist";
 import { googleClientsUrl, toNumberedSteps } from "./setup-providers";
 import type { GuideStep } from "./setup-providers";
@@ -91,24 +100,8 @@ export interface RegisteredApp {
   updatedAt: number;
 }
 
-interface AppRow {
-  id: string;
-  name: string;
-  webClientId: string | null;
-  nativeClientId: string | null;
-  desktopLoopback: number | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-interface PlatformRow {
-  appId: string;
-  platform: string;
-  identifier: string;
-  apple: number;
-  googleClientIds: string;
-  certSha1s: string;
-}
+type AppRow = typeof appTable.$inferSelect;
+type PlatformRow = typeof appPlatform.$inferSelect;
 
 function toApp(row: AppRow, platforms: ReadonlyArray<PlatformRow>): RegisteredApp {
   const ios = platforms.find((p) => p.appId === row.id && p.platform === "ios");
@@ -138,93 +131,68 @@ function toApp(row: AppRow, platforms: ReadonlyArray<PlatformRow>): RegisteredAp
   };
 }
 
-const APP_COLUMNS =
-  "id, name, webClientId, nativeClientId, desktopLoopback, createdAt, updatedAt" as const;
-
 /** Every registered app, by id. */
-export async function readApps(db: D1DatabaseLike): Promise<Array<RegisteredApp>> {
-  const [apps, platforms] = await Promise.all([
-    db.prepare(`SELECT ${APP_COLUMNS} FROM app ORDER BY id`).all<AppRow>(),
-    db
-      .prepare(
-        "SELECT appId, platform, identifier, apple, googleClientIds, certSha1s FROM app_platform",
-      )
-      .all<PlatformRow>(),
+export async function readApps(): Promise<Array<RegisteredApp>> {
+  const [apps, platforms] = await db.batch([
+    db.select().from(appTable).orderBy(asc(appTable.id)),
+    db.select().from(appPlatform),
   ]);
-  const rows = platforms.results ?? [];
-  return (apps.results ?? []).map((row) => toApp(row, rows));
+  return apps.map((row) => toApp(row, platforms));
 }
 
-export async function readApp(db: D1DatabaseLike, id: string): Promise<RegisteredApp | null> {
-  const row = await db
-    .prepare(`SELECT ${APP_COLUMNS} FROM app WHERE id = ?`)
-    .bind(id)
-    .first<AppRow>();
-  if (!row) {
-    return null;
-  }
-  const platforms = await db
-    .prepare(
-      "SELECT appId, platform, identifier, apple, googleClientIds, certSha1s FROM app_platform WHERE appId = ?",
-    )
-    .bind(id)
-    .all<PlatformRow>();
-  return toApp(row, platforms.results ?? []);
+export async function readApp(id: string): Promise<RegisteredApp | null> {
+  const [[row], platforms] = await db.batch([
+    db.select().from(appTable).where(eq(appTable.id, id)).limit(1),
+    db.select().from(appPlatform).where(eq(appPlatform.appId, id)),
+  ]);
+  return row ? toApp(row, platforms) : null;
 }
 
 /** The app whose native client this is (the token-exchange grant's step 2), or null. */
-export async function appForNativeClient(
-  db: D1DatabaseLike,
-  clientId: string,
-): Promise<RegisteredApp | null> {
-  const row = await db
-    .prepare("SELECT id FROM app WHERE nativeClientId = ?")
-    .bind(clientId)
-    .first<{ id: string }>();
-  return row ? readApp(db, row.id) : null;
+export async function appForNativeClient(clientId: string): Promise<RegisteredApp | null> {
+  const [row] = await db
+    .select({ id: appTable.id })
+    .from(appTable)
+    .where(eq(appTable.nativeClientId, clientId))
+    .limit(1);
+  return row ? readApp(row.id) : null;
 }
 
 /**
  * Bundle ids with native Sign in with Apple on, across every app: the `aud` values Apple's
- * notices about native sign-ins carry (src/lib/apple-notifications.ts). Empty when the tables
- * don't exist yet.
+ * notices about native sign-ins carry (src/lib/apple-notifications.ts). Empty when the registry
+ * can't be read: setup.status and Apple's notices never fail on it.
  */
-export async function registryAppleBundleIds(
-  db: D1DatabaseLike | undefined,
-): Promise<Array<string>> {
-  if (!db) {
-    return [];
-  }
+export async function registryAppleBundleIds(): Promise<Array<string>> {
   try {
-    const res = await db
-      .prepare(
-        "SELECT identifier FROM app_platform WHERE platform = 'ios' AND apple = 1 ORDER BY identifier",
-      )
-      .all<{ identifier: string }>();
-    return (res.results ?? []).map((row) => row.identifier);
+    const rows = await db
+      .select({ identifier: appPlatform.identifier })
+      .from(appPlatform)
+      .where(and(eq(appPlatform.platform, "ios"), eq(appPlatform.apple, 1)))
+      .orderBy(asc(appPlatform.identifier));
+    return rows.map((row) => row.identifier);
   } catch {
     return [];
   }
 }
 
 /** clients.delete: an app no longer points at a client that is gone (apps.add creates it again). */
-export async function forgetAppClient(db: D1DatabaseLike, clientId: string): Promise<void> {
+export async function forgetAppClient(clientId: string): Promise<void> {
   try {
     const now = Date.now();
-    await db
-      .prepare("UPDATE app SET webClientId = NULL, updatedAt = ? WHERE webClientId = ?")
-      .bind(now, clientId)
-      .run();
-    await db
-      .prepare("UPDATE app SET nativeClientId = NULL, updatedAt = ? WHERE nativeClientId = ?")
-      .bind(now, clientId)
-      .run();
-    await db
-      .prepare("DELETE FROM token_exchange_redemption WHERE clientId = ?")
-      .bind(clientId)
-      .run();
+    await db.batch([
+      db
+        .update(appTable)
+        .set({ webClientId: null, updatedAt: now })
+        .where(eq(appTable.webClientId, clientId)),
+      db
+        .update(appTable)
+        .set({ nativeClientId: null, updatedAt: now })
+        .where(eq(appTable.nativeClientId, clientId)),
+      db.delete(tokenExchangeRedemption).where(eq(tokenExchangeRedemption.clientId, clientId)),
+    ]);
   } catch {
-    // Tables not there yet: nothing points at the client.
+    // The client is already deleted: an app still naming it shows it as missing (apps.list).
   }
 }
 
@@ -291,21 +259,20 @@ export function deriveApp(
 
 // ── The Remy ID side of each client ───────────────────────────────────────────────
 
-interface ClientRow {
-  clientId: string;
-  disabled: number | null;
-  redirectUris: string | null;
-  grantTypes: string | null;
-  tokenEndpointAuthMethod: string | null;
-}
-
-async function readClientRow(db: D1DatabaseLike, clientId: string): Promise<ClientRow | null> {
-  return db
-    .prepare(
-      "SELECT clientId, disabled, redirectUris, grantTypes, tokenEndpointAuthMethod FROM oauthClient WHERE clientId = ?",
-    )
-    .bind(clientId)
-    .first<ClientRow>();
+/** The Remy ID side of a client, from the primary: registerClient wrote it just before. */
+async function readClientRow(clientId: string) {
+  const [row] = await primaryDb()
+    .select({
+      clientId: oauthClientTable.clientId,
+      disabled: oauthClientTable.disabled,
+      redirectUris: oauthClientTable.redirectUris,
+      grantTypes: oauthClientTable.grantTypes,
+      tokenEndpointAuthMethod: oauthClientTable.tokenEndpointAuthMethod,
+    })
+    .from(oauthClientTable)
+    .where(eq(oauthClientTable.clientId, clientId))
+    .limit(1);
+  return row ?? null;
 }
 
 function sameSet(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
@@ -314,13 +281,12 @@ function sameSet(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
 }
 
 async function clientStates(
-  db: D1DatabaseLike,
   app: RegisteredApp,
   derived: DerivedApp,
 ): Promise<Array<AppClientState>> {
   const states: Array<AppClientState> = [];
   if (app.nativeClientId) {
-    const row = await readClientRow(db, app.nativeClientId);
+    const row = await readClientRow(app.nativeClientId);
     if (!row) {
       states.push({
         clientId: app.nativeClientId,
@@ -355,7 +321,7 @@ async function clientStates(
     }
   }
   if (app.webClientId) {
-    const row = await readClientRow(db, app.webClientId);
+    const row = await readClientRow(app.webClientId);
     states.push({
       clientId: app.webClientId,
       kind: "web",
@@ -396,13 +362,12 @@ function appProblems(
 
 /** One app as apps.list shows it. `appleSettings`: Remy ID's Apple key (or the local fake's). */
 export async function appView(
-  db: D1DatabaseLike,
   app: RegisteredApp,
   env: unknown,
   appleSettings: AppleSettings | null = readAppleSettings(env),
 ): Promise<AppView> {
   const derived = deriveApp(app, googleWebClientId(env));
-  const clients = await clientStates(db, app, derived);
+  const clients = await clientStates(app, derived);
   return {
     ...app,
     redirectUris: derived.redirectUris,
@@ -416,12 +381,11 @@ export async function appView(
 }
 
 export async function listApps(
-  db: D1DatabaseLike,
   env: unknown,
   appleSettings: AppleSettings | null = readAppleSettings(env),
 ): Promise<{ apps: Array<AppView> }> {
-  const apps = await readApps(db);
-  return { apps: await Promise.all(apps.map((app) => appView(db, app, env, appleSettings))) };
+  const apps = await readApps();
+  return { apps: await Promise.all(apps.map((app) => appView(app, env, appleSettings))) };
 }
 
 // ── Input checks ──────────────────────────────────────────────────────────────────
@@ -482,15 +446,18 @@ function normalizeAndroid(
 
 /** A bundle id or package belongs to one app only. */
 async function assertIdentifiersFree(
-  db: D1DatabaseLike,
   appId: string,
   identifiers: ReadonlyArray<string>,
 ): Promise<void> {
+  if (identifiers.length === 0) {
+    return;
+  }
+  const owners = await db
+    .select({ appId: appPlatform.appId, identifier: appPlatform.identifier })
+    .from(appPlatform)
+    .where(and(inArray(appPlatform.identifier, [...identifiers]), ne(appPlatform.appId, appId)));
   for (const identifier of identifiers) {
-    const owner = await db
-      .prepare("SELECT appId FROM app_platform WHERE identifier = ? AND appId != ?")
-      .bind(identifier, appId)
-      .first<{ appId: string }>();
+    const owner = owners.find((row) => row.identifier === identifier);
     if (owner) {
       throw new AdminError(
         400,
@@ -501,18 +468,20 @@ async function assertIdentifiersFree(
 }
 
 /** A client id belongs to one app only, and never to Remy ID's own MCP client. */
-async function assertClientIdFree(
-  db: D1DatabaseLike,
-  appId: string,
-  clientId: string,
-): Promise<void> {
+async function assertClientIdFree(appId: string, clientId: string): Promise<void> {
   if (clientId === REMY_ID_MCP_CLIENT_ID) {
     throw new AdminError(400, `${clientId} is Remy ID's MCP client, not an app's.`);
   }
-  const owner = await db
-    .prepare("SELECT id FROM app WHERE (webClientId = ? OR nativeClientId = ?) AND id != ?")
-    .bind(clientId, clientId, appId)
-    .first<{ id: string }>();
+  const [owner] = await db
+    .select({ id: appTable.id })
+    .from(appTable)
+    .where(
+      and(
+        or(eq(appTable.webClientId, clientId), eq(appTable.nativeClientId, clientId)),
+        ne(appTable.id, appId),
+      ),
+    )
+    .limit(1);
   if (owner) {
     throw new AdminError(400, `Client ${clientId} already belongs to app ${owner.id}.`);
   }
@@ -520,56 +489,49 @@ async function assertClientIdFree(
 
 // ── Writes ────────────────────────────────────────────────────────────────────────
 
-async function writePlatforms(db: D1DatabaseLike, app: RegisteredApp): Promise<void> {
-  await db.prepare("DELETE FROM app_platform WHERE appId = ?").bind(app.id).run();
+function platformRows(app: RegisteredApp): Array<typeof appPlatform.$inferInsert> {
+  const rows: Array<typeof appPlatform.$inferInsert> = [];
   if (app.ios) {
-    await db
-      .prepare(
-        "INSERT INTO app_platform (appId, platform, identifier, apple, googleClientIds, certSha1s) VALUES (?, 'ios', ?, ?, ?, '[]')",
-      )
-      .bind(
-        app.id,
-        app.ios.bundleId,
-        app.ios.apple ? 1 : 0,
-        JSON.stringify(app.ios.googleIosClientId ? [app.ios.googleIosClientId] : []),
-      )
-      .run();
+    rows.push({
+      appId: app.id,
+      platform: "ios",
+      identifier: app.ios.bundleId,
+      apple: app.ios.apple ? 1 : 0,
+      googleClientIds: JSON.stringify(app.ios.googleIosClientId ? [app.ios.googleIosClientId] : []),
+      certSha1s: "[]",
+    });
   }
   if (app.android) {
-    await db
-      .prepare(
-        "INSERT INTO app_platform (appId, platform, identifier, apple, googleClientIds, certSha1s) VALUES (?, 'android', ?, 0, ?, ?)",
-      )
-      .bind(
-        app.id,
-        app.android.packageName,
-        JSON.stringify(app.android.googleClientIds),
-        JSON.stringify(app.android.certSha1s),
-      )
-      .run();
+    rows.push({
+      appId: app.id,
+      platform: "android",
+      identifier: app.android.packageName,
+      apple: 0,
+      googleClientIds: JSON.stringify(app.android.googleClientIds),
+      certSha1s: JSON.stringify(app.android.certSha1s),
+    });
   }
+  return rows;
 }
 
-async function writeApp(db: D1DatabaseLike, app: RegisteredApp): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO app (id, name, webClientId, nativeClientId, desktopLoopback, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET name = excluded.name, webClientId = excluded.webClientId,
-         nativeClientId = excluded.nativeClientId, desktopLoopback = excluded.desktopLoopback,
-         updatedAt = excluded.updatedAt`,
-    )
-    .bind(
-      app.id,
-      app.name,
-      app.webClientId,
-      app.nativeClientId,
-      app.desktop === null ? null : app.desktop.loopback ? 1 : 0,
-      app.createdAt,
-      app.updatedAt,
-    )
-    .run();
-  await writePlatforms(db, app);
+/** The app row and its platforms, in one batch: never an app with half its platforms. */
+async function writeApp(app: RegisteredApp): Promise<void> {
+  const row = {
+    name: app.name,
+    webClientId: app.webClientId,
+    nativeClientId: app.nativeClientId,
+    desktopLoopback: app.desktop === null ? null : app.desktop.loopback ? 1 : 0,
+    updatedAt: app.updatedAt,
+  };
+  const platforms = platformRows(app);
+  await db.batch([
+    db
+      .insert(appTable)
+      .values({ id: app.id, createdAt: app.createdAt, ...row })
+      .onConflictDoUpdate({ target: appTable.id, set: row }),
+    db.delete(appPlatform).where(eq(appPlatform.appId, app.id)),
+    ...(platforms.length > 0 ? [db.insert(appPlatform).values(platforms)] : []),
+  ]);
 }
 
 /**
@@ -577,7 +539,6 @@ async function writeApp(db: D1DatabaseLike, app: RegisteredApp): Promise<void> {
  * derived grants: registerClient writes only the base ones.
  */
 async function syncNativeClient(
-  db: D1DatabaseLike,
   app: RegisteredApp,
   derived: DerivedApp,
   actorEmail: string | null,
@@ -594,7 +555,6 @@ async function syncNativeClient(
     );
   }
   const result = await registerClient(
-    db,
     {
       clientId: app.nativeClientId,
       name: app.name,
@@ -607,9 +567,9 @@ async function syncNativeClient(
     redirects,
   );
   await db
-    .prepare("UPDATE oauthClient SET grantTypes = ? WHERE clientId = ?")
-    .bind(JSON.stringify(derived.grantTypes), app.nativeClientId)
-    .run();
+    .update(oauthClientTable)
+    .set({ grantTypes: derived.grantTypes })
+    .where(eq(oauthClientTable.clientId, app.nativeClientId));
   return result.outcome === "created" ? "created" : "updated";
 }
 
@@ -751,7 +711,6 @@ export function appConfig(app: RegisteredApp, origin: string, env: unknown): App
 // ── apps.add / apps.update / apps.remove ──────────────────────────────────────────
 
 export interface AppWriteContext {
-  db: D1DatabaseLike;
   env: unknown;
   actorEmail: string | null;
   meta: RequestMeta;
@@ -779,10 +738,9 @@ function describePlatforms(app: RegisteredApp): string {
  * an app that has one keeps it (apps.remove takes clients away).
  */
 export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<AddAppResult> {
-  const { db } = ctx;
   const redirects = ctx.redirects ?? PRODUCTION_REDIRECTS;
   const now = ctx.now ?? Date.now();
-  const existing = await readApp(db, input.id);
+  const existing = await readApp(input.id);
   // A bad events URL is refused before anything is written.
   const nativeEvents =
     input.native?.eventsUri === undefined ? undefined : parseEventsUriInput(input.native.eventsUri);
@@ -825,18 +783,17 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
-  await assertIdentifiersFree(db, app.id, unique([app.ios?.bundleId, app.android?.packageName]));
+  await assertIdentifiersFree(app.id, unique([app.ios?.bundleId, app.android?.packageName]));
   for (const clientId of unique([app.nativeClientId, app.webClientId])) {
-    await assertClientIdFree(db, app.id, clientId);
+    await assertClientIdFree(app.id, clientId);
   }
   const derived = deriveApp(app, googleWebClientId(ctx.env));
 
   // Clients first: a refused redirect leaves no row behind.
   if (app.nativeClientId && (input.native || existing?.nativeClientId)) {
-    await syncNativeClient(db, app, derived, ctx.actorEmail, ctx.meta, redirects);
+    await syncNativeClient(app, derived, ctx.actorEmail, ctx.meta, redirects);
     if (nativeEvents !== undefined) {
       await saveClientEventsUri(
-        db,
         { clientId: app.nativeClientId, name: app.name, eventsUri: nativeEvents },
         ctx.actorEmail,
         ctx.meta,
@@ -846,7 +803,6 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
   let webClientSecret: string | null = null;
   if (input.web && app.webClientId) {
     const web = await registerClient(
-      db,
       {
         clientId: app.webClientId,
         name: app.name,
@@ -862,15 +818,14 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
     webClientSecret = web.clientSecret;
     if (webEvents !== undefined) {
       await saveClientEventsUri(
-        db,
         { clientId: app.webClientId, name: app.name, eventsUri: webEvents },
         ctx.actorEmail,
         ctx.meta,
       );
     }
   }
-  await writeApp(db, app);
-  await logAudit(db, {
+  await writeApp(app);
+  await logAudit({
     action: existing ? APP_AUDIT_ACTIONS.updated : APP_AUDIT_ACTIONS.added,
     actorEmail: ctx.actorEmail,
     target: app.id,
@@ -879,7 +834,7 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
   });
   return {
     outcome: existing ? "updated" : "created",
-    app: await appView(db, app, ctx.env, ctx.appleSettings ?? readAppleSettings(ctx.env)),
+    app: await appView(app, ctx.env, ctx.appleSettings ?? readAppleSettings(ctx.env)),
     webClientSecret,
     steps: toNumberedSteps(appSetupGuide(app)),
     config: appConfig(app, ctx.origin, ctx.env),
@@ -891,8 +846,7 @@ export async function updateApp(
   ctx: AppWriteContext,
   input: UpdateAppInput,
 ): Promise<UpdateAppResult> {
-  const { db } = ctx;
-  const existing = await readApp(db, input.id);
+  const existing = await readApp(input.id);
   if (!existing) {
     throw new AdminError(404, `No app ${input.id}: add it with ${APP_COMMAND} add ${input.id}.`);
   }
@@ -916,11 +870,10 @@ export async function updateApp(
       );
     }
   }
-  await assertIdentifiersFree(db, app.id, unique([app.ios?.bundleId, app.android?.packageName]));
+  await assertIdentifiersFree(app.id, unique([app.ios?.bundleId, app.android?.packageName]));
   const derived = deriveApp(app, googleWebClientId(ctx.env));
   if (app.nativeClientId && (platformsChanged || input.name !== undefined)) {
     await syncNativeClient(
-      db,
       app,
       derived,
       ctx.actorEmail,
@@ -930,14 +883,13 @@ export async function updateApp(
   }
   if (app.nativeClientId && eventsUri !== undefined) {
     await saveClientEventsUri(
-      db,
       { clientId: app.nativeClientId, name: app.name, eventsUri },
       ctx.actorEmail,
       ctx.meta,
     );
   }
-  await writeApp(db, app);
-  await logAudit(db, {
+  await writeApp(app);
+  await logAudit({
     action: APP_AUDIT_ACTIONS.updated,
     actorEmail: ctx.actorEmail,
     target: app.id,
@@ -945,7 +897,7 @@ export async function updateApp(
     meta: ctx.meta,
   });
   return {
-    app: await appView(db, app, ctx.env, ctx.appleSettings ?? readAppleSettings(ctx.env)),
+    app: await appView(app, ctx.env, ctx.appleSettings ?? readAppleSettings(ctx.env)),
     steps: toNumberedSteps(appSetupGuide(app)),
     config: appConfig(app, ctx.origin, ctx.env),
   };
@@ -969,25 +921,27 @@ async function storedRefreshToken(value: string, secret: string): Promise<string
   }
 }
 
-/** Revokes at Apple, then deletes, the Apple refresh tokens people got through these bundle ids. */
-async function dropAppleGrants(
-  db: D1DatabaseLike,
+/**
+ * Revokes at Apple the Apple refresh tokens people got through these bundle ids (read from the
+ * primary: a token stored a moment ago is revoked too); removeApp then deletes the rows.
+ */
+async function revokeAppleGrants(
   bundleIds: ReadonlyArray<string>,
   env: unknown,
   deps: RemoveAppDeps,
-): Promise<RemoveAppResult["appleGrants"]> {
-  const counts = { revoked: 0, failed: 0, deleted: 0 };
+): Promise<{ revoked: number; failed: number }> {
+  const counts = { revoked: 0, failed: 0 };
   if (bundleIds.length === 0) {
     return counts;
   }
   const settings = deps.appleSettings === undefined ? readAppleSettings(env) : deps.appleSettings;
   const secret = readStringProp(env, "BETTER_AUTH_SECRET");
   for (const bundleId of bundleIds) {
-    const rows = await db
-      .prepare("SELECT userId, refreshToken FROM apple_grant WHERE appleClientId = ?")
-      .bind(bundleId)
-      .all<{ userId: string; refreshToken: string }>();
-    for (const row of rows.results ?? []) {
+    const rows = await primaryDb()
+      .select({ userId: appleGrant.userId, refreshToken: appleGrant.refreshToken })
+      .from(appleGrant)
+      .where(eq(appleGrant.appleClientId, bundleId));
+    for (const row of rows) {
       const token = await storedRefreshToken(row.refreshToken, secret);
       try {
         if (!settings) {
@@ -1006,11 +960,12 @@ async function dropAppleGrants(
       } catch (error) {
         // Kept for the cron's retries (src/lib/provider-revocations.ts), like a deletion's.
         counts.failed++;
-        const user = await db
-          .prepare("SELECT email FROM user WHERE id = ?")
-          .bind(row.userId)
-          .first<{ email: string }>();
-        await queueProviderRevocation(db, env, {
+        const [user] = await primaryDb()
+          .select({ email: userTable.email })
+          .from(userTable)
+          .where(eq(userTable.id, row.userId))
+          .limit(1);
+        await queueProviderRevocation(env, {
           provider: "apple",
           clientId: bundleId,
           token,
@@ -1021,11 +976,6 @@ async function dropAppleGrants(
         }).catch(() => undefined);
       }
     }
-    const deleted = await db
-      .prepare("DELETE FROM apple_grant WHERE appleClientId = ? RETURNING userId")
-      .bind(bundleId)
-      .all<{ userId: string }>();
-    counts.deleted += deleted.results?.length ?? 0;
   }
   return counts;
 }
@@ -1040,14 +990,14 @@ export async function removeApp(
   id: string,
   deps: RemoveAppDeps = {},
 ): Promise<RemoveAppResult> {
-  const { db } = ctx;
-  const app = await readApp(db, id);
+  const app = await readApp(id);
   if (!app) {
     throw new AdminError(404, `No app ${id}.`);
   }
+  const clientIds = unique([app.nativeClientId, app.webClientId]);
   const enabled: Array<string> = [];
-  for (const clientId of unique([app.nativeClientId, app.webClientId])) {
-    const row = await readClientRow(db, clientId);
+  for (const clientId of clientIds) {
+    const row = await readClientRow(clientId);
     if (row && !row.disabled) {
       enabled.push(clientId);
     }
@@ -1059,33 +1009,40 @@ export async function removeApp(
     );
   }
   const clients: RemoveAppResult["clients"] = [];
-  let redemptions = 0;
-  for (const clientId of unique([app.nativeClientId, app.webClientId])) {
+  for (const clientId of clientIds) {
     const rows = await deleteClient(
-      db,
       clientId,
       ctx.actorEmail,
       ctx.meta,
       (r) =>
         `Deleted with app ${app.id}: ${r.accessTokens} access token(s), ${r.refreshTokens} refresh token(s), ${r.consents} consent(s)`,
     );
-    await deleteClientEventRows(db, clientId);
-    const gone = await db
-      .prepare("DELETE FROM token_exchange_redemption WHERE clientId = ? RETURNING key")
-      .bind(clientId)
-      .all<{ key: string }>();
-    redemptions += gone.results?.length ?? 0;
+    await deleteClientEventRows(clientId);
     if (rows) {
       clients.push({ clientId, ...rows });
     }
   }
-  const appleGrants = await dropAppleGrants(db, app.ios?.apple ? [app.ios.bundleId] : [], ctx.env, {
+  const bundleIds = app.ios?.apple ? [app.ios.bundleId] : [];
+  const revoked = await revokeAppleGrants(bundleIds, ctx.env, {
     ...deps,
     appleSettings: deps.appleSettings ?? ctx.appleSettings,
   });
-  await db.prepare("DELETE FROM app_platform WHERE appId = ?").bind(app.id).run();
-  await db.prepare("DELETE FROM app WHERE id = ?").bind(app.id).run();
-  await logAudit(db, {
+  // Its redemption records, the Apple tokens just revoked, and the registry rows: all or nothing.
+  const [redeemed, grantsGone] = await db.batch([
+    db
+      .delete(tokenExchangeRedemption)
+      .where(inArray(tokenExchangeRedemption.clientId, clientIds))
+      .returning({ key: tokenExchangeRedemption.key }),
+    db
+      .delete(appleGrant)
+      .where(inArray(appleGrant.appleClientId, bundleIds))
+      .returning({ userId: appleGrant.userId }),
+    db.delete(appPlatform).where(eq(appPlatform.appId, app.id)),
+    db.delete(appTable).where(eq(appTable.id, app.id)),
+  ]);
+  const redemptions = redeemed.length;
+  const appleGrants = { ...revoked, deleted: grantsGone.length };
+  await logAudit({
     action: APP_AUDIT_ACTIONS.removed,
     actorEmail: ctx.actorEmail,
     target: app.id,
@@ -1113,17 +1070,16 @@ export interface CheckAppDeps {
 
 /** The Remy ID side of the app, then Apple per bundle id with Sign in with Apple on. */
 export async function checkApp(
-  db: D1DatabaseLike,
   id: string,
   env: unknown,
   deps: CheckAppDeps = {},
 ): Promise<AppCheck> {
-  const app = await readApp(db, id);
+  const app = await readApp(id);
   if (!app) {
     throw new AdminError(404, `No app ${id}.`);
   }
   const settings = deps.appleSettings === undefined ? readAppleSettings(env) : deps.appleSettings;
-  const view = await appView(db, app, env, settings);
+  const view = await appView(app, env, settings);
   const checks: AppCheck["checks"] = view.clients.map((client) => ({
     subject: `${client.kind === "native" ? "App" : "Web"} client ${client.clientId}`,
     status: client.state === "ok" ? "ok" : client.state === "disabled" ? "warn" : "missing",
@@ -1176,38 +1132,39 @@ export async function checkApp(
 
 /**
  * Records a redeemed provider token (key = SHA-256(iss|sub|nonce)); false when it was redeemed
- * before. Expired records go first, so the table holds only the last ten minutes or so.
+ * before. Expired records go first, so the table holds only the last ten minutes or so. On the
+ * primary, in one batch: a lagging replica must never let a token through twice.
  */
 export async function claimRedemption(
-  db: D1DatabaseLike,
   key: string,
   clientId: string,
   expiresAt: number,
   now = Date.now(),
 ): Promise<boolean> {
-  await db.prepare("DELETE FROM token_exchange_redemption WHERE expiresAt < ?").bind(now).run();
-  const inserted = await db
-    .prepare(
-      "INSERT INTO token_exchange_redemption (key, clientId, expiresAt) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING RETURNING key",
-    )
-    .bind(key, clientId, expiresAt)
-    .all<{ key: string }>();
-  return (inserted.results?.length ?? 0) > 0;
+  const primary = primaryDb();
+  const [, inserted] = await primary.batch([
+    primary.delete(tokenExchangeRedemption).where(lt(tokenExchangeRedemption.expiresAt, now)),
+    primary
+      .insert(tokenExchangeRedemption)
+      .values({ key, clientId, expiresAt })
+      .onConflictDoNothing({ target: tokenExchangeRedemption.key })
+      .returning({ key: tokenExchangeRedemption.key }),
+  ]);
+  return inserted.length > 0;
 }
 
 /** Keeps a person's Apple refresh token for one Apple client id (encrypted by the caller). */
 export async function saveAppleGrant(
-  db: D1DatabaseLike,
   row: { userId: string; appleClientId: string; refreshToken: string },
   now = Date.now(),
 ): Promise<void> {
   await db
-    .prepare(
-      `INSERT INTO apple_grant (userId, appleClientId, refreshToken, updatedAt) VALUES (?, ?, ?, ?)
-       ON CONFLICT(userId, appleClientId) DO UPDATE SET refreshToken = excluded.refreshToken, updatedAt = excluded.updatedAt`,
-    )
-    .bind(row.userId, row.appleClientId, row.refreshToken, now)
-    .run();
+    .insert(appleGrant)
+    .values({ ...row, updatedAt: now })
+    .onConflictDoUpdate({
+      target: [appleGrant.userId, appleGrant.appleClientId],
+      set: { refreshToken: row.refreshToken, updatedAt: now },
+    });
 }
 
 /** Setup progress: the apps with their problems, for setup.status and the doctor. */

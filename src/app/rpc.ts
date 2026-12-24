@@ -16,8 +16,8 @@ import { getAccessRule } from "../contract/access";
 import type { AccessRule } from "../contract/access";
 import { credentialEmail, effectiveScopes, isSameOrigin, tokenScopes } from "../lib/access";
 import type { Credential } from "../lib/access";
-import { ADMIN_MESSAGES, isAdminError, requireDb } from "../lib/admin";
-import type { AdminErrorStatus, D1DatabaseLike } from "../lib/admin";
+import { ADMIN_MESSAGES, isAdminError } from "../lib/admin";
+import type { AdminErrorStatus } from "../lib/admin";
 import { extractRequestMeta } from "../lib/audit";
 import type { RequestMeta } from "../lib/audit";
 import { remyIdEnv } from "../lib/env";
@@ -44,11 +44,10 @@ export interface RpcContext {
   account?: AccountAuthPort;
 }
 
-/** An admin procedure's caller: the audit actor, the database and the request's audit meta. */
+/** An admin procedure's caller: the audit actor and the request's audit meta (queries use `void/db`). */
 export interface AdminScope {
   /** Lower-cased email the caller acts as (`cli/hmac` for the legacy HMAC). */
   email: string;
-  db: D1DatabaseLike;
   meta: RequestMeta;
 }
 
@@ -64,7 +63,6 @@ export interface AccountCaller {
 /** An account procedure's caller: always a browser session acting on its own account. */
 export interface SelfScope {
   caller: AccountCaller;
-  db: D1DatabaseLike;
   meta: RequestMeta;
 }
 
@@ -164,7 +162,6 @@ export async function grantAccess(context: RpcContext, rule: AccessRule): Promis
   if (!scopes.has(scope)) {
     throw refusal(credential, scope);
   }
-  const db = runAdmin(() => requireDb(env));
   const meta = extractRequestMeta(context.request ?? null);
   if (SCOPES[scope].holder === "self") {
     if (credential.kind !== "session") {
@@ -177,13 +174,13 @@ export async function grantAccess(context: RpcContext, rule: AccessRule): Promis
       name: credential.user.name,
       emailVerified: credential.user.emailVerified,
     };
-    return { scopes, self: { caller, db, meta } };
+    return { scopes, self: { caller, meta } };
   }
   const email = credentialEmail(credential);
   if (!email) {
     throw refusal(credential, scope);
   }
-  return { scopes, admin: { email, db, meta } };
+  return { scopes, admin: { email, meta } };
 }
 
 export const authorize = base.middleware(async ({ context, procedure, next }) => {

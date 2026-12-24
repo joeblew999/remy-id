@@ -46,64 +46,64 @@ export const accountRouter = {
   me: os.account.me.handler(({ context }) => meOf(context.credential, remyIdEnv(context.env))),
   profile: {
     update: os.account.profile.update.handler(({ context, input }) => {
-      const { caller, db } = selfOf(context);
-      return runAdminAsync(() => updateOwnName(db, caller.userId, input.name));
+      const { caller } = selfOf(context);
+      return runAdminAsync(() => updateOwnName(caller.userId, input.name));
     }),
   },
   /** The caller's language (src/lib/user-locale.ts): the `locale` claim apps get. */
   setLocale: os.account.setLocale.handler(async ({ context, input }) => {
-    const { caller, db } = selfOf(context);
-    await setUserLocale(db, caller.userId, input.locale);
+    const { caller } = selfOf(context);
+    await setUserLocale(caller.userId, input.locale);
     return { ok: true as const, locale: input.locale };
   }),
   apps: os.account.apps.handler(async ({ context }) => {
-    const { caller, db } = selfOf(context);
+    const { caller } = selfOf(context);
     const isStaff = await isAdminEmail(caller.email, remyIdEnv(context.env));
-    return { apps: await listLauncherApps(db, { isStaff }) };
+    return { apps: await listLauncherApps({ isStaff }) };
   }),
   grants: {
     list: os.account.grants.list.handler(async ({ context }) => {
-      const { caller, db } = selfOf(context);
-      return { grants: await listGrants(db, caller.userId) };
+      const { caller } = selfOf(context);
+      return { grants: await listGrants(caller.userId) };
     }),
     revoke: os.account.grants.revoke.handler(({ context, input }) => {
-      const { caller, db, meta } = selfOf(context);
-      return revokeGrant(db, caller.userId, caller.email, input.clientId, meta);
+      const { caller, meta } = selfOf(context);
+      return revokeGrant(caller.userId, caller.email, input.clientId, meta);
     }),
   },
   sessions: {
     list: os.account.sessions.list.handler(async ({ context }) => {
-      const { caller, db } = selfOf(context);
-      return { sessions: await listOwnSessions(db, caller.userId, caller.sessionId) };
+      const { caller } = selfOf(context);
+      return { sessions: await listOwnSessions(caller.userId, caller.sessionId) };
     }),
     revoke: os.account.sessions.revoke.handler(({ context, input }) => {
-      const { caller, db } = selfOf(context);
+      const { caller } = selfOf(context);
       return runAdminAsync(() =>
-        revokeOwnSession(db, caller.userId, caller.sessionId, input.sessionId),
+        revokeOwnSession(caller.userId, caller.sessionId, input.sessionId),
       );
     }),
     revokeOthers: os.account.sessions.revokeOthers.handler(({ context }) => {
-      const { caller, db } = selfOf(context);
-      return revokeOtherOwnSessions(db, caller.userId, caller.sessionId);
+      const { caller } = selfOf(context);
+      return revokeOtherOwnSessions(caller.userId, caller.sessionId);
     }),
   },
   /** "Delete my Remy ID" (src/lib/identity-lifecycle.ts): typed email, recent sign-in, apps told. */
   methods: {
     list: os.account.methods.list.handler(async ({ context }) => {
-      const { caller, db } = selfOf(context);
+      const { caller } = selfOf(context);
       return runAdminAsync(async () =>
-        listMethods(db, remyIdEnv(context.env), {
+        listMethods(remyIdEnv(context.env), {
           userId: caller.userId,
-          sessionCreatedAt: await sessionSignedInAt(db, caller.userId, caller.sessionId),
+          sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
           offered: await offered(context),
         }),
       );
     }),
     connect: os.account.methods.connect.handler(({ context, input }) => {
-      const { caller, db } = selfOf(context);
+      const { caller } = selfOf(context);
       const port = accountPort(context);
       return runAdminAsync(async () =>
-        startConnect(db, {
+        startConnect({
           userId: caller.userId,
           provider: input.provider,
           offered: await port.providers(),
@@ -112,19 +112,14 @@ export const accountRouter = {
       );
     }),
     disconnect: os.account.methods.disconnect.handler(({ context, input }) => {
-      const { caller, db, meta } = selfOf(context);
+      const { caller, meta } = selfOf(context);
       return runAdminAsync(async () =>
         disconnectMethod(
-          {
-            db,
-            env: remyIdEnv(context.env),
-            meta,
-            requestUrl: context.request?.url ?? null,
-          },
+          { env: remyIdEnv(context.env), meta, requestUrl: context.request?.url ?? null },
           {
             userId: caller.userId,
             methodId: input.methodId,
-            sessionCreatedAt: await sessionSignedInAt(db, caller.userId, caller.sessionId),
+            sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
           },
         ),
       );
@@ -143,12 +138,12 @@ export const accountRouter = {
   },
   delete: os.account.delete.handler(({ context, input }) => {
     const self = selfOf(context);
-    const { caller, db } = self;
+    const { caller } = self;
     return runAdminAsync(async () =>
       deleteOwnIdentity(lifecycleDeps(context, self), {
         userId: caller.userId,
         confirm: input.confirm,
-        sessionCreatedAt: await sessionSignedInAt(db, caller.userId, caller.sessionId),
+        sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
       }),
     );
   }),

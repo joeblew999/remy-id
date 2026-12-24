@@ -1,6 +1,9 @@
 // CLI ↔ Web ↔ MCP alignment invariants for admin capabilities (plans/alignment.md).
 // src/lib/admin-catalog.ts is the source of truth; these tests fail as soon as the contract, the MCP
 // tool list, the CLI command table, package.json or the admin auth guard drift away from it.
+import { grantAccess } from "../src/app/rpc";
+import { getAccessRule } from "../src/contract/access";
+import type { AccessRule } from "../src/contract/access";
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { McpRegistrar } from "@orpc/mcp";
@@ -18,7 +21,6 @@ import {
 } from "../src/contract/admin";
 import { ACCOUNT_CONTRACT_KEY } from "../src/contract/account";
 import { isAdminError } from "../src/lib/admin";
-import type { D1DatabaseLike } from "../src/lib/admin";
 import {
   ADMIN_AREAS,
   ADMIN_CAPABILITIES,
@@ -52,16 +54,55 @@ import {
 } from "../src/lib/mcp-tools";
 import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
 import { asAnonymous, asSession } from "./_callers";
+import { setupTestEnv } from "./_env";
 
 const ADMIN = "admin@remy-id.test";
 const META = { ip: null, country: null, userAgent: null };
 
-/** A D1 stand-in that fails the test if domain code touches the database. */
-const NO_DB: D1DatabaseLike = {
-  prepare() {
-    throw new Error("database must not be used");
-  },
-};
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
+
+/**
+ * Runs `fn` in its own request scope whose `DB` binding is the local D1 behind a recorder: `used`
+ * lists every call domain code made on it (a statement, a batch, raw SQL, a session: Void's `db` and
+ * primaryDb() open one on their first query), so a test can prove the database was never touched.
+ * Every request scope reads its bindings from the test env (`fx.t.env`), so the recorder stands in
+ * there for the one call. (Miniflare's binding is a proxy, so `vi.spyOn` on it sees nothing.)
+ */
+async function withWatchedDatabase<T>(
+  fn: () => Promise<T>,
+): Promise<{ outcome: T; used: Array<string> }> {
+  const env = fx.t.env;
+  const real = fx.db;
+  const used: Array<string> = [];
+  const db: D1Database = {
+    prepare: (query) => {
+      used.push("prepare");
+      return real.prepare(query);
+    },
+    batch: (statements) => {
+      used.push("batch");
+      return real.batch(statements);
+    },
+    exec: (query) => {
+      used.push("exec");
+      return real.exec(query);
+    },
+    withSession: (constraintOrBookmark) => {
+      used.push("withSession");
+      return real.withSession(constraintOrBookmark);
+    },
+    dump: () => {
+      used.push("dump");
+      return real.dump();
+    },
+  };
+  env.DB = db;
+  try {
+    return { outcome: await fx.run(fn), used };
+  } finally {
+    env.DB = real;
+  }
+}
 
 type SampleInput = Readonly<Record<string, string | ReadonlyArray<string>>>;
 
@@ -295,6 +336,15 @@ describe("CLI command table matches the catalog", () => {
   });
 });
 
+/** The procedure's access rule, as authorize reads it. */
+function ruleOf(procedure: Parameters<typeof getAccessRule>[0]): AccessRule {
+  const rule = getAccessRule(procedure);
+  if (!rule) {
+    throw new Error("procedure without an access rule");
+  }
+  return rule;
+}
+
 describe("admin procedures enforce the same ADMIN_EMAILS guard as REST", () => {
   it("has a sample input for every admin procedure", () => {
     expect(Object.keys(SAMPLE_INPUT).sort()).toEqual([...adminPaths].sort());
@@ -314,16 +364,12 @@ describe("admin procedures enforce the same ADMIN_EMAILS guard as REST", () => {
         }),
         path,
       ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Admin access required" });
-      // Admin passes the guard and reaches the (missing) database.
-      await expect(
-        call(procedure, input, {
-          context: asSession(ADMIN.toUpperCase(), { ADMIN_EMAILS: ADMIN }),
-        }),
-        path,
-      ).rejects.toMatchObject({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Database binding unavailable",
-      });
+      // Admin passes the guard (asked of the access check itself, so no handler runs).
+      const access = await grantAccess(
+        asSession(ADMIN.toUpperCase(), { ADMIN_EMAILS: ADMIN }),
+        ruleOf(procedure),
+      );
+      expect(access.admin?.email, path).toBe(ADMIN);
     }
   });
 
@@ -336,14 +382,18 @@ describe("admin procedures enforce the same ADMIN_EMAILS guard as REST", () => {
         method: "POST",
         headers: { origin: "https://evil.example" },
       });
-      const result = call(routerProcedure(path), SAMPLE_INPUT[path], {
-        context: asSession(ADMIN, { ADMIN_EMAILS: ADMIN }, { request }),
-      });
-      await expect(result, path).rejects.toMatchObject(
-        mutationPaths.has(path)
-          ? { code: "FORBIDDEN", message: "Invalid origin" }
-          : { code: "INTERNAL_SERVER_ERROR" },
+      const result = grantAccess(
+        asSession(ADMIN, { ADMIN_EMAILS: ADMIN }, { request }),
+        ruleOf(routerProcedure(path)),
       );
+      if (mutationPaths.has(path)) {
+        await expect(result, path).rejects.toMatchObject({
+          code: "FORBIDDEN",
+          message: "Invalid origin",
+        });
+      } else {
+        await expect(result, path).resolves.toMatchObject({ admin: { email: ADMIN } });
+      }
     }
   });
 });
@@ -367,12 +417,21 @@ describe("shared domain logic (one implementation for REST, Web, CLI)", () => {
     ];
     for (const [raw, message] of cases) {
       const input = RegisterClientInputSchema.parse(raw);
-      const error: unknown = await registerClient(NO_DB, input, ADMIN, META).catch(
-        (error_: unknown) => error_,
+      const { outcome: error, used } = await withWatchedDatabase(() =>
+        registerClient(input, ADMIN, META).catch((error_: unknown) => error_),
       );
       expect(isAdminError(error), message).toBe(true);
       expect(error).toMatchObject({ adminStatus: 400, message });
+      expect(used, `${message}: database used`).toEqual([]);
     }
+    // The recorder sees Void's `db`: a valid registration touches it.
+    const valid = RegisterClientInputSchema.parse({
+      name: "W",
+      redirectUris: ["https://w.test/cb"],
+    });
+    const control = await withWatchedDatabase(() => registerClient(valid, ADMIN, META));
+    expect(control.outcome.outcome).toBe("created");
+    expect(control.used).not.toEqual([]);
   });
 
   it("labels keys active/retiring/expired the same way everywhere", () => {

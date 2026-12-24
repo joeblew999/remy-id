@@ -201,7 +201,8 @@ function adminClient() {
   const secret = process.env.BETTER_AUTH_SECRET?.trim();
   return createRpcClient(
     origin,
-    cookie ? { headers: { cookie } } : secret ? { signWith: secret } : {},
+    // A stored session is a cookie, so its writes carry Origin like a browser's (src/lib/access.ts).
+    cookie ? { headers: { cookie, origin } } : secret ? { signWith: secret } : {},
   );
 }
 

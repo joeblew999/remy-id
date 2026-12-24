@@ -11,6 +11,11 @@
 // the provider got its SHA-256), optional scope, name (Apple gives it only the first time) and
 // requested_token_type (access_token only). audience, resource and actor_token are refused.
 // Every refusal is a 400 with an OAuth error code; refusals after the client is known are audited.
+//
+// On Void's `db` (plans/typed-data.md): single use (`token_exchange_redemption`) and the linked
+// account's email are read on the D1 primary.
+import { accountTable, userTable } from "@auth-schema";
+import { APPLE_CODE_TOKEN_TYPE } from "./grant-types";
 import type {
   OAuthExtensionGrantHandler,
   OAuthProviderExtension,
@@ -20,16 +25,16 @@ import type { GenericEndpointContext } from "better-auth";
 import { APIError } from "better-auth/api";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { handleOAuthUserInfo } from "better-auth/oauth2";
+import { and, eq } from "void/db";
 import { isAdminEmail } from "./admin";
-import type { D1DatabaseLike } from "./admin";
 import {
   APPLE_KEYS_URL,
   APPLE_PROVIDER_ID,
   APPLE_TOKEN_URL,
   appleClientSecret,
   readAppleSettings,
-} from "./apple";
-import type { AppleSettings } from "./apple";
+} from "./apple-protocol";
+import type { AppleSettings } from "./apple-protocol";
 import {
   TOKEN_EXCHANGE_GRANT,
   appForNativeClient,
@@ -43,6 +48,7 @@ import { extractRequestMeta, logAudit } from "./audit";
 import { devProviderFetch, devProviders } from "./dev-providers";
 import { ACCOUNT_DISABLED_CODE, ACCOUNT_DISABLED_MESSAGE } from "./identity-lifecycle";
 import { readClientStaffOnly } from "./policy";
+import { primaryDb } from "./primary-db";
 import {
   APPLE_ID_TOKEN_ISSUER,
   GOOGLE_ID_TOKEN_ISSUERS,
@@ -66,13 +72,7 @@ export const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 export const IDENTITY_CREATED_FIELD = "remy_identity_created";
 /** Google's subject: its ID token. */
 export const ID_TOKEN_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:id_token";
-/**
- * Apple's subject: the native authorization code, which Remy ID redeems at Apple (that also gives
- * the refresh token account deletion revokes). A type is a name, not a URL to fetch. The same
- * strings as clients/remy-id-client/src/client.rs.
- */
-export const APPLE_CODE_TOKEN_TYPE =
-  "https://remy-id.ubuntusoftware.net/token-type/apple-authorization-code";
+export { APPLE_CODE_TOKEN_TYPE };
 
 /** At least 128 bits of the URL-safe alphabet (22 base64url characters). */
 const NONCE = /^[A-Za-z0-9._~-]{22,256}$/;
@@ -103,7 +103,6 @@ function toApiError(refusal: Refusal): APIError {
 }
 
 export interface TokenExchangeDeps {
-  db: D1DatabaseLike | undefined;
   /** The Worker env: ADMIN_EMAILS, BETTER_AUTH_SECRET, the Apple key, GOOGLE_CLIENT_ID. */
   env: unknown;
   /** Apple's and Google's endpoints (the fakes in tests). Default: the global fetch. */
@@ -186,19 +185,23 @@ function claimString(claims: IdTokenClaims, key: string): string | undefined {
 
 /** The person's email: the token's, else the one their linked account already has. */
 async function identityEmail(
-  db: D1DatabaseLike,
   identity: ProviderIdentity,
 ): Promise<{ email: string; verified: boolean } | null> {
   const email = claimString(identity.claims, "email");
   if (email) {
     return { email, verified: isTrue(identity.claims.email_verified) };
   }
-  const linked = await db
-    .prepare(
-      "SELECT u.email AS email, u.emailVerified AS verified FROM account a JOIN user u ON u.id = a.userId WHERE a.providerId = ? AND a.accountId = ?",
+  const [linked] = await primaryDb()
+    .select({ email: userTable.email, verified: userTable.emailVerified })
+    .from(accountTable)
+    .innerJoin(userTable, eq(userTable.id, accountTable.userId))
+    .where(
+      and(
+        eq(accountTable.providerId, identity.provider),
+        eq(accountTable.accountId, identity.claims.sub),
+      ),
     )
-    .bind(identity.provider, identity.claims.sub)
-    .first<{ email: string; verified: number }>();
+    .limit(1);
   return linked ? { email: linked.email, verified: Boolean(linked.verified) } : null;
 }
 
@@ -223,11 +226,10 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
   }
 
   async function audit(
-    db: D1DatabaseLike,
     ctx: GenericEndpointContext,
     event: { action: string; actorEmail?: string | null; target: string; detail: string },
   ) {
-    const write = logAudit(db, { ...event, meta: extractRequestMeta(ctx.headers ?? null) });
+    const write = logAudit({ ...event, meta: extractRequestMeta(ctx.headers ?? null) });
     if (deps.defer) {
       deps.defer(write.catch(() => undefined));
     } else {
@@ -324,7 +326,6 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
   /** The person's email: the token's, or (Apple, which may leave it out) the linked account's. */
 
   const handler: OAuthExtensionGrantHandler = async ({ ctx, provider }) => {
-    const db = deps.db;
     const body = readBody(ctx);
     const scopes = (field(body, "scope") ?? "").split(" ").filter(Boolean);
     // 1. The client: exists, enabled, has this grant, covers the scopes (Better Auth checks).
@@ -332,9 +333,6 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
       requireCredentials: false,
       scopes: scopes.length > 0 ? scopes : undefined,
     });
-    if (!db) {
-      throw new APIError("INTERNAL_SERVER_ERROR", { message: "Database binding unavailable" });
-    }
     const subjectType = field(body, "subject_token_type");
     let providerId: NativeProvider | null =
       subjectType === APPLE_CODE_TOKEN_TYPE
@@ -351,7 +349,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
         );
       }
       // 2. The app row: registered through "add app" with the provider on.
-      const app = await appForNativeClient(db, clientId);
+      const app = await appForNativeClient(clientId);
       if (!app) {
         throw new Refusal(
           "unauthorized_client",
@@ -385,7 +383,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
       }
 
       // Local dev only: `bun run fake:providers` stands in for Apple and Google.
-      const dev = await devProviders(db, ctx.request?.url);
+      const dev = await devProviders(ctx.request?.url);
       const fetchImpl = dev ? devProviderFetch(dev, baseFetch) : baseFetch;
       const cacheKey = dev ? dev.url : "providers";
       const derived = deriveApp(app, googleWebClientId(deps.env));
@@ -423,7 +421,6 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
         (Math.min(claims.exp, claims.iat + ID_TOKEN_MAX_AGE_SECONDS) + ID_TOKEN_SKEW_SECONDS) *
         1000;
       const fresh = await claimRedemption(
-        db,
         await sha256Hex(`${claims.iss}|${claims.sub}|${expected}`),
         clientId,
         Math.max(usefulUntil, now() + 60_000),
@@ -435,7 +432,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
 
       // 8. The person: the same function the web callback runs (find, link by verified email,
       // or create; then a session, which runs the disabled-identity gate and the place hook).
-      const found = await identityEmail(db, identity);
+      const found = await identityEmail(identity);
       if (!found) {
         throw new Refusal(
           "invalid_grant",
@@ -483,11 +480,11 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
 
       // 9. Staff-only clients (the /oauth2/token gate can't tell who this is before the grant).
       if (
-        (await readClientStaffOnly(db, clientId)) &&
+        (await readClientStaffOnly(clientId)) &&
         !(await isAdminEmail(user.email, remyIdEnv(deps.env)))
       ) {
         await ctx.context.internalAdapter.deleteSession(session.token);
-        await audit(db, ctx, {
+        await audit(ctx, {
           action: STAFF_ONLY_DENIED_ACTION,
           actorEmail: user.email,
           target: clientId,
@@ -503,7 +500,6 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
       if (identity.appleClientId && identity.refreshToken) {
         const secret = readStringProp(deps.env, "BETTER_AUTH_SECRET");
         await saveAppleGrant(
-          db,
           {
             userId: user.id,
             appleClientId: identity.appleClientId,
@@ -515,7 +511,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
         );
       }
       // 10. Identity notices reach this app from now on.
-      await recordClientUse(db, user.id, clientId, now());
+      await recordClientUse(user.id, clientId, now());
       // 11. The same tokens authorization_code gives. On the sign-in that created the Remy ID,
       // `remy_identity_created: true` lets the app offer "Used Remy before with another sign-in?"
       // (plans/mobile-sign-in.md, "One person, several sign-in methods"); absent otherwise.
@@ -531,7 +527,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
         },
       });
       // 12. Audit.
-      await audit(db, ctx, {
+      await audit(ctx, {
         action: "auth.sign_in",
         actorEmail: user.email,
         target: AUDIT_TARGET[identity.provider],
@@ -540,7 +536,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
       return tokens;
     } catch (error) {
       if (isRefusal(error)) {
-        await audit(db, ctx, {
+        await audit(ctx, {
           action: "auth.sign_in_failed",
           actorEmail: email,
           target: providerId ? AUDIT_TARGET[providerId] : "token-exchange",

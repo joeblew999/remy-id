@@ -13,7 +13,7 @@
 //   email-otp    → the Worker switches email codes off (setup.remove); `bun run setup email-otp`
 //                  turns them back on (setup.restore, cli/setup-email-otp.ts);
 //   core-secrets → cli/core-secrets.ts (stronger confirmation; the Worker is down until restored).
-import { probeAppleClientGone, readAppleSettings } from "../src/lib/apple";
+import { probeAppleClientGone, readAppleSettings } from "../src/lib/apple-protocol";
 import { BEARER_SCOPES, connectorScopes } from "../src/lib/scopes";
 import { removeCommand, setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId } from "../src/lib/setup-checklist";

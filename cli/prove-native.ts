@@ -658,7 +658,9 @@ async function main() {
     );
 
     say("\nAccount page (oRPC account.apps with the browser's session)");
-    const account = createRpcClient(origin, { headers: { cookie: browser.cookieHeader() } });
+    const account = createRpcClient(origin, {
+      headers: { cookie: browser.cookieHeader(), origin },
+    });
     const { apps } = await account.account.apps({});
     check(
       !apps.some((a) => a.clientId === clientId),

@@ -11,9 +11,12 @@
 //
 // To add one: import its function here and append an entry. A revoke resolves when the provider has
 // been told (or when the person has no tokens with it) and throws on failure.
-import type { D1DatabaseLike, RemyIdEnv } from "./admin";
+import { accountTable } from "@auth-schema";
+import { eq } from "void/db";
+import type { RemyIdEnv } from "./admin";
 import { revokeAppleForUser } from "./apple";
 import { devProviderFetch, devProviders } from "./dev-providers";
+import { primaryDb } from "./primary-db";
 import { queueProviderRevocation } from "./provider-revocations";
 import { DELIVERY_RETRY_HOURS } from "./security-event-types";
 
@@ -22,12 +25,7 @@ export interface ProviderRevoker {
   provider: string;
   /** For audit details and results: "Apple". */
   label: string;
-  revoke: (
-    db: D1DatabaseLike,
-    userId: string,
-    env: RemyIdEnv | undefined,
-    person: RevokeContext,
-  ) => Promise<void>;
+  revoke: (userId: string, env: RemyIdEnv | undefined, person: RevokeContext) => Promise<void>;
 }
 
 /** Who is being deleted, and the request that deletes them (local dev: fake providers). */
@@ -50,7 +48,6 @@ export interface AppleLinkTarget {
  * (src/lib/apple.ts). A token Apple did not revoke is queued for the cron before this throws.
  */
 async function revokeApple(
-  db: D1DatabaseLike,
   userId: string,
   env: RemyIdEnv | undefined,
   person: RevokeContext,
@@ -60,13 +57,13 @@ async function revokeApple(
   let unqueued = "";
   try {
     // Local dev with `bun run fake:providers`: the fake Apple, with its key.
-    const dev = await devProviders(db, person.requestUrl);
-    await revokeAppleForUser(db, userId, env, {
+    const dev = await devProviders(person.requestUrl);
+    await revokeAppleForUser(userId, env, {
       ...(dev?.apple ? { settings: dev.apple, fetch: devProviderFetch(dev) } : null),
       ...(link ? { link } : null),
       onFailure: async (failure) => {
         try {
-          await queueProviderRevocation(db, env, {
+          await queueProviderRevocation(env, {
             provider: "apple",
             userId,
             email: person.email,
@@ -92,7 +89,7 @@ export const PROVIDER_REVOKERS: ReadonlyArray<ProviderRevoker> = [
   {
     provider: "apple",
     label: "Apple",
-    revoke: (db, userId, env, person) => revokeApple(db, userId, env, person),
+    revoke: (userId, env, person) => revokeApple(userId, env, person),
   },
 ];
 
@@ -104,9 +101,11 @@ export interface ProviderRevokeOutcome {
   error: string | null;
 }
 
-/** Runs each revoker for a person who has an account row with that provider. */
+/**
+ * Runs each revoker for a person who has an account row with that provider. The links are read on
+ * the primary: Better Auth writes them, and a link missed here keeps its provider token.
+ */
 export async function revokeProviders(
-  db: D1DatabaseLike,
   userId: string,
   env: RemyIdEnv | undefined,
   revokers: ReadonlyArray<ProviderRevoker> = PROVIDER_REVOKERS,
@@ -115,18 +114,18 @@ export async function revokeProviders(
   if (revokers.length === 0) {
     return [];
   }
-  const res = await db
-    .prepare("SELECT DISTINCT providerId FROM account WHERE userId = ?")
-    .bind(userId)
-    .all<{ providerId: string }>();
-  const linked = new Set((res.results ?? []).map((row) => row.providerId));
+  const rows = await primaryDb()
+    .selectDistinct({ providerId: accountTable.providerId })
+    .from(accountTable)
+    .where(eq(accountTable.userId, userId));
+  const linked = new Set(rows.map((row) => row.providerId));
   const outcomes: Array<ProviderRevokeOutcome> = [];
   for (const revoker of revokers) {
     if (!linked.has(revoker.provider)) {
       continue;
     }
     try {
-      await revoker.revoke(db, userId, env, person);
+      await revoker.revoke(userId, env, person);
       outcomes.push({ provider: revoker.provider, label: revoker.label, ok: true, error: null });
     } catch (error) {
       outcomes.push({
@@ -151,14 +150,13 @@ function clipError(error: unknown): string {
  * cron's retries, as when an identity is deleted. Run BEFORE the `account` row is deleted.
  */
 export async function revokeAppleLink(
-  db: D1DatabaseLike,
   userId: string,
   env: RemyIdEnv | undefined,
   person: RevokeContext,
   link: AppleLinkTarget,
 ): Promise<ProviderRevokeOutcome> {
   try {
-    await revokeApple(db, userId, env, person, link);
+    await revokeApple(userId, env, person, link);
     return { provider: "apple", label: "Apple", ok: true, error: null };
   } catch (error) {
     return { provider: "apple", label: "Apple", ok: false, error: clipError(error) };

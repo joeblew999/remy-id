@@ -9,7 +9,7 @@ import { adminOf, os } from "../rpc";
 
 export const auditRouter = {
   list: os.audit.list.handler(({ context, input }) =>
-    listAudit(adminOf(context).db, {
+    listAudit({
       limit: input.limit,
       category: input.category ?? null,
       outcome: input.outcome ?? null,
@@ -18,13 +18,12 @@ export const auditRouter = {
   ),
   prune: os.audit.prune.handler(({ context, input }) => {
     const admin = adminOf(context);
-    return pruneAuditLogged(admin.db, input.days, admin.email, admin.meta);
+    return pruneAuditLogged(input.days, admin.email, admin.meta);
   }),
-  notices: os.audit.notices.handler(async ({ context, input }) => {
-    const db = adminOf(context).db;
+  notices: os.audit.notices.handler(async ({ input }) => {
     const [notices, revocations] = await Promise.all([
-      listDeliveries(db, { status: input.status ?? null, limit: input.limit ?? null }),
-      listProviderRevocations(db),
+      listDeliveries({ status: input.status ?? null, limit: input.limit ?? null }),
+      listProviderRevocations(),
     ]);
     return { ...notices, revocations };
   }),

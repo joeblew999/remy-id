@@ -6,7 +6,7 @@ import { call, implement } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { router } from "../src/app/router";
-import { authorize } from "../src/app/rpc";
+import { authorize, grantAccess } from "../src/app/rpc";
 import type { RpcContext } from "../src/app/rpc";
 import { getAccessRule } from "../src/contract/access";
 import type { AccessRule } from "../src/contract/access";
@@ -17,7 +17,6 @@ import { asAnonymous, asLegacyHmac, asSession, asSignedCli, asToken } from "./_c
 
 const ADMIN = "admin@remy-id.test";
 const MEMBER = "member@example.test";
-/** No DB: a caller that gets past authorize stops at "Database binding unavailable". */
 const ENV = { ADMIN_EMAILS: ADMIN, BETTER_AUTH_SECRET: "test-only" };
 
 /** plans/scopes.md's table, pinned: a rule that changes must change here too. */
@@ -228,18 +227,21 @@ function expected(rule: AccessRule, caller: CallerCase): Outcome {
   return SCOPES[rule.scope].holder === "self" ? caller.deniedSelf : caller.deniedAdmin;
 }
 
-/** "ok" when the caller got past authorize (to the handler, or to the missing database). */
+/**
+ * "ok" when the caller gets past authorize, else the refusal's code. It asks the access check
+ * itself (`grantAccess`, the one authorize runs), so no handler runs and nothing reaches D1.
+ */
 async function outcome(path: string, context: RpcContext): Promise<string> {
+  const rule = RULES.get(path);
+  if (!rule) {
+    throw new Error(`No access rule at ${path}`);
+  }
   try {
-    await call(procedure(path), SAMPLE_INPUT[path], { context });
+    await grantAccess(context, rule);
     return "ok";
   } catch (error: unknown) {
     if (typeof error !== "object" || error === null || !("code" in error)) {
       throw error;
-    }
-    const message = "message" in error ? String(error.message) : "";
-    if (error.code === "INTERNAL_SERVER_ERROR" && message === "Database binding unavailable") {
-      return "ok";
     }
     return String(error.code);
   }
@@ -297,6 +299,14 @@ describe("access rules", () => {
 });
 
 /** A request another site's page makes to the procedure (the browser adds its Origin). */
+/** A POST to the procedure with only the headers given (no Origin unless asked). */
+function bare(path: string, headers: Record<string, string> = {}): Request {
+  return new Request(`http://localhost/api/rpc/${path.replaceAll(".", "/")}`, {
+    method: "POST",
+    headers,
+  });
+}
+
 function foreign(path: string): Request {
   return new Request(`http://localhost/api/rpc/${path.replaceAll(".", "/")}`, {
     method: "POST",
@@ -311,6 +321,20 @@ describe("CSRF", () => {
       const write = rule?.kind === "scope" && SCOPES[rule.scope].kind !== "read";
       const result = await outcome(path, asSession(ADMIN, ENV, { request: foreign(path) }));
       expect(result, path).toBe(write ? "FORBIDDEN" : "ok");
+    }
+  });
+
+  it("refuses a session's writes that say nowhere where they came from (no Origin, no Referer)", async () => {
+    for (const path of PATHS) {
+      const rule = RULES.get(path);
+      const write = rule?.kind === "scope" && SCOPES[rule.scope].kind !== "read";
+      expect(await outcome(path, asSession(ADMIN, ENV, { request: bare(path) })), path).toBe(
+        write ? "FORBIDDEN" : "ok",
+      );
+      const referred = bare(path, { referer: "http://localhost/account" });
+      expect(await outcome(path, asSession(ADMIN, ENV, { request: referred })), path).toBe("ok");
+      const own = bare(path, { origin: "http://localhost" });
+      expect(await outcome(path, asSession(ADMIN, ENV, { request: own })), path).toBe("ok");
     }
   });
 

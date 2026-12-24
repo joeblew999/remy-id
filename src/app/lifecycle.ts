@@ -1,23 +1,19 @@
 // What the identity lifecycle procedures (users.disable/enable/delete, account.delete) need from a
-// request: the database, the env, the audit meta, a signer for the notices to apps (the request's
-// Better Auth key, src/lib/security-events.ts) and waitUntil for the first delivery attempt.
-// Domain logic: src/lib/identity-lifecycle.ts (plans/identity-lifecycle.md).
+// request: the env, the audit meta, a signer for the notices to apps (the request's Better Auth
+// key, src/lib/security-events.ts) and waitUntil for the first delivery attempt. The database is
+// Void's `db`. Domain logic: src/lib/identity-lifecycle.ts (plans/identity-lifecycle.md).
 import { ORPCError } from "@orpc/server";
 import { waitUntil } from "void";
-import type { D1DatabaseLike } from "../lib/admin";
+import { logger } from "void/log";
 import type { RequestMeta } from "../lib/audit";
 import { remyIdEnv } from "../lib/env";
 import type { LifecycleDeps } from "../lib/identity-lifecycle";
 import { setSignerFromAuth } from "../lib/security-events";
 import type { RpcContext } from "./rpc";
 
-export function lifecycleDeps(
-  context: RpcContext,
-  scope: { db: D1DatabaseLike; meta: RequestMeta },
-): LifecycleDeps {
+export function lifecycleDeps(context: RpcContext, scope: { meta: RequestMeta }): LifecycleDeps {
   const { auth } = context;
   return {
-    db: scope.db,
     env: remyIdEnv(context.env),
     meta: scope.meta,
     requestUrl: context.request?.url ?? null,
@@ -30,11 +26,11 @@ export function lifecycleDeps(
       return setSignerFromAuth(auth);
     },
     defer: (work) => {
-      // The cron (src/crons/security-events.ts) retries whatever this first attempt leaves.
+      // Caught here, so Void's own "waitUntil() work failed" line isn't logged as well; this one
+      // says which work failed. The cron (src/crons/security-events.ts) retries what it leaves.
       waitUntil(
         work.catch((error: unknown) => {
-          // oxlint-disable-next-line no-console
-          console.error("remy-id: first delivery attempt failed", error);
+          logger.error("remy-id: first delivery attempt failed; the cron retries it", { error });
         }),
       );
     },

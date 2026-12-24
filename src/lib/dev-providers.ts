@@ -6,58 +6,30 @@
 //
 // The Worker honours the row only on a local Remy ID (http://localhost or 127.0.0.1, the dev
 // server): a deployed Worker ignores it, and setup.status / `bun run doctor` warn if one is there.
-import { z } from "zod";
+// The row's key and shape live in src/lib/dev-providers-spec.ts (no database code, for the CLI).
+import { runtimeSetting } from "@schema";
+import { eq } from "void/db";
 import { isLocalRemyId } from "./admin";
-import type { D1DatabaseLike } from "./admin";
+import { primaryDb } from "./primary-db";
 import type { AppleSettings } from "./apple";
+import { DEV_PROVIDERS_KEY, parseDevProviders } from "./dev-providers-spec";
+import type { DevProviders } from "./dev-providers-spec";
 import type { ProviderFetch } from "./provider-id-token";
 
-export const DEV_PROVIDERS_KEY = "dev.fake_providers";
-/** What setup.status and the doctor say when a deployed Remy ID's D1 holds the dev-only row. */
-export const DEV_PROVIDERS_STRAY = `D1 holds the local fake-providers setting (runtime_setting ${DEV_PROVIDERS_KEY}); this Remy ID ignores it, but it belongs only in a local D1: delete that row.`;
-
-const LOOPBACK_URL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
-
-const DevProvidersSchema = z.object({
-  /** The fake's origin, e.g. http://127.0.0.1:5176 (loopback only). */
-  url: z.string().regex(LOOPBACK_URL),
-  /** The fake Apple team's Services ID, Team ID, Key ID and .p8 (a throwaway key). */
-  apple: z
-    .object({
-      servicesId: z.string().min(1),
-      teamId: z.string().min(1),
-      keyId: z.string().min(1),
-      privateKeyPem: z.string().min(1),
-    })
-    .nullable(),
-});
-
-export type DevProviders = z.infer<typeof DevProvidersSchema>;
-
-export function parseDevProviders(value: string | null | undefined): DevProviders | null {
-  if (!value) {
-    return null;
-  }
-  try {
-    const parsed = DevProvidersSchema.safeParse(JSON.parse(value));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
+export { DEV_PROVIDERS_KEY, DEV_PROVIDERS_STRAY, parseDevProviders } from "./dev-providers-spec";
+export type { DevProviders } from "./dev-providers-spec";
 
 /** The stored row, whatever the request (for the production warning). */
-export async function storedDevProviders(
-  db: D1DatabaseLike | undefined,
-): Promise<DevProviders | null> {
-  if (!db) {
-    return null;
-  }
+export async function storedDevProviders(): Promise<DevProviders | null> {
   try {
-    const row = await db
-      .prepare("SELECT value FROM runtime_setting WHERE key = ?")
-      .bind(DEV_PROVIDERS_KEY)
-      .first<{ value: string }>();
+    // Its own session, never the request's: Better Auth's plugin init (src/lib/dev-social.ts) runs
+    // this during Void's auth step, before src/middleware/00.database.ts picks the request's
+    // session, and a read on the shared `db` there would open it first ("cannot strengthen").
+    const row = await primaryDb()
+      .select({ value: runtimeSetting.value })
+      .from(runtimeSetting)
+      .where(eq(runtimeSetting.key, DEV_PROVIDERS_KEY))
+      .get();
     return parseDevProviders(row?.value);
   } catch {
     return null;
@@ -66,10 +38,9 @@ export async function storedDevProviders(
 
 /** The fake providers, when this is a local Remy ID and `bun run fake:providers` registered them. */
 export async function devProviders(
-  db: D1DatabaseLike | undefined,
   requestUrl: string | null | undefined,
 ): Promise<DevProviders | null> {
-  return isLocalRemyId(requestUrl) ? storedDevProviders(db) : null;
+  return isLocalRemyId(requestUrl) ? storedDevProviders() : null;
 }
 
 /** Origins the fake stands in for, and where they live on it. */

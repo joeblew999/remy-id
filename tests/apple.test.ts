@@ -40,8 +40,7 @@ import {
 } from "../src/lib/apple";
 import type { AppleFetch, AppleKey, AppleNotificationType, AppleSettings } from "../src/lib/apple";
 import { revokeProviders } from "../src/lib/provider-revokers";
-import { freshDb } from "./_d1";
-import type { SqliteDatabase } from "./_d1";
+import { exec, row, setupTestEnv } from "./_env";
 import { createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";
 
@@ -50,15 +49,29 @@ const BUNDLE_ID = "net.example.sport";
 const RETURN_URL = "https://remy-id.example/api/auth/callback/apple";
 const AUTH_SECRET = "apple-test-better-auth-secret-0123456789abcdef";
 
+const fx = setupTestEnv();
+
 const SegmentSchema = z.record(z.string(), z.json());
 
-function segment(jwt: string, index: 0 | 1): z.infer<typeof SegmentSchema> {
-  return SegmentSchema.parse(
-    JSON.parse(Buffer.from(jwt.split(".")[index], "base64url").toString()),
+// Buffer is `any` in the tests' type program (@cloudflare/workers-types comes in with void/db and
+// void/email/testing and declares it so), so base64 goes through btoa/atob here.
+const base64 = (bytes: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCodePoint(...new Uint8Array(bytes)));
+const base64Url = (bytes: ArrayBuffer | Uint8Array) =>
+  base64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const fromBase64Url = (text: string) =>
+  new TextDecoder().decode(
+    Uint8Array.from(
+      atob(text.replaceAll("-", "+").replaceAll("_", "/")),
+      (c) => c.codePointAt(0) ?? 0,
+    ),
   );
+
+function segment(jwt: string, index: 0 | 1): z.infer<typeof SegmentSchema> {
+  return SegmentSchema.parse(JSON.parse(fromBase64Url(jwt.split(".")[index])));
 }
 
-const enc = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
+const enc = (v: object) => base64Url(new TextEncoder().encode(JSON.stringify(v)));
 
 /** Settings for probeAppleSetup from the fake's, with some replaced. */
 function probeInput(fake: FakeApple, overrides: Partial<AppleSettings> = {}) {
@@ -88,7 +101,7 @@ async function signEs256(pem: string, header: object, claims: object): Promise<s
     key,
     new TextEncoder().encode(input),
   );
-  return `${input}.${Buffer.from(sig).toString("base64url")}`;
+  return `${input}.${base64Url(sig)}`;
 }
 
 const ErrorBodySchema = z.object({ error: z.string() });
@@ -179,7 +192,7 @@ describe("client secret", () => {
       true,
       ["sign"],
     );
-    const rsaPem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(await crypto.subtle.exportKey("pkcs8", rsa.privateKey)).toString("base64")}\n-----END PRIVATE KEY-----`;
+    const rsaPem = `-----BEGIN PRIVATE KEY-----\n${base64(await crypto.subtle.exportKey("pkcs8", rsa.privateKey))}\n-----END PRIVATE KEY-----`;
     expect(await checkApplePrivateKey(rsaPem)).toMatch(/not an EC P-256 private key/);
     expect(await checkApplePrivateKey(fake.key.privateKeyPem)).toBeNull();
   });
@@ -487,17 +500,21 @@ describe("settings from the Worker env", () => {
 
 // ── Revoking ─────────────────────────────────────────────────────────────────────
 
-function addUser(sqlite: SqliteDatabase, id: string, email: string) {
+async function addUser(db: D1Database, id: string, email: string) {
   const now = Date.now();
-  sqlite
-    .prepare(
-      "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
-    )
-    .run(id, email, email, now, now);
+  await exec(
+    db,
+    "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
+    id,
+    email,
+    email,
+    now,
+    now,
+  );
 }
 
-function addAppleAccount(
-  sqlite: SqliteDatabase,
+async function addAppleAccount(
+  db: D1Database,
   userId: string,
   tokens: {
     accountId?: string;
@@ -507,20 +524,18 @@ function addAppleAccount(
   },
 ) {
   const now = Date.now();
-  sqlite
-    .prepare(
-      "INSERT INTO account (id, accountId, providerId, userId, accessToken, refreshToken, idToken, createdAt, updatedAt) VALUES (?, ?, 'apple', ?, ?, ?, ?, ?, ?)",
-    )
-    .run(
-      crypto.randomUUID(),
-      tokens.accountId ?? `001234.${crypto.randomUUID()}`,
-      userId,
-      tokens.accessToken ?? null,
-      tokens.refreshToken ?? null,
-      tokens.idToken ?? null,
-      now,
-      now,
-    );
+  await exec(
+    db,
+    "INSERT INTO account (id, accountId, providerId, userId, accessToken, refreshToken, idToken, createdAt, updatedAt) VALUES (?, ?, 'apple', ?, ?, ?, ?, ?, ?)",
+    crypto.randomUUID(),
+    tokens.accountId ?? `001234.${crypto.randomUUID()}`,
+    userId,
+    tokens.accessToken ?? null,
+    tokens.refreshToken ?? null,
+    tokens.idToken ?? null,
+    now,
+    now,
+  );
 }
 
 /** Signs in at the fake Apple for `clientId` and returns what Better Auth would store. */
@@ -614,15 +629,15 @@ describe("revoking Apple tokens", () => {
       kind: "app",
       returnUrls: ["https://sport.example/cb"],
     });
-    const { sqlite, db } = freshDb();
-    addUser(sqlite, "u1", "p@example.com");
+    const { db } = fx;
+    await addUser(db, "u1", "p@example.com");
     const web = await signInAtApple(fake, SERVICES_ID);
     const phone = await signInAtApple(fake, BUNDLE_ID, "https://sport.example/cb");
-    addAppleAccount(sqlite, "u1", web);
-    addAppleAccount(sqlite, "u1", phone);
+    await addAppleAccount(db, "u1", web);
+    await addAppleAccount(db, "u1", phone);
     expect(idTokenAudience(phone.idToken)).toBe(BUNDLE_ID);
 
-    const result = await revokeAppleForUser(db, "u1", appleEnv(fake), {
+    const result = await revokeAppleForUser("u1", appleEnv(fake), {
       fetch: fake.fetch,
       now: fake.now,
     });
@@ -643,15 +658,17 @@ describe("revoking Apple tokens", () => {
 
   it("falls back to the access token, skips an id_token-only phone sign-in, and needs no settings without rows", async () => {
     const fake = await createFakeApple();
-    const { sqlite, db } = freshDb();
-    addUser(sqlite, "u1", "p@example.com");
-    addUser(sqlite, "u2", "q@example.com");
+    const { db } = fx;
+    await addUser(db, "u1", "p@example.com");
+    await addUser(db, "u2", "q@example.com");
     const web = await signInAtApple(fake, SERVICES_ID);
-    addAppleAccount(sqlite, "u1", { accessToken: web.accessToken, idToken: web.idToken });
-    addAppleAccount(sqlite, "u1", { idToken: await fake.idToken({ aud: SERVICES_ID, sub: "x" }) });
+    await addAppleAccount(db, "u1", { accessToken: web.accessToken, idToken: web.idToken });
+    await addAppleAccount(db, "u1", {
+      idToken: await fake.idToken({ aud: SERVICES_ID, sub: "x" }),
+    });
 
     expect(
-      await revokeAppleForUser(db, "u1", appleEnv(fake), { fetch: fake.fetch, now: fake.now }),
+      await revokeAppleForUser("u1", appleEnv(fake), { fetch: fake.fetch, now: fake.now }),
     ).toEqual({
       revoked: 1,
       skipped: 1,
@@ -660,7 +677,7 @@ describe("revoking Apple tokens", () => {
       fake.calls.filter((c) => c.path === "/auth/revoke").map((c) => c.form.token_type_hint),
     ).toEqual(["access_token"]);
     expect(fake.tokens.get(web.accessToken)?.revoked).toBe(true);
-    expect(await revokeAppleForUser(db, "u2", {}, { fetch: fake.fetch })).toEqual({
+    expect(await revokeAppleForUser("u2", {}, { fetch: fake.fetch })).toEqual({
       revoked: 0,
       skipped: 0,
     });
@@ -668,30 +685,30 @@ describe("revoking Apple tokens", () => {
 
   it("reads tokens Better Auth encrypted (account.encryptOAuthTokens)", async () => {
     const fake = await createFakeApple();
-    const { sqlite, db } = freshDb();
-    addUser(sqlite, "u1", "p@example.com");
+    const { db } = fx;
+    await addUser(db, "u1", "p@example.com");
     const web = await signInAtApple(fake, SERVICES_ID);
     const encrypted = await symmetricEncrypt({ key: AUTH_SECRET, data: web.refreshToken });
     expect(encrypted).not.toContain(web.refreshToken);
-    addAppleAccount(sqlite, "u1", { refreshToken: encrypted, idToken: web.idToken });
+    await addAppleAccount(db, "u1", { refreshToken: encrypted, idToken: web.idToken });
 
-    await revokeAppleForUser(db, "u1", appleEnv(fake), { fetch: fake.fetch, now: fake.now });
+    await revokeAppleForUser("u1", appleEnv(fake), { fetch: fake.fetch, now: fake.now });
     expect(fake.tokens.get(web.refreshToken)?.revoked).toBe(true);
   });
 
   it("throws (so the delete path records it) when Apple isn't set up or refuses", async () => {
     const fake = await createFakeApple();
-    const { sqlite, db } = freshDb();
-    addUser(sqlite, "u1", "p@example.com");
+    const { db } = fx;
+    await addUser(db, "u1", "p@example.com");
     const web = await signInAtApple(fake, SERVICES_ID);
-    addAppleAccount(sqlite, "u1", web);
+    await addAppleAccount(db, "u1", web);
 
-    await expect(revokeAppleForUser(db, "u1", {}, { fetch: fake.fetch })).rejects.toThrow(
+    await expect(revokeAppleForUser("u1", {}, { fetch: fake.fetch })).rejects.toThrow(
       "missing APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY",
     );
     fake.revokeKey(fake.key.keyId);
     await expect(
-      revokeAppleForUser(db, "u1", appleEnv(fake), { fetch: fake.fetch, now: fake.now }),
+      revokeAppleForUser("u1", appleEnv(fake), { fetch: fake.fetch, now: fake.now }),
     ).rejects.toThrow("invalid_client");
   });
 
@@ -702,22 +719,24 @@ describe("revoking Apple tokens", () => {
       kind: "app",
       returnUrls: ["https://sport.example/cb"],
     });
-    const { sqlite, db } = freshDb();
-    addUser(sqlite, "u1", "p@example.com");
+    const { db } = fx;
+    await addUser(db, "u1", "p@example.com");
     const web = await signInAtApple(fake, SERVICES_ID);
     const phone = await signInAtApple(fake, BUNDLE_ID, "https://sport.example/cb");
     // The account row holds the latest sign-in (the phone's); apple_grant keeps one per client.
-    addAppleAccount(sqlite, "u1", phone);
-    const insert = sqlite.prepare("INSERT INTO apple_grant VALUES (?, ?, ?, ?)");
-    insert.run(
+    await addAppleAccount(db, "u1", phone);
+    const insert = "INSERT INTO apple_grant VALUES (?, ?, ?, ?)";
+    await exec(
+      db,
+      insert,
       "u1",
       SERVICES_ID,
       await symmetricEncrypt({ key: AUTH_SECRET, data: web.refreshToken }),
       1,
     );
-    insert.run("u1", BUNDLE_ID, phone.refreshToken, 2);
+    await exec(db, insert, "u1", BUNDLE_ID, phone.refreshToken, 2);
 
-    const result = await revokeAppleForUser(db, "u1", appleEnv(fake), {
+    const result = await revokeAppleForUser("u1", appleEnv(fake), {
       fetch: fake.fetch,
       now: fake.now,
     });
@@ -729,16 +748,16 @@ describe("revoking Apple tokens", () => {
 
   it("plugs into identity-lifecycle's provider revokers", async () => {
     const fake = await createFakeApple();
-    const { sqlite, db } = freshDb();
-    addUser(sqlite, "u1", "p@example.com");
+    const { db } = fx;
+    await addUser(db, "u1", "p@example.com");
     const web = await signInAtApple(fake, SERVICES_ID);
-    addAppleAccount(sqlite, "u1", web);
-    const outcomes = await revokeProviders(db, "u1", appleEnv(fake), [
+    await addAppleAccount(db, "u1", web);
+    const outcomes = await revokeProviders("u1", appleEnv(fake), [
       {
         provider: "apple",
         label: "Apple",
-        revoke: async (d, userId, env) => {
-          await revokeAppleForUser(d, userId, env, { fetch: fake.fetch, now: fake.now });
+        revoke: async (userId, env) => {
+          await revokeAppleForUser(userId, env, { fetch: fake.fetch, now: fake.now });
         },
       },
     ]);
@@ -831,12 +850,10 @@ describe("server-to-server notifications", () => {
 
     const genuine = await fake.notification({ type: "email-enabled", sub: SUB, aud: SERVICES_ID });
     const [h, , s] = genuine.jwt.split(".");
-    const evil = Buffer.from(
-      JSON.stringify({
-        ...segment(genuine.jwt, 1),
-        events: JSON.stringify({ type: "account-delete", sub: "victim" }),
-      }),
-    ).toString("base64url");
+    const evil = enc({
+      ...segment(genuine.jwt, 1),
+      events: JSON.stringify({ type: "account-delete", sub: "victim" }),
+    });
     expect(await verify(fake, { payload: `${h}.${evil}.${s}` })).toMatchObject({
       ok: false,
       reason: "bad_signature",
@@ -912,9 +929,9 @@ describe("server-to-server notifications", () => {
 
   it("refuses a replay (D1 store), remembers only genuine notices, and prunes old ids", async () => {
     const fake = await createFakeApple();
-    const { sqlite, db } = freshDb();
+    const { db } = fx;
     let clock = fake.now;
-    const replay = d1AppleReplayStore(db, () => clock);
+    const replay = d1AppleReplayStore(() => clock);
     const jwks = appleJwks({ fetch: fake.fetch, now: () => fake.now });
     const check = (body: string) =>
       verifyAppleNotification(body, { audiences: AUDIENCES, jwks, replay, now: fake.now });
@@ -931,12 +948,13 @@ describe("server-to-server notifications", () => {
       jti: "forged-1",
     });
     expect((await check(forged.body)).ok).toBe(false);
-    const count = () => Number(sqlite.prepare("SELECT COUNT(*) AS n FROM apple_notice").get()?.n);
-    expect(count()).toBe(1);
+    const count = async () =>
+      Number((await row<{ n: number }>(db, "SELECT COUNT(*) AS n FROM apple_notice"))?.n);
+    expect(await count()).toBe(1);
 
     clock += (APPLE_NOTICE_MAX_AGE_SECONDS + 2 * 86_400) * 1000;
     expect(await replay.remember("later", clock)).toBe(true);
-    expect(count()).toBe(1);
+    expect(await count()).toBe(1);
   });
 
   it("takes Apple's other spelling, account-deleted", async () => {

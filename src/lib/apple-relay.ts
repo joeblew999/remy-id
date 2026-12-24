@@ -1,9 +1,11 @@
 // Apple private relay addresses whose forwarding the person turned off (`apple_relay_off`,
-// src/db/schema/apple-relay.ts). Apple's `email-disabled` notification adds a row and
-// `email-enabled` removes it (src/lib/apple-notifications.ts); /account reads them to tell whether
-// email codes are still a way in (src/lib/account-methods.ts). The rows follow the Apple link: a
-// disconnect deletes its row, a merge moves it, deleting the identity deletes them.
-import type { D1DatabaseLike } from "./admin";
+// src/db/schema/apple-relay.ts), on Void's `db`. Apple's `email-disabled` notification adds a row
+// and `email-enabled` removes it (src/lib/apple-notifications.ts); /account reads them to tell
+// whether email codes are still a way in (src/lib/account-methods.ts). The rows follow the Apple
+// link: a disconnect deletes its row, a merge moves it, and deleting the identity deletes them
+// (in identity-lifecycle's purge batch).
+import { appleRelayOff } from "@schema";
+import { db, eq } from "void/db";
 
 export interface RelayOff {
   appleSub: string;
@@ -13,70 +15,58 @@ export interface RelayOff {
 
 /** Records Apple's email-disabled (forwarding: false) or email-enabled (true) for an Apple link. */
 export async function recordRelayForwarding(
-  db: D1DatabaseLike,
   input: { appleSub: string; userId: string; email: string | null; forwarding: boolean },
   now: number = Date.now(),
 ): Promise<void> {
   if (input.forwarding) {
-    await db.prepare("DELETE FROM apple_relay_off WHERE appleSub = ?").bind(input.appleSub).run();
+    await db.delete(appleRelayOff).where(eq(appleRelayOff.appleSub, input.appleSub));
     return;
   }
+  const row = {
+    userId: input.userId,
+    email: (input.email ?? "").trim().toLowerCase(),
+    since: now,
+  };
   await db
-    .prepare(
-      `INSERT INTO apple_relay_off (appleSub, userId, email, since) VALUES (?, ?, ?, ?)
-       ON CONFLICT(appleSub) DO UPDATE SET userId = excluded.userId, email = excluded.email,
-         since = excluded.since`,
-    )
-    .bind(input.appleSub, input.userId, (input.email ?? "").trim().toLowerCase(), now)
-    .run();
+    .insert(appleRelayOff)
+    .values({ appleSub: input.appleSub, ...row })
+    .onConflictDoUpdate({ target: appleRelayOff.appleSub, set: row });
 }
 
-/** The person's relay addresses that Apple stopped forwarding (none before the migration). */
-export async function relayForwardingOff(
-  db: D1DatabaseLike,
-  userId: string,
-): Promise<Array<RelayOff>> {
+/** The person's relay addresses that Apple stopped forwarding (none when they can't be read). */
+export async function relayForwardingOff(userId: string): Promise<Array<RelayOff>> {
   try {
-    const res = await db
-      .prepare("SELECT appleSub, email, since FROM apple_relay_off WHERE userId = ?")
-      .bind(userId)
-      .all<RelayOff>();
-    return (res.results ?? []).map((row) => ({ ...row, since: Number(row.since) }));
+    const rows = await db
+      .select({
+        appleSub: appleRelayOff.appleSub,
+        email: appleRelayOff.email,
+        since: appleRelayOff.since,
+      })
+      .from(appleRelayOff)
+      .where(eq(appleRelayOff.userId, userId));
+    return rows.map((row) => ({ ...row, since: Number(row.since) }));
   } catch {
     return [];
   }
 }
 
-/** Forgets one Apple link's relay state (it was disconnected). */
-export async function forgetRelayLink(db: D1DatabaseLike, appleSub: string): Promise<void> {
+/** Forgets one Apple link's relay state (it was disconnected). Best effort. */
+export async function forgetRelayLink(appleSub: string): Promise<void> {
   try {
-    await db.prepare("DELETE FROM apple_relay_off WHERE appleSub = ?").bind(appleSub).run();
+    await db.delete(appleRelayOff).where(eq(appleRelayOff.appleSub, appleSub));
   } catch {
-    // Before the migration that adds the table: nothing was recorded.
-  }
-}
-
-/** Forgets every relay state of an identity (it is being deleted). */
-export async function forgetRelayState(db: D1DatabaseLike, userId: string): Promise<void> {
-  try {
-    await db.prepare("DELETE FROM apple_relay_off WHERE userId = ?").bind(userId).run();
-  } catch {
-    // Before the migration that adds the table: nothing was recorded.
+    // Nothing to keep the disconnect from finishing: the row only shapes /account's hints.
   }
 }
 
 /** Moves an identity's relay state to the identity its Apple links moved to (users.merge). */
-export async function moveRelayState(
-  db: D1DatabaseLike,
-  fromUserId: string,
-  toUserId: string,
-): Promise<void> {
+export async function moveRelayState(fromUserId: string, toUserId: string): Promise<void> {
   try {
     await db
-      .prepare("UPDATE apple_relay_off SET userId = ? WHERE userId = ?")
-      .bind(toUserId, fromUserId)
-      .run();
+      .update(appleRelayOff)
+      .set({ userId: toUserId })
+      .where(eq(appleRelayOff.userId, fromUserId));
   } catch {
-    // Before the migration that adds the table: nothing was recorded.
+    // Nothing to keep the merge from finishing: the row only shapes /account's hints.
   }
 }

@@ -5,19 +5,15 @@
 // lists is refused with its OAuth error. Better Auth's and the grant's provider calls use the
 // global fetch, so it points at the fakes for each test.
 import { createHash, randomBytes } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
+import type { D1Row } from "../cli/d1";
 import { resetAppleCachesForTests } from "../src/lib/apple";
 import { addApp, removeApp } from "../src/lib/app-registry";
 import { registerClient, updateClient } from "../src/lib/clients";
-import {
-  deleteUserByAdmin,
-  disableUser,
-  resetIdentityTablesForTests,
-} from "../src/lib/identity-lifecycle";
+import { deleteUserByAdmin, disableUser } from "../src/lib/identity-lifecycle";
 import { listProviderRevocations, retryProviderRevocations } from "../src/lib/provider-revocations";
 import { setClientStaffOnly } from "../src/lib/policy";
-import { resetSecurityEventTablesForTests } from "../src/lib/security-events";
 import {
   ACCESS_TOKEN_TYPE,
   APPLE_CODE_TOKEN_TYPE,
@@ -30,9 +26,7 @@ import { createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";
 import { createFakeGoogle } from "./_fake-google";
 import type { FakeGoogle } from "./_fake-google";
-
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({ sendEmail: async () => ({ ok: true }) }));
+import { exec, rows as d1Rows, setupTestEnv } from "./_env";
 
 const ADMIN = "admin@remy-id.test";
 const SERVICES_ID = "net.example.remy-id";
@@ -58,18 +52,25 @@ const TokensSchema = z.object({
 });
 const ErrorSchema = z.object({ error: z.string(), error_description: z.string().optional() });
 const ClaimsSchema = z.record(z.string(), z.json());
-const claimsOf = (jwt: string) =>
-  ClaimsSchema.parse(JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString()));
+/**
+ * A JWT's claims. Decoded without Buffer: void/db's and void/email/testing's types load
+ * @cloudflare/workers-types into the tests program, whose global `Buffer: any` hides Node's type.
+ */
+const claimsOf = (jwt: string) => {
+  const base64 = (jwt.split(".")[1] ?? "").replaceAll("-", "+").replaceAll("_", "/");
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  return ClaimsSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+};
 
 const sha256hex = (value: string) => createHash("sha256").update(value).digest("hex");
 const rawNonce = () => randomBytes(32).toString("base64url");
 
 const realFetch = globalThis.fetch;
 
+const fx = setupTestEnv();
+
 beforeEach(() => {
   resetAppleCachesForTests();
-  resetSecurityEventTablesForTests();
-  resetIdentityTablesForTests();
 });
 
 afterEach(() => {
@@ -97,7 +98,7 @@ async function world(options: { apple?: boolean } = {}): Promise<World> {
     { preconnect: realFetch.preconnect },
   );
   const s = apple.settings();
-  const w = await authWorld(ADMIN, {
+  const w = await authWorld(fx, ADMIN, {
     GOOGLE_CLIENT_ID: GOOGLE_WEB,
     GOOGLE_CLIENT_SECRET: "google-web-secret",
     ...(options.apple === false
@@ -111,7 +112,6 @@ async function world(options: { apple?: boolean } = {}): Promise<World> {
   });
   await addApp(
     {
-      db: w.db,
       env: w.env,
       actorEmail: ADMIN,
       meta: META,
@@ -132,7 +132,7 @@ async function world(options: { apple?: boolean } = {}): Promise<World> {
 }
 
 function post(t: World, path: string, form: Record<string, string>): Promise<Response> {
-  return t.w.auth.handler(
+  return t.w.handle(
     new Request(`${BASE}/api/auth${path}`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -181,9 +181,8 @@ async function refusal(res: Response) {
   return { status: res.status, ...ErrorSchema.parse(await res.json()) };
 }
 
-function rows<T>(t: World, sql: string, ...values: Array<string>): Array<T> {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test reads its own rows
-  return t.w.sqlite.prepare(sql).all(...values) as Array<T>;
+function rows<T = D1Row>(t: World, sql: string, ...values: Array<string>): Promise<Array<T>> {
+  return d1Rows<T>(t.w.db, sql, ...values);
 }
 
 async function googleExchange(
@@ -219,9 +218,8 @@ function appleRevokeOutage() {
 }
 
 async function deleteSignedInPerson(t: World) {
-  const [user] = rows<{ id: string; email: string }>(t, "SELECT id, email FROM user");
+  const [user] = await rows<{ id: string; email: string }>(t, "SELECT id, email FROM user");
   const deps = {
-    db: t.w.db,
     env: t.w.env,
     signer: () => Promise.reject(new Error("no app is told in this test")),
     defer: () => undefined,
@@ -244,9 +242,7 @@ const appleRefreshTokens = (t: World) =>
 describe("token exchange: Sign in with Apple in the app", () => {
   it("is advertised in discovery (the shared client checks before using the native sheet)", async () => {
     const t = await world();
-    const res = await t.w.auth.handler(
-      new Request(`${BASE}/api/auth/.well-known/openid-configuration`),
-    );
+    const res = await t.w.handle(new Request(`${BASE}/api/auth/.well-known/openid-configuration`));
     const meta = z.object({ grant_types_supported: z.array(z.string()) }).parse(await res.json());
     expect(meta.grant_types_supported).toContain(TOKEN_EXCHANGE_GRANT);
   });
@@ -260,7 +256,7 @@ describe("token exchange: Sign in with Apple in the app", () => {
     expect(tokens.token_type).toBe("Bearer");
     expect(tokens.scope).toBe(SCOPE);
 
-    const [user] = rows<{ id: string; email: string; name: string; emailVerified: number }>(
+    const [user] = await rows<{ id: string; email: string; name: string; emailVerified: number }>(
       t,
       "SELECT id, email, name, emailVerified FROM user",
     );
@@ -268,16 +264,16 @@ describe("token exchange: Sign in with Apple in the app", () => {
     const claims = claimsOf(tokens.id_token);
     expect(claims.sub).toBe(user.id);
     expect(claims.aud).toBe(CLIENT_ID);
-    expect(rows(t, "SELECT providerId, accountId FROM account WHERE userId = ?", user.id)).toEqual([
-      { providerId: "apple", accountId: APPLE_SUB },
-    ]);
+    expect(
+      await rows(t, "SELECT providerId, accountId FROM account WHERE userId = ?", user.id),
+    ).toEqual([{ providerId: "apple", accountId: APPLE_SUB }]);
 
     // Apple was asked with the bundle id as client_id and no redirect_uri.
     const redeem = t.apple.calls.find((c) => c.path === "/auth/token");
     expect(redeem?.form.client_id).toBe(BUNDLE_ID);
     expect(redeem?.form.redirect_uri).toBeUndefined();
     // Its refresh token is kept per bundle id, encrypted.
-    const grants = rows<{ appleClientId: string; refreshToken: string }>(
+    const grants = await rows<{ appleClientId: string; refreshToken: string }>(
       t,
       "SELECT appleClientId, refreshToken FROM apple_grant WHERE userId = ?",
       user.id,
@@ -286,10 +282,10 @@ describe("token exchange: Sign in with Apple in the app", () => {
     expect(grants[0].appleClientId).toBe(BUNDLE_ID);
     expect(t.apple.tokens.has(grants[0].refreshToken)).toBe(false);
     // Identity notices reach the app from now on; the sign-in is audited.
-    expect(rows(t, "SELECT clientId FROM user_client_link WHERE userId = ?", user.id)).toEqual([
-      { clientId: CLIENT_ID },
-    ]);
-    const audit = rows<{ action: string; target: string; detail: string }>(
+    expect(
+      await rows(t, "SELECT clientId FROM user_client_link WHERE userId = ?", user.id),
+    ).toEqual([{ clientId: CLIENT_ID }]);
+    const audit = await rows<{ action: string; target: string; detail: string }>(
       t,
       "SELECT action, target, detail FROM audit_log WHERE action = 'auth.sign_in'",
     );
@@ -328,8 +324,8 @@ describe("token exchange: Sign in with Apple in the app", () => {
     const again = await appleExchange(t);
     expect(again.status).toBe(200);
     expect(TokensSchema.parse(await again.json())).not.toHaveProperty("remy_identity_created");
-    expect(rows(t, "SELECT id FROM user")).toHaveLength(1);
-    expect(rows(t, "SELECT name FROM user")).toEqual([{ name: "Somchai" }]);
+    expect(await rows(t, "SELECT id FROM user")).toHaveLength(1);
+    expect(await rows(t, "SELECT name FROM user")).toEqual([{ name: "Somchai" }]);
   });
 
   it("refuses a replay: the same code, and a second token for the same sub and nonce", async () => {
@@ -379,8 +375,8 @@ describe("token exchange: Sign in with Apple in the app", () => {
       nonce,
     });
     expect((await refusal(raw)).error).toBe("invalid_grant");
-    expect(rows(t, "SELECT id FROM user")).toHaveLength(0);
-    const failed = rows<{ target: string }>(
+    expect(await rows(t, "SELECT id FROM user")).toHaveLength(0);
+    const failed = await rows<{ target: string }>(
       t,
       "SELECT target FROM audit_log WHERE action = 'auth.sign_in_failed'",
     );
@@ -442,10 +438,9 @@ describe("token exchange: Sign in with Apple in the app", () => {
   it("refuses a disabled identity", async () => {
     const t = await world();
     expect((await appleExchange(t)).status).toBe(200);
-    const [user] = rows<{ id: string }>(t, "SELECT id FROM user");
+    const [user] = await rows<{ id: string }>(t, "SELECT id FROM user");
     await disableUser(
       {
-        db: t.w.db,
         env: t.w.env,
         signer: () => Promise.reject(new Error("no app is told in this test")),
         defer: () => undefined,
@@ -461,9 +456,9 @@ describe("token exchange: Sign in with Apple in the app", () => {
 
   it("refuses a non-staff person on a staff-only app, and lets staff in", async () => {
     const t = await world();
-    await setClientStaffOnly(t.w.db, CLIENT_ID, true);
+    await setClientStaffOnly(CLIENT_ID, true);
     expect((await refusal(await appleExchange(t))).error).toBe("access_denied");
-    expect(rows(t, "SELECT id FROM session")).toHaveLength(0);
+    expect(await rows(t, "SELECT id FROM session")).toHaveLength(0);
     const staff = await appleExchange(t, { sub: "001234.staff.0001", email: ADMIN });
     expect(staff.status).toBe(200);
   });
@@ -472,7 +467,6 @@ describe("token exchange: Sign in with Apple in the app", () => {
     const t = await world();
     // A native client outside the registry, even with the grant.
     await registerClient(
-      t.w.db,
       {
         clientId: "stray-native",
         name: "Stray",
@@ -492,16 +486,17 @@ describe("token exchange: Sign in with Apple in the app", () => {
     expect((await refusal(await exchange(t, form, "stray-native"))).error).toBe(
       "unauthorized_client",
     );
-    t.w.sqlite
-      .prepare("UPDATE oauthClient SET grantTypes = ? WHERE clientId = 'stray-native'")
-      .run(JSON.stringify(["authorization_code", "refresh_token", TOKEN_EXCHANGE_GRANT]));
+    await exec(
+      t.w.db,
+      "UPDATE oauthClient SET grantTypes = ? WHERE clientId = 'stray-native'",
+      JSON.stringify(["authorization_code", "refresh_token", TOKEN_EXCHANGE_GRANT]),
+    );
     expect(await refusal(await exchange(t, form, "stray-native"))).toMatchObject({
       error: "unauthorized_client",
       error_description: "This client is not an app registered with Remy ID (add app).",
     });
     // A web client (confidential) never.
     await registerClient(
-      t.w.db,
       {
         clientId: "a-web-app",
         name: "Web",
@@ -511,9 +506,11 @@ describe("token exchange: Sign in with Apple in the app", () => {
       ADMIN,
       META,
     );
-    t.w.sqlite
-      .prepare("UPDATE oauthClient SET grantTypes = ? WHERE clientId = 'a-web-app'")
-      .run(JSON.stringify(["authorization_code", "refresh_token", TOKEN_EXCHANGE_GRANT]));
+    await exec(
+      t.w.db,
+      "UPDATE oauthClient SET grantTypes = ? WHERE clientId = 'a-web-app'",
+      JSON.stringify(["authorization_code", "refresh_token", TOKEN_EXCHANGE_GRANT]),
+    );
     const web = await exchange(t, form, "a-web-app");
     expect(web.status).toBeGreaterThanOrEqual(400);
     expect(["invalid_client", "unauthorized_client"]).toContain((await refusal(web)).error);
@@ -536,9 +533,12 @@ describe("token exchange: Google ID token (additive; off unless an app sets Goog
     const t = await world();
     const res = await googleExchange(t);
     expect(res.status).toBe(200);
-    expect(rows(t, "SELECT email FROM user")).toEqual([{ email: "person@gmail.test" }]);
+    expect(await rows(t, "SELECT email FROM user")).toEqual([{ email: "person@gmail.test" }]);
     expect(
-      rows<{ target: string }>(t, "SELECT target FROM audit_log WHERE action = 'auth.sign_in'"),
+      await rows<{ target: string }>(
+        t,
+        "SELECT target FROM audit_log WHERE action = 'auth.sign_in'",
+      ),
     ).toEqual([{ target: "google-native" }]);
   });
 
@@ -558,7 +558,7 @@ describe("token exchange: Google ID token (additive; off unless an app sets Goog
       expect(body.error, JSON.stringify(claims)).toBe("invalid_grant");
       expect(body.error_description, JSON.stringify(claims)).toContain(says);
     }
-    expect(rows(t, "SELECT id FROM user")).toHaveLength(0);
+    expect(await rows(t, "SELECT id FROM user")).toHaveLength(0);
   });
 });
 
@@ -567,10 +567,10 @@ describe("apps.remove after sign-ins", () => {
     const t = await world();
     const res = await appleExchange(t);
     const tokens = TokensSchema.parse(await res.json());
-    const ctx = { db: t.w.db, env: t.w.env, actorEmail: ADMIN, meta: META };
+    const ctx = { env: t.w.env, actorEmail: ADMIN, meta: META };
     await expect(removeApp(ctx, APP_ID)).rejects.toMatchObject({ adminStatus: 400 });
 
-    await updateClient(t.w.db, { clientId: CLIENT_ID, disabled: true }, ADMIN, META);
+    await updateClient({ clientId: CLIENT_ID, disabled: true }, ADMIN, META);
     const removed = await removeApp(ctx, APP_ID);
     expect(removed.clients).toHaveLength(1);
     expect(removed.clients[0]).toMatchObject({ clientId: CLIENT_ID, refreshTokens: 1 });
@@ -585,13 +585,13 @@ describe("apps.remove after sign-ins", () => {
       [...t.apple.tokens.values()].filter((x) => x.kind === "refresh_token" && x.revoked),
     ).toHaveLength(1);
     for (const table of ["app", "app_platform", "apple_grant", "token_exchange_redemption"]) {
-      expect(rows(t, `SELECT * FROM ${table}`), table).toHaveLength(0);
+      expect(await rows(t, `SELECT * FROM ${table}`), table).toHaveLength(0);
     }
-    expect(rows(t, "SELECT clientId FROM oauthClient WHERE clientId = ?", CLIENT_ID)).toHaveLength(
-      0,
-    );
+    expect(
+      await rows(t, "SELECT clientId FROM oauthClient WHERE clientId = ?", CLIENT_ID),
+    ).toHaveLength(0);
     // The person stays; their app tokens are gone.
-    expect(rows(t, "SELECT id FROM user")).toHaveLength(1);
+    expect(await rows(t, "SELECT id FROM user")).toHaveLength(1);
     const refresh = await post(t, "/oauth2/token", {
       grant_type: "refresh_token",
       client_id: CLIENT_ID,
@@ -611,8 +611,8 @@ describe("deleting an identity after app sign-ins (plans/mobile-sign-in.md, Acco
       { provider: "apple", label: "Apple", ok: true, error: null },
     ]);
     expect(appleRefreshTokens(t).every(([, token]) => token.revoked)).toBe(true);
-    expect(rows(t, "SELECT * FROM apple_grant")).toHaveLength(0);
-    expect(rows(t, "SELECT * FROM provider_revocation")).toHaveLength(0);
+    expect(await rows(t, "SELECT * FROM apple_grant")).toHaveLength(0);
+    expect(await rows(t, "SELECT * FROM provider_revocation")).toHaveLength(0);
   });
 
   it("Apple down: queues the token (encrypted), the cron retries with backoff, staff see it, then it is revoked", async () => {
@@ -630,12 +630,14 @@ describe("deleting an identity after app sign-ins (plans/mobile-sign-in.md, Acco
       },
     ]);
     // The purge went ahead: no user, no account row, no apple_grant row.
-    expect(rows(t, "SELECT id FROM user")).toHaveLength(0);
-    expect(rows(t, "SELECT * FROM account")).toHaveLength(0);
-    expect(rows(t, "SELECT * FROM apple_grant")).toHaveLength(0);
-    expect(auditOf(t, "user.deleted").at(-1)?.detail).toContain("could not revoke Apple sign-in");
+    expect(await rows(t, "SELECT id FROM user")).toHaveLength(0);
+    expect(await rows(t, "SELECT * FROM account")).toHaveLength(0);
+    expect(await rows(t, "SELECT * FROM apple_grant")).toHaveLength(0);
+    expect((await auditOf(t, "user.deleted")).at(-1)?.detail).toContain(
+      "could not revoke Apple sign-in",
+    );
 
-    const [queued] = rows<{ token: string; clientId: string; attempts: number }>(
+    const [queued] = await rows<{ token: string; clientId: string; attempts: number }>(
       t,
       "SELECT token, clientId, attempts FROM provider_revocation",
     );
@@ -644,7 +646,7 @@ describe("deleting an identity after app sign-ins (plans/mobile-sign-in.md, Acco
     expect(queued.token).not.toContain(plainToken);
 
     // Staff see it in audit.notices (never the token).
-    const listed = await listProviderRevocations(t.w.db);
+    const listed = await listProviderRevocations();
     expect(listed).toEqual([
       expect.objectContaining({
         provider: "apple",
@@ -660,23 +662,23 @@ describe("deleting an identity after app sign-ins (plans/mobile-sign-in.md, Acco
 
     // Not due yet; then due and Apple still down: attempt 2, next try later.
     const start = Date.now();
-    expect(await retryProviderRevocations(t.w.db, t.w.env, { now: start })).toMatchObject({
+    expect(await retryProviderRevocations(t.w.env, { now: start })).toMatchObject({
       attempted: 0,
     });
-    expect(await retryProviderRevocations(t.w.db, t.w.env, { now: start + 61_000 })).toMatchObject({
+    expect(await retryProviderRevocations(t.w.env, { now: start + 61_000 })).toMatchObject({
       attempted: 1,
       retrying: 1,
     });
-    expect(rows(t, "SELECT attempts FROM provider_revocation")).toEqual([{ attempts: 2 }]);
+    expect(await rows(t, "SELECT attempts FROM provider_revocation")).toEqual([{ attempts: 2 }]);
 
     // Apple is back: revoked, row gone, audited.
     down.on = false;
     expect(
-      await retryProviderRevocations(t.w.db, t.w.env, { now: start + 61_000 + 5 * 60_000 + 1 }),
+      await retryProviderRevocations(t.w.env, { now: start + 61_000 + 5 * 60_000 + 1 }),
     ).toMatchObject({ attempted: 1, revoked: 1 });
-    expect(rows(t, "SELECT * FROM provider_revocation")).toHaveLength(0);
+    expect(await rows(t, "SELECT * FROM provider_revocation")).toHaveLength(0);
     expect(appleRefreshTokens(t).every(([, token]) => token.revoked)).toBe(true);
-    expect(auditOf(t, "provider.revoked")).toEqual([
+    expect(await auditOf(t, "provider.revoked")).toEqual([
       expect.objectContaining({ target: BUNDLE_ID }),
     ]);
   });
@@ -687,12 +689,12 @@ describe("deleting an identity after app sign-ins (plans/mobile-sign-in.md, Acco
     appleRevokeOutage();
     await deleteSignedInPerson(t);
     const later = Date.now() + 24 * 60 * 60_000 + 1;
-    expect(await retryProviderRevocations(t.w.db, t.w.env, { now: later })).toMatchObject({
+    expect(await retryProviderRevocations(t.w.env, { now: later })).toMatchObject({
       attempted: 1,
       failed: 1,
     });
-    expect(rows(t, "SELECT * FROM provider_revocation")).toHaveLength(0);
-    const [failed] = auditOf(t, "provider.revoke_failed");
+    expect(await rows(t, "SELECT * FROM provider_revocation")).toHaveLength(0);
+    const [failed] = await auditOf(t, "provider.revoke_failed");
     expect(failed.target).toBe(BUNDLE_ID);
     expect(failed.detail).toContain("Gave up asking Apple");
     expect(failed.detail).toContain("Sign in with Apple");

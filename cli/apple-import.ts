@@ -1,8 +1,8 @@
 // Pure parts of the Apple setup wizard (no prompts, no subprocesses), so tests can run them against
 // the fake Apple: turn the org account's values (Team ID, Key ID, the AuthKey_<KEY_ID>.p8 file,
-// the Services ID) into the Worker secrets / NodeWarden items Remy ID
-// reads (src/lib/apple.ts readAppleSettings), checking everything that can be checked locally, and
-// never returning or printing the key itself, only its thumbprint. cli/setup-apple.ts asks the
+// the Services ID) into the Worker secrets / NodeWarden items Remy ID reads
+// (src/lib/apple-protocol.ts readAppleSettings), checking everything that can be checked locally,
+// and never returning or printing the key itself, only its thumbprint. cli/setup-apple.ts asks the
 // questions, stores the values and runs the probe. The apps' bundle IDs are not Apple settings: each
 // app is added with `bun run setup app add` (src/lib/app-registry.ts).
 import { homedir } from "node:os";
@@ -13,8 +13,8 @@ import {
   appleSettingsProblems,
   checkApplePrivateKey,
   pemToDer,
-} from "../src/lib/apple";
-import type { AppleSettings } from "../src/lib/apple";
+} from "../src/lib/apple-protocol";
+import type { AppleSettings } from "../src/lib/apple-protocol";
 
 export interface AppleImportInput {
   teamId: string;
@@ -53,7 +53,7 @@ export function expandHome(path: string, home = homedir()): string {
 /**
  * The key as Remy ID stores it: the PKCS#8 body as one line of base64, so it survives a Worker
  * secret read from stdin and a NodeWarden value passed in an environment variable unchanged.
- * src/lib/apple.ts reads it (pemToDer takes PEM or bare base64).
+ * src/lib/apple-protocol.ts reads it (pemToDer takes PEM or bare base64).
  */
 export function appleKeyForStorage(pem: string): string | null {
   const der = pemToDer(pem);

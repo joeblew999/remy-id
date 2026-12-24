@@ -3,6 +3,23 @@
 // route so every surface gets identical validation, audit events and responses.
 // Supports web (confidential), native (public PKCE, RFC 8252 reverse-DNS redirects), and
 // service (narrow client_credentials M2M) clients, plus per-client staffOnly gating.
+//
+// On Void's `db` (plans/typed-data.md) over Better Auth's tables (@auth-schema). Clients are read
+// from the D1 primary first (src/lib/primary-db.ts): Better Auth writes them too (dynamic
+// registration) on its own session, and a stale `disabled` or secret read before a write would undo
+// a change made a moment ago (re-enable a client just disabled, delete one just enabled again).
+// Writes go through `db`, so they move the request's bookmark. The JSON columns come back decoded
+// once: an array for rows Remy ID wrote, a JSON string for rows Better Auth wrote (it encodes its
+// arrays itself before the column encodes them again); safeParseStringArray reads both.
+import {
+  oauthAccessTokenTable,
+  oauthClientResourceTable,
+  oauthClientTable,
+  oauthConsentTable,
+  oauthRefreshTokenTable,
+} from "@auth-schema";
+import { clientPolicy } from "@schema";
+import { asc, db, desc, eq } from "void/db";
 import { REGISTER_CLIENT_DEFAULTS } from "../contract/admin";
 import type {
   DeleteClientResult,
@@ -20,7 +37,7 @@ import {
   validateClientCredentialsScopes,
   validateRedirectUri,
 } from "./admin";
-import type { AppClientType, D1DatabaseLike, RedirectContext } from "./admin";
+import type { AppClientType, RedirectContext } from "./admin";
 import {
   AUDIT_ACTIONS,
   CLIENT_ACCESS_LABEL,
@@ -29,6 +46,7 @@ import {
 } from "./admin-catalog";
 import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
+import { TOKEN_EXCHANGE_GRANT } from "./grant-types";
 import {
   getClientPolicyMap,
   getTestSignInClients,
@@ -37,25 +55,34 @@ import {
   setClientStaffOnly,
   setClientTestSignIn,
 } from "./policy";
+import { primaryDb } from "./primary-db";
 
-interface OAuthClientRow {
-  clientId: string;
-  name: string | null;
-  disabled: number | boolean | null;
-  skipConsent: number | boolean | null;
-  applicationType: string | null;
-  grantTypes: string | null;
-  redirectUris: string | null;
-  postLogoutRedirectUris: string | null;
-  scopes: string | null;
-  clientCredentialsScopes: string | null;
-  createdAt: number | string | null;
-  updatedAt: number | string | null;
+/** The columns a client is shown and re-synced from (never its secret). */
+const CLIENT_COLUMNS = {
+  clientId: oauthClientTable.clientId,
+  name: oauthClientTable.name,
+  disabled: oauthClientTable.disabled,
+  skipConsent: oauthClientTable.skipConsent,
+  applicationType: oauthClientTable.applicationType,
+  grantTypes: oauthClientTable.grantTypes,
+  redirectUris: oauthClientTable.redirectUris,
+  postLogoutRedirectUris: oauthClientTable.postLogoutRedirectUris,
+  scopes: oauthClientTable.scopes,
+  clientCredentialsScopes: oauthClientTable.clientCredentialsScopes,
+  createdAt: oauthClientTable.createdAt,
+  updatedAt: oauthClientTable.updatedAt,
+};
+
+type OAuthClientRow = Pick<typeof oauthClientTable.$inferSelect, keyof typeof CLIENT_COLUMNS>;
+
+/** One client's row, read from the primary; undefined when there is none. */
+function findClientRow(clientId: string): Promise<OAuthClientRow | undefined> {
+  return primaryDb()
+    .select(CLIENT_COLUMNS)
+    .from(oauthClientTable)
+    .where(eq(oauthClientTable.clientId, clientId))
+    .get();
 }
-
-const CLIENT_COLUMNS = `clientId, name, disabled, skipConsent, applicationType, grantTypes,
-              redirectUris, postLogoutRedirectUris, scopes, clientCredentialsScopes,
-              createdAt, updatedAt`;
 
 function normalizeClientType(
   raw: string | null | undefined,
@@ -70,11 +97,7 @@ function normalizeClientType(
   return "web";
 }
 
-/**
- * RFC 8693 token exchange (src/lib/token-exchange.ts): on a native client only, and only when its
- * app was added through "add app" with a sign-in provider on (src/lib/app-registry.ts).
- */
-export const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
+export { TOKEN_EXCHANGE_GRANT };
 
 export function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -179,26 +202,23 @@ function serializeClient(
     // Only a web client has a site to open; a native app's redirects are its own scheme or loopback.
     launchUrl:
       applicationType === "web" ? deriveLaunchUrl(postLogoutRedirectUris, redirectUris) : null,
-    createdAt: row.createdAt ? Number(row.createdAt) : null,
-    updatedAt: row.updatedAt ? Number(row.updatedAt) : null,
+    createdAt: row.createdAt?.getTime() || null,
+    updatedAt: row.updatedAt?.getTime() || null,
   };
 }
 
 /** Every registered client, name order, with its staff-only policy. */
-export async function listClients(db: D1DatabaseLike): Promise<{ clients: Array<OAuthClient> }> {
-  const [res, policyMap, testSignIn] = await Promise.all([
-    db
-      .prepare(
-        `SELECT ${CLIENT_COLUMNS}
-         FROM oauthClient
-         ORDER BY name ASC, createdAt DESC`,
-      )
-      .all<OAuthClientRow>(),
-    getClientPolicyMap(db),
-    getTestSignInClients(db),
+export async function listClients(): Promise<{ clients: Array<OAuthClient> }> {
+  const [rows, policyMap, testSignIn] = await Promise.all([
+    primaryDb()
+      .select(CLIENT_COLUMNS)
+      .from(oauthClientTable)
+      .orderBy(asc(oauthClientTable.name), desc(oauthClientTable.createdAt)),
+    getClientPolicyMap(),
+    getTestSignInClients(),
   ]);
   return {
-    clients: (res.results ?? []).map((row) =>
+    clients: rows.map((row) =>
       serializeClient(row, policyMap.get(row.clientId) ?? false, testSignIn.has(row.clientId)),
     ),
   };
@@ -211,7 +231,7 @@ interface ClientShape {
   clientCredentialsScopes: Array<string>;
   grantTypes: Array<string>;
   responseTypes: Array<string>;
-  requirePKCE: number;
+  requirePKCE: boolean;
   tokenEndpointAuthMethod: string;
   dbApplicationType: string;
 }
@@ -224,22 +244,16 @@ interface StoredClient {
   testSignIn: boolean;
 }
 
-async function findStoredClient(
-  db: D1DatabaseLike,
-  clientId: string,
-): Promise<StoredClient | null> {
-  const row = await db
-    .prepare(`SELECT ${CLIENT_COLUMNS} FROM oauthClient WHERE clientId = ?`)
-    .bind(clientId)
-    .first<OAuthClientRow>();
+async function findStoredClient(clientId: string): Promise<StoredClient | null> {
+  const row = await findClientRow(clientId);
   if (!row) {
     return null;
   }
   return {
     row,
     applicationType: normalizeClientType(row.applicationType, safeParseStringArray(row.grantTypes)),
-    staffOnly: await isClientStaffOnly(db, clientId),
-    testSignIn: await readClientTestSignIn(db, clientId),
+    staffOnly: await isClientStaffOnly(clientId),
+    testSignIn: await readClientTestSignIn(clientId),
   };
 }
 
@@ -275,7 +289,7 @@ function resolveClientShape(
       clientCredentialsScopes: scopes,
       grantTypes: ["client_credentials"],
       responseTypes: [],
-      requirePKCE: 0,
+      requirePKCE: false,
       tokenEndpointAuthMethod: "client_secret_basic",
       dbApplicationType: "service",
     };
@@ -310,7 +324,7 @@ function resolveClientShape(
         : []),
     ],
     responseTypes: ["code"],
-    requirePKCE: 1,
+    requirePKCE: true,
     tokenEndpointAuthMethod: applicationType === "native" ? "none" : "client_secret_basic",
     dbApplicationType: applicationType,
   };
@@ -354,7 +368,6 @@ function sameScopes(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean
  * Auth asks again when an app wants a scope the person hasn't allowed). Returns the tokens ended.
  */
 async function endTokensOnScopeChange(
-  db: D1DatabaseLike,
   clientId: string,
   before: ReadonlyArray<string>,
   after: ReadonlyArray<string>,
@@ -362,15 +375,18 @@ async function endTokensOnScopeChange(
   if (sameScopes(before, after)) {
     return 0;
   }
-  let ended = 0;
-  for (const table of ["oauthAccessToken", "oauthRefreshToken"] as const) {
-    const result = await db
-      .prepare(`DELETE FROM ${table} WHERE clientId = ? RETURNING id`)
-      .bind(clientId)
-      .all<{ id: string }>();
-    ended += result.results?.length ?? 0;
-  }
-  return ended;
+  // Access tokens first: deleting a refresh token cascades to its access tokens (uncounted).
+  const [access, refresh] = await db.batch([
+    db
+      .delete(oauthAccessTokenTable)
+      .where(eq(oauthAccessTokenTable.clientId, clientId))
+      .returning({ id: oauthAccessTokenTable.id }),
+    db
+      .delete(oauthRefreshTokenTable)
+      .where(eq(oauthRefreshTokenTable.clientId, clientId))
+      .returning({ id: oauthRefreshTokenTable.id }),
+  ]);
+  return access.length + refresh.length;
 }
 
 /** `; scopes changed, N tokens ended` for an audit detail, or nothing. */
@@ -391,7 +407,6 @@ function scopeChangeNote(
  * New scopes end the client's issued tokens (endTokensOnScopeChange).
  */
 export async function registerClient(
-  db: D1DatabaseLike,
   input: RegisterClientInput,
   actorEmail: string | null,
   meta: RequestMeta,
@@ -399,7 +414,7 @@ export async function registerClient(
 ): Promise<RegisterClientResult> {
   const { name, rotate } = input;
   // A new random id cannot exist yet: validate before touching the database.
-  const stored = input.clientId ? await findStoredClient(db, input.clientId) : null;
+  const stored = input.clientId ? await findStoredClient(input.clientId) : null;
   const clientId = input.clientId ?? randomToken(24);
   const applicationType = resolveApplicationType(input, stored, clientId);
   const shape = resolveClientShape(input, applicationType, stored, {
@@ -425,20 +440,20 @@ export async function registerClient(
   const now = Date.now();
 
   const isPublicClient = applicationType === "native";
-  const sharedValues = [
-    JSON.stringify(shape.redirectUris),
-    JSON.stringify(shape.postLogoutRedirectUris),
-    JSON.stringify(shape.scopes),
-    JSON.stringify(shape.clientCredentialsScopes),
-    skipConsent ? 1 : 0,
-    shape.dbApplicationType,
-    JSON.stringify(shape.grantTypes),
-    JSON.stringify(shape.responseTypes),
-    shape.requirePKCE,
-    shape.tokenEndpointAuthMethod,
-    now,
-    clientId,
-  ];
+  const sharedValues = {
+    name,
+    redirectUris: shape.redirectUris,
+    postLogoutRedirectUris: shape.postLogoutRedirectUris,
+    scopes: shape.scopes,
+    clientCredentialsScopes: shape.clientCredentialsScopes,
+    skipConsent,
+    applicationType: shape.dbApplicationType,
+    grantTypes: shape.grantTypes,
+    responseTypes: shape.responseTypes,
+    requirePKCE: shape.requirePKCE,
+    tokenEndpointAuthMethod: shape.tokenEndpointAuthMethod,
+    updatedAt: new Date(now),
+  };
 
   if (stored && rotate && isPublicClient) {
     throw new AdminError(400, "Native public PKCE clients do not use a client secret.");
@@ -449,40 +464,26 @@ export async function registerClient(
     if (rotate) {
       clientSecret = randomToken(32);
       await db
-        .prepare(
-          `UPDATE oauthClient
-           SET name = ?, clientSecret = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
-               clientCredentialsScopes = ?, skipConsent = ?, applicationType = ?,
-               grantTypes = ?, responseTypes = ?, requirePKCE = ?, tokenEndpointAuthMethod = ?,
-               updatedAt = ?
-           WHERE clientId = ?`,
-        )
-        .bind(name, await hashClientSecret(clientSecret), ...sharedValues)
-        .run();
+        .update(oauthClientTable)
+        .set({ ...sharedValues, clientSecret: await hashClientSecret(clientSecret) })
+        .where(eq(oauthClientTable.clientId, clientId));
     } else {
       await db
-        .prepare(
-          `UPDATE oauthClient
-           SET name = ?, redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
-               clientCredentialsScopes = ?, skipConsent = ?, applicationType = ?,
-               grantTypes = ?, responseTypes = ?, requirePKCE = ?, tokenEndpointAuthMethod = ?,
-               updatedAt = ?
-           WHERE clientId = ?`,
-        )
-        .bind(name, ...sharedValues)
-        .run();
+        .update(oauthClientTable)
+        .set(sharedValues)
+        .where(eq(oauthClientTable.clientId, clientId));
     }
     // Only an explicit staffOnly / testSignIn changes the policy; otherwise the stored one stays.
     if (input.staffOnly !== undefined && applicationType !== "service") {
-      await setClientStaffOnly(db, clientId, staffOnly);
+      await setClientStaffOnly(clientId, staffOnly);
     }
     if (input.testSignIn !== undefined && applicationType !== "service") {
-      await setClientTestSignIn(db, clientId, testSignIn);
+      await setClientTestSignIn(clientId, testSignIn);
     }
     const storedScopes = safeParseStringArray(stored.row.scopes);
-    const ended = await endTokensOnScopeChange(db, clientId, storedScopes, shape.scopes);
+    const ended = await endTokensOnScopeChange(clientId, storedScopes, shape.scopes);
     const scopeNote = scopeChangeNote(storedScopes, shape.scopes, ended);
-    await logAudit(db, {
+    await logAudit({
       action: rotate ? AUDIT_ACTIONS.clientSecretRotated : AUDIT_ACTIONS.clientUpdated,
       actorEmail,
       target: clientId,
@@ -499,43 +500,25 @@ export async function registerClient(
   const clientSecret = isPublicClient ? null : randomToken(32);
   const secretHash = clientSecret ? await hashClientSecret(clientSecret) : null;
 
-  await db
-    .prepare(
-      `INSERT INTO oauthClient (
-        id, clientId, clientSecret, disabled, skipConsent, enableEndSession,
-        scopes, clientCredentialsScopes, createdAt, updatedAt, name,
-        redirectUris, postLogoutRedirectUris, tokenEndpointAuthMethod, applicationType, grantTypes,
-        responseTypes, requirePKCE, dpopBoundAccessTokens
-      ) VALUES (?, ?, ?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-    )
-    .bind(
-      crypto.randomUUID(),
-      clientId,
-      secretHash,
-      skipConsent ? 1 : 0,
-      JSON.stringify(shape.scopes),
-      JSON.stringify(shape.clientCredentialsScopes),
-      now,
-      now,
-      name,
-      JSON.stringify(shape.redirectUris),
-      JSON.stringify(shape.postLogoutRedirectUris),
-      shape.tokenEndpointAuthMethod,
-      shape.dbApplicationType,
-      JSON.stringify(shape.grantTypes),
-      JSON.stringify(shape.responseTypes),
-      shape.requirePKCE,
-    )
-    .run();
+  await db.insert(oauthClientTable).values({
+    ...sharedValues,
+    id: crypto.randomUUID(),
+    clientId,
+    clientSecret: secretHash,
+    disabled: false,
+    enableEndSession: true,
+    createdAt: new Date(now),
+    dpopBoundAccessTokens: false,
+  });
 
   if (staffOnly) {
-    await setClientStaffOnly(db, clientId, true);
+    await setClientStaffOnly(clientId, true);
   }
   if (testSignIn) {
-    await setClientTestSignIn(db, clientId, true);
+    await setClientTestSignIn(clientId, true);
   }
 
-  await logAudit(db, {
+  await logAudit({
     action: AUDIT_ACTIONS.clientCreated,
     actorEmail,
     target: clientId,
@@ -548,7 +531,6 @@ export async function registerClient(
 
 /** PATCH /api/clients and `clients.update`: edit fields, enable/disable, set policy, or rotate. */
 export async function updateClient(
-  db: D1DatabaseLike,
   input: UpdateClientInput,
   actorEmail: string | null,
   meta: RequestMeta,
@@ -567,14 +549,7 @@ export async function updateClient(
     clientCredentialsScopes,
     rotate,
   } = input;
-  const existing = await db
-    .prepare(
-      `SELECT ${CLIENT_COLUMNS}
-       FROM oauthClient
-       WHERE clientId = ?`,
-    )
-    .bind(clientId)
-    .first<OAuthClientRow>();
+  const existing = await findClientRow(clientId);
 
   if (!existing) {
     throw new AdminError(404, `Client not found: ${clientId}`);
@@ -619,30 +594,29 @@ export async function updateClient(
   }
 
   const nextName = name ?? (existing.name?.trim() || existing.clientId);
-  const nextDisabled = disabled !== undefined ? (disabled ? 1 : 0) : existing.disabled ? 1 : 0;
-  const nextSkipConsent =
-    skipConsent !== undefined ? (skipConsent ? 1 : 0) : existing.skipConsent ? 1 : 0;
-  const currentStaffOnly = await isClientStaffOnly(db, clientId);
+  const nextDisabled = disabled ?? Boolean(existing.disabled);
+  const nextSkipConsent = skipConsent ?? Boolean(existing.skipConsent);
+  const currentStaffOnly = await isClientStaffOnly(clientId);
   const nextStaffOnly = applicationType === "service" ? false : (staffOnly ?? currentStaffOnly);
-  const currentTestSignIn = await readClientTestSignIn(db, clientId);
+  const currentTestSignIn = await readClientTestSignIn(clientId);
   const nextTestSignIn = applicationType === "service" ? false : (testSignIn ?? currentTestSignIn);
   if (testSignIn && applicationType === "service") {
     throw new AdminError(400, "Test sign-in is for apps people sign in to, not service clients.");
   }
   const now = Date.now();
-  const fieldValues = [
-    nextDisabled,
-    nextSkipConsent,
-    JSON.stringify(nextRedirectUris),
-    JSON.stringify(nextLogoutUris),
-    JSON.stringify(nextScopes),
-    JSON.stringify(nextM2mScopes),
-    now,
-    clientId,
-  ];
+  const fieldValues = {
+    name: nextName,
+    disabled: nextDisabled,
+    skipConsent: nextSkipConsent,
+    redirectUris: nextRedirectUris,
+    postLogoutRedirectUris: nextLogoutUris,
+    scopes: nextScopes,
+    clientCredentialsScopes: nextM2mScopes,
+    updatedAt: new Date(now),
+  };
 
   const storedScopes = safeParseStringArray(existing.scopes);
-  const ended = await endTokensOnScopeChange(db, clientId, storedScopes, nextScopes);
+  const ended = await endTokensOnScopeChange(clientId, storedScopes, nextScopes);
   const scopeNote = scopeChangeNote(storedScopes, nextScopes, ended);
 
   let newSecret: string | null = null;
@@ -650,16 +624,10 @@ export async function updateClient(
     newSecret = randomToken(32);
     const secretHash = await hashClientSecret(newSecret);
     await db
-      .prepare(
-        `UPDATE oauthClient
-         SET name = ?, clientSecret = ?, disabled = ?, skipConsent = ?,
-             redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
-             clientCredentialsScopes = ?, updatedAt = ?
-         WHERE clientId = ?`,
-      )
-      .bind(nextName, secretHash, ...fieldValues)
-      .run();
-    await logAudit(db, {
+      .update(oauthClientTable)
+      .set({ ...fieldValues, clientSecret: secretHash })
+      .where(eq(oauthClientTable.clientId, clientId));
+    await logAudit({
       action: AUDIT_ACTIONS.clientSecretRotated,
       actorEmail,
       target: clientId,
@@ -668,26 +636,20 @@ export async function updateClient(
     });
   } else {
     await db
-      .prepare(
-        `UPDATE oauthClient
-         SET name = ?, disabled = ?, skipConsent = ?,
-             redirectUris = ?, postLogoutRedirectUris = ?, scopes = ?,
-             clientCredentialsScopes = ?, updatedAt = ?
-         WHERE clientId = ?`,
-      )
-      .bind(nextName, ...fieldValues)
-      .run();
+      .update(oauthClientTable)
+      .set(fieldValues)
+      .where(eq(oauthClientTable.clientId, clientId));
     if (staffOnly !== undefined && applicationType !== "service") {
-      await setClientStaffOnly(db, clientId, nextStaffOnly);
+      await setClientStaffOnly(clientId, nextStaffOnly);
     }
     if (testSignIn !== undefined && applicationType !== "service") {
-      await setClientTestSignIn(db, clientId, nextTestSignIn);
+      await setClientTestSignIn(clientId, nextTestSignIn);
     }
     const policyNotes = [
       staffOnly !== undefined ? `set to ${nextStaffOnly ? "staff only" : "open to all"}` : null,
       testSignIn !== undefined ? `test sign-in ${nextTestSignIn ? "on" : "off"}` : null,
     ].filter((note) => note !== null);
-    await logAudit(db, {
+    await logAudit({
       action:
         disabled !== undefined
           ? nextDisabled
@@ -708,18 +670,11 @@ export async function updateClient(
   return {
     client: serializeClient(
       {
+        ...fieldValues,
         clientId,
-        name: nextName,
-        disabled: nextDisabled,
-        skipConsent: nextSkipConsent,
         applicationType: existing.applicationType,
         grantTypes: existing.grantTypes,
-        redirectUris: JSON.stringify(nextRedirectUris),
-        postLogoutRedirectUris: JSON.stringify(nextLogoutUris),
-        scopes: JSON.stringify(nextScopes),
-        clientCredentialsScopes: JSON.stringify(nextM2mScopes),
         createdAt: existing.createdAt,
-        updatedAt: now,
       },
       nextStaffOnly,
       nextTestSignIn,
@@ -727,21 +682,6 @@ export async function updateClient(
     clientSecret: newSecret,
   };
 }
-
-/**
- * Every table with rows that belong to one OAuth client (src/db/migrations), child rows first and
- * the oauthClient row last, so a failure part-way leaves the client in place to delete again.
- * Access tokens go before refresh tokens: deleting a refresh token cascades to its access tokens
- * and would hide them from the count.
- */
-const CLIENT_ROW_TABLES = [
-  "oauthAccessToken",
-  "oauthRefreshToken",
-  "oauthConsent",
-  "oauthClientResource",
-  "client_policy",
-  "oauthClient",
-] as const;
 
 /** What `deleteClient` removed besides the client itself. */
 export interface DeletedClientRows {
@@ -758,34 +698,45 @@ export interface DeletedClientRows {
  * Returns null when there was no such client.
  */
 export async function deleteClient(
-  db: D1DatabaseLike,
   clientId: string,
   actorEmail: string | null,
   meta: RequestMeta,
   detail: string | ((rows: DeletedClientRows) => string),
 ): Promise<DeletedClientRows | null> {
-  const existing = await db
-    .prepare("SELECT clientId FROM oauthClient WHERE clientId = ?")
-    .bind(clientId)
-    .first<{ clientId: string }>();
+  const existing = await primaryDb()
+    .select({ clientId: oauthClientTable.clientId })
+    .from(oauthClientTable)
+    .where(eq(oauthClientTable.clientId, clientId))
+    .get();
   if (!existing) {
     return null;
   }
-  const removed = new Map<string, number>();
-  for (const table of CLIENT_ROW_TABLES) {
-    // Table names are the constants above, never input.
-    const res = await db
-      .prepare(`DELETE FROM ${table} WHERE clientId = ? RETURNING clientId`)
-      .bind(clientId)
-      .all<{ clientId: string }>();
-    removed.set(table, res.results?.length ?? 0);
-  }
+  // Every table with rows that belong to the client (src/db/migrations), in one batch: all of it
+  // goes, or none. Access tokens go before refresh tokens: deleting a refresh token cascades to its
+  // access tokens and would hide them from the count. The oauthClient row goes last.
+  const [accessTokens, refreshTokens, consents] = await db.batch([
+    db
+      .delete(oauthAccessTokenTable)
+      .where(eq(oauthAccessTokenTable.clientId, clientId))
+      .returning({ id: oauthAccessTokenTable.id }),
+    db
+      .delete(oauthRefreshTokenTable)
+      .where(eq(oauthRefreshTokenTable.clientId, clientId))
+      .returning({ id: oauthRefreshTokenTable.id }),
+    db
+      .delete(oauthConsentTable)
+      .where(eq(oauthConsentTable.clientId, clientId))
+      .returning({ id: oauthConsentTable.id }),
+    db.delete(oauthClientResourceTable).where(eq(oauthClientResourceTable.clientId, clientId)),
+    db.delete(clientPolicy).where(eq(clientPolicy.clientId, clientId)),
+    db.delete(oauthClientTable).where(eq(oauthClientTable.clientId, clientId)),
+  ]);
   const rows: DeletedClientRows = {
-    accessTokens: removed.get("oauthAccessToken") ?? 0,
-    refreshTokens: removed.get("oauthRefreshToken") ?? 0,
-    consents: removed.get("oauthConsent") ?? 0,
+    accessTokens: accessTokens.length,
+    refreshTokens: refreshTokens.length,
+    consents: consents.length,
   };
-  await logAudit(db, {
+  await logAudit({
     action: AUDIT_ACTIONS.clientDeleted,
     actorEmail,
     target: clientId,
@@ -806,7 +757,6 @@ function countOf(n: number, word: string): string {
  * `clientDeleteBlocker` message, and 404s for an unknown id.
  */
 export async function deleteDisabledClient(
-  db: D1DatabaseLike,
   clientId: string,
   actorEmail: string | null,
   meta: RequestMeta,
@@ -815,10 +765,7 @@ export async function deleteDisabledClient(
   if (protectedReason) {
     throw new AdminError(400, protectedReason);
   }
-  const row = await db
-    .prepare(`SELECT ${CLIENT_COLUMNS} FROM oauthClient WHERE clientId = ?`)
-    .bind(clientId)
-    .first<OAuthClientRow>();
+  const row = await findClientRow(clientId);
   if (!row) {
     throw new AdminError(404, `Client not found: ${clientId}`);
   }
@@ -829,7 +776,6 @@ export async function deleteDisabledClient(
   const name = row.name?.trim() || clientId;
   const type = normalizeClientType(row.applicationType, safeParseStringArray(row.grantTypes));
   const removed = await deleteClient(
-    db,
     clientId,
     actorEmail,
     meta,

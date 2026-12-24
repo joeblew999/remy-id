@@ -9,10 +9,14 @@
 // is tested on its own; the plugin only adapts it to Better Auth. Answers: 200 for every genuine
 // notification, including a replay or a type Remy ID doesn't handle (Apple needn't retry those);
 // 400 with the reason when it doesn't verify; 404 when Sign in with Apple isn't set up.
-import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthEndpoint } from "better-auth/api";
+//
+// On Void's `db` (plans/typed-data.md); the person is looked up on the D1 primary, like the replay
+// store: what a notice unlinks, signs out or disables must be what is there now.
+import { accountTable, sessionTable, userTable } from "@auth-schema";
+import { and, count, db, eq, ne } from "void/db";
+import { logger } from "void/log";
 import { isAdminEmail, isAdminError } from "./admin";
-import type { D1DatabaseLike, RemyIdEnv } from "./admin";
+import type { RemyIdEnv } from "./admin";
 import {
   APPLE_PROVIDER_ID,
   d1AppleReplayStore,
@@ -28,19 +32,18 @@ import type {
   AppleReplayStore,
 } from "./apple";
 import { recordRelayForwarding } from "./apple-relay";
-import { extractRequestMeta, logAudit } from "./audit";
+import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
 import { disableUser } from "./identity-lifecycle";
 import type { LifecycleDeps } from "./identity-lifecycle";
-import { setSignerFromContext } from "./security-events";
-import type { SignerAuthContext } from "./security-events";
+import { primaryDb } from "./primary-db";
 
 /** Better Auth path (served at /api/auth/apple/notifications). */
-export const APPLE_NOTIFICATIONS_PATH = "/apple/notifications";
+export { APPLE_NOTIFICATIONS_PATH } from "./apple-notifications-path";
+export { appleNotifications } from "./apple-notifications-plugin";
 export const APPLE_NOTICE_AUDIT_ACTION = "auth.apple_notice";
 
 export interface AppleNoticeDeps {
-  db: D1DatabaseLike;
   env: RemyIdEnv | undefined;
   /** The Services ID and every app's bundle ID (appleAudiences). */
   audiences: ReadonlyArray<string>;
@@ -67,25 +70,28 @@ export type AppleNoticeOutcome =
   | { status: 400; handled: false; reason: AppleNotificationFailure; detail: string };
 
 async function findSubject(
-  db: D1DatabaseLike,
   env: RemyIdEnv | undefined,
   appleSub: string,
 ): Promise<AppleNoticeSubject | null> {
-  const row = await db
-    .prepare(
-      `SELECT u.id AS userId, u.email AS email FROM account a JOIN user u ON u.id = a.userId
-       WHERE a.providerId = ? AND a.accountId = ?`,
+  const primary = primaryDb();
+  const [row] = await primary
+    .select({ userId: userTable.id, email: userTable.email })
+    .from(accountTable)
+    .innerJoin(userTable, eq(userTable.id, accountTable.userId))
+    .where(
+      and(eq(accountTable.providerId, APPLE_PROVIDER_ID), eq(accountTable.accountId, appleSub)),
     )
-    .bind(APPLE_PROVIDER_ID, appleSub)
-    .first<{ userId: string; email: string }>();
+    .limit(1);
   if (!row) {
     return null;
   }
   // Email codes create no account row, so these are other sign-in providers (Google…).
-  const others = await db
-    .prepare("SELECT COUNT(*) AS n FROM account WHERE userId = ? AND providerId != ?")
-    .bind(row.userId, APPLE_PROVIDER_ID)
-    .first<{ n: number }>();
+  const [others] = await primary
+    .select({ n: count() })
+    .from(accountTable)
+    .where(
+      and(eq(accountTable.userId, row.userId), ne(accountTable.providerId, APPLE_PROVIDER_ID)),
+    );
   return {
     userId: row.userId,
     email: row.email,
@@ -102,7 +108,7 @@ export async function handleAppleNotification(
   const verified = await verifyAppleNotification(body, {
     audiences: deps.audiences,
     jwks: deps.jwks,
-    replay: deps.replay ?? d1AppleReplayStore(deps.db),
+    replay: deps.replay ?? d1AppleReplayStore(),
     now: deps.now,
   });
   if (!verified.ok) {
@@ -112,7 +118,7 @@ export async function handleAppleNotification(
     return { status: 400, handled: false, reason: verified.reason, detail: verified.detail };
   }
   const { event } = verified;
-  const subject = await findSubject(deps.db, deps.env, event.sub);
+  const subject = await findSubject(deps.env, event.sub);
   const plan = planAppleNotice(event.type, subject);
   let disableRefused: string | null = null;
   if (subject && (event.type === "email-disabled" || event.type === "email-enabled")) {
@@ -120,7 +126,6 @@ export async function handleAppleNotification(
     // and disconnecting the last other method is refused; src/lib/account-methods.ts).
     try {
       await recordRelayForwarding(
-        deps.db,
         {
           appleSub: event.sub,
           userId: subject.userId,
@@ -130,17 +135,28 @@ export async function handleAppleNotification(
         deps.now,
       );
     } catch (error) {
-      // oxlint-disable-next-line no-console -- the audit entry below still records the notice
-      console.error("remy-id: could not record Apple relay forwarding", error);
+      // The audit entry below still records the notice.
+      logger.error("remy-id: could not record Apple relay forwarding", { error });
     }
   }
-  if (subject && plan.unlink) {
-    await deps.db
-      .prepare("DELETE FROM account WHERE providerId = ? AND accountId = ? AND userId = ?")
-      .bind(APPLE_PROVIDER_ID, event.sub, subject.userId)
-      .run();
-  }
+  const unlink =
+    subject && plan.unlink
+      ? db
+          .delete(accountTable)
+          .where(
+            and(
+              eq(accountTable.providerId, APPLE_PROVIDER_ID),
+              eq(accountTable.accountId, event.sub),
+              eq(accountTable.userId, subject.userId),
+            ),
+          )
+      : null;
+  const signOut =
+    subject && plan.signOut
+      ? db.delete(sessionTable).where(eq(sessionTable.userId, subject.userId))
+      : null;
   if (subject && plan.disableIdentity) {
+    await unlink;
     // Disabling also signs the person out everywhere and tells their apps (account-disabled).
     try {
       await disableUser(deps.lifecycle(), {
@@ -153,12 +169,16 @@ export async function handleAppleNotification(
         throw error;
       }
       disableRefused = error.message;
+      await signOut;
     }
+  } else if (unlink && signOut) {
+    // Both or neither: never unlinked from Apple but still signed in.
+    await db.batch([unlink, signOut]);
+  } else {
+    await unlink;
+    await signOut;
   }
-  if (subject && plan.signOut && (!plan.disableIdentity || disableRefused)) {
-    await deps.db.prepare("DELETE FROM session WHERE userId = ?").bind(subject.userId).run();
-  }
-  await logAudit(deps.db, {
+  await logAudit({
     action: APPLE_NOTICE_AUDIT_ACTION,
     actorEmail: null,
     target: subject?.email ?? `apple:${event.sub}`,
@@ -169,8 +189,6 @@ export async function handleAppleNotification(
 }
 
 export interface AppleNotificationsOptions {
-  /** The Worker's D1 (src/auth.ts's `db`, or the one in the endpoint's env). */
-  db: () => D1DatabaseLike | undefined;
   env: RemyIdEnv | undefined;
   /**
    * Services ID + the bundle IDs of the "add app" registry (src/lib/app-registry.ts), or null when
@@ -180,59 +198,4 @@ export interface AppleNotificationsOptions {
   /** waitUntil: runs the first delivery of app notices after the response. */
   defer: (work: Promise<unknown>) => void;
   jwks?: AppleJwks;
-}
-
-/** The Better Auth plugin that serves POST /api/auth/apple/notifications. */
-export function appleNotifications(options: AppleNotificationsOptions) {
-  return {
-    id: "remy-apple-notifications",
-    endpoints: {
-      appleNotifications: createAuthEndpoint(
-        APPLE_NOTIFICATIONS_PATH,
-        { method: "POST", metadata: { noStore: true } },
-        async (ctx) => {
-          const db = options.db();
-          const audiences = await options.audiences();
-          if (!db || !audiences) {
-            throw new APIError("NOT_FOUND", {
-              message: "Sign in with Apple is not set up on this Remy ID.",
-            });
-          }
-          const meta = extractRequestMeta(ctx.request ?? ctx.headers ?? null);
-          const context: SignerAuthContext = ctx.context;
-          const outcome = await handleAppleNotification(ctx.body, {
-            db,
-            env: options.env,
-            audiences,
-            jwks: options.jwks,
-            meta,
-            lifecycle: () => ({
-              db,
-              env: options.env,
-              signer: () => setSignerFromContext(context),
-              defer: options.defer,
-              meta,
-            }),
-          });
-          if (outcome.status === 400) {
-            // oxlint-disable-next-line no-console -- forged or broken posts: logged, not audited (no audit-log flooding)
-            console.warn("remy-id: refused an Apple notification", outcome.reason, outcome.detail);
-            throw new APIError("BAD_REQUEST", { message: outcome.detail, code: outcome.reason });
-          }
-          return ctx.json(
-            outcome.handled
-              ? { ok: true, type: outcome.type }
-              : { ok: true, ignored: outcome.reason },
-          );
-        },
-      ),
-    },
-    rateLimit: [
-      {
-        pathMatcher: (path: string) => path === APPLE_NOTIFICATIONS_PATH,
-        window: 60,
-        max: 60,
-      },
-    ],
-  } satisfies BetterAuthPlugin;
 }

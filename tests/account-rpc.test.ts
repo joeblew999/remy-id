@@ -1,7 +1,7 @@
 // Self-service `account.*` procedures (src/contract/account.ts) behind /account: each answers for
 // the caller's own session only, refuses a caller without one, checks the Origin of writes like
 // every other router, and is never an MCP tool. Sessions are read and revoked over remy-id's
-// production D1 schema on node:sqlite, so "own sessions only" is checked against real rows.
+// production D1 schema on Void's local D1, so "own sessions only" is checked against real rows.
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
@@ -9,7 +9,7 @@ import type { AccountCaller } from "../src/app/rpc";
 import { ACCOUNT_CONTRACT_KEY } from "../src/contract/account";
 import { contractProcedures, isExposedMcpTool } from "../src/lib/mcp-tools";
 import { asAnonymous, asCaller, asSignedCli } from "./_callers";
-import { d1, freshSqlite } from "./_d1";
+import { exec, rows, setupTestEnv } from "./_env";
 
 const ORIGIN = "http://localhost";
 
@@ -87,31 +87,44 @@ const ME: AccountCaller = {
 
 const DAY = 86_400_000;
 
-function world() {
-  const sqlite = freshSqlite();
+const fx = setupTestEnv({ ADMIN_EMAILS: "admin@remy-id.test" });
+
+const MAC =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const IPHONE =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+async function world() {
+  const db = fx.db;
   const now = Date.now();
-  const user = sqlite.prepare(
-    "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
-  );
-  user.run("u-me", "Me", "me@remy-id.test", now, now);
-  user.run("u-other", "Other", "other@remy-id.test", now, now);
-  const session = sqlite.prepare(
-    `INSERT INTO session (id, token, userId, createdAt, updatedAt, expiresAt, userAgent, ipAddress,
-       city, region, country, network) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  const mac =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-  const iphone =
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+  const user = (id: string, name: string, email: string) =>
+    exec(
+      db,
+      "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
+      id,
+      name,
+      email,
+      now,
+      now,
+    );
+  await user("u-me", "Me", "me@remy-id.test");
+  await user("u-other", "Other", "other@remy-id.test");
+  const session = (...values: Array<string | number | null>) =>
+    exec(
+      db,
+      `INSERT INTO session (id, token, userId, createdAt, updatedAt, expiresAt, userAgent, ipAddress,
+         city, region, country, network) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...values,
+    );
   // This laptop, started in local dev: no place.
-  session.run(
+  await session(
     "s-laptop",
     "t1",
     "u-me",
     now - DAY,
     now - 60_000,
     now + DAY,
-    mac,
+    MAC,
     "::1",
     null,
     null,
@@ -119,14 +132,14 @@ function world() {
     null,
   );
   // A phone, signed in through Cloudflare in Bangkok, last active an hour ago.
-  session.run(
+  await session(
     "s-phone",
     "t2",
     "u-me",
     now - 3 * DAY,
     now - 3_600_000,
     now + DAY,
-    iphone,
+    IPHONE,
     "203.0.113.7",
     "Bangkok",
     "Bangkok",
@@ -134,14 +147,14 @@ function world() {
     "AIS Fibre",
   );
   // Expired: not listed.
-  session.run(
+  await session(
     "s-old",
     "t3",
     "u-me",
     now - 40 * DAY,
     now - 31 * DAY,
     now - DAY,
-    mac,
+    MAC,
     null,
     null,
     null,
@@ -149,40 +162,37 @@ function world() {
     null,
   );
   // Someone else's session: never listed, never revocable by me.
-  session.run(
+  await session(
     "s-theirs",
     "t4",
     "u-other",
     now,
     now,
     now + DAY,
-    mac,
+    MAC,
     null,
     "Paris",
     "Île-de-France",
     "FR",
     "Orange",
   );
-  const env = { DB: d1(sqlite), ADMIN_EMAILS: "admin@remy-id.test" };
+  const env = fx.env;
   const context = (caller: AccountCaller, request?: Request) => asCaller(caller, env, request);
-  const ids = () =>
-    sqlite
-      .prepare("SELECT id FROM session ORDER BY id")
-      .all()
-      .map((r) => (typeof r === "object" && r !== null && "id" in r ? String(r.id) : ""));
-  const names = () =>
+  const ids = async () =>
+    (await rows(db, "SELECT id FROM session ORDER BY id")).map((r) => String(r.id));
+  const names = async () =>
     Object.fromEntries(
-      sqlite
-        .prepare('SELECT id, name FROM "user" ORDER BY id')
-        .all()
-        .map((r) => [String(r.id), String(r.name)]),
+      (await rows(db, 'SELECT id, name FROM "user" ORDER BY id')).map((r) => [
+        String(r.id),
+        String(r.name),
+      ]),
     );
-  const savedLocales = () =>
+  const savedLocales = async () =>
     Object.fromEntries(
-      sqlite
-        .prepare('SELECT id, locale FROM "user" ORDER BY id')
-        .all()
-        .map((r) => [String(r.id), r.locale === null ? null : String(r.locale)]),
+      (await rows(db, 'SELECT id, locale FROM "user" ORDER BY id')).map((r) => [
+        String(r.id),
+        r.locale === null ? null : String(r.locale),
+      ]),
     );
   return { context, ids, names, savedLocales };
 }
@@ -218,7 +228,7 @@ describe("account procedures are self-service", () => {
   });
 
   it("refuse writes from a foreign Origin", async () => {
-    const { context } = world();
+    const { context } = await world();
     for (const path of ACCOUNT_PATHS) {
       const request = new Request(`${ORIGIN}/api/rpc/${path.replaceAll(".", "/")}`, {
         method: "POST",
@@ -239,49 +249,49 @@ describe("account procedures are self-service", () => {
 
 describe("account.profile.update changes the caller's own name only", () => {
   it("saves the trimmed name on my row, never anyone else's", async () => {
-    const { context, names } = world();
+    const { context, names } = await world();
     await expect(
       call(procedure("account.profile.update"), { name: "  Somchai  " }, { context: context(ME) }),
     ).resolves.toEqual({ ok: true, name: "Somchai" });
-    expect(names()).toEqual({ "u-me": "Somchai", "u-other": "Other" });
+    expect(await names()).toEqual({ "u-me": "Somchai", "u-other": "Other" });
   });
 
   it("refuses an empty or too long name", async () => {
-    const { context, names } = world();
+    const { context, names } = await world();
     for (const name of ["   ", "x".repeat(101)]) {
       await expect(
         call(procedure("account.profile.update"), { name }, { context: context(ME) }),
         JSON.stringify(name),
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
-    expect(names()["u-me"]).toBe("Me");
+    expect((await names())["u-me"]).toBe("Me");
   });
 });
 
 describe("account.setLocale saves the caller's own language only (plans/languages.md)", () => {
   it("saves one of Remy ID's languages on my row, never anyone else's", async () => {
-    const { context, savedLocales } = world();
+    const { context, savedLocales } = await world();
     await expect(
       call(procedure("account.setLocale"), { locale: "zh-TW" }, { context: context(ME) }),
     ).resolves.toEqual({ ok: true, locale: "zh-TW" });
-    expect(savedLocales()).toEqual({ "u-me": "zh-TW", "u-other": null });
+    expect(await savedLocales()).toEqual({ "u-me": "zh-TW", "u-other": null });
   });
 
   it("refuses a language Remy ID does not have", async () => {
-    const { context, savedLocales } = world();
+    const { context, savedLocales } = await world();
     for (const locale of ["he", "TH", "", "en-US"]) {
       await expect(
         call(procedure("account.setLocale"), { locale }, { context: context(ME) }),
         locale,
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
-    expect(savedLocales()["u-me"]).toBeNull();
+    expect((await savedLocales())["u-me"]).toBeNull();
   });
 });
 
 describe("account.sessions acts on the caller's own sessions only", () => {
   it("lists my unexpired sessions, this device first, with device and place in words", async () => {
-    const { context } = world();
+    const { context } = await world();
     const { sessions } = await call(
       procedure("account.sessions.list"),
       {},
@@ -310,26 +320,26 @@ describe("account.sessions acts on the caller's own sessions only", () => {
   });
 
   it("revokes one of my other devices, but not this one and never someone else's", async () => {
-    const { context, ids } = world();
+    const { context, ids } = await world();
     const revoke = (sessionId: string) =>
       call(procedure("account.sessions.revoke"), { sessionId }, { context: context(ME) });
     await expect(revoke("s-theirs")).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(revoke("s-laptop")).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(revoke("s-phone")).resolves.toEqual({ ok: true, sessionId: "s-phone" });
     await expect(revoke("s-phone")).rejects.toMatchObject({ code: "NOT_FOUND" });
-    expect(ids()).toEqual(["s-laptop", "s-old", "s-theirs"]);
+    expect(await ids()).toEqual(["s-laptop", "s-old", "s-theirs"]);
   });
 
   it("signs out my other devices and keeps this one (and everyone else's)", async () => {
-    const { context, ids } = world();
+    const { context, ids } = await world();
     await expect(
       call(procedure("account.sessions.revokeOthers"), {}, { context: context(ME) }),
     ).resolves.toEqual({ ok: true, revoked: 2 });
-    expect(ids()).toEqual(["s-laptop", "s-theirs"]);
+    expect(await ids()).toEqual(["s-laptop", "s-theirs"]);
   });
 
   it("says who is calling: the session's user and scopes, or signed out with the caller's scopes", async () => {
-    const { context } = world();
+    const { context } = await world();
     await expect(call(procedure("account.me"), {}, { context: context(ME) })).resolves.toEqual({
       signedIn: true,
       user: { id: "u-me", email: "me@remy-id.test", name: "Me", emailVerified: true },

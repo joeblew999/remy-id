@@ -16,6 +16,7 @@ import {
 import type { AppleSettings } from "../src/lib/apple";
 import { createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";
+import { textOfBase64Url } from "./_bytes";
 
 const BASE = "http://localhost:5198";
 const CALLBACK = `${BASE}/api/auth/callback/apple`;
@@ -29,9 +30,7 @@ const Segment = z.record(z.string(), z.json());
 const realFetch = globalThis.fetch;
 
 function claimsOf(jwt: string) {
-  return Segment.parse(
-    JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8")),
-  );
+  return Segment.parse(JSON.parse(textOfBase64Url(jwt.split(".")[1] ?? "")));
 }
 
 beforeEach(() => {

@@ -4,7 +4,10 @@
 // with `requires(scope)` (src/contract/access.ts, scopes in src/lib/scopes.ts); procedures whose scope
 // may ride on an MCP token also name their tool there, and the tool's hints come from the scope.
 // Names and labels come from src/lib/admin-catalog.ts.
+import { jwksTable, oauthClientTable, userTable } from "@auth-schema";
 import { oc } from "@orpc/contract";
+import { auditLog } from "@schema";
+import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
 import {
   AUDIT_CATEGORIES,
@@ -107,26 +110,50 @@ export const UpdateClientInputSchema = z.object({
   eventsUri: z.string().max(2000).optional(),
 });
 
-export const ClientSchema = z.object({
-  clientId: z.string(),
+/**
+ * An `oauthClient` row (from the table, plans/typed-data.md; never its secret) as Remy ID shows it:
+ * JSON lists decoded, times in milliseconds, a name and flags always filled in. Plus its policy,
+ * launch URL and events URL. Picked in the order GET /api/clients has always answered (the REST face).
+ */
+export const ClientSchema = createSelectSchema(oauthClientTable, {
   name: z.string(),
   applicationType: ClientTypeSchema,
   disabled: z.boolean(),
   skipConsent: z.boolean(),
-  staffOnly: z.boolean(),
-  /** Test identities may sign in to it on a production Remy ID (N2; false for service clients). */
-  testSignIn: z.boolean(),
   redirectUris: z.array(z.string()),
   postLogoutRedirectUris: z.array(z.string()),
   scopes: z.array(z.string()),
   clientCredentialsScopes: z.array(z.string()),
   grantTypes: z.array(z.string()),
-  launchUrl: z.string().nullable(),
   createdAt: z.number().nullable(),
   updatedAt: z.number().nullable(),
-  /** Where Remy ID pushes notices about the app's people (null: none); set by clients.list/update. */
-  eventsUri: z.string().nullable().optional(),
-});
+})
+  .extend({
+    staffOnly: z.boolean(),
+    /** Test identities may sign in to it on a production Remy ID (N2; false for service clients). */
+    testSignIn: z.boolean(),
+    launchUrl: z.string().nullable(),
+    /** Where Remy ID pushes notices about the app's people (null: none); set by clients.list/update. */
+    eventsUri: z.string().nullable().optional(),
+  })
+  .pick({
+    clientId: true,
+    name: true,
+    applicationType: true,
+    disabled: true,
+    skipConsent: true,
+    staffOnly: true,
+    testSignIn: true,
+    redirectUris: true,
+    postLogoutRedirectUris: true,
+    scopes: true,
+    clientCredentialsScopes: true,
+    grantTypes: true,
+    launchUrl: true,
+    createdAt: true,
+    updatedAt: true,
+    eventsUri: true,
+  });
 
 export const ClientListSchema = z.object({ clients: z.array(ClientSchema) });
 
@@ -170,29 +197,44 @@ export const UserListInputSchema = z.object({
   limit: LimitSchema,
 });
 
-export const AdminUserSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  email: z.string(),
-  emailVerified: z.boolean(),
-  /** Email is in ADMIN_EMAILS (labelled "Staff", see USER_ROLE_LABEL). */
-  isAdmin: z.boolean(),
-  activeSessions: z.number(),
-  /** Unexpired OAuth access + refresh tokens held by apps for this user (revoked with sessions). */
-  appTokens: z.number(),
-  lastSessionAt: z.number().nullable(),
-  /** Where the most recently active session started, e.g. "Bangkok, Thailand · AIS Fibre" (src/lib/place.ts). */
-  lastSessionPlace: z.string().nullable(),
-  createdAt: z.number(),
-  /**
-   * A test identity: a `.test` address that isn't staff, which signs in with the published test code
-   * on a production Remy ID, only to apps with test sign-in on (N2); set by users.list.
-   */
-  testIdentity: z.boolean().optional(),
-  /** Disabled everywhere (users.disable; plans/identity-lifecycle.md); set by users.list. */
-  disabled: z.boolean().optional(),
-  disabledAt: z.number().nullable().optional(),
-});
+/**
+ * A `user` row (from the table, plans/typed-data.md), creation time in milliseconds, plus its staff
+ * flag, sessions, app tokens and state. Picked in the order GET /api/users has always answered.
+ */
+export const AdminUserSchema = createSelectSchema(userTable, { createdAt: z.number() })
+  .extend({
+    /** Email is in ADMIN_EMAILS (labelled "Staff", see USER_ROLE_LABEL). */
+    isAdmin: z.boolean(),
+    activeSessions: z.number(),
+    /** Unexpired OAuth access + refresh tokens held by apps for this user (revoked with sessions). */
+    appTokens: z.number(),
+    lastSessionAt: z.number().nullable(),
+    /** Where the most recently active session started, e.g. "Bangkok, Thailand · AIS Fibre" (src/lib/place.ts). */
+    lastSessionPlace: z.string().nullable(),
+    /**
+     * A test identity: a `.test` address that isn't staff, which signs in with the published test code
+     * on a production Remy ID, only to apps with test sign-in on (N2); set by users.list.
+     */
+    testIdentity: z.boolean().optional(),
+    /** Disabled everywhere (users.disable; plans/identity-lifecycle.md); set by users.list. */
+    disabled: z.boolean().optional(),
+    disabledAt: z.number().nullable().optional(),
+  })
+  .pick({
+    id: true,
+    name: true,
+    email: true,
+    emailVerified: true,
+    isAdmin: true,
+    activeSessions: true,
+    appTokens: true,
+    lastSessionAt: true,
+    lastSessionPlace: true,
+    createdAt: true,
+    testIdentity: true,
+    disabled: true,
+    disabledAt: true,
+  });
 
 export const UserListSchema = z.object({
   users: z.array(AdminUserSchema),
@@ -233,19 +275,20 @@ export const AuditListInputSchema = z.object({
   limit: LimitSchema,
 });
 
-export const AuditEventSchema = z.object({
-  id: z.string(),
-  action: z.string(),
-  actorEmail: z.string().nullable(),
-  target: z.string().nullable(),
-  detail: z.string().nullable(),
-  ip: z.string().nullable(),
-  country: z.string().nullable(),
-  userAgent: z.string().nullable(),
-  createdAt: z.number(),
-  category: AuditCategorySchema,
-  outcome: AuditOutcomeSchema,
-});
+/** A row of the audit log (from the table, plans/typed-data.md), plus its derived category and outcome. */
+export const AuditEventSchema = createSelectSchema(auditLog)
+  .pick({
+    id: true,
+    action: true,
+    actorEmail: true,
+    target: true,
+    detail: true,
+    ip: true,
+    country: true,
+    userAgent: true,
+    createdAt: true,
+  })
+  .extend({ category: AuditCategorySchema, outcome: AuditOutcomeSchema });
 
 export const AuditSummarySchema = z.object({
   total: z.number(),
@@ -283,17 +326,20 @@ export const AuditPruneResultSchema = z.object({ deleted: z.number(), days: z.nu
 
 export const KeyStatusSchema = z.enum(KEY_STATUSES);
 
-export const SigningKeySchema = z.object({
-  id: z.string(),
+/** A `jwks` row's metadata (from the table, plans/typed-data.md; never the key), times in milliseconds. */
+export const SigningKeySchema = createSelectSchema(jwksTable, {
+  /** Never null: a row without one is EdDSA, Better Auth's default. */
   alg: z.string(),
-  crv: z.string().nullable(),
   createdAt: z.number(),
   expiresAt: z.number().nullable(),
-  /** active = no expiry scheduled, retiring = expires in the future, expired = past expiresAt. */
-  status: KeyStatusSchema,
-  /** The key new tokens are signed with: the newest unexpired key, even while it is retiring. */
-  signing: z.boolean(),
-});
+})
+  .pick({ id: true, alg: true, crv: true, createdAt: true, expiresAt: true })
+  .extend({
+    /** active = no expiry scheduled, retiring = expires in the future, expired = past expiresAt. */
+    status: KeyStatusSchema,
+    /** The key new tokens are signed with: the newest unexpired key, even while it is retiring. */
+    signing: z.boolean(),
+  });
 
 export const KeyListSchema = z.object({ keys: z.array(SigningKeySchema) });
 export const RetireKeyInputSchema = z.object({ keyId: z.string().min(1) });

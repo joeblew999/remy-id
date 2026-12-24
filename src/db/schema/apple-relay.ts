@@ -21,3 +21,13 @@ export const appleRelayOff = sqliteTable(
   },
   (t) => [index("apple_relay_off_user_idx").on(t.userId)],
 );
+
+/**
+ * Apple server-to-server notices already handled, by their `jti` (src/lib/apple.ts replay store).
+ * Ids older than the notices' max age (plus a day) are pruned as new ones arrive.
+ */
+export const appleNotice = sqliteTable("apple_notice", {
+  jti: text("jti").primaryKey(),
+  issuedAt: integer("issuedAt").notNull(),
+  receivedAt: integer("receivedAt").notNull(),
+});

@@ -15,8 +15,12 @@
 // Not in security_event_delivery on purpose: that table's rows are listed beside the notices and
 // sent to apps' events URLs; these hold a provider token and are sent to Apple with a client
 // secret minted per client id.
+//
+// Queries run on Void's `db` (plans/typed-data.md): `providerRevocation` in @schema. A claim is one
+// UPDATE … RETURNING, so it always runs on the primary.
+import { providerRevocation } from "@schema";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
-import type { D1DatabaseLike } from "./admin";
+import { asc, db, eq, inArray, lte } from "void/db";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { appleClientSecret, readAppleSettings, revokeAppleToken } from "./apple";
 import type { AppleFetch, AppleSettings, AppleTokenTypeHint } from "./apple";
@@ -64,46 +68,39 @@ function authSecret(env: unknown): string {
  * RETRY_DELAYS_MS[0]). Called by the delete path before the purge.
  */
 export async function queueProviderRevocation(
-  db: D1DatabaseLike,
   env: unknown,
   input: QueuedRevocation,
   now = Date.now(),
 ): Promise<void> {
   const token = await symmetricEncrypt({ key: authSecret(env), data: input.token });
-  await db
-    .prepare(
-      `INSERT INTO provider_revocation
-         (id, provider, clientId, token, tokenTypeHint, userId, email, attempts, lastError,
-          createdAt, lastAttemptAt, nextAttemptAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-    )
-    .bind(
-      crypto.randomUUID(),
-      input.provider,
-      input.clientId,
-      token,
-      input.tokenTypeHint,
-      input.userId,
-      input.email,
-      clip(input.error),
-      now,
-      now,
-      nextAttemptAt(now, 1, now) ?? now,
-    )
-    .run();
+  await db.insert(providerRevocation).values({
+    id: crypto.randomUUID(),
+    provider: input.provider,
+    clientId: input.clientId,
+    token,
+    tokenTypeHint: input.tokenTypeHint,
+    userId: input.userId,
+    email: input.email,
+    attempts: 1,
+    lastError: clip(input.error),
+    createdAt: now,
+    lastAttemptAt: now,
+    nextAttemptAt: nextAttemptAt(now, 1, now) ?? now,
+  });
 }
 
-interface RevocationRow {
-  id: string;
-  provider: string;
-  clientId: string;
-  token: string;
-  tokenTypeHint: string;
-  userId: string;
-  email: string | null;
-  attempts: number;
-  createdAt: number;
-}
+type RevocationRow = Pick<
+  typeof providerRevocation.$inferSelect,
+  | "id"
+  | "provider"
+  | "clientId"
+  | "token"
+  | "tokenTypeHint"
+  | "userId"
+  | "email"
+  | "attempts"
+  | "createdAt"
+>;
 
 export interface RevocationRun {
   attempted: number;
@@ -121,17 +118,28 @@ export interface RetryRevocationsOptions {
 }
 
 /** Claims due rows (a lease, so two senders never send one twice), oldest first. */
-async function claimDue(db: D1DatabaseLike, now: number, limit: number) {
-  const res = await db
-    .prepare(
-      `UPDATE provider_revocation SET nextAttemptAt = ?
-       WHERE id IN (SELECT id FROM provider_revocation WHERE nextAttemptAt <= ?
-                    ORDER BY nextAttemptAt LIMIT ?)
-       RETURNING id, provider, clientId, token, tokenTypeHint, userId, email, attempts, createdAt`,
-    )
-    .bind(now + DELIVERY_LEASE_MS, now, limit)
-    .all<RevocationRow>();
-  return res.results ?? [];
+function claimDue(now: number, limit: number): Promise<Array<RevocationRow>> {
+  const oldestDue = db
+    .select({ id: providerRevocation.id })
+    .from(providerRevocation)
+    .where(lte(providerRevocation.nextAttemptAt, now))
+    .orderBy(asc(providerRevocation.nextAttemptAt))
+    .limit(limit);
+  return db
+    .update(providerRevocation)
+    .set({ nextAttemptAt: now + DELIVERY_LEASE_MS })
+    .where(inArray(providerRevocation.id, oldestDue))
+    .returning({
+      id: providerRevocation.id,
+      provider: providerRevocation.provider,
+      clientId: providerRevocation.clientId,
+      token: providerRevocation.token,
+      tokenTypeHint: providerRevocation.tokenTypeHint,
+      userId: providerRevocation.userId,
+      email: providerRevocation.email,
+      attempts: providerRevocation.attempts,
+      createdAt: providerRevocation.createdAt,
+    });
 }
 
 async function sendOnce(
@@ -171,13 +179,12 @@ async function sendOnce(
  * the deletion.
  */
 export async function retryProviderRevocations(
-  db: D1DatabaseLike,
   env: unknown,
   options: RetryRevocationsOptions = {},
 ): Promise<RevocationRun> {
   const now = options.now ?? Date.now();
   const run: RevocationRun = { attempted: 0, revoked: 0, retrying: 0, failed: 0 };
-  const claimed = await claimDue(db, now, options.limit ?? PROVIDER_REVOCATION_BATCH);
+  const claimed = await claimDue(now, options.limit ?? PROVIDER_REVOCATION_BATCH);
   for (const row of claimed) {
     run.attempted++;
     const error = await sendOnce(row, env, options, now);
@@ -186,8 +193,8 @@ export async function retryProviderRevocations(
     const who = row.email ?? row.userId;
     if (error === null) {
       run.revoked++;
-      await db.prepare("DELETE FROM provider_revocation WHERE id = ?").bind(row.id).run();
-      await logAudit(db, {
+      await db.delete(providerRevocation).where(eq(providerRevocation.id, row.id));
+      await logAudit({
         action: PROVIDER_REVOCATION_ACTIONS.revoked,
         actorEmail: null,
         target: row.clientId,
@@ -199,16 +206,14 @@ export async function retryProviderRevocations(
     if (next !== null) {
       run.retrying++;
       await db
-        .prepare(
-          "UPDATE provider_revocation SET attempts = ?, lastError = ?, lastAttemptAt = ?, nextAttemptAt = ? WHERE id = ?",
-        )
-        .bind(attempts, error, now, next, row.id)
-        .run();
+        .update(providerRevocation)
+        .set({ attempts, lastError: error, lastAttemptAt: now, nextAttemptAt: next })
+        .where(eq(providerRevocation.id, row.id));
       continue;
     }
     run.failed++;
-    await db.prepare("DELETE FROM provider_revocation WHERE id = ?").bind(row.id).run();
-    await logAudit(db, {
+    await db.delete(providerRevocation).where(eq(providerRevocation.id, row.id));
+    await logAudit({
       action: PROVIDER_REVOCATION_ACTIONS.failed,
       actorEmail: null,
       target: row.clientId,
@@ -219,41 +224,41 @@ export async function retryProviderRevocations(
   return run;
 }
 
-/** What staff see of a queued revoke (never the token). */
-export interface ProviderRevocationView {
-  id: string;
-  provider: string;
-  providerLabel: string;
-  clientId: string;
-  userId: string;
-  email: string | null;
-  attempts: number;
-  lastError: string | null;
-  createdAt: number;
-  lastAttemptAt: number | null;
-  nextAttemptAt: number;
-}
+/** What staff see of a queued revoke: its row without the token, and the provider's label. */
+export type ProviderRevocationView = Pick<
+  typeof providerRevocation.$inferSelect,
+  | "id"
+  | "provider"
+  | "clientId"
+  | "userId"
+  | "email"
+  | "attempts"
+  | "lastError"
+  | "createdAt"
+  | "lastAttemptAt"
+  | "nextAttemptAt"
+> & { providerLabel: string };
 
 /** Queued revokes, oldest first (for `audit notices`). */
-export async function listProviderRevocations(
-  db: D1DatabaseLike,
-  limit = 50,
-): Promise<Array<ProviderRevocationView>> {
-  try {
-    const res = await db
-      .prepare(
-        `SELECT id, provider, clientId, userId, email, attempts, lastError, createdAt,
-                lastAttemptAt, nextAttemptAt
-         FROM provider_revocation ORDER BY createdAt LIMIT ?`,
-      )
-      .bind(limit)
-      .all<Omit<ProviderRevocationView, "providerLabel">>();
-    return (res.results ?? []).map((row) => ({
-      ...row,
-      providerLabel: PROVIDER_LABEL[row.provider] ?? row.provider,
-    }));
-  } catch {
-    // Before the migration that adds the table.
-    return [];
-  }
+export async function listProviderRevocations(limit = 50): Promise<Array<ProviderRevocationView>> {
+  const rows = await db
+    .select({
+      id: providerRevocation.id,
+      provider: providerRevocation.provider,
+      clientId: providerRevocation.clientId,
+      userId: providerRevocation.userId,
+      email: providerRevocation.email,
+      attempts: providerRevocation.attempts,
+      lastError: providerRevocation.lastError,
+      createdAt: providerRevocation.createdAt,
+      lastAttemptAt: providerRevocation.lastAttemptAt,
+      nextAttemptAt: providerRevocation.nextAttemptAt,
+    })
+    .from(providerRevocation)
+    .orderBy(asc(providerRevocation.createdAt))
+    .limit(limit);
+  return rows.map((row) => ({
+    ...row,
+    providerLabel: PROVIDER_LABEL[row.provider] ?? row.provider,
+  }));
 }

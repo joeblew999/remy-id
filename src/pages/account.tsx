@@ -7,7 +7,7 @@ import { ConfirmAction } from "../components/ConfirmAction";
 import { LanguagePicker } from "../components/LanguagePicker";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
 import { Card } from "../components/ui/card";
-import { DISPLAY_NAME_MAX } from "../contract/account";
+import { DISPLAY_NAME_MAX } from "../lib/sign-in-method-types";
 import type {
   AccountSession,
   Grant,

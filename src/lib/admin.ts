@@ -1,34 +1,8 @@
 import { REMY_ID_MCP_CLIENT_ID, REMY_ID_MCP_REDIRECT_URIS } from "./setup-spec";
 
-/** One column value as D1 returns it (SQLite NULL, INTEGER/REAL, TEXT or BLOB). */
-export type D1Value = null | number | string | ArrayBuffer;
-
-/** A row before it is read as a named row type; callers pass theirs to `first<Row>()` / `all<Row>()`. */
-export type D1Row = Record<string, D1Value>;
-
-export interface D1PreparedResult<T = D1Row> {
-  results?: Array<T>;
-}
-
-/**
- * The slice of Cloudflare's D1Database remy-id uses; the real binding and the node:sqlite test
- * adapter both satisfy it. `run()` resolves to D1's result object, which remy-id never reads.
- */
-export interface D1DatabaseLike {
-  prepare(query: string): {
-    bind(...values: Array<unknown>): {
-      first<T = D1Row>(): Promise<T | null>;
-      all<T = D1Row>(): Promise<D1PreparedResult<T>>;
-      run(): Promise<object>;
-    };
-    all<T = D1Row>(): Promise<D1PreparedResult<T>>;
-  };
-}
-
 export interface RemyIdEnv {
   ADMIN_EMAILS?: string;
   BETTER_AUTH_SECRET?: string;
-  DB?: D1DatabaseLike;
 }
 
 export async function readAdminEmails(fallbackEnv?: RemyIdEnv): Promise<Array<string>> {
@@ -316,13 +290,4 @@ export function adminErrorResponse(error: unknown): Response {
     return Response.json({ error: error.message }, { status: error.adminStatus });
   }
   throw error;
-}
-
-/** Throws the shared 500 when the D1 binding is missing; returns the binding otherwise. */
-export function requireDb(env: { DB?: D1DatabaseLike } | undefined): D1DatabaseLike {
-  const db = env?.DB;
-  if (!db) {
-    throw new AdminError(500, ADMIN_MESSAGES.dbUnavailable);
-  }
-  return db;
 }

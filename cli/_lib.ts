@@ -43,6 +43,9 @@ export function stop(message: string): never {
   }
   writeHuman(`\n${message}\n`);
   process.exit(1);
+  // Unreachable under Bun; there for programs that also load the Worker's types (tests), whose
+  // `process.exit` doesn't return `never`.
+  throw new CliStop(message);
 }
 
 export function say(message: string): void {

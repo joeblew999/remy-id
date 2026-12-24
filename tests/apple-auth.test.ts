@@ -2,27 +2,14 @@
 // the web sign-in (Better Auth redeems Apple's code with a client secret minted from the key),
 // revoking at Apple when the identity is deleted, and the notifications route under /api/auth.
 // Better Auth's own Apple calls use the global fetch, so it is pointed at the fake for each test.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { APPLE_AUTHORIZE_URL, resetAppleCachesForTests } from "../src/lib/apple";
 import { addApp } from "../src/lib/app-registry";
-import {
-  deleteOwnIdentity,
-  isUserDisabled,
-  resetIdentityTablesForTests,
-} from "../src/lib/identity-lifecycle";
-import { resetSecurityEventTablesForTests } from "../src/lib/security-events";
-import { BASE, Browser, authWorld, location } from "./auth-harness";
+import { deleteOwnIdentity, isUserDisabled } from "../src/lib/identity-lifecycle";
+import { row, setupTestEnv } from "./_env";
+import { BASE, Browser, Mailbox, authWorld, location } from "./auth-harness";
 import { createFakeApple } from "./_fake-apple";
-
-const mail = vi.hoisted(() => ({ sent: new Array<{ to: string; text: string }>() }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
 
 const ADMIN = "admin@remy-id.test";
 const SERVICES_ID = "net.example.remy-id";
@@ -33,16 +20,27 @@ const META = { ip: null, country: null, userAgent: null };
 const CALLBACK = `${BASE}/api/auth/callback/apple`;
 
 const SegmentSchema = z.record(z.string(), z.json());
+// Buffer is `any` in the tests' type program (@cloudflare/workers-types comes in with void/db and
+// void/email/testing and declares it so), so the payload is decoded with atob.
+const fromBase64Url = (text: string) =>
+  new TextDecoder().decode(
+    Uint8Array.from(
+      atob(text.replaceAll("-", "+").replaceAll("_", "/")),
+      (c) => c.codePointAt(0) ?? 0,
+    ),
+  );
 const claimsOf = (jwt: string) =>
-  SegmentSchema.parse(JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString()));
+  SegmentSchema.parse(JSON.parse(fromBase64Url(jwt.split(".")[1] ?? "")));
 const UrlBodySchema = z.object({ url: z.string() });
+
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
 
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
   resetAppleCachesForTests();
-  resetSecurityEventTablesForTests();
-  resetIdentityTablesForTests();
 });
 
 afterEach(() => {
@@ -55,6 +53,7 @@ async function appleWorld(options: { apple?: boolean } = {}) {
   globalThis.fetch = Object.assign(fake.asGlobalFetch(), { preconnect: realFetch.preconnect });
   const s = fake.settings();
   const w = await authWorld(
+    fx,
     ADMIN,
     options.apple === false
       ? {}
@@ -68,7 +67,6 @@ async function appleWorld(options: { apple?: boolean } = {}) {
   // The bundle ID Apple may name as `aud` comes from the "add app" registry.
   await addApp(
     {
-      db: w.db,
       env: w.env,
       actorEmail: ADMIN,
       meta: META,
@@ -113,8 +111,17 @@ async function signInWithApple(t: Awaited<ReturnType<typeof appleWorld>>) {
   return { authorize, done };
 }
 
-function userIdOf(t: Awaited<ReturnType<typeof appleWorld>>, email: string): string {
-  return String(t.w.sqlite.prepare("SELECT id FROM user WHERE email = ?").get(email)?.id ?? "");
+async function userIdOf(t: Awaited<ReturnType<typeof appleWorld>>, email: string) {
+  return String(
+    (await row<{ id: string }>(t.w.db, "SELECT id FROM user WHERE email = ?", email))?.id ?? "",
+  );
+}
+
+/** How many sign-in links (account rows) the identity has. */
+async function linksOf(t: Awaited<ReturnType<typeof appleWorld>>, userId: string) {
+  return (
+    await row<{ n: number }>(t.w.db, "SELECT COUNT(*) AS n FROM account WHERE userId = ?", userId)
+  )?.n;
 }
 
 describe("Sign in with Apple through src/auth.ts", () => {
@@ -135,11 +142,12 @@ describe("Sign in with Apple through src/auth.ts", () => {
       sub: SERVICES_ID,
       aud: "https://appleid.apple.com",
     });
-    const row = t.w.sqlite
-      .prepare("SELECT accountId, refreshToken FROM account WHERE providerId = 'apple'")
-      .get();
-    expect(row?.accountId).toBe(APPLE_SUB);
-    expect(t.fake.tokens.get(String(row?.refreshToken))?.kind).toBe("refresh_token");
+    const account = await row<{ accountId: string; refreshToken: string | null }>(
+      t.w.db,
+      "SELECT accountId, refreshToken FROM account WHERE providerId = 'apple'",
+    );
+    expect(account?.accountId).toBe(APPLE_SUB);
+    expect(t.fake.tokens.get(String(account?.refreshToken))?.kind).toBe("refresh_token");
   });
 
   it("a day later the same instance still sends Apple a live client secret (Void reuses instances)", async () => {
@@ -166,15 +174,19 @@ describe("Sign in with Apple through src/auth.ts", () => {
   it("deleting the Remy ID revokes the Apple refresh token first (Apple requires it)", async () => {
     const t = await appleWorld();
     await signInWithApple(t);
-    const userId = userIdOf(t, RELAY);
+    const userId = await userIdOf(t, RELAY);
     const refresh = String(
-      t.w.sqlite.prepare("SELECT refreshToken FROM account WHERE userId = ?").get(userId)
-        ?.refreshToken,
+      (
+        await row<{ refreshToken: string | null }>(
+          t.w.db,
+          "SELECT refreshToken FROM account WHERE userId = ?",
+          userId,
+        )
+      )?.refreshToken,
     );
 
     const result = await deleteOwnIdentity(
       {
-        db: t.w.db,
         env: t.w.env,
         signer: () => Promise.reject(new Error("no app knows this person")),
         defer: () => undefined,
@@ -187,15 +199,15 @@ describe("Sign in with Apple through src/auth.ts", () => {
       { provider: "apple", label: "Apple", ok: true, error: null },
     ]);
     expect(t.fake.tokens.get(refresh)?.revoked).toBe(true);
-    expect(userIdOf(t, RELAY)).toBe("");
+    expect(await userIdOf(t, RELAY)).toBe("");
   });
 
   it("POST /api/auth/apple/notifications: Apple's consent-revoked unlinks; a forged one is a 400", async () => {
     const t = await appleWorld();
     await signInWithApple(t);
-    const userId = userIdOf(t, RELAY);
+    const userId = await userIdOf(t, RELAY);
     const post = (body: string) =>
-      t.w.auth.handler(
+      t.w.handle(
         new Request(`${BASE}/api/auth/apple/notifications`, {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -210,9 +222,7 @@ describe("Sign in with Apple through src/auth.ts", () => {
       forgeWithKid: t.fake.jwks().keys[0].kid,
     });
     expect((await post(forged.body)).status).toBe(400);
-    expect(
-      t.w.sqlite.prepare("SELECT COUNT(*) AS n FROM account WHERE userId = ?").get(userId)?.n,
-    ).toBe(1);
+    expect(await linksOf(t, userId)).toBe(1);
 
     const genuine = await t.fake.notification({
       type: "consent-revoked",
@@ -222,10 +232,8 @@ describe("Sign in with Apple through src/auth.ts", () => {
     const res = await post(genuine.body);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, type: "consent-revoked" });
-    expect(
-      t.w.sqlite.prepare("SELECT COUNT(*) AS n FROM account WHERE userId = ?").get(userId)?.n,
-    ).toBe(0);
-    expect(await isUserDisabled(t.w.db, userId)).toBe(false);
+    expect(await linksOf(t, userId)).toBe(0);
+    expect(await isUserDisabled(userId)).toBe(false);
     expect((await post(genuine.body)).status).toBe(200); // a replay is acknowledged, not re-applied
   });
 
@@ -237,7 +245,7 @@ describe("Sign in with Apple through src/auth.ts", () => {
       sub: APPLE_SUB,
       aud: BUNDLE_ID,
     });
-    const res = await t.w.auth.handler(
+    const res = await t.w.handle(
       new Request(`${BASE}/api/auth/apple/notifications`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -245,10 +253,10 @@ describe("Sign in with Apple through src/auth.ts", () => {
       }),
     );
     expect(res.status).toBe(200);
-    expect(await isUserDisabled(t.w.db, userIdOf(t, RELAY))).toBe(true);
+    expect(await isUserDisabled(await userIdOf(t, RELAY))).toBe(true);
 
     const off = await appleWorld({ apple: false });
-    const none = await off.w.auth.handler(
+    const none = await off.w.handle(
       new Request(`${BASE}/api/auth/apple/notifications`, {
         method: "POST",
         headers: { "content-type": "application/json" },

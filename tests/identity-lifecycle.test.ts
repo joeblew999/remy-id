@@ -5,7 +5,7 @@
 // against Remy ID's own /api/auth/jwks, exactly as an app would.
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 import type { JSONWebKeySet } from "jose";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import { isAdminError } from "../src/lib/admin";
 import {
   ACCOUNT_DISABLED_CODE,
@@ -18,7 +18,6 @@ import {
   disableUser,
   enableUser,
   isUserDisabled,
-  resetIdentityTablesForTests,
 } from "../src/lib/identity-lifecycle";
 import type { ProviderRevoker } from "../src/lib/provider-revokers";
 import type { LifecycleDeps } from "../src/lib/identity-lifecycle";
@@ -33,7 +32,6 @@ import {
   nextAttemptAt,
   prepareNotices,
   queueNotices,
-  resetSecurityEventTablesForTests,
   setClientEventsUri,
   setSignerFromAuth,
   validateEventsUri,
@@ -44,10 +42,12 @@ import {
 import type { FetchLike } from "../src/lib/security-events";
 import { SET_JWT_TYP, SET_MEDIA_TYPE, riscEventUri } from "../src/lib/security-event-types";
 import { revokeUserSessions } from "../src/lib/users";
+import { exec, row, rows, setupTestEnv } from "./_env";
 import {
   BASE,
   Browser,
   ISSUER,
+  Mailbox,
   authWorld,
   authorizePath,
   codeFor,
@@ -60,24 +60,18 @@ import {
 } from "./auth-harness";
 import type { AuthWorld } from "./auth-harness";
 
-const mail = vi.hoisted(() => ({ sent: new Array<{ to: string; text: string }>() }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
-
 const ADMIN = "admin@remy-id.test";
 const ADMIN_2 = "admin-two@remy-id.test";
 const USER = "user@remy-id.test";
 const META = { ip: null, country: null, userAgent: null };
 const SPORT_EVENTS = "https://sport.example/events";
 
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
+
 beforeEach(() => {
-  resetSecurityEventTablesForTests();
-  resetIdentityTablesForTests();
+  mail.clear();
 });
 
 interface Received {
@@ -102,7 +96,7 @@ class Receiver {
 }
 
 async function jwksOf(w: AuthWorld): Promise<JSONWebKeySet> {
-  const res = await w.auth.handler(new Request(`${BASE}/api/auth/jwks`));
+  const res = await w.handle(new Request(`${BASE}/api/auth/jwks`));
   const body: JSONWebKeySet = await res.json();
   return body;
 }
@@ -129,28 +123,41 @@ const down: FetchLike = async () => {
   throw new TypeError("fetch failed");
 };
 
-function userIdOf(w: AuthWorld, email: string): string {
-  const row = w.sqlite.prepare("SELECT id FROM user WHERE email = ?").get(email);
-  return typeof row?.id === "string" ? row.id : "";
+async function userIdOf(w: AuthWorld, email: string): Promise<string> {
+  const found = await row(w.db, "SELECT id FROM user WHERE email = ?", email);
+  return typeof found?.id === "string" ? found.id : "";
 }
 
 /** A disabled row written directly, bypassing users.disable (which refuses staff, revokes sessions). */
 async function markDisabled(w: AuthWorld, userId: string): Promise<void> {
-  await isUserDisabled(w.db, userId); // creates the table
-  w.sqlite
-    .prepare("INSERT INTO disabled_user (userId, disabledAt) VALUES (?, ?)")
-    .run(userId, Date.now());
+  await exec(
+    w.db,
+    "INSERT INTO disabled_user (userId, disabledAt) VALUES (?, ?)",
+    userId,
+    Date.now(),
+  );
 }
 
-function count(w: AuthWorld, sql: string, ...values: Array<string>): number {
-  const row = w.sqlite.prepare(sql).get(...values);
-  return Number(row?.n ?? 0);
+async function count(w: AuthWorld, sql: string, ...values: Array<string>): Promise<number> {
+  const found = await row(w.db, sql, ...values);
+  return Number(found?.n ?? 0);
 }
 
 function auditRows(w: AuthWorld, action: string) {
-  return w.sqlite
-    .prepare("SELECT actorEmail, target, detail FROM audit_log WHERE action = ? ORDER BY rowid")
-    .all(action);
+  return rows(
+    w.db,
+    "SELECT actorEmail, target, detail FROM audit_log WHERE action = ? ORDER BY rowid",
+    action,
+  );
+}
+
+/** clients.register/update saving Remy Sport's events URL, as ADMIN. */
+function saveSportEventsUri(eventsUri: string | null): Promise<string | null> {
+  return saveClientEventsUri(
+    { clientId: "remy-sport", name: "Remy Sport", eventsUri },
+    ADMIN,
+    META,
+  );
 }
 
 async function rejection(promise: Promise<unknown>): Promise<{ status: number; message: string }> {
@@ -170,12 +177,12 @@ async function rejection(promise: Promise<unknown>): Promise<{ status: number; m
  * person never used (events URL). The person signs in and uses Sport and Docs.
  */
 async function world() {
-  const w = await authWorld(ADMIN);
-  const sport = await insertClient(w.sqlite, "remy-sport", { name: "Remy Sport" });
-  const docs = await insertClient(w.sqlite, "remy-docs", { name: "Remy Docs" });
-  await insertClient(w.sqlite, "never-used", { name: "Never Used" });
-  await setClientEventsUri(w.db, "remy-sport", SPORT_EVENTS);
-  await setClientEventsUri(w.db, "never-used", "https://never-used.example/events");
+  const w = await authWorld(fx, ADMIN);
+  const sport = await insertClient(w.db, "remy-sport", { name: "Remy Sport" });
+  const docs = await insertClient(w.db, "remy-docs", { name: "Remy Docs" });
+  await insertClient(w.db, "never-used", { name: "Never Used" });
+  await setClientEventsUri("remy-sport", SPORT_EVENTS);
+  await setClientEventsUri("never-used", "https://never-used.example/events");
 
   const user = new Browser(w, mail);
   expect((await user.signIn(USER)).status).toBe(200);
@@ -189,7 +196,6 @@ async function world() {
   const receiver = new Receiver();
   const deferred: Array<Promise<unknown>> = [];
   const deps: LifecycleDeps = {
-    db: w.db,
     env: w.env,
     signer: () => setSignerFromAuth(w.auth),
     defer: (work) => deferred.push(work),
@@ -201,7 +207,7 @@ async function world() {
     sport,
     docs,
     user,
-    userId: userIdOf(w, USER),
+    userId: await userIdOf(w, USER),
     refreshTokens,
     receiver,
     deps,
@@ -272,9 +278,9 @@ describe("Security Event Tokens", () => {
 
 describe("who is told", () => {
   it("only apps the person used, split by whether they registered an events URL", async () => {
-    const { w, userId } = await world();
+    const { userId } = await world();
 
-    expect(await appsThatKnow(w.db, userId)).toEqual([
+    expect(await appsThatKnow(userId)).toEqual([
       { clientId: "remy-docs", name: "Remy Docs", eventsUri: null },
       { clientId: "remy-sport", name: "Remy Sport", eventsUri: SPORT_EVENTS },
     ]);
@@ -282,12 +288,12 @@ describe("who is told", () => {
 
   it("still includes an app after the person was signed out everywhere (it still has their data)", async () => {
     const { w, userId } = await world();
-    await revokeUserSessions(w.db, userId, ADMIN, META);
-    expect(count(w, "SELECT COUNT(*) AS n FROM oauthRefreshToken WHERE userId = ?", userId)).toBe(
-      0,
-    );
+    await revokeUserSessions(userId, ADMIN, META);
+    expect(
+      await count(w, "SELECT COUNT(*) AS n FROM oauthRefreshToken WHERE userId = ?", userId),
+    ).toBe(0);
 
-    const apps = await appsThatKnow(w.db, userId);
+    const apps = await appsThatKnow(userId);
 
     expect(apps.map((app) => app.clientId)).toEqual(["remy-docs", "remy-sport"]);
   });
@@ -309,24 +315,20 @@ describe("who is told", () => {
     const { w } = await world();
     expect(parseEventsUriInput("  ")).toBeNull();
     expect(() => parseEventsUriInput("http://sport.example/events")).toThrow(/https/);
-    const save = (eventsUri: string | null) =>
-      saveClientEventsUri(
-        w.db,
-        { clientId: "remy-sport", name: "Remy Sport", eventsUri },
-        ADMIN,
-        META,
-      );
-    const before = auditRows(w, "client.updated").length;
+    const before = (await auditRows(w, "client.updated")).length;
 
-    expect(await save("https://sport.example/events")).toBe("https://sport.example/events"); // unchanged
-    expect(await save("https://sport.example/v2/events")).toBe("https://sport.example/v2/events");
-    expect(await save(null)).toBeNull();
+    // The URL already stored: unchanged, not audited.
+    expect(await saveSportEventsUri("https://sport.example/events")).toBe(
+      "https://sport.example/events",
+    );
+    expect(await saveSportEventsUri("https://sport.example/v2/events")).toBe(
+      "https://sport.example/v2/events",
+    );
+    expect(await saveSportEventsUri(null)).toBeNull();
 
-    expect(await getClientEventsUri(w.db, "remy-sport")).toBeNull();
+    expect(await getClientEventsUri("remy-sport")).toBeNull();
     expect(
-      auditRows(w, "client.updated")
-        .slice(before)
-        .map((row) => row.detail),
+      (await auditRows(w, "client.updated")).slice(before).map((entry) => entry.detail),
     ).toEqual([
       "Remy Sport: events URL set to https://sport.example/v2/events",
       "Remy Sport: events URL removed",
@@ -349,8 +351,10 @@ describe("users.disable / users.enable", () => {
     });
     expect(result.sessions).toBe(1);
     expect(result.refreshTokens).toBe(2);
-    expect(await isUserDisabled(t.w.db, t.userId)).toBe(true);
-    expect(count(t.w, "SELECT COUNT(*) AS n FROM session WHERE userId = ?", t.userId)).toBe(0);
+    expect(await isUserDisabled(t.userId)).toBe(true);
+    expect(await count(t.w, "SELECT COUNT(*) AS n FROM session WHERE userId = ?", t.userId)).toBe(
+      0,
+    );
 
     expect(t.receiver.received).toHaveLength(1);
     const [notice] = t.receiver.received;
@@ -359,11 +363,11 @@ describe("users.disable / users.enable", () => {
     const { payload } = await verifyAsApp(t.w, notice.token, "remy-sport");
     expect(eventTypesOf(payload)).toEqual([riscEventUri("account-disabled")]);
 
-    const list = await listDeliveries(t.w.db);
+    const list = await listDeliveries();
     expect(list.deliveries).toMatchObject([
       { clientId: "remy-sport", event: "account-disabled", status: "delivered", attempts: 1 },
     ]);
-    expect(auditRows(t.w, "user.disabled")).toEqual([
+    expect(await auditRows(t.w, "user.disabled")).toEqual([
       {
         actorEmail: ADMIN,
         target: USER,
@@ -378,7 +382,7 @@ describe("users.disable / users.enable", () => {
     await admin.signIn(ADMIN);
 
     const refusedAdmin = await rejection(
-      disableUser(t.deps, { userId: userIdOf(t.w, ADMIN), actorEmail: ADMIN }),
+      disableUser(t.deps, { userId: await userIdOf(t.w, ADMIN), actorEmail: ADMIN }),
     );
     expect(refusedAdmin.status).toBe(400);
     expect(refusedAdmin.message).toContain("ADMIN_EMAILS");
@@ -400,7 +404,7 @@ describe("users.disable / users.enable", () => {
     await t.settle();
 
     expect(result.notified).toEqual([{ clientId: "remy-sport", name: "Remy Sport" }]);
-    expect(await isUserDisabled(t.w.db, t.userId)).toBe(false);
+    expect(await isUserDisabled(t.userId)).toBe(false);
     const { payload } = await verifyAsApp(t.w, t.receiver.received[1].token, "remy-sport");
     expect(eventTypesOf(payload)).toEqual([riscEventUri("account-enabled")]);
     expect(
@@ -423,12 +427,14 @@ describe("a disabled identity gets in nowhere (real src/auth.ts hooks)", () => {
       code: ACCOUNT_DISABLED_CODE,
       message: ACCOUNT_DISABLED_MESSAGE,
     });
-    expect(count(t.w, "SELECT COUNT(*) AS n FROM session WHERE userId = ?", t.userId)).toBe(0);
-    expect(auditRows(t.w, "auth.sign_in_blocked")).toEqual([
+    expect(await count(t.w, "SELECT COUNT(*) AS n FROM session WHERE userId = ?", t.userId)).toBe(
+      0,
+    );
+    expect(await auditRows(t.w, "auth.sign_in_blocked")).toEqual([
       { actorEmail: USER, target: "sign-in", detail: "Refused sign-in: this Remy ID is disabled" },
     ]);
     // Not also logged as a wrong code: the code was right, the identity is disabled.
-    expect(auditRows(t.w, "auth.sign_in_failed")).toEqual([]);
+    expect(await auditRows(t.w, "auth.sign_in_failed")).toEqual([]);
   });
 
   it("gives a session left over from a race no code, and refuses codes and refresh tokens issued before", async () => {
@@ -465,7 +471,7 @@ describe("a disabled identity gets in nowhere (real src/auth.ts hooks)", () => {
     const t = await world();
     const admin = new Browser(t.w, mail);
     await admin.signIn(ADMIN);
-    await markDisabled(t.w, userIdOf(t.w, ADMIN));
+    await markDisabled(t.w, await userIdOf(t.w, ADMIN));
 
     expect((await new Browser(t.w, mail).signIn(ADMIN)).status).toBe(200);
   });
@@ -473,9 +479,11 @@ describe("a disabled identity gets in nowhere (real src/auth.ts hooks)", () => {
   it("records which apps learned who the person is when /oauth2/token redeems a code", async () => {
     const t = await world();
 
-    const links = t.w.sqlite
-      .prepare("SELECT clientId FROM user_client_link WHERE userId = ? ORDER BY clientId")
-      .all(t.userId);
+    const links = await rows(
+      t.w.db,
+      "SELECT clientId FROM user_client_link WHERE userId = ? ORDER BY clientId",
+      t.userId,
+    );
 
     expect(links).toEqual([{ clientId: "remy-docs" }, { clientId: "remy-sport" }]);
   });
@@ -485,9 +493,12 @@ describe("deleting an identity", () => {
   it("admin: only once disabled; removes the identity and its rows, keeps apps and audit, tells apps", async () => {
     const t = await world();
     // An app the person registered must survive (oauthClient.userId would cascade).
-    t.w.sqlite
-      .prepare("UPDATE oauthClient SET userId = ? WHERE clientId = ?")
-      .run(t.userId, "never-used");
+    await exec(
+      t.w.db,
+      "UPDATE oauthClient SET userId = ? WHERE clientId = ?",
+      t.userId,
+      "never-used",
+    );
 
     const active = await rejection(
       deleteUserByAdmin(t.deps, { userId: t.userId, actorEmail: ADMIN }),
@@ -518,12 +529,12 @@ describe("deleting an identity", () => {
       "SELECT COUNT(*) AS n FROM user_client_link WHERE userId = ?",
       "SELECT COUNT(*) AS n FROM disabled_user WHERE userId = ?",
     ]) {
-      expect(count(t.w, sql, t.userId), sql).toBe(0);
+      expect(await count(t.w, sql, t.userId), sql).toBe(0);
     }
-    expect(count(t.w, "SELECT COUNT(*) AS n FROM oauthClient")).toBe(3);
+    expect(await count(t.w, "SELECT COUNT(*) AS n FROM oauthClient")).toBe(3);
     // Audit entries survive, with the email and id as text.
-    expect(auditRows(t.w, "user.disabled")).toHaveLength(1);
-    const [deleted] = auditRows(t.w, "user.deleted");
+    expect(await auditRows(t.w, "user.disabled")).toHaveLength(1);
+    const [deleted] = await auditRows(t.w, "user.deleted");
     expect(deleted).toMatchObject({ actorEmail: ADMIN, target: USER });
     expect(String(deleted.detail)).toContain(`(id ${t.userId})`);
 
@@ -536,22 +547,31 @@ describe("deleting an identity", () => {
   it("tells linked sign-in providers to revoke first (while the account rows exist); a failure doesn't block", async () => {
     const t = await world();
     const now = Date.now();
-    t.w.sqlite
-      .prepare(
-        "INSERT INTO account (id, accountId, providerId, userId, refreshToken, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run("acct-apple", "apple-sub", "apple", t.userId, "apple-refresh", now, now);
+    await exec(
+      t.w.db,
+      "INSERT INTO account (id, accountId, providerId, userId, refreshToken, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "acct-apple",
+      "apple-sub",
+      "apple",
+      t.userId,
+      "apple-refresh",
+      now,
+      now,
+    );
     const seen: Array<string> = [];
     const revokers: Array<ProviderRevoker> = [
       {
         provider: "apple",
         label: "Apple",
-        revoke: async (db, userId) => {
-          const row = await db
-            .prepare("SELECT refreshToken FROM account WHERE userId = ? AND providerId = 'apple'")
-            .bind(userId)
-            .first<{ refreshToken: string }>();
-          seen.push(`apple:${row?.refreshToken ?? "gone"}`);
+        revoke: async (userId) => {
+          const found = await row(
+            t.w.db,
+            "SELECT refreshToken FROM account WHERE userId = ? AND providerId = 'apple'",
+            userId,
+          );
+          seen.push(
+            `apple:${typeof found?.refreshToken === "string" ? found.refreshToken : "gone"}`,
+          );
           throw new Error("appleid.apple.com timed out");
         },
       },
@@ -573,8 +593,8 @@ describe("deleting an identity", () => {
     expect(result.providers).toEqual([
       { provider: "apple", label: "Apple", ok: false, error: "appleid.apple.com timed out" },
     ]);
-    expect(userIdOf(t.w, USER)).toBe("");
-    expect(String(auditRows(t.w, "user.deleted").at(-1)?.detail)).toContain(
+    expect(await userIdOf(t.w, USER)).toBe("");
+    expect(String((await auditRows(t.w, "user.deleted")).at(-1)?.detail)).toContain(
       "could not revoke Apple sign-in (appleid.apple.com timed out)",
     );
   });
@@ -584,7 +604,7 @@ describe("deleting an identity", () => {
     await new Browser(t.w, mail).signIn(ADMIN);
 
     const refused = await rejection(
-      deleteUserByAdmin(t.deps, { userId: userIdOf(t.w, ADMIN), actorEmail: ADMIN }),
+      deleteUserByAdmin(t.deps, { userId: await userIdOf(t.w, ADMIN), actorEmail: ADMIN }),
     );
 
     expect(refused.status).toBe(400);
@@ -613,7 +633,7 @@ describe("deleting an identity", () => {
     // The only staff account can't delete itself; once a second one exists, it can.
     t.w.env.ADMIN_EMAILS = `${ADMIN},${ADMIN_2}`;
     await new Browser(t.w, mail).signIn(ADMIN);
-    const adminId = userIdOf(t.w, ADMIN);
+    const adminId = await userIdOf(t.w, ADMIN);
     expect(
       await rejection(
         deleteOwnIdentity(t.deps, { userId: adminId, confirm: ADMIN, sessionCreatedAt }),
@@ -621,7 +641,7 @@ describe("deleting an identity", () => {
     ).toEqual({ status: 400, message: LAST_STAFF_MESSAGE });
     await new Browser(t.w, mail).signIn(ADMIN_2);
     await deleteOwnIdentity(t.deps, { userId: adminId, confirm: ADMIN, sessionCreatedAt });
-    expect(userIdOf(t.w, ADMIN)).toBe("");
+    expect(await userIdOf(t.w, ADMIN)).toBe("");
 
     // A person deletes their own (active) identity: no disable needed.
     const result = await deleteOwnIdentity(t.deps, {
@@ -631,8 +651,8 @@ describe("deleting an identity", () => {
     });
     await t.settle();
     expect(result.notified).toEqual([{ clientId: "remy-sport", name: "Remy Sport" }]);
-    expect(userIdOf(t.w, USER)).toBe("");
-    expect(auditRows(t.w, "user.deleted").at(-1)).toMatchObject({
+    expect(await userIdOf(t.w, USER)).toBe("");
+    expect((await auditRows(t.w, "user.deleted")).at(-1)).toMatchObject({
       actorEmail: USER,
       target: USER,
     });
@@ -657,23 +677,23 @@ describe("delivery and retries", () => {
 
     await disableUser({ ...t.deps, now: start }, { userId: t.userId, actorEmail: ADMIN });
     await t.settle();
-    const [failedOnce] = (await listDeliveries(t.w.db)).deliveries;
+    const [failedOnce] = (await listDeliveries()).deliveries;
     expect(failedOnce).toMatchObject({ status: "pending", attempts: 1, lastStatus: 500 });
     expect(failedOnce.lastError).toBe("HTTP 500");
 
     // Not due yet: nothing is sent.
-    const early = await deliverSecurityEvents(t.w.db, {
+    const early = await deliverSecurityEvents({
       now: (failedOnce.nextAttemptAt ?? 0) - 1,
       fetch: t.receiver.fetch,
     });
     expect(early.attempted).toBe(0);
 
-    const due = await deliverSecurityEvents(t.w.db, {
+    const due = await deliverSecurityEvents({
       now: failedOnce.nextAttemptAt ?? 0,
       fetch: t.receiver.fetch,
     });
     expect(due).toEqual({ attempted: 1, delivered: 1, retrying: 0, failed: 0 });
-    expect((await listDeliveries(t.w.db)).deliveries[0]).toMatchObject({
+    expect((await listDeliveries()).deliveries[0]).toMatchObject({
       status: "delivered",
       attempts: 2,
       lastError: null,
@@ -691,18 +711,18 @@ describe("delivery and retries", () => {
     );
     await t.settle();
 
-    const run = await deliverSecurityEvents(t.w.db, {
+    const run = await deliverSecurityEvents({
       now: start + DELIVERY_RETRY_WINDOW_MS,
       fetch: down,
     });
 
     expect(run).toEqual({ attempted: 1, delivered: 0, retrying: 0, failed: 1 });
-    const list = await listDeliveries(t.w.db, { status: "failed" });
+    const list = await listDeliveries({ status: "failed" });
     expect(list.deliveries).toMatchObject([
       { status: "failed", attempts: 2, lastError: "TypeError: fetch failed", nextAttemptAt: null },
     ]);
     expect(list.summary.failed).toBe(1);
-    expect(auditRows(t.w, DELIVERY_FAILED_ACTION)).toEqual([
+    expect(await auditRows(t.w, DELIVERY_FAILED_ACTION)).toEqual([
       {
         actorEmail: null,
         target: "remy-sport",
@@ -720,15 +740,13 @@ describe("delivery and retries", () => {
     await enableUser(t.deps, { userId: t.userId, actorEmail: ADMIN });
     await t.settle();
 
-    const { deliveries } = await listDeliveries(t.w.db);
+    const { deliveries } = await listDeliveries();
     expect(deliveries.map((d) => [d.event, d.status])).toEqual([
       ["account-enabled", "delivered"],
       ["account-disabled", "superseded"],
     ]);
     // A later retry run sends nothing more.
-    expect((await deliverSecurityEvents(t.w.db, { now: Date.now() + 3_600_000 })).attempted).toBe(
-      0,
-    );
+    expect((await deliverSecurityEvents({ now: Date.now() + 3_600_000 })).attempted).toBe(0);
   });
 
   it("never sends one notice twice at once (claims are leased)", async () => {
@@ -738,13 +756,13 @@ describe("delivery and retries", () => {
       event: "account-disabled",
       userId: t.userId,
       email: USER,
-      apps: await appsThatKnow(t.w.db, t.userId),
+      apps: await appsThatKnow(t.userId),
     });
-    await queueNotices(t.w.db, prepared);
+    await queueNotices(prepared);
 
     const runs = await Promise.all([
-      deliverSecurityEvents(t.w.db, { fetch: t.receiver.fetch }),
-      deliverSecurityEvents(t.w.db, { fetch: t.receiver.fetch }),
+      deliverSecurityEvents({ fetch: t.receiver.fetch }),
+      deliverSecurityEvents({ fetch: t.receiver.fetch }),
     ]);
 
     expect(runs.map((r) => r.attempted).sort((a, b) => a - b)).toEqual([0, 1]);
@@ -757,11 +775,11 @@ describe("delivery and retries", () => {
     const start = Date.now();
     await disableUser({ ...t.deps, now: start }, { userId: t.userId, actorEmail: ADMIN });
     await t.settle();
-    await setClientEventsUri(t.w.db, "remy-sport", null);
+    await setClientEventsUri("remy-sport", null);
 
-    await deliverSecurityEvents(t.w.db, { now: start + 60_000, fetch: t.receiver.fetch });
+    await deliverSecurityEvents({ now: start + 60_000, fetch: t.receiver.fetch });
 
-    expect((await listDeliveries(t.w.db)).deliveries[0]).toMatchObject({
+    expect((await listDeliveries()).deliveries[0]).toMatchObject({
       status: "pending",
       attempts: 2,
       lastError: "The app has no events URL registered",

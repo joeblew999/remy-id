@@ -2,7 +2,7 @@
 // Better Auth + @better-auth/oauth-provider tables are generated automatically by Void from src/auth.ts
 // when running `bun run db:generate`.
 export { app, appPlatform, appleGrant, tokenExchangeRedemption } from "./schema/apps";
-export { appleRelayOff } from "./schema/apple-relay";
+export { appleNotice, appleRelayOff } from "./schema/apple-relay";
 export { auditLog } from "./schema/audit";
 export { clientPolicy } from "./schema/policy";
 export { providerRevocation } from "./schema/provider-revocation";

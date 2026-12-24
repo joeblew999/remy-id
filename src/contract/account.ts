@@ -5,30 +5,29 @@
 // (UNAUTHORIZED) and these are never MCP tools (account scopes never ride on a token).
 // tests/account-rpc.test.ts holds these rules. Implemented in src/app/routers/account.ts.
 // Sign-out stays on Better Auth's own endpoint (/api/auth).
+import { accountTable, oauthConsentTable, sessionTable, userTable } from "@auth-schema";
 import { oc } from "@orpc/contract";
+import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
 import {
   ADDRESS_BLOCKERS,
   CONNECTABLE_PROVIDERS,
   DISCONNECT_BLOCKERS,
   EMAIL_CODE_REASONS,
+  DISPLAY_NAME_MAX,
 } from "../lib/sign-in-method-types";
 import { locales } from "../lib/locale";
 import { anonymous, requires } from "./access";
 import { AccountDeleteInputSchema, ProviderRevokeSchema, UserDeleteResultSchema } from "./identity";
 
-/** Longest display name `account.profile.update` accepts. */
-export const DISPLAY_NAME_MAX = 100;
-
 /** Contract paths under this key are self-service (tests/admin-alignment.test.ts skips them). */
 export const ACCOUNT_CONTRACT_KEY = "account";
 
-export const MeUserSchema = z.object({
-  id: z.string(),
-  email: z.string(),
+/** The caller's `user` row (from the table, plans/typed-data.md), in the order GET /api/me answers. */
+export const MeUserSchema = createSelectSchema(userTable, {
+  /** As the session carries it, which may be without one. */
   name: z.string().nullable(),
-  emailVerified: z.boolean(),
-});
+}).pick({ id: true, email: true, name: true, emailVerified: true });
 
 /** Who is calling, as the legacy GET /api/me has always answered. */
 export const MeResponseSchema = z.object({
@@ -51,12 +50,19 @@ export const LauncherAppSchema = z.object({
   launchUrl: z.string(),
 });
 
-export const GrantSchema = z.object({
-  clientId: z.string(),
-  name: z.string(),
+/**
+ * One of the caller's `oauthConsent` rows (from the table, plans/typed-data.md), scopes decoded and
+ * the time in milliseconds, plus the app's name. Picked in the order GET /api/grants has always answered.
+ */
+export const GrantSchema = createSelectSchema(oauthConsentTable, {
   scopes: z.array(z.string()),
   updatedAt: z.number().nullable(),
-});
+})
+  .extend({
+    /** The app's name (its client id when it has none). */
+    name: z.string(),
+  })
+  .pick({ clientId: true, name: true, scopes: true, updatedAt: true });
 
 /** Where a session started, as Cloudflare named it (src/lib/place.ts). No coordinates, no postcode. */
 export const SessionPlaceSchema = z.object({
@@ -68,44 +74,59 @@ export const SessionPlaceSchema = z.object({
   network: z.string().optional(),
 });
 
-export const AccountSessionSchema = z.object({
-  id: z.string(),
-  /** The session making this request ("This device"). */
-  current: z.boolean(),
-  /** "Chrome on macOS". */
-  device: z.string(),
-  userAgent: z.string().nullable(),
-  ipAddress: z.string().nullable(),
-  place: SessionPlaceSchema.nullable(),
-  /** "Bangkok, Thailand · AIS Fibre"; null when the session's place is unknown (e.g. local dev). */
-  placeLabel: z.string().nullable(),
-  /** Milliseconds since the epoch. */
+/**
+ * One of the caller's `session` rows (from the table, plans/typed-data.md; never its token), times in
+ * milliseconds since the epoch, plus what is shown about it.
+ */
+export const AccountSessionSchema = createSelectSchema(sessionTable, {
   createdAt: z.number(),
   /** Last time the session was refreshed: roughly, last active. */
   updatedAt: z.number(),
   expiresAt: z.number(),
-});
+})
+  .pick({
+    id: true,
+    userAgent: true,
+    ipAddress: true,
+    createdAt: true,
+    updatedAt: true,
+    expiresAt: true,
+  })
+  .extend({
+    /** The session making this request ("This device"). */
+    current: z.boolean(),
+    /** "Chrome on macOS". */
+    device: z.string(),
+    place: SessionPlaceSchema.nullable(),
+    /** "Bangkok, Thailand · AIS Fibre"; null when the session's place is unknown (e.g. local dev). */
+    placeLabel: z.string().nullable(),
+  });
 
-/** One sign-in method (a linked Google or Apple account) of the caller's Remy ID. */
-export const SignInMethodSchema = z.object({
-  id: z.string(),
-  /** Better Auth provider id: "google", "apple". */
-  provider: z.string(),
-  /** "Google", "Apple", "Apple · Hide My Email". */
-  label: z.string(),
-  /** The address the provider gave with this link, if any. */
-  address: z.string().optional(),
-  addressVerified: z.boolean(),
-  /** An Apple Hide My Email address. */
-  relayAddress: z.string().optional(),
-  linkedAt: z.number(),
-  canDisconnect: z.boolean(),
-  /** Why not: it is the last way in, or sign-in codes go to the relay this Apple link carries. */
-  blockedReason: z.enum(DISCONNECT_BLOCKERS).optional(),
-  /** Its address can become the one Remy ID uses (account.email.use). */
-  canUseAddress: z.boolean(),
-  addressBlockedReason: z.enum(ADDRESS_BLOCKERS).optional(),
-});
+/**
+ * One sign-in method (a linked Google or Apple account) of the caller's Remy ID: its `account` row's
+ * id (from the table, plans/typed-data.md), plus what is shown and allowed. `provider` and `linkedAt`
+ * are the row's `providerId` and `createdAt` under the names /account has always used.
+ */
+export const SignInMethodSchema = createSelectSchema(accountTable)
+  .pick({ id: true })
+  .extend({
+    /** Better Auth provider id: "google", "apple". */
+    provider: z.string(),
+    /** "Google", "Apple", "Apple · Hide My Email". */
+    label: z.string(),
+    /** The address the provider gave with this link, if any. */
+    address: z.string().optional(),
+    addressVerified: z.boolean(),
+    /** An Apple Hide My Email address. */
+    relayAddress: z.string().optional(),
+    linkedAt: z.number(),
+    canDisconnect: z.boolean(),
+    /** Why not: it is the last way in, or sign-in codes go to the relay this Apple link carries. */
+    blockedReason: z.enum(DISCONNECT_BLOCKERS).optional(),
+    /** Its address can become the one Remy ID uses (account.email.use). */
+    canUseAddress: z.boolean(),
+    addressBlockedReason: z.enum(ADDRESS_BLOCKERS).optional(),
+  });
 
 export const SignInMethodsSchema = z.object({
   /** The address Remy ID uses: sign-in codes go there and apps get it as `email`. */
@@ -242,3 +263,5 @@ export type Grant = z.infer<typeof GrantSchema>;
 export type LauncherAppItem = z.infer<typeof LauncherAppSchema>;
 export type SignInMethodItem = z.infer<typeof SignInMethodSchema>;
 export type SignInMethodList = z.infer<typeof SignInMethodsSchema>;
+
+export { DISPLAY_NAME_MAX };

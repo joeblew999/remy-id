@@ -3,8 +3,8 @@
 // and the Turnstile checks. Deploys from before `public.config` existed answer 404 for it; then
 // this falls back to their GET /api/config, until the legacy REST face goes (plans/scopes.md
 // step 12). The one CLI file allowed to name that route (tests/unity.test.ts).
-import { PublicConfigSchema } from "../src/lib/public-config";
-import type { PublicConfig } from "../src/lib/public-config";
+import { PublicConfigSchema } from "../src/contract/public";
+import type { PublicConfig } from "../src/contract/public";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 

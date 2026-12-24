@@ -7,6 +7,7 @@
 // redeems the code for an ID token, as Better Auth's Google provider expects.
 import { randomBytes } from "node:crypto";
 import type { ProviderFetch } from "../src/lib/provider-id-token";
+import { toBase64Url } from "./_bytes";
 
 export const FAKE_GOOGLE_ISSUER = "https://accounts.google.com";
 export const FAKE_GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs";
@@ -14,8 +15,7 @@ export const FAKE_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
-const b64url = (bytes: ArrayBuffer | Uint8Array | string) =>
-  Buffer.from(typeof bytes === "string" ? bytes : new Uint8Array(bytes)).toString("base64url");
+const b64url = toBase64Url;
 
 interface IssuedGoogleCode {
   clientId: string;

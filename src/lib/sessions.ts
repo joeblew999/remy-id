@@ -1,25 +1,30 @@
-// The signed-in person's own Better Auth sessions, for /account (oRPC `account.sessions.*`).
-// Every query is scoped to the caller's user id: a session id that belongs to someone else is
-// "not found", never revoked. Session tokens never leave the Worker; rows are told apart by id and
-// the caller's own row by the id of the session making the request.
+// The signed-in person's own Better Auth sessions, for /account (oRPC `account.sessions.*`), on
+// Void's `db` (plans/typed-data.md). Every query is scoped to the caller's user id: a session id that
+// belongs to someone else is "not found", never revoked. Session tokens never leave the Worker; rows
+// are told apart by id and the caller's own row by the id of the session making the request.
+// Better Auth writes sessions on its own session, so the list reads the D1 primary first
+// (src/lib/primary-db.ts): a device that just signed in shows up.
+import { sessionTable } from "@auth-schema";
+import { and, db, desc, eq, gt, ne } from "void/db";
 import { AdminError } from "./admin";
-import type { D1DatabaseLike } from "./admin";
 import { deviceLabel } from "./device";
 import { placeLabel } from "./place";
 import type { SessionPlace } from "./place";
+import { primaryDb } from "./primary-db";
 
-interface SessionRow {
-  id: string;
-  userAgent: string | null;
-  ipAddress: string | null;
-  city: string | null;
-  region: string | null;
-  country: string | null;
-  network: string | null;
-  createdAt: number | string;
-  updatedAt: number | string;
-  expiresAt: number | string;
-}
+type SessionRow = Pick<
+  typeof sessionTable.$inferSelect,
+  | "id"
+  | "userAgent"
+  | "ipAddress"
+  | "city"
+  | "region"
+  | "country"
+  | "network"
+  | "createdAt"
+  | "updatedAt"
+  | "expiresAt"
+>;
 
 export interface OwnSession {
   id: string;
@@ -56,20 +61,27 @@ function placeOf(row: SessionRow): SessionPlace | null {
  * someone does not recognise is near the top.
  */
 export async function listOwnSessions(
-  db: D1DatabaseLike,
   userId: string,
   currentSessionId: string,
   now: number = Date.now(),
 ): Promise<Array<OwnSession>> {
-  const res = await db
-    .prepare(
-      `SELECT id, userAgent, ipAddress, city, region, country, network, createdAt, updatedAt, expiresAt
-       FROM session WHERE userId = ?1 AND expiresAt > ?2
-       ORDER BY (id = ?3) DESC, updatedAt DESC`,
-    )
-    .bind(userId, now, currentSessionId)
-    .all<SessionRow>();
-  return (res.results ?? []).map((row) => {
+  const rows: Array<SessionRow> = await primaryDb()
+    .select({
+      id: sessionTable.id,
+      userAgent: sessionTable.userAgent,
+      ipAddress: sessionTable.ipAddress,
+      city: sessionTable.city,
+      region: sessionTable.region,
+      country: sessionTable.country,
+      network: sessionTable.network,
+      createdAt: sessionTable.createdAt,
+      updatedAt: sessionTable.updatedAt,
+      expiresAt: sessionTable.expiresAt,
+    })
+    .from(sessionTable)
+    .where(and(eq(sessionTable.userId, userId), gt(sessionTable.expiresAt, new Date(now))))
+    .orderBy(desc(eq(sessionTable.id, currentSessionId)), desc(sessionTable.updatedAt));
+  return rows.map((row) => {
     const place = placeOf(row);
     return {
       id: row.id,
@@ -79,9 +91,9 @@ export async function listOwnSessions(
       ipAddress: row.ipAddress || null,
       place,
       placeLabel: placeLabel(place),
-      createdAt: Number(row.createdAt),
-      updatedAt: Number(row.updatedAt),
-      expiresAt: Number(row.expiresAt),
+      createdAt: row.createdAt.getTime(),
+      updatedAt: row.updatedAt.getTime(),
+      expiresAt: row.expiresAt.getTime(),
     };
   });
 }
@@ -91,7 +103,6 @@ export async function listOwnSessions(
  * its cookie behind, so it signs out through Better Auth's sign-out like the header button.
  */
 export async function revokeOwnSession(
-  db: D1DatabaseLike,
   userId: string,
   currentSessionId: string,
   sessionId: string,
@@ -99,11 +110,11 @@ export async function revokeOwnSession(
   if (sessionId === currentSessionId) {
     throw new AdminError(400, "This is the device you're using: sign out instead.");
   }
-  const res = await db
-    .prepare("DELETE FROM session WHERE id = ? AND userId = ? RETURNING id")
-    .bind(sessionId, userId)
-    .all<{ id: string }>();
-  if ((res.results?.length ?? 0) === 0) {
+  const removed = await db
+    .delete(sessionTable)
+    .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.userId, userId)))
+    .returning({ id: sessionTable.id });
+  if (removed.length === 0) {
     throw new AdminError(404, "Session not found");
   }
   return { ok: true, sessionId };
@@ -111,13 +122,12 @@ export async function revokeOwnSession(
 
 /** Signs the caller out everywhere except the device making this request. */
 export async function revokeOtherOwnSessions(
-  db: D1DatabaseLike,
   userId: string,
   currentSessionId: string,
 ): Promise<{ ok: true; revoked: number }> {
-  const res = await db
-    .prepare("DELETE FROM session WHERE userId = ? AND id != ? RETURNING id")
-    .bind(userId, currentSessionId)
-    .all<{ id: string }>();
-  return { ok: true, revoked: res.results?.length ?? 0 };
+  const removed = await db
+    .delete(sessionTable)
+    .where(and(eq(sessionTable.userId, userId), ne(sessionTable.id, currentSessionId)))
+    .returning({ id: sessionTable.id });
+  return { ok: true, revoked: removed.length };
 }

@@ -1,13 +1,12 @@
 {
-  // Tests run in Node under Vitest (`vp test`, imported from "vite-plus/test"), not on the Worker.
-  // Bun's types (which include Node's: node:fs, node:sqlite, Buffer) because tests import CLI modules
-  // written for Bun (cli/*.ts); test code itself must stick to Node APIs.
-  // `files: []` drops the Void-generated .void/*.d.ts the root config pulls in; they load
-  // @cloudflare/workers-types, whose `declare var Buffer: any` would hide Node's real Buffer type.
+  // Tests run in Node under Vitest (`vp test`, imported from "vite-plus/test") on Void's test env
+  // (tests/_env.ts), with Void's generated types (.void/*.d.ts) as the app has them. Bun's types too,
+  // because tests import CLI modules written for Bun (cli/*.ts); test code itself sticks to Node APIs.
+  // Void's types load @cloudflare/workers-types, whose `declare var Buffer: any` hides Node's Buffer:
+  // decode with jose's base64url and TextDecoder/TextEncoder instead.
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "types": ["bun"]
   },
-  "files": [],
   "include": ["./**/*.ts"]
 }

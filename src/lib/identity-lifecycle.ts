@@ -13,17 +13,35 @@
 // email and id as text). An admin can delete only an identity that is already disabled (Disable is
 // the reversible off switch, Delete the cleanup), never an ADMIN_EMAILS address; the last staff
 // account can never delete itself.
+//
+// Queries run on Void's `db` (plans/typed-data.md): `disabledUser` and the notice tables from
+// @schema, Better Auth's tables from @auth-schema. Whether someone is disabled, and anything Better
+// Auth may have just written (the user, their sessions), is read on the primary (primaryDb).
+import {
+  accountTable,
+  oauthAccessTokenTable,
+  oauthClientTable,
+  oauthConsentTable,
+  oauthRefreshTokenTable,
+  sessionTable,
+  userTable,
+  verificationTable,
+} from "@auth-schema";
+import { appleGrant, appleRelayOff, disabledUser, userClientLink } from "@schema";
 import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
+import { and, count, db, eq, inArray, ne, or, sql } from "void/db";
+import { logger } from "void/log";
 import { AdminError, isAdminEmail, readAdminEmails } from "./admin";
 import { AUDIT_ACTIONS, userDeleteBlockerText, userDisableBlockerText } from "./admin-catalog";
-import type { D1DatabaseLike, RemyIdEnv } from "./admin";
+import type { RemyIdEnv } from "./admin";
 import { extractRequestMeta, logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
+import { primaryDb } from "./primary-db";
 import {
   appsThatKnow,
   deliverSecurityEvents,
-  ensureSecurityEventTables,
+  inJsonList,
   noticeSummary,
   prepareNotices,
   queueNotices,
@@ -48,32 +66,15 @@ import {
 import type { FetchRedirect } from "./staff-gate";
 import { providerRevokeDetail, revokeProviders } from "./provider-revokers";
 import type { ProviderRevokeOutcome, ProviderRevoker } from "./provider-revokers";
-import { forgetRelayState } from "./apple-relay";
 import { revokeUserSessions } from "./users";
 
-/** Error code a refused sign-in carries (Google/Apple: /sign-in?error=account_disabled). */
-export const ACCOUNT_DISABLED_CODE = "account_disabled";
-export const ACCOUNT_DISABLED_MESSAGE =
-  "This Remy ID is disabled, so it can't sign in to Remy apps. If you think this is a mistake, contact the Remy team.";
+import { ACCOUNT_DISABLED_CODE, ACCOUNT_DISABLED_MESSAGE } from "./account-disabled";
 
-/**
- * Whether a sign-in's result is refuseDisabledSession's refusal: an APIError whose body carries
- * ACCOUNT_DISABLED_CODE, or (Google, Apple) a redirect to /sign-in?error=account_disabled. It is
- * already audited as auth.sign_in_blocked, so src/auth.ts doesn't log a second failure.
- */
-export function isAccountDisabledRefusal(returned: unknown, redirectLocation = ""): boolean {
-  if (redirectLocation.includes(`error=${ACCOUNT_DISABLED_CODE}`)) {
-    return true;
-  }
-  const body: unknown =
-    typeof returned === "object" && returned !== null && "body" in returned ? returned.body : null;
-  return (
-    typeof body === "object" &&
-    body !== null &&
-    "code" in body &&
-    body.code === ACCOUNT_DISABLED_CODE
-  );
-}
+export {
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
+  isAccountDisabledRefusal,
+} from "./account-disabled";
 
 /** Audit actions written here (AUDIT_ACTIONS; "blocked" counts as a failure). */
 export const IDENTITY_AUDIT_ACTIONS = {
@@ -90,85 +91,54 @@ export const FRESH_SIGN_IN_HOURS = 24;
 // The disabled table
 // ---------------------------------------------------------------------------------------------
 
-const CREATE_DISABLED_TABLE_SQL = `
-CREATE TABLE IF NOT EXISTS disabled_user (
-  userId TEXT PRIMARY KEY NOT NULL,
-  disabledAt INTEGER NOT NULL,
-  disabledBy TEXT,
-  reason TEXT
-)`;
+export type DisabledInfo = Pick<
+  typeof disabledUser.$inferSelect,
+  "disabledAt" | "disabledBy" | "reason"
+>;
 
-let ensured = false;
-
-async function ensureDisabledTable(db: D1DatabaseLike): Promise<void> {
-  if (ensured) {
-    return;
-  }
-  await db.prepare(CREATE_DISABLED_TABLE_SQL).all();
-  ensured = true;
-}
-
-/** Tests only: a fresh database needs the table created again. */
-export function resetIdentityTablesForTests(): void {
-  ensured = false;
-}
-
-export interface DisabledInfo {
-  disabledAt: number;
-  disabledBy: string | null;
-  reason: string | null;
-}
-
-/** Whether the identity is disabled. A failed read throws: callers on the sign-in path fail closed. */
-export async function isUserDisabled(db: D1DatabaseLike, userId: string): Promise<boolean> {
-  await ensureDisabledTable(db);
-  const row = await db
-    .prepare("SELECT userId FROM disabled_user WHERE userId = ?")
-    .bind(userId)
-    .first<{ userId: string }>();
-  return row !== null;
+/**
+ * Whether the identity is disabled, read on the primary (a lagging replica must never let a
+ * disabled identity in). A failed read throws: callers on the sign-in path fail closed.
+ */
+export async function isUserDisabled(userId: string): Promise<boolean> {
+  const row = await primaryDb()
+    .select({ userId: disabledUser.userId })
+    .from(disabledUser)
+    .where(eq(disabledUser.userId, userId))
+    .get();
+  return row !== undefined;
 }
 
 /** Disabled state for a page of users (users.list). */
 export async function disabledUsers(
-  db: D1DatabaseLike,
   userIds: ReadonlyArray<string>,
 ): Promise<Map<string, DisabledInfo>> {
-  await ensureDisabledTable(db);
   if (userIds.length === 0) {
     return new Map();
   }
-  const res = await db
-    .prepare(
-      `SELECT userId, disabledAt, disabledBy, reason FROM disabled_user
-       WHERE userId IN (SELECT value FROM json_each(?))`,
-    )
-    .bind(JSON.stringify(userIds))
-    .all<{
-      userId: string;
-      disabledAt: number;
-      disabledBy: string | null;
-      reason: string | null;
-    }>();
+  const rows = await db
+    .select({
+      userId: disabledUser.userId,
+      disabledAt: disabledUser.disabledAt,
+      disabledBy: disabledUser.disabledBy,
+      reason: disabledUser.reason,
+    })
+    .from(disabledUser)
+    .where(inJsonList(disabledUser.userId, userIds));
   return new Map(
-    (res.results ?? []).map((row) => [
-      row.userId,
-      {
-        disabledAt: Number(row.disabledAt),
-        disabledBy: row.disabledBy ?? null,
-        reason: row.reason ?? null,
-      },
+    rows.map(({ userId, disabledAt, disabledBy, reason }) => [
+      userId,
+      { disabledAt, disabledBy, reason },
     ]),
   );
 }
 
 /** How many identities are disabled (users.list summary). */
-export async function countDisabledUsers(db: D1DatabaseLike): Promise<number> {
-  await ensureDisabledTable(db);
-  const row = await db
-    .prepare("SELECT COUNT(*) AS n FROM disabled_user WHERE userId IN (SELECT id FROM user)")
-    .bind()
-    .first<{ n: number | null }>();
+export async function countDisabledUsers(): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(disabledUser)
+    .where(inArray(disabledUser.userId, db.select({ id: userTable.id }).from(userTable)));
   return Number(row?.n ?? 0);
 }
 
@@ -187,7 +157,6 @@ export const userDeleteBlocker = userDeleteBlockerText;
 // ---------------------------------------------------------------------------------------------
 
 export interface LifecycleDeps {
-  db: D1DatabaseLike;
   env: RemyIdEnv | undefined;
   /** Remy ID's SET signer (setSignerFromAuth); only called when at least one app will be told. */
   signer: () => Promise<SetSigner>;
@@ -202,16 +171,15 @@ export interface LifecycleDeps {
   requestUrl?: string | null;
 }
 
-export interface UserRow {
-  id: string;
-  email: string;
-}
+export type UserRow = Pick<typeof userTable.$inferSelect, "id" | "email">;
 
-export async function findUser(db: D1DatabaseLike, userId: string): Promise<UserRow> {
-  const user = await db
-    .prepare("SELECT id, email FROM user WHERE id = ?")
-    .bind(userId)
-    .first<UserRow>();
+/** The identity a procedure acts on, read on the primary (Better Auth may have just created it). */
+export async function findUser(userId: string): Promise<UserRow> {
+  const user = await primaryDb()
+    .select({ id: userTable.id, email: userTable.email })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .get();
   if (!user) {
     throw new AdminError(404, "User not found");
   }
@@ -245,7 +213,7 @@ export async function planNotices(
   event: SecurityEventType,
   intoUserId?: string,
 ): Promise<PreparedNotices> {
-  const apps = await appsThatKnow(deps.db, user.id);
+  const apps = await appsThatKnow(user.id);
   return prepareNotices(deps.signer, {
     event,
     userId: user.id,
@@ -258,9 +226,9 @@ export async function planNotices(
 
 /** Stores the signed notices and hands their first delivery attempt to `defer`. */
 export async function sendNotices(deps: LifecycleDeps, prepared: PreparedNotices): Promise<void> {
-  const ids = await queueNotices(deps.db, prepared, deps.now);
+  const ids = await queueNotices(prepared, deps.now);
   if (ids.length > 0) {
-    deps.defer(deliverSecurityEvents(deps.db, { ids, fetch: deps.fetch, now: deps.now }));
+    deps.defer(deliverSecurityEvents({ ids, fetch: deps.fetch, now: deps.now }));
   }
 }
 
@@ -278,18 +246,18 @@ export interface DisableUserResult extends NoticeSummary {
 /**
  * users.disable: refuses ADMIN_EMAILS and an identity already disabled; otherwise disables it,
  * revokes every session and app token, tells the apps that knew the person (account-disabled)
- * and audits user.disabled.
+ * and audits user.disabled. The disabled row is written first, so if signing out fails part-way
+ * the gates already refuse the person everywhere.
  */
 export async function disableUser(
   deps: LifecycleDeps,
   input: { userId: string; reason?: string | null; actorEmail: string | null },
 ): Promise<DisableUserResult> {
-  const { db } = deps;
-  const user = await findUser(db, input.userId);
+  const user = await findUser(input.userId);
   const blocker = userDisableBlocker({
     email: user.email,
     isAdmin: await isAdminEmail(user.email, deps.env),
-    disabled: await isUserDisabled(db, user.id),
+    disabled: await isUserDisabled(user.id),
   });
   if (blocker) {
     throw new AdminError(400, blocker);
@@ -298,15 +266,12 @@ export async function disableUser(
   const disabledAt = deps.now ?? Date.now();
   const reason = input.reason?.trim() || null;
   await db
-    .prepare(
-      "INSERT INTO disabled_user (userId, disabledAt, disabledBy, reason) VALUES (?, ?, ?, ?)",
-    )
-    .bind(user.id, disabledAt, input.actorEmail, reason)
-    .run();
-  const revoked = await revokeUserSessions(db, user.id, input.actorEmail, deps.meta);
+    .insert(disabledUser)
+    .values({ userId: user.id, disabledAt, disabledBy: input.actorEmail, reason });
+  const revoked = await revokeUserSessions(user.id, input.actorEmail, deps.meta);
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
-  await logAudit(db, {
+  await logAudit({
     action: IDENTITY_AUDIT_ACTIONS.userDisabled,
     actorEmail: input.actorEmail,
     target: user.email,
@@ -336,16 +301,15 @@ export async function enableUser(
   deps: LifecycleDeps,
   input: { userId: string; actorEmail: string | null },
 ): Promise<EnableUserResult> {
-  const { db } = deps;
-  const user = await findUser(db, input.userId);
-  if (!(await isUserDisabled(db, user.id))) {
+  const user = await findUser(input.userId);
+  if (!(await isUserDisabled(user.id))) {
     throw new AdminError(400, `${user.email} is not disabled.`);
   }
   const prepared = await planNotices(deps, user, "account-enabled");
-  await db.prepare("DELETE FROM disabled_user WHERE userId = ?").bind(user.id).run();
+  await db.delete(disabledUser).where(eq(disabledUser.userId, user.id));
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
-  await logAudit(db, {
+  await logAudit({
     action: IDENTITY_AUDIT_ACTIONS.userEnabled,
     actorEmail: input.actorEmail,
     target: user.email,
@@ -372,82 +336,76 @@ export interface DeleteUserResult extends NoticeSummary, PurgedRows {
   providers: Array<ProviderRevokeOutcome>;
 }
 
-async function deleteCounting(db: D1DatabaseLike, sql: string, ...values: Array<unknown>) {
-  const res = await db
-    .prepare(sql)
-    .bind(...values)
-    .all<{ id: string }>();
-  return res.results?.length ?? 0;
-}
-
 /**
- * Deletes the identity and everything that hangs off it, children first and the user row last, so
- * a failure part-way leaves an identity to delete again. Apps it registered are kept (their
- * oauthClient.userId is cleared: the foreign key would otherwise delete them with the user).
+ * Deletes the identity and everything that hangs off it in one batch (all or nothing, so a failure
+ * leaves the identity whole, to delete again), children first and the user row last. Apps it
+ * registered are kept (their oauthClient.userId is cleared: the foreign key would otherwise delete
+ * them with the user).
  */
-export async function purgeIdentity(db: D1DatabaseLike, user: UserRow): Promise<PurgedRows> {
-  await ensureSecurityEventTables(db);
-  await ensureDisabledTable(db);
-  // Access tokens before refresh tokens: deleting a refresh token cascades to its access tokens.
-  const accessTokens = await deleteCounting(
-    db,
-    "DELETE FROM oauthAccessToken WHERE userId = ? RETURNING id",
-    user.id,
-  );
-  const refreshTokens = await deleteCounting(
-    db,
-    "DELETE FROM oauthRefreshToken WHERE userId = ? RETURNING id",
-    user.id,
-  );
-  const consents = await deleteCounting(
-    db,
-    "DELETE FROM oauthConsent WHERE userId = ? RETURNING id",
-    user.id,
-  );
-  const sessions = await deleteCounting(
-    db,
-    "DELETE FROM session WHERE userId = ? RETURNING id",
-    user.id,
-  );
-  const accounts = await deleteCounting(
-    db,
-    "DELETE FROM account WHERE userId = ? RETURNING id",
-    user.id,
-  );
-  // Unused email codes (Better Auth's emailOTP: "<type>-otp-<email>") and unredeemed authorization
-  // codes issued to this person.
+export async function purgeIdentity(user: UserRow): Promise<PurgedRows> {
   const email = user.email.toLowerCase();
-  await db
-    .prepare(
-      `DELETE FROM verification
-       WHERE identifier IN (?1, ?2, ?3, ?4)
-          OR (json_valid(value) AND json_extract(value, '$.userId') = ?5)`,
-    )
-    .bind(
-      `sign-in-otp-${email}`,
-      `email-verification-otp-${email}`,
-      `forget-password-otp-${email}`,
-      `change-email-otp-${email}`,
-      user.id,
-    )
-    .run();
-  await db.prepare("DELETE FROM user_client_link WHERE userId = ?").bind(user.id).run();
-  await db.prepare("DELETE FROM disabled_user WHERE userId = ?").bind(user.id).run();
-  // The per-app Apple refresh tokens (src/lib/token-exchange.ts): revoked (or queued for a retry,
-  // src/lib/provider-revocations.ts) before this runs.
-  await db.prepare("DELETE FROM apple_grant WHERE userId = ?").bind(user.id).run();
-  await forgetRelayState(db, user.id);
-  await db.prepare("UPDATE oauthClient SET userId = NULL WHERE userId = ?").bind(user.id).run();
-  await db.prepare("DELETE FROM user WHERE id = ?").bind(user.id).run();
-  return { sessions, accounts, accessTokens, refreshTokens, consents };
+  const [accessTokens, refreshTokens, consents, sessions, accounts] = await db.batch([
+    // Access tokens before refresh tokens: deleting a refresh token cascades to its access tokens.
+    db
+      .delete(oauthAccessTokenTable)
+      .where(eq(oauthAccessTokenTable.userId, user.id))
+      .returning({ id: oauthAccessTokenTable.id }),
+    db
+      .delete(oauthRefreshTokenTable)
+      .where(eq(oauthRefreshTokenTable.userId, user.id))
+      .returning({ id: oauthRefreshTokenTable.id }),
+    db
+      .delete(oauthConsentTable)
+      .where(eq(oauthConsentTable.userId, user.id))
+      .returning({ id: oauthConsentTable.id }),
+    db
+      .delete(sessionTable)
+      .where(eq(sessionTable.userId, user.id))
+      .returning({ id: sessionTable.id }),
+    db
+      .delete(accountTable)
+      .where(eq(accountTable.userId, user.id))
+      .returning({ id: accountTable.id }),
+    // Unused email codes (Better Auth's emailOTP: "<type>-otp-<email>") and unredeemed
+    // authorization codes issued to this person (a JSON value naming their userId).
+    db
+      .delete(verificationTable)
+      .where(
+        or(
+          inArray(verificationTable.identifier, [
+            `sign-in-otp-${email}`,
+            `email-verification-otp-${email}`,
+            `forget-password-otp-${email}`,
+            `change-email-otp-${email}`,
+          ]),
+          sql`(json_valid(${verificationTable.value}) and json_extract(${verificationTable.value}, '$.userId') = ${user.id})`,
+        ),
+      ),
+    db.delete(userClientLink).where(eq(userClientLink.userId, user.id)),
+    db.delete(disabledUser).where(eq(disabledUser.userId, user.id)),
+    // The per-app Apple refresh tokens (src/lib/token-exchange.ts): revoked (or queued for a retry,
+    // src/lib/provider-revocations.ts) before this runs.
+    db.delete(appleGrant).where(eq(appleGrant.userId, user.id)),
+    // The person's Apple relay state (src/lib/apple-relay.ts).
+    db.delete(appleRelayOff).where(eq(appleRelayOff.userId, user.id)),
+    db.update(oauthClientTable).set({ userId: null }).where(eq(oauthClientTable.userId, user.id)),
+    db.delete(userTable).where(eq(userTable.id, user.id)),
+  ]);
+  return {
+    sessions: sessions.length,
+    accounts: accounts.length,
+    accessTokens: accessTokens.length,
+    refreshTokens: refreshTokens.length,
+    consents: consents.length,
+  };
 }
 
-function count(n: number, word: string): string {
+function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 function removedDetail(rows: PurgedRows): string {
-  return `removed ${count(rows.sessions, "session")}, ${count(rows.accounts, "linked sign-in")}, ${count(rows.accessTokens, "access token")}, ${count(rows.refreshTokens, "refresh token")} and ${count(rows.consents, "consent")}`;
+  return `removed ${plural(rows.sessions, "session")}, ${plural(rows.accounts, "linked sign-in")}, ${plural(rows.accessTokens, "access token")}, ${plural(rows.refreshTokens, "refresh token")} and ${plural(rows.consents, "consent")}`;
 }
 
 /**
@@ -463,15 +421,15 @@ async function deleteIdentity(
   reason?: string | null,
 ): Promise<DeleteUserResult> {
   const prepared = await planNotices(deps, user, "account-purged");
-  const providers = await revokeProviders(deps.db, user.id, deps.env, deps.providerRevokers, {
+  const providers = await revokeProviders(user.id, deps.env, deps.providerRevokers, {
     email: user.email,
     requestUrl: deps.requestUrl ?? null,
   });
-  const removed = await purgeIdentity(deps.db, user);
+  const removed = await purgeIdentity(user);
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
   const why = reason?.trim();
-  await logAudit(deps.db, {
+  await logAudit({
     action: IDENTITY_AUDIT_ACTIONS.userDeleted,
     actorEmail,
     target: user.email,
@@ -490,11 +448,11 @@ export async function deleteUserByAdmin(
   deps: LifecycleDeps,
   input: { userId: string; actorEmail: string | null; reason?: string | null },
 ): Promise<DeleteUserResult> {
-  const user = await findUser(deps.db, input.userId);
+  const user = await findUser(input.userId);
   const blocker = userDeleteBlocker({
     email: user.email,
     isAdmin: await isAdminEmail(user.email, deps.env),
-    disabled: await isUserDisabled(deps.db, user.id),
+    disabled: await isUserDisabled(user.id),
   });
   if (blocker) {
     throw new AdminError(400, blocker);
@@ -504,29 +462,23 @@ export async function deleteUserByAdmin(
 
 /**
  * When this browser session signed in (ms), for account.delete's fresh-sign-in rule. The session
- * must belong to `userId`; a missing one counts as long ago.
+ * must belong to `userId`; a missing one counts as long ago. Read on the primary: Better Auth wrote
+ * the session, maybe moments ago.
  */
-export async function sessionSignedInAt(
-  db: D1DatabaseLike,
-  userId: string,
-  sessionId: string,
-): Promise<number> {
-  const row = await db
-    .prepare("SELECT createdAt FROM session WHERE id = ? AND userId = ?")
-    .bind(sessionId, userId)
-    .first<{ createdAt: number | null }>();
-  return Number(row?.createdAt ?? 0);
+export async function sessionSignedInAt(userId: string, sessionId: string): Promise<number> {
+  const row = await primaryDb()
+    .select({ createdAt: sessionTable.createdAt })
+    .from(sessionTable)
+    .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.userId, userId)))
+    .get();
+  return row ? row.createdAt.getTime() : 0;
 }
 
 /** users.list rows with their disabled state (users.ts stays unaware of this table). */
 export async function withDisabledState<T extends { id: string }>(
-  db: D1DatabaseLike,
   users: ReadonlyArray<T>,
 ): Promise<Array<T & { disabled: boolean; disabledAt: number | null }>> {
-  const disabled = await disabledUsers(
-    db,
-    users.map((user) => user.id),
-  );
+  const disabled = await disabledUsers(users.map((user) => user.id));
   return users.map((user) => ({
     ...user,
     disabled: disabled.has(user.id),
@@ -544,19 +496,13 @@ export function isFreshSignIn(sessionCreatedAt: number, now: number = Date.now()
 export const LAST_STAFF_MESSAGE =
   "You are the only staff account, so you can't delete your Remy ID: another address in ADMIN_EMAILS must sign in first.";
 
-/** Staff accounts (users whose email is in ADMIN_EMAILS) other than `userId`. */
-async function otherStaffAccounts(
-  db: D1DatabaseLike,
-  env: RemyIdEnv | undefined,
-  userId: string,
-): Promise<number> {
+/** Staff accounts (users whose email is in ADMIN_EMAILS) other than `userId`, on the primary. */
+async function otherStaffAccounts(env: RemyIdEnv | undefined, userId: string): Promise<number> {
   const admins = await readAdminEmails(env);
-  const row = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM user WHERE id != ? AND lower(email) IN (SELECT value FROM json_each(?))",
-    )
-    .bind(userId, JSON.stringify(admins))
-    .first<{ n: number | null }>();
+  const [row] = await primaryDb()
+    .select({ n: count() })
+    .from(userTable)
+    .where(and(ne(userTable.id, userId), inJsonList(sql`lower(${userTable.email})`, admins)));
   return Number(row?.n ?? 0);
 }
 
@@ -569,7 +515,7 @@ export async function deleteOwnIdentity(
   deps: LifecycleDeps,
   input: { userId: string; confirm: string; sessionCreatedAt: number },
 ): Promise<DeleteUserResult> {
-  const user = await findUser(deps.db, input.userId);
+  const user = await findUser(input.userId);
   if (input.confirm.trim().toLowerCase() !== user.email.toLowerCase()) {
     throw new AdminError(400, DELETE_CONFIRM_MISMATCH);
   }
@@ -578,7 +524,7 @@ export async function deleteOwnIdentity(
   }
   if (
     (await isAdminEmail(user.email, deps.env)) &&
-    (await otherStaffAccounts(deps.db, deps.env, user.id)) === 0
+    (await otherStaffAccounts(deps.env, user.id)) === 0
   ) {
     throw new AdminError(400, LAST_STAFF_MESSAGE);
   }
@@ -590,7 +536,6 @@ export async function deleteOwnIdentity(
 // ---------------------------------------------------------------------------------------------
 
 export interface IdentityGateDeps {
-  db: D1DatabaseLike | undefined;
   env: RemyIdEnv | undefined;
 }
 
@@ -600,10 +545,10 @@ async function blockedIdentity(
   userId: string,
   email: string | null,
 ): Promise<boolean> {
-  if (!deps.db || (await isAdminEmail(email, deps.env))) {
+  if (await isAdminEmail(email, deps.env)) {
     return false;
   }
-  return isUserDisabled(deps.db, userId);
+  return isUserDisabled(userId);
 }
 
 /**
@@ -615,18 +560,17 @@ export async function refuseDisabledSession(
   userId: string,
   deps: IdentityGateDeps & { headers?: Headers | null },
 ): Promise<void> {
-  if (!deps.db) {
-    return;
-  }
-  const user = await deps.db
-    .prepare("SELECT email FROM user WHERE id = ?")
-    .bind(userId)
-    .first<{ email: string }>();
+  // On the primary: Better Auth may have created the user moments ago, in this same sign-in.
+  const user = await primaryDb()
+    .select({ email: userTable.email })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .get();
   const email = user?.email.toLowerCase() ?? null;
   if (!(await blockedIdentity(deps, userId, email))) {
     return;
   }
-  await logAudit(deps.db, {
+  await logAudit({
     action: IDENTITY_AUDIT_ACTIONS.signInBlocked,
     actorEmail: email,
     target: "sign-in",
@@ -646,7 +590,7 @@ async function auditDenied(
   clientId: string,
   detail: string,
 ): Promise<void> {
-  await logAudit(deps.db, {
+  await logAudit({
     action: STAFF_ONLY_DENIED_ACTION,
     actorEmail: email,
     target: clientId,
@@ -663,7 +607,7 @@ async function authorizeGate(
   const clientId = (
     stringField(ctx.query, "client_id") ?? stringField(ctx.body, "client_id")
   )?.trim();
-  if (!clientId || !deps.db) {
+  if (!clientId) {
     return undefined;
   }
   const session = ctx.context.session ?? (await getSessionFromCtx(ctx));
@@ -701,9 +645,6 @@ async function authorizeGate(
  * is told if they are disabled or deleted later.
  */
 async function tokenGate(ctx: GenericEndpointContext, deps: IdentityGateDeps): Promise<void> {
-  if (!deps.db) {
-    return;
-  }
   const owner = await grantOwner(ctx);
   if (!owner) {
     return;
@@ -726,11 +667,10 @@ async function tokenGate(ctx: GenericEndpointContext, deps: IdentityGateDeps): P
     });
   }
   try {
-    await recordClientUse(deps.db, owner.userId, owner.clientId);
+    await recordClientUse(owner.userId, owner.clientId);
   } catch (error) {
     // Never block a token over this: the tokens themselves also mark the app as knowing them.
-    // oxlint-disable-next-line no-console
-    console.error("remy-id: could not record app use", error);
+    logger.error("remy-id: could not record app use", { clientId: owner.clientId, error });
   }
 }
 

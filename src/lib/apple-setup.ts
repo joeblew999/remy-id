@@ -10,8 +10,8 @@ import {
   probeAppleBundleId,
   probeAppleSetup,
   readAppleSettings,
-} from "./apple";
-import type { AppleFetch, AppleSettings } from "./apple";
+} from "./apple-protocol";
+import type { AppleFetch, AppleSettings } from "./apple-protocol";
 import { readStringProp } from "./setup-spec";
 
 /** The values Sign in with Apple needs, in the order setup asks for them. */

@@ -55,7 +55,7 @@ import {
   googleSecretWarning,
   probeGoogleClientSecret,
 } from "../src/lib/setup-providers";
-import { MCP_CLIENT_DETAIL } from "../src/lib/setup-mcp";
+import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
 import type { GoogleProbeResult } from "../src/lib/setup-providers";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";

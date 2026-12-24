@@ -1,40 +1,21 @@
 // Native apps (Tauri, iOS, Android) sign in to Remy ID the RFC 8252 way: a public client registered
 // through clients.register (src/lib/clients.ts), PKCE S256, the system browser, and a redirect back
 // to a private-use reverse-DNS scheme or to 127.0.0.1 on any port. These tests run remy-id's REAL
-// Better Auth config (src/auth.ts) over the production D1 schema on node:sqlite and drive it like
-// the app and the browser would. The same flow, live against a server: `bun run prove:native`
+// Better Auth config (src/auth.ts, through tests/auth-harness.ts) over Void's local D1 and drive it
+// like the app and the browser would. The same flow, live against a server: `bun run prove:native`
 // (cli/prove-native.ts). Guide: plans/native-apps.md.
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { betterAuth } from "better-auth";
-import type { BetterAuthOptions } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import type { AsyncRemoteCallback } from "drizzle-orm/sqlite-proxy";
-import { drizzle } from "drizzle-orm/sqlite-proxy";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { adapterSchema } from "../.void/better-auth-schema";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import { isAdminError, validateRedirectUri } from "../src/lib/admin";
-import type { D1DatabaseLike } from "../src/lib/admin";
 import { listLauncherApps } from "../src/lib/apps";
 import { listClients, registerClient } from "../src/lib/clients";
-
-// src/auth.ts sends the sign-in code with void/email and audits through void's waitUntil, which
-// both need the Worker's request scope: stand-ins that keep the email and run the promise.
-const mail = vi.hoisted(() => ({ sent: new Array<{ to: string; text: string }>() }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
+import { Browser, Mailbox, authWorld } from "./auth-harness";
+import { row, setupTestEnv } from "./_env";
 
 const BASE = "http://localhost:5198";
 const ISSUER = `${BASE}/api/auth`;
-const SECRET = "native-clients-test-secret-0123456789abcdefghijklmn";
 const USER = "someone@remy-id.test";
 const ADMIN = "admin@remy-id.test";
 const META = { ip: null, country: null, userAgent: null };
@@ -42,110 +23,11 @@ const SCOPE = "openid profile email offline_access";
 const CLIENT_ID = "remy-sport-native";
 const SCHEME_REDIRECT = "net.ubuntusoftware.remysport:/oauth/callback";
 const LOOPBACK_REDIRECT = "http://127.0.0.1/callback";
-const MIGRATIONS = new URL("../src/db/migrations/", import.meta.url);
 
-type SqlValue = null | number | bigint | string;
-
-function toSqlValues(values: ReadonlyArray<unknown>): Array<SqlValue> {
-  return values.map((v) => {
-    if (v === null || typeof v === "number" || typeof v === "bigint" || typeof v === "string") {
-      return v;
-    }
-    if (typeof v === "boolean") {
-      return v ? 1 : 0;
-    }
-    throw new Error(`Unsupported bind value: ${String(v)}`);
-  });
-}
-
-function freshSqlite(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const name of readdirSync(MIGRATIONS)
-    .filter((n) => n.endsWith(".sql"))
-    .sort()) {
-    for (const statement of readFileSync(new URL(name, MIGRATIONS), "utf8").split(
-      "--> statement-breakpoint",
-    )) {
-      if (statement.trim()) {
-        sqlite.exec(statement);
-      }
-    }
-  }
-  return sqlite;
-}
-
-/** The D1 API subset remy-id's own code uses (src/lib/*), over node:sqlite. */
-function d1(sqlite: DatabaseSync): D1DatabaseLike {
-  const bound = (query: string, raw: ReadonlyArray<unknown>) => {
-    const values = toSqlValues(raw);
-    return {
-      async first<T>(): Promise<T | null> {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test adapter, row shape is the caller's
-        return (sqlite.prepare(query).get(...values) ?? null) as T | null;
-      },
-      async all<T>(): Promise<{ results: Array<T> }> {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test adapter, row shape is the caller's
-        return { results: sqlite.prepare(query).all(...values) as Array<T> };
-      },
-      async run(): Promise<object> {
-        return sqlite.prepare(query).run(...values);
-      },
-    };
-  };
-  return {
-    prepare(query: string) {
-      return {
-        bind: (...values: Array<unknown>) => bound(query, values),
-        all: <T>() => bound(query, []).all<T>(),
-      };
-    },
-  };
-}
-
-function drizzleOver(sqlite: DatabaseSync) {
-  const callback: AsyncRemoteCallback = async (sql, params, method) => {
-    const statement = sqlite.prepare(sql);
-    const values = toSqlValues(params);
-    if (method === "run") {
-      statement.run(...values);
-      return { rows: [] };
-    }
-    statement.setReturnArrays(true);
-    if (method === "get") {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- setReturnArrays(true): one row as an array
-      return { rows: (statement.get(...values) ?? []) as Array<unknown> };
-    }
-    return { rows: statement.all(...values) };
-  };
-  return drizzleAdapter(drizzle(callback), { provider: "sqlite", schema: adapterSchema });
-}
-
-type TestEnv = { BETTER_AUTH_SECRET: string; ADMIN_EMAILS: string; DB: D1DatabaseLike };
-
-/** src/auth.ts's default export: the config function Void calls per request. */
-type AuthConfigFactory = (ctx: {
-  defaults: BetterAuthOptions;
-  env: TestEnv;
-  dialect: "sqlite";
-  origin: string;
-}) => BetterAuthOptions;
-
-function isAuthConfigFactory(value: unknown): value is AuthConfigFactory {
-  return typeof value === "function";
-}
-
-/** Non-literal specifier: keeps src/auth.ts's types (and workers-types) out of the tests program. */
-const AUTH_CONFIG_MODULE = "../src/auth.ts";
-
-async function loadAuthConfig(): Promise<AuthConfigFactory> {
-  const mod: unknown = await import(/* @vite-ignore */ AUTH_CONFIG_MODULE);
-  const factory: unknown =
-    typeof mod === "object" && mod !== null && "default" in mod ? mod.default : null;
-  if (!isAuthConfigFactory(factory)) {
-    throw new Error("src/auth.ts has no default config function");
-  }
-  return factory;
-}
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
+// src/auth.ts sends the sign-in code with void/email: Void's email test harness keeps it.
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
 
 /**
  * One remy-id with one native app, registered the supported way (clients.register's logic). It
@@ -153,22 +35,8 @@ async function loadAuthConfig(): Promise<AuthConfigFactory> {
  * for a new native client is the consent screen ("consent for native clients" below).
  */
 async function world() {
-  const sqlite = freshSqlite();
-  const db = d1(sqlite);
-  const env: TestEnv = { BETTER_AUTH_SECRET: SECRET, ADMIN_EMAILS: ADMIN, DB: db };
-  const options = (await loadAuthConfig())({
-    defaults: { secret: SECRET, baseURL: BASE, database: drizzleOver(sqlite) },
-    env,
-    dialect: "sqlite",
-    origin: BASE,
-  });
-  const auth = betterAuth({
-    ...options,
-    rateLimit: { enabled: false },
-    logger: { disabled: true },
-  });
+  const w = await authWorld(fx, ADMIN, {}, BASE);
   const registered = await registerClient(
-    db,
     RegisterClientInputSchema.parse({
       clientId: CLIENT_ID,
       name: "Remy Sport",
@@ -179,52 +47,24 @@ async function world() {
     ADMIN,
     META,
   );
-  return { sqlite, db, auth, registered };
+  return { ...w, registered };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
 
-/** The system browser: keeps the cookies remy-id sets, follows nothing by itself. */
-class Browser {
-  readonly cookies = new Map<string, string>();
-
-  constructor(readonly w: World) {}
-
-  async send(path: string, init: RequestInit = {}): Promise<Response> {
-    const headers = new Headers(init.headers);
-    headers.set("origin", BASE);
-    if (this.cookies.size > 0) {
-      headers.set(
-        "cookie",
-        [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-      );
-    }
-    const res = await this.w.auth.handler(
-      new Request(`${BASE}/api/auth${path}`, { ...init, headers, redirect: "manual" }),
-    );
-    for (const cookie of res.headers.getSetCookie()) {
-      const [pair] = cookie.split(";");
-      const at = pair.indexOf("=");
-      this.cookies.set(pair.slice(0, at), pair.slice(at + 1));
-    }
-    return res;
-  }
-
-  postJson(path: string, body: object): Promise<Response> {
-    return this.send(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
+/** The system browser (tests/auth-harness.ts): keeps the cookies remy-id sets, follows nothing by itself. */
+class SystemBrowser extends Browser {
+  constructor(w: World) {
+    super(w, mail);
   }
 
   /** Email-code sign-in as /sign-in does it, with the signed OAuth query. Returns where it goes. */
-  async signIn(email: string, oauthQuery: string): Promise<string> {
-    mail.sent.length = 0;
+  async signInTo(email: string, oauthQuery: string): Promise<string> {
+    this.mail.clear();
     expect(
       (await this.postJson("/email-otp/send-verification-otp", { email, type: "sign-in" })).status,
     ).toBe(200);
-    const otp = /\d{6}/.exec(mail.sent.find((m) => m.to === email)?.text ?? "")?.[0] ?? "";
+    const otp = /\d{6}/.exec(this.mail.sent.find((m) => m.to === email)?.text ?? "")?.[0] ?? "";
     const res = await this.postJson("/sign-in/email-otp", { email, otp, oauth_query: oauthQuery });
     expect(res.status).toBe(200);
     return z.object({ url: z.string() }).parse(await res.json()).url;
@@ -257,7 +97,7 @@ function callback(location: string): { base: string; params: URLSearchParams } {
 }
 
 function token(w: World, form: Record<string, string>): Promise<Response> {
-  return w.auth.handler(
+  return w.handle(
     new Request(`${ISSUER}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -275,7 +115,7 @@ const TokensSchema = z.object({
 
 /** A signed-in browser and a code for `redirectUri` (the client skips consent: first-party). */
 async function signedInWithCode(w: World, redirectUri = SCHEME_REDIRECT) {
-  const browser = new Browser(w);
+  const browser = new SystemBrowser(w);
   const p = pkce();
   const toSignIn = await browser.send(
     authorizePath({
@@ -287,12 +127,12 @@ async function signedInWithCode(w: World, redirectUri = SCHEME_REDIRECT) {
   expect(toSignIn.status).toBe(302);
   const signInUrl = new URL(toSignIn.headers.get("location") ?? "", BASE);
   expect(signInUrl.pathname).toBe("/sign-in");
-  const location = await browser.signIn(USER, signInUrl.search.slice(1));
+  const location = await browser.signInTo(USER, signInUrl.search.slice(1));
   return { browser, p, location, ...callback(location) };
 }
 
 /** Another code from an already signed-in browser. */
-async function codeFrom(browser: Browser, redirectUri = SCHEME_REDIRECT) {
+async function codeFrom(browser: SystemBrowser, redirectUri = SCHEME_REDIRECT) {
   const p = pkce();
   const res = await browser.send(
     authorizePath({
@@ -309,11 +149,11 @@ describe("registering a native client (clients.register)", () => {
     const w = await world();
     expect(w.registered).toMatchObject({ outcome: "created", clientSecret: null });
     expect(
-      w.sqlite
-        .prepare(
-          "SELECT clientSecret, tokenEndpointAuthMethod, requirePKCE, applicationType FROM oauthClient WHERE clientId = ?",
-        )
-        .get(CLIENT_ID),
+      await row(
+        fx.db,
+        "SELECT clientSecret, tokenEndpointAuthMethod, requirePKCE, applicationType FROM oauthClient WHERE clientId = ?",
+        CLIENT_ID,
+      ),
     ).toEqual({
       clientSecret: null,
       tokenEndpointAuthMethod: "none",
@@ -323,20 +163,19 @@ describe("registering a native client (clients.register)", () => {
   });
 
   it("derives no logout URI or launch URL from a loopback redirect, and no launcher tile", async () => {
-    const w = await world();
-    const { clients } = await listClients(w.db);
+    await world();
+    const { clients } = await listClients();
     expect(clients.find((c) => c.clientId === CLIENT_ID)).toMatchObject({
       applicationType: "native",
       postLogoutRedirectUris: [],
       launchUrl: null,
     });
-    expect(await listLauncherApps(w.db, { isStaff: true })).toEqual([]);
+    expect(await listLauncherApps({ isStaff: true })).toEqual([]);
   });
 
   it("refuses a client secret", async () => {
-    const w = await world();
+    await world();
     const error: unknown = await registerClient(
-      w.db,
       RegisterClientInputSchema.parse({
         clientId: CLIENT_ID,
         name: "Remy Sport",
@@ -377,7 +216,7 @@ describe("native redirect URIs (RFC 8252)", () => {
 describe("signing in a native app (real src/auth.ts config)", () => {
   it("advertises public clients and S256 only in discovery", async () => {
     const w = await world();
-    const res = await w.auth.handler(new Request(`${ISSUER}/.well-known/openid-configuration`));
+    const res = await w.handle(new Request(`${ISSUER}/.well-known/openid-configuration`));
     expect(await res.json()).toMatchObject({
       token_endpoint_auth_methods_supported: expect.arrayContaining(["none"]),
       revocation_endpoint_auth_methods_supported: expect.arrayContaining(["none"]),
@@ -403,7 +242,7 @@ describe("signing in a native app (real src/auth.ts config)", () => {
     const tokens = TokensSchema.parse(await res.json());
     expect(tokens.scope).toBe(SCOPE);
 
-    const userinfo = await w.auth.handler(
+    const userinfo = await w.handle(
       new Request(`${ISSUER}/oauth2/userinfo`, {
         headers: { authorization: `Bearer ${tokens.access_token}` },
       }),
@@ -451,7 +290,7 @@ describe("signing in a native app (real src/auth.ts config)", () => {
         })
       ).json(),
     );
-    const revoked = await w.auth.handler(
+    const revoked = await w.handle(
       new Request(`${ISSUER}/oauth2/revoke`, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -543,7 +382,6 @@ describe("signing in a native app (real src/auth.ts config)", () => {
 
 async function registerNative(w: World, clientId: string, extra: { skipConsent?: boolean } = {}) {
   return registerClient(
-    w.db,
     RegisterClientInputSchema.parse({
       clientId,
       name: clientId,
@@ -557,7 +395,7 @@ async function registerNative(w: World, clientId: string, extra: { skipConsent?:
 }
 
 async function skipConsentOf(w: World, clientId: string): Promise<boolean | undefined> {
-  const { clients } = await listClients(w.db);
+  const { clients } = await listClients();
   return clients.find((c) => c.clientId === clientId)?.skipConsent;
 }
 
@@ -569,7 +407,6 @@ describe("consent for native clients (plans/native-apps.md)", () => {
     await registerNative(w, "first-party-app", { skipConsent: true });
     expect(await skipConsentOf(w, "first-party-app")).toBe(true);
     await registerClient(
-      w.db,
       RegisterClientInputSchema.parse({
         clientId: "a-site",
         name: "A site",
@@ -595,7 +432,7 @@ describe("consent for native clients (plans/native-apps.md)", () => {
   it("shows the consent screen before the app gets a code, then gives the code on accept", async () => {
     const w = await world();
     await registerNative(w, "asks-app");
-    const browser = new Browser(w);
+    const browser = new SystemBrowser(w);
     const p = pkce();
     const start = await browser.send(
       authorizePath({
@@ -605,7 +442,7 @@ describe("consent for native clients (plans/native-apps.md)", () => {
       }),
     );
     const signInUrl = new URL(start.headers.get("location") ?? "", BASE);
-    const afterSignIn = new URL(await browser.signIn(USER, signInUrl.search.slice(1)), BASE);
+    const afterSignIn = new URL(await browser.signInTo(USER, signInUrl.search.slice(1)), BASE);
     // Signed in, but no code yet: another app claiming the scheme would stop here too.
     expect(afterSignIn.pathname).toBe("/consent");
     expect(afterSignIn.searchParams.get("client_id")).toBe("asks-app");

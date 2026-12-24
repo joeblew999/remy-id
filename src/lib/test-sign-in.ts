@@ -14,7 +14,7 @@
 //   dev inbox, and every client accepts every identity, as before.
 import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
-import type { D1DatabaseLike, RemyIdEnv } from "./admin";
+import type { RemyIdEnv } from "./admin";
 import { extractRequestMeta, logAudit } from "./audit";
 import { readClientTestSignIn } from "./policy";
 import { isTestAddress } from "./sign-in-hints";
@@ -53,7 +53,6 @@ export function isTestIdentity(
 }
 
 export interface TestSignInDeps {
-  db: D1DatabaseLike | undefined;
   env: RemyIdEnv | undefined;
   /** A local Remy ID: the gate is off (see the header). */
   local: boolean;
@@ -61,12 +60,11 @@ export interface TestSignInDeps {
 
 async function audit(
   ctx: GenericEndpointContext,
-  deps: TestSignInDeps,
   email: string,
   clientId: string,
   detail: string,
 ): Promise<void> {
-  await logAudit(deps.db, {
+  await logAudit({
     action: TEST_SIGN_IN_DENIED_ACTION,
     actorEmail: email,
     target: clientId,
@@ -91,10 +89,10 @@ async function authorizeGate(
   if (!email || !isTestIdentity(email, deps.env)) {
     return undefined;
   }
-  if (await readClientTestSignIn(deps.db, clientId)) {
+  if (await readClientTestSignIn(clientId)) {
     return undefined;
   }
-  await audit(ctx, deps, email, clientId, "Blocked a test identity: the app has no test sign-in");
+  await audit(ctx, email, clientId, "Blocked a test identity: the app has no test sign-in");
   const redirectUri = stringField(ctx.query, "redirect_uri");
   if (!redirectUri || !(await isRegisteredRedirectUri(ctx, clientId, redirectUri))) {
     throw new APIError("FORBIDDEN", {
@@ -125,12 +123,11 @@ async function tokenGate(ctx: GenericEndpointContext, deps: TestSignInDeps): Pro
   if (!email || !isTestIdentity(email, deps.env)) {
     return;
   }
-  if (await readClientTestSignIn(deps.db, owner.clientId)) {
+  if (await readClientTestSignIn(owner.clientId)) {
     return;
   }
   await audit(
     ctx,
-    deps,
     email,
     owner.clientId,
     owner.grant === "refresh_token"

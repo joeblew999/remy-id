@@ -1,16 +1,11 @@
-// Public, non-secret launcher metadata for enabled Remy apps (src/routes/api/apps.ts → /account).
+// Public, non-secret launcher metadata for enabled Remy apps (account.apps → /account), on Void's
+// `db`. Better Auth's `oauthClient` is read from the primary: its writes never move the request's
+// bookmark (src/lib/primary-db.ts).
+import { oauthClientTable } from "@auth-schema";
+import { asc, eq, isNull, or } from "void/db";
 import { deriveLaunchUrl, safeParseStringArray } from "./admin";
-import type { D1DatabaseLike } from "./admin";
 import { getClientPolicyMap } from "./policy";
-
-interface OAuthClientAppRow {
-  clientId: string;
-  name: string | null;
-  applicationType: string | null;
-  redirectUris: string | null;
-  postLogoutRedirectUris: string | null;
-  disabled: number | boolean | null;
-}
+import { primaryDb } from "./primary-db";
 
 export interface LauncherApp {
   clientId: string;
@@ -29,20 +24,25 @@ export interface LauncherViewer {
  * tile that ends in a 403 at /oauth2/authorize. Without a viewer, staff-only apps are hidden.
  */
 export async function listLauncherApps(
-  db: D1DatabaseLike,
   viewer: LauncherViewer = { isStaff: false },
 ): Promise<Array<LauncherApp>> {
-  const [res, policyMap] = await Promise.all([
-    db
-      .prepare(
-        "SELECT clientId, name, applicationType, redirectUris, postLogoutRedirectUris, disabled FROM oauthClient WHERE disabled = 0 OR disabled IS NULL ORDER BY name ASC",
-      )
-      .all<OAuthClientAppRow>(),
-    viewer.isStaff ? null : getClientPolicyMap(db),
+  const [rows, policyMap] = await Promise.all([
+    primaryDb()
+      .select({
+        clientId: oauthClientTable.clientId,
+        name: oauthClientTable.name,
+        applicationType: oauthClientTable.applicationType,
+        redirectUris: oauthClientTable.redirectUris,
+        postLogoutRedirectUris: oauthClientTable.postLogoutRedirectUris,
+      })
+      .from(oauthClientTable)
+      .where(or(eq(oauthClientTable.disabled, false), isNull(oauthClientTable.disabled)))
+      .orderBy(asc(oauthClientTable.name)),
+    viewer.isStaff ? null : getClientPolicyMap(),
   ]);
 
   const apps: Array<LauncherApp> = [];
-  for (const row of res.results ?? []) {
+  for (const row of rows) {
     // A native app is opened on the device, not at a URL: its loopback or https redirects are
     // no launch URL.
     if (policyMap?.get(row.clientId) || row.applicationType === "native") {

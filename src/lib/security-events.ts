@@ -10,15 +10,26 @@
 // changes nothing), the caller applies the change (disable, enable, delete), queueNotices stores the
 // SETs as `pending` (closing older pending notices about the same person for the same app as
 // `superseded`), and deliverSecurityEvents sends them: right away in waitUntil, then from the cron.
+//
+// Queries run on Void's `db` (plans/typed-data.md); the tables are in @schema and its migrations.
+import {
+  oauthAccessTokenTable,
+  oauthClientTable,
+  oauthConsentTable,
+  oauthRefreshTokenTable,
+} from "@auth-schema";
+import { clientEventReceiver, securityEventDelivery, userClientLink } from "@schema";
 import type { GenericEndpointContext } from "better-auth";
 import { resolveSigningKey } from "better-auth/plugins";
 import type { JwtOptions } from "better-auth/plugins";
+import { and, asc, count, db, desc, eq, inArray, lt, lte, or, sql } from "void/db";
+import type { AnyColumn, SQL } from "void/db";
 import { AdminError } from "./admin";
-import type { D1DatabaseLike } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
 import { toBase64Url } from "./clients";
+import { primaryDb } from "./primary-db";
 import {
   DELIVERY_RETRY_HOURS,
   SECURITY_EVENT_LABEL,
@@ -55,60 +66,20 @@ export const DELIVERY_BATCH = 50;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// ---------------------------------------------------------------------------------------------
-// Tables (also in src/db/schema/identity-lifecycle.ts; created here too, like client_policy)
-// ---------------------------------------------------------------------------------------------
-
-const CREATE_TABLES_SQL = [
-  `CREATE TABLE IF NOT EXISTS client_event_receiver (
-    clientId TEXT PRIMARY KEY NOT NULL,
-    eventsUri TEXT NOT NULL,
-    updatedAt INTEGER NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS user_client_link (
-    userId TEXT NOT NULL,
-    clientId TEXT NOT NULL,
-    firstSeenAt INTEGER NOT NULL,
-    lastSeenAt INTEGER NOT NULL,
-    PRIMARY KEY (userId, clientId)
-  )`,
-  "CREATE INDEX IF NOT EXISTS user_client_link_clientId_idx ON user_client_link (clientId)",
-  `CREATE TABLE IF NOT EXISTS security_event_delivery (
-    id TEXT PRIMARY KEY NOT NULL,
-    clientId TEXT NOT NULL,
-    event TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    email TEXT,
-    token TEXT NOT NULL,
-    status TEXT NOT NULL,
-    attempts INTEGER DEFAULT 0 NOT NULL,
-    lastStatus INTEGER,
-    lastError TEXT,
-    createdAt INTEGER NOT NULL,
-    lastAttemptAt INTEGER,
-    nextAttemptAt INTEGER NOT NULL,
-    deliveredAt INTEGER
-  )`,
-  "CREATE INDEX IF NOT EXISTS security_event_delivery_due_idx ON security_event_delivery (status, nextAttemptAt)",
-  "CREATE INDEX IF NOT EXISTS security_event_delivery_subject_idx ON security_event_delivery (clientId, subject)",
-];
-
-let ensured = false;
-
-export async function ensureSecurityEventTables(db: D1DatabaseLike): Promise<void> {
-  if (ensured) {
-    return;
-  }
-  for (const sql of CREATE_TABLES_SQL) {
-    await db.prepare(sql).all();
-  }
-  ensured = true;
+/**
+ * `expression IN (values)` with the values bound as ONE JSON array: D1 allows 100 bound values per
+ * query, and a page of users (250) or a batch of notices can pass that. Shared with
+ * src/lib/identity-lifecycle.ts.
+ */
+export function inJsonList(expression: AnyColumn | SQL, values: ReadonlyArray<string>): SQL {
+  return sql`${expression} in (select value from json_each(${JSON.stringify(values)}))`;
 }
 
-/** Tests only: a fresh database needs the tables created again. */
-export function resetSecurityEventTablesForTests(): void {
-  ensured = false;
-}
+/**
+ * SQLite's implicit rowid of a notice (not a column of the schema): the insertion order that breaks
+ * ties between notices queued in the same millisecond.
+ */
+const deliveryRowid: SQL = sql`${securityEventDelivery}.rowid`;
 
 // ---------------------------------------------------------------------------------------------
 // Events URL per app (clients.register / clients.update)
@@ -147,44 +118,36 @@ export function validateEventsUri(
 }
 
 /** Every app's events URL by client id. */
-export async function getClientEventsUriMap(db: D1DatabaseLike): Promise<Map<string, string>> {
-  await ensureSecurityEventTables(db);
-  const res = await db
-    .prepare("SELECT clientId, eventsUri FROM client_event_receiver")
-    .all<{ clientId: string; eventsUri: string }>();
-  return new Map((res.results ?? []).map((row) => [row.clientId, row.eventsUri]));
+export async function getClientEventsUriMap(): Promise<Map<string, string>> {
+  const rows = await db
+    .select({ clientId: clientEventReceiver.clientId, eventsUri: clientEventReceiver.eventsUri })
+    .from(clientEventReceiver);
+  return new Map(rows.map((row) => [row.clientId, row.eventsUri]));
 }
 
-export async function getClientEventsUri(
-  db: D1DatabaseLike,
-  clientId: string,
-): Promise<string | null> {
-  await ensureSecurityEventTables(db);
+export async function getClientEventsUri(clientId: string): Promise<string | null> {
   const row = await db
-    .prepare("SELECT eventsUri FROM client_event_receiver WHERE clientId = ?")
-    .bind(clientId)
-    .first<{ eventsUri: string }>();
+    .select({ eventsUri: clientEventReceiver.eventsUri })
+    .from(clientEventReceiver)
+    .where(eq(clientEventReceiver.clientId, clientId))
+    .get();
   return row?.eventsUri ?? null;
 }
 
 /** Sets (or, with null, removes) an app's events URL. Callers validate with validateEventsUri. */
 export async function setClientEventsUri(
-  db: D1DatabaseLike,
   clientId: string,
   eventsUri: string | null,
 ): Promise<void> {
-  await ensureSecurityEventTables(db);
   if (eventsUri === null) {
-    await db.prepare("DELETE FROM client_event_receiver WHERE clientId = ?").bind(clientId).run();
+    await db.delete(clientEventReceiver).where(eq(clientEventReceiver.clientId, clientId));
     return;
   }
+  const updatedAt = Date.now();
   await db
-    .prepare(
-      `INSERT INTO client_event_receiver (clientId, eventsUri, updatedAt) VALUES (?, ?, ?)
-       ON CONFLICT(clientId) DO UPDATE SET eventsUri = excluded.eventsUri, updatedAt = excluded.updatedAt`,
-    )
-    .bind(clientId, eventsUri, Date.now())
-    .run();
+    .insert(clientEventReceiver)
+    .values({ clientId, eventsUri, updatedAt })
+    .onConflictDoUpdate({ target: clientEventReceiver.clientId, set: { eventsUri, updatedAt } });
 }
 
 /**
@@ -204,17 +167,16 @@ export function parseEventsUriInput(raw: string): string | null {
 
 /** Saves an app's events URL (already parsed) and audits a change; returns what is stored. */
 export async function saveClientEventsUri(
-  db: D1DatabaseLike,
   input: { clientId: string; name: string; eventsUri: string | null },
   actorEmail: string | null,
   meta: RequestMeta,
 ): Promise<string | null> {
-  const current = await getClientEventsUri(db, input.clientId);
+  const current = await getClientEventsUri(input.clientId);
   if (current === input.eventsUri) {
     return current;
   }
-  await setClientEventsUri(db, input.clientId, input.eventsUri);
-  await logAudit(db, {
+  await setClientEventsUri(input.clientId, input.eventsUri);
+  await logAudit({
     action: AUDIT_ACTIONS.clientUpdated,
     actorEmail,
     target: input.clientId,
@@ -226,19 +188,13 @@ export async function saveClientEventsUri(
   return input.eventsUri;
 }
 
-/** Tables with rows that belong to one app (clients.delete removes them with the app). */
-export const CLIENT_EVENT_TABLES = [
-  "client_event_receiver",
-  "user_client_link",
-  "security_event_delivery",
-] as const;
-
-export async function deleteClientEventRows(db: D1DatabaseLike, clientId: string): Promise<void> {
-  await ensureSecurityEventTables(db);
-  for (const table of CLIENT_EVENT_TABLES) {
-    // Table names are the constants above, never input.
-    await db.prepare(`DELETE FROM ${table} WHERE clientId = ?`).bind(clientId).run();
-  }
+/** Deletes the rows that belong to one app (clients.delete removes them with the app), at once. */
+export async function deleteClientEventRows(clientId: string): Promise<void> {
+  await db.batch([
+    db.delete(clientEventReceiver).where(eq(clientEventReceiver.clientId, clientId)),
+    db.delete(userClientLink).where(eq(userClientLink.clientId, clientId)),
+    db.delete(securityEventDelivery).where(eq(securityEventDelivery.clientId, clientId)),
+  ]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -247,19 +203,17 @@ export async function deleteClientEventRows(db: D1DatabaseLike, clientId: string
 
 /** Remembers that `clientId` learned who `userId` is (called from the /oauth2/token gate). */
 export async function recordClientUse(
-  db: D1DatabaseLike,
   userId: string,
   clientId: string,
   now = Date.now(),
 ): Promise<void> {
-  await ensureSecurityEventTables(db);
   await db
-    .prepare(
-      `INSERT INTO user_client_link (userId, clientId, firstSeenAt, lastSeenAt) VALUES (?, ?, ?, ?)
-       ON CONFLICT(userId, clientId) DO UPDATE SET lastSeenAt = excluded.lastSeenAt`,
-    )
-    .bind(userId, clientId, now, now)
-    .run();
+    .insert(userClientLink)
+    .values({ userId, clientId, firstSeenAt: now, lastSeenAt: now })
+    .onConflictDoUpdate({
+      target: [userClientLink.userId, userClientLink.clientId],
+      set: { lastSeenAt: now },
+    });
 }
 
 export interface AppRef {
@@ -274,26 +228,44 @@ export interface KnownApp extends AppRef {
 
 /**
  * Every existing app that knew the person: one they consented to, hold (or held) a token for, or
- * redeemed a code or refresh token for them. Name order.
+ * redeemed a code or refresh token for them. Name order. Read on the primary: Better Auth may have
+ * just issued a token or consent, and an app missed here is never told.
  */
-export async function appsThatKnow(db: D1DatabaseLike, userId: string): Promise<Array<KnownApp>> {
-  await ensureSecurityEventTables(db);
-  const res = await db
-    .prepare(
-      `SELECT k.clientId AS clientId, c.name AS name, r.eventsUri AS eventsUri
-       FROM (
-         SELECT clientId FROM user_client_link WHERE userId = ?1
-         UNION SELECT clientId FROM oauthConsent WHERE userId = ?1
-         UNION SELECT clientId FROM oauthAccessToken WHERE userId = ?1
-         UNION SELECT clientId FROM oauthRefreshToken WHERE userId = ?1
-       ) k
-       JOIN oauthClient c ON c.clientId = k.clientId
-       LEFT JOIN client_event_receiver r ON r.clientId = k.clientId
-       ORDER BY lower(coalesce(c.name, c.clientId)) ASC`,
+export async function appsThatKnow(userId: string): Promise<Array<KnownApp>> {
+  const primary = primaryDb();
+  const known = primary
+    .select({ clientId: userClientLink.clientId })
+    .from(userClientLink)
+    .where(eq(userClientLink.userId, userId))
+    .union(
+      primary
+        .select({ clientId: oauthConsentTable.clientId })
+        .from(oauthConsentTable)
+        .where(eq(oauthConsentTable.userId, userId)),
     )
-    .bind(userId)
-    .all<{ clientId: string; name: string | null; eventsUri: string | null }>();
-  return (res.results ?? []).map((row) => ({
+    .union(
+      primary
+        .select({ clientId: oauthAccessTokenTable.clientId })
+        .from(oauthAccessTokenTable)
+        .where(eq(oauthAccessTokenTable.userId, userId)),
+    )
+    .union(
+      primary
+        .select({ clientId: oauthRefreshTokenTable.clientId })
+        .from(oauthRefreshTokenTable)
+        .where(eq(oauthRefreshTokenTable.userId, userId)),
+    );
+  const rows = await primary
+    .select({
+      clientId: oauthClientTable.clientId,
+      name: oauthClientTable.name,
+      eventsUri: clientEventReceiver.eventsUri,
+    })
+    .from(oauthClientTable)
+    .leftJoin(clientEventReceiver, eq(clientEventReceiver.clientId, oauthClientTable.clientId))
+    .where(inArray(oauthClientTable.clientId, known))
+    .orderBy(asc(sql`lower(coalesce(${oauthClientTable.name}, ${oauthClientTable.clientId}))`));
+  return rows.map((row) => ({
     clientId: row.clientId,
     name: row.name?.trim() || row.clientId,
     eventsUri: row.eventsUri ?? null,
@@ -573,49 +545,42 @@ export const SUPERSEDED_NOTE = "Replaced by a newer notice about the same person
  * Stores prepared SETs as pending, due now. An older pending notice about the same person for the
  * same app that this one makes pointless (SUPERSEDES) is closed as `superseded` first: the app only
  * needs the latest state (enabled after a disable it never received, or deleted), while an email
- * change never hides a disable. Returns the ids to send.
+ * change never hides a disable. Returns the ids to send. One batch: all of them are queued, or none.
  */
 export async function queueNotices(
-  db: D1DatabaseLike,
   prepared: PreparedNotices,
   now = Date.now(),
 ): Promise<Array<string>> {
-  if (prepared.notices.length === 0) {
+  const statements = prepared.notices.flatMap((notice) => [
+    db
+      .update(securityEventDelivery)
+      .set({ status: "superseded", lastError: SUPERSEDED_NOTE })
+      .where(
+        and(
+          eq(securityEventDelivery.clientId, notice.clientId),
+          eq(securityEventDelivery.subject, notice.subject),
+          eq(securityEventDelivery.status, "pending"),
+          inArray(securityEventDelivery.event, SUPERSEDES[notice.event]),
+        ),
+      ),
+    db.insert(securityEventDelivery).values({
+      id: notice.id,
+      clientId: notice.clientId,
+      event: notice.event,
+      subject: notice.subject,
+      email: notice.email,
+      token: notice.token,
+      status: "pending",
+      attempts: 0,
+      createdAt: now,
+      nextAttemptAt: now,
+    }),
+  ]);
+  const [first, ...rest] = statements;
+  if (first === undefined) {
     return [];
   }
-  await ensureSecurityEventTables(db);
-  for (const notice of prepared.notices) {
-    await db
-      .prepare(
-        `UPDATE security_event_delivery SET status = 'superseded', lastError = ?
-         WHERE clientId = ? AND subject = ? AND status = 'pending'
-           AND event IN (SELECT value FROM json_each(?))`,
-      )
-      .bind(
-        SUPERSEDED_NOTE,
-        notice.clientId,
-        notice.subject,
-        JSON.stringify(SUPERSEDES[notice.event]),
-      )
-      .run();
-    await db
-      .prepare(
-        `INSERT INTO security_event_delivery
-           (id, clientId, event, subject, email, token, status, attempts, createdAt, nextAttemptAt)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
-      )
-      .bind(
-        notice.id,
-        notice.clientId,
-        notice.event,
-        notice.subject,
-        notice.email,
-        notice.token,
-        now,
-        now,
-      )
-      .run();
-  }
+  await db.batch([first, ...rest]);
   return prepared.notices.map((notice) => notice.id);
 }
 
@@ -631,17 +596,6 @@ export function nextAttemptAt(createdAt: number, attempts: number, now: number):
   }
   const delay = RETRY_DELAYS_MS[Math.min(Math.max(attempts, 1), RETRY_DELAYS_MS.length) - 1];
   return Math.min(now + delay, deadline);
-}
-
-interface ClaimedRow {
-  id: string;
-  clientId: string;
-  event: string;
-  subject: string;
-  email: string | null;
-  token: string;
-  attempts: number;
-  createdAt: number;
 }
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -661,31 +615,35 @@ export interface DeliveryRun {
   failed: number;
 }
 
-/** Claims due pending notices (a lease, so two senders don't both send one) and returns them. */
-async function claimDue(
-  db: D1DatabaseLike,
-  now: number,
-  limit: number,
-  ids: ReadonlyArray<string> | undefined,
-): Promise<Array<ClaimedRow>> {
-  const onlyIds = ids ? "AND id IN (SELECT value FROM json_each(?4))" : "";
-  const res = await db
-    .prepare(
-      `UPDATE security_event_delivery SET nextAttemptAt = ?1
-       WHERE status = 'pending' AND nextAttemptAt <= ?2 AND id IN (
-         SELECT id FROM security_event_delivery
-         WHERE status = 'pending' AND nextAttemptAt <= ?2 ${onlyIds}
-         ORDER BY createdAt ASC, rowid ASC LIMIT ?3
-       )
-       RETURNING id, clientId, event, subject, email, token, attempts, createdAt`,
-    )
-    .bind(now + DELIVERY_LEASE_MS, now, limit, ...(ids ? [JSON.stringify(ids)] : []))
-    .all<ClaimedRow>();
-  return (res.results ?? []).map((row) => ({
-    ...row,
-    attempts: Number(row.attempts ?? 0),
-    createdAt: Number(row.createdAt),
-  }));
+/**
+ * Claims due pending notices (a lease, so two senders don't both send one) and returns them. One
+ * UPDATE … RETURNING: the claim and the read are one statement, always on the primary.
+ */
+function claimDue(now: number, limit: number, ids: ReadonlyArray<string> | undefined) {
+  const due = and(
+    eq(securityEventDelivery.status, "pending"),
+    lte(securityEventDelivery.nextAttemptAt, now),
+  );
+  const oldestDue = db
+    .select({ id: securityEventDelivery.id })
+    .from(securityEventDelivery)
+    .where(ids ? and(due, inJsonList(securityEventDelivery.id, ids)) : due)
+    .orderBy(asc(securityEventDelivery.createdAt), asc(deliveryRowid))
+    .limit(limit);
+  return db
+    .update(securityEventDelivery)
+    .set({ nextAttemptAt: now + DELIVERY_LEASE_MS })
+    .where(and(due, inArray(securityEventDelivery.id, oldestDue)))
+    .returning({
+      id: securityEventDelivery.id,
+      clientId: securityEventDelivery.clientId,
+      event: securityEventDelivery.event,
+      subject: securityEventDelivery.subject,
+      email: securityEventDelivery.email,
+      token: securityEventDelivery.token,
+      attempts: securityEventDelivery.attempts,
+      createdAt: securityEventDelivery.createdAt,
+    });
 }
 
 /** Keeps only printable characters and at most `max` of them (for lastError). */
@@ -735,22 +693,18 @@ export const NO_EVENTS_URI_ERROR = "The app has no events URL registered";
  * failed once DELIVERY_RETRY_HOURS have passed since the notice was queued (audited as
  * DELIVERY_FAILED_ACTION). The events URL is read at send time, so fixing it helps the retries.
  */
-export async function deliverSecurityEvents(
-  db: D1DatabaseLike,
-  options: DeliverOptions = {},
-): Promise<DeliveryRun> {
-  await ensureSecurityEventTables(db);
+export async function deliverSecurityEvents(options: DeliverOptions = {}): Promise<DeliveryRun> {
   const now = options.now ?? Date.now();
   const fetchImpl: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
   const run: DeliveryRun = { attempted: 0, delivered: 0, retrying: 0, failed: 0 };
   if (options.ids && options.ids.length === 0) {
     return run;
   }
-  const claimed = await claimDue(db, now, options.limit ?? DELIVERY_BATCH, options.ids);
+  const claimed = await claimDue(now, options.limit ?? DELIVERY_BATCH, options.ids);
   if (claimed.length === 0) {
     return run;
   }
-  const [uris, names] = await Promise.all([getClientEventsUriMap(db), clientNames(db, claimed)]);
+  const [uris, names] = await Promise.all([getClientEventsUriMap(), clientNames(claimed)]);
 
   await Promise.all(
     claimed.map(async (row) => {
@@ -764,43 +718,53 @@ export async function deliverSecurityEvents(
       if (result.ok) {
         run.delivered++;
         await db
-          .prepare(
-            `UPDATE security_event_delivery
-             SET status = 'delivered', attempts = ?, lastStatus = ?, lastError = NULL,
-                 lastAttemptAt = ?, deliveredAt = ?
-             WHERE id = ?`,
-          )
-          .bind(attempts, result.status, at, at, row.id)
-          .run();
+          .update(securityEventDelivery)
+          .set({
+            status: "delivered",
+            attempts,
+            lastStatus: result.status,
+            lastError: null,
+            lastAttemptAt: at,
+            deliveredAt: at,
+          })
+          .where(eq(securityEventDelivery.id, row.id));
         return;
       }
+      const stillPending = and(
+        eq(securityEventDelivery.id, row.id),
+        eq(securityEventDelivery.status, "pending"),
+      );
       const next = nextAttemptAt(row.createdAt, attempts, at);
       if (next !== null) {
         run.retrying++;
         await db
-          .prepare(
-            `UPDATE security_event_delivery
-             SET attempts = ?, lastStatus = ?, lastError = ?, lastAttemptAt = ?, nextAttemptAt = ?
-             WHERE id = ? AND status = 'pending'`,
-          )
-          .bind(attempts, result.status, result.error, at, next, row.id)
-          .run();
+          .update(securityEventDelivery)
+          .set({
+            attempts,
+            lastStatus: result.status,
+            lastError: result.error,
+            lastAttemptAt: at,
+            nextAttemptAt: next,
+          })
+          .where(stillPending);
         return;
       }
       run.failed++;
       await db
-        .prepare(
-          `UPDATE security_event_delivery
-           SET status = 'failed', attempts = ?, lastStatus = ?, lastError = ?, lastAttemptAt = ?
-           WHERE id = ? AND status = 'pending'`,
-        )
-        .bind(attempts, result.status, result.error, at, row.id)
-        .run();
+        .update(securityEventDelivery)
+        .set({
+          status: "failed",
+          attempts,
+          lastStatus: result.status,
+          lastError: result.error,
+          lastAttemptAt: at,
+        })
+        .where(stillPending);
       const app = names.get(row.clientId) ?? row.clientId;
       const phrase = isSecurityEventType(row.event)
         ? SECURITY_EVENT_PHRASE[row.event]
         : `had a ${row.event} event`;
-      await logAudit(db, {
+      await logAudit({
         action: DELIVERY_FAILED_ACTION,
         actorEmail: null,
         target: row.clientId,
@@ -816,56 +780,62 @@ function isSecurityEventType(value: string): value is SecurityEventType {
 }
 
 async function clientNames(
-  db: D1DatabaseLike,
   rows: ReadonlyArray<{ clientId: string }>,
 ): Promise<Map<string, string>> {
-  const ids = JSON.stringify([...new Set(rows.map((row) => row.clientId))]);
-  const res = await db
-    .prepare(
-      "SELECT clientId, name FROM oauthClient WHERE clientId IN (SELECT value FROM json_each(?))",
-    )
-    .bind(ids)
-    .all<{ clientId: string; name: string | null }>();
-  return new Map(
-    (res.results ?? []).map((row) => [row.clientId, row.name?.trim() || row.clientId]),
-  );
+  const ids = [...new Set(rows.map((row) => row.clientId))];
+  const found = await db
+    .select({ clientId: oauthClientTable.clientId, name: oauthClientTable.name })
+    .from(oauthClientTable)
+    .where(inJsonList(oauthClientTable.clientId, ids));
+  return new Map(found.map((row) => [row.clientId, row.name?.trim() || row.clientId]));
 }
 
 /** Deletes old finished notices; returns how many. Run by the cron after delivering. */
-export async function pruneSecurityEvents(db: D1DatabaseLike, now = Date.now()): Promise<number> {
-  await ensureSecurityEventTables(db);
-  const res = await db
-    .prepare(
-      `DELETE FROM security_event_delivery
-       WHERE (status IN ('delivered', 'superseded') AND createdAt < ?1)
-          OR (status = 'failed' AND createdAt < ?2)
-       RETURNING id`,
+export async function pruneSecurityEvents(now = Date.now()): Promise<number> {
+  const deleted = await db
+    .delete(securityEventDelivery)
+    .where(
+      or(
+        and(
+          inArray(securityEventDelivery.status, ["delivered", "superseded"]),
+          lt(securityEventDelivery.createdAt, now - DELIVERED_RETENTION_DAYS * DAY_MS),
+        ),
+        and(
+          eq(securityEventDelivery.status, "failed"),
+          lt(securityEventDelivery.createdAt, now - FAILED_RETENTION_DAYS * DAY_MS),
+        ),
+      ),
     )
-    .bind(now - DELIVERED_RETENTION_DAYS * DAY_MS, now - FAILED_RETENTION_DAYS * DAY_MS)
-    .all<{ id: string }>();
-  return res.results?.length ?? 0;
+    .returning({ id: securityEventDelivery.id });
+  return deleted.length;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Listing (admins: notices that are pending or failed)
 // ---------------------------------------------------------------------------------------------
 
-export interface DeliveryItem {
-  id: string;
-  clientId: string;
+/**
+ * A stored notice as staff see it (never the token): its row, plus the app's name, the event and
+ * status narrowed to the known values, and nextAttemptAt only while it is pending.
+ */
+export type DeliveryItem = Pick<
+  typeof securityEventDelivery.$inferSelect,
+  | "id"
+  | "clientId"
+  | "subject"
+  | "email"
+  | "attempts"
+  | "lastStatus"
+  | "lastError"
+  | "createdAt"
+  | "lastAttemptAt"
+  | "deliveredAt"
+> & {
   appName: string;
   event: SecurityEventType;
-  subject: string;
-  email: string | null;
   status: DeliveryStatus;
-  attempts: number;
-  lastStatus: number | null;
-  lastError: string | null;
-  createdAt: number;
-  lastAttemptAt: number | null;
   nextAttemptAt: number | null;
-  deliveredAt: number | null;
-}
+};
 
 export interface DeliveryList {
   deliveries: Array<DeliveryItem>;
@@ -875,55 +845,41 @@ export interface DeliveryList {
   summary: Record<DeliveryStatus, number>;
 }
 
-interface DeliveryRow {
-  id: string;
-  clientId: string;
-  appName: string | null;
-  event: string;
-  subject: string;
-  email: string | null;
-  status: string;
-  attempts: number;
-  lastStatus: number | null;
-  lastError: string | null;
-  createdAt: number;
-  lastAttemptAt: number | null;
-  nextAttemptAt: number | null;
-  deliveredAt: number | null;
-}
-
 function toStatus(value: string): DeliveryStatus {
   return value === "delivered" || value === "failed" || value === "superseded" ? value : "pending";
 }
 
 export async function listDeliveries(
-  db: D1DatabaseLike,
   opts: { status?: DeliveryStatus | null; limit?: number | null } = {},
 ): Promise<DeliveryList> {
-  await ensureSecurityEventTables(db);
   const limit = Math.min(Math.max(1, Math.floor(opts.limit ?? 100)), 250);
-  const where = opts.status ? "WHERE d.status = ?1" : "";
-  const args = opts.status ? [opts.status] : [];
-  const [res, matchedRow, countsRes] = await Promise.all([
+  const where = opts.status ? eq(securityEventDelivery.status, opts.status) : undefined;
+  const d = securityEventDelivery;
+  const [rows, [matched], counts] = await db.batch([
     db
-      .prepare(
-        `SELECT d.id, d.clientId, c.name AS appName, d.event, d.subject, d.email, d.status,
-                d.attempts, d.lastStatus, d.lastError, d.createdAt, d.lastAttemptAt,
-                d.nextAttemptAt, d.deliveredAt
-         FROM security_event_delivery d
-         LEFT JOIN oauthClient c ON c.clientId = d.clientId
-         ${where}
-         ORDER BY d.createdAt DESC, d.rowid DESC LIMIT ?${args.length + 1}`,
-      )
-      .bind(...args, limit)
-      .all<DeliveryRow>(),
-    db
-      .prepare(`SELECT COUNT(*) AS n FROM security_event_delivery d ${where}`)
-      .bind(...args)
-      .first<{ n: number | null }>(),
-    db
-      .prepare("SELECT status, COUNT(*) AS n FROM security_event_delivery GROUP BY status")
-      .all<{ status: string; n: number }>(),
+      .select({
+        id: d.id,
+        clientId: d.clientId,
+        appName: oauthClientTable.name,
+        event: d.event,
+        subject: d.subject,
+        email: d.email,
+        status: d.status,
+        attempts: d.attempts,
+        lastStatus: d.lastStatus,
+        lastError: d.lastError,
+        createdAt: d.createdAt,
+        lastAttemptAt: d.lastAttemptAt,
+        nextAttemptAt: d.nextAttemptAt,
+        deliveredAt: d.deliveredAt,
+      })
+      .from(d)
+      .leftJoin(oauthClientTable, eq(oauthClientTable.clientId, d.clientId))
+      .where(where)
+      .orderBy(desc(d.createdAt), desc(deliveryRowid))
+      .limit(limit),
+    db.select({ n: count() }).from(d).where(where),
+    db.select({ status: d.status, n: count() }).from(d).groupBy(d.status),
   ]);
   const summary: Record<DeliveryStatus, number> = {
     pending: 0,
@@ -931,11 +887,11 @@ export async function listDeliveries(
     failed: 0,
     superseded: 0,
   };
-  for (const row of countsRes.results ?? []) {
+  for (const row of counts) {
     summary[toStatus(row.status)] += Number(row.n ?? 0);
   }
   return {
-    deliveries: (res.results ?? []).map((row) => {
+    deliveries: rows.map((row) => {
       const status = toStatus(row.status);
       return {
         id: row.id,
@@ -945,17 +901,16 @@ export async function listDeliveries(
         subject: row.subject,
         email: row.email ?? null,
         status,
-        attempts: Number(row.attempts ?? 0),
-        lastStatus: row.lastStatus === null ? null : Number(row.lastStatus),
-        lastError: row.lastError ?? null,
-        createdAt: Number(row.createdAt),
-        lastAttemptAt: row.lastAttemptAt === null ? null : Number(row.lastAttemptAt),
-        nextAttemptAt:
-          status === "pending" && row.nextAttemptAt !== null ? Number(row.nextAttemptAt) : null,
-        deliveredAt: row.deliveredAt === null ? null : Number(row.deliveredAt),
+        attempts: row.attempts,
+        lastStatus: row.lastStatus,
+        lastError: row.lastError,
+        createdAt: row.createdAt,
+        lastAttemptAt: row.lastAttemptAt,
+        nextAttemptAt: status === "pending" ? row.nextAttemptAt : null,
+        deliveredAt: row.deliveredAt,
       };
     }),
-    matched: Number(matchedRow?.n ?? 0),
+    matched: Number(matched?.n ?? 0),
     summary,
   };
 }

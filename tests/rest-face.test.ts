@@ -3,15 +3,16 @@
 // face replaced (2026-12-23), and every scenario below must still give the same status and body,
 // except the few listed in INTENDED_CHANGES. Re-record only on purpose, after checking the diff:
 //   REST_FACE_RECORD=1 bunx vp test run tests/rest-face.test.ts
-// The scenarios run in order against one database, so later answers (the audit log, the user list)
-// also prove the earlier writes did the same thing.
+// The scenarios run in order against one database (Void's local D1, tests/_env.ts), each request in
+// its own request scope as the Worker runs it, so later answers (the audit log, the user list) also
+// prove the earlier writes did the same thing.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { serveRest } from "../src/app/rest-face";
-import type { D1DatabaseLike } from "../src/lib/admin";
 import { registerClient } from "../src/lib/clients";
-import { d1, freshSqlite } from "./_d1";
+import { exec, setupTestEnv } from "./_env";
+import type { TestWorkerEnv } from "./_env";
 
 interface FakeSession {
   user: { id: string; email: string; name: string; emailVerified: boolean };
@@ -20,10 +21,6 @@ interface FakeSession {
 
 const current: { session: FakeSession | null } = { session: null };
 
-vi.mock("void", () => ({
-  defineHandler: <T>(handler: T) => handler,
-  waitUntil: (promise: Promise<unknown>) => promise,
-}));
 vi.mock("void/auth", () => ({ getSession: () => current.session }));
 
 const GOLDEN = new URL("./goldens/rest-face.json", import.meta.url);
@@ -31,6 +28,12 @@ const SECRET = "golden-test-secret";
 const ORIGIN = "http://localhost";
 const ADMIN = "admin@remy-id.test";
 const RECORD = Boolean(process.env.REST_FACE_RECORD);
+
+const fx = setupTestEnv({
+  ADMIN_EMAILS: ADMIN,
+  GOOGLE_CLIENT_ID: "google-id",
+  GOOGLE_CLIENT_SECRET: "google-secret",
+});
 
 type Who = "anon" | "member" | "admin";
 type Route = "clients" | "users" | "audit" | "keys" | "apps" | "grants" | "me" | "config";
@@ -601,27 +604,19 @@ function normalize(value: unknown, key = ""): Json {
   return typeof value === "number" || typeof value === "boolean" ? value : null;
 }
 
-interface World {
-  db: D1DatabaseLike;
-}
-
-async function seed(): Promise<World> {
-  const sqlite = freshSqlite();
-  const db = d1(sqlite);
+async function seed(): Promise<void> {
+  const { db } = fx;
   const now = Date.now();
-  const user = sqlite.prepare(
-    "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
-  );
-  user.run("u-admin", "Admin", ADMIN, now, now);
-  user.run("u-member", "Member", "member@remy-id.test", now, now);
-  const session = sqlite.prepare(
-    "INSERT INTO session (id, token, userId, createdAt, updatedAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?)",
-  );
-  session.run("s-admin", "t-admin", "u-admin", now, now, now + 86_400_000);
-  session.run("s-member", "t-member", "u-member", now, now, now + 86_400_000);
+  const insertUser =
+    "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)";
+  await exec(db, insertUser, "u-admin", "Admin", ADMIN, now, now);
+  await exec(db, insertUser, "u-member", "Member", "member@remy-id.test", now, now);
+  const insertSession =
+    "INSERT INTO session (id, token, userId, createdAt, updatedAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?)";
+  await exec(db, insertSession, "s-admin", "t-admin", "u-admin", now, now, now + 86_400_000);
+  await exec(db, insertSession, "s-member", "t-member", "u-member", now, now, now + 86_400_000);
   const meta = { ip: null, country: null, userAgent: null };
   await registerClient(
-    db,
     {
       clientId: "seed-app",
       name: "Seed App",
@@ -632,7 +627,6 @@ async function seed(): Promise<World> {
     meta,
   );
   await registerClient(
-    db,
     {
       clientId: "staff-app",
       name: "Staff App",
@@ -643,15 +637,21 @@ async function seed(): Promise<World> {
     "seed",
     meta,
   );
-  sqlite
-    .prepare(
-      "INSERT INTO oauthConsent (id, clientId, userId, scopes, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .run("consent-1", "seed-app", "u-member", '["openid","email"]', now, now);
-  const key = sqlite.prepare(
-    "INSERT INTO jwks (id, publicKey, privateKey, createdAt, expiresAt, alg, crv) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  await exec(
+    db,
+    "INSERT INTO oauthConsent (id, clientId, userId, scopes, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
+    "consent-1",
+    "seed-app",
+    "u-member",
+    '["openid","email"]',
+    now,
+    now,
   );
-  key.run(
+  const insertKey =
+    "INSERT INTO jwks (id, publicKey, privateKey, createdAt, expiresAt, alg, crv) VALUES (?, ?, ?, ?, ?, ?, ?)";
+  await exec(
+    db,
+    insertKey,
     "key-old",
     "{}",
     "private",
@@ -660,15 +660,27 @@ async function seed(): Promise<World> {
     "EdDSA",
     "Ed25519",
   );
-  key.run("key-active", "{}", "private", now - 86_400_000, null, "EdDSA", "Ed25519");
-  key.run("key-new", "{}", "private", now, null, "EdDSA", "Ed25519");
-  return { db };
+  await exec(
+    db,
+    insertKey,
+    "key-active",
+    "{}",
+    "private",
+    now - 86_400_000,
+    null,
+    "EdDSA",
+    "Ed25519",
+  );
+  await exec(db, insertKey, "key-new", "{}", "private", now, null, "EdDSA", "Ed25519");
 }
 
-async function run(
-  world: World,
-  scenario: Scenario,
-): Promise<{ recorded: Recorded; headers: Headers }> {
+/** The Worker env for one scenario: the file's env, without BETTER_AUTH_SECRET when it asks. */
+function scenarioEnv(scenario: Scenario): TestWorkerEnv {
+  const { BETTER_AUTH_SECRET: _testSecret, ...env } = fx.env;
+  return scenario.noSecret ? env : { ...env, BETTER_AUTH_SECRET: SECRET };
+}
+
+async function run(scenario: Scenario): Promise<{ recorded: Recorded; headers: Headers }> {
   const raw =
     scenario.body === undefined
       ? undefined
@@ -689,15 +701,11 @@ async function run(
     ...(raw === undefined ? null : { body: raw }),
   });
   current.session = scenario.who && scenario.who !== "anon" ? SESSIONS[scenario.who] : null;
-  const env = {
-    DB: world.db,
-    ADMIN_EMAILS: ADMIN,
-    ...(scenario.noSecret ? null : { BETTER_AUTH_SECRET: SECRET }),
-    GOOGLE_CLIENT_ID: "google-id",
-    GOOGLE_CLIENT_SECRET: "google-secret",
-  };
-  // Each route file is `restFace("/api/<route>")` (tests/unity.test.ts holds that), so this is it.
-  const response = await serveRest(`/api/${scenario.route}`, request, env);
+  // Each route file is `restFace("/api/<route>")` (tests/unity.test.ts holds that), so this is it,
+  // in its own request scope as the Worker would run it.
+  const response = await fx.run(() =>
+    serveRest(`/api/${scenario.route}`, request, scenarioEnv(scenario)),
+  );
   const text = await response.text();
   const body: unknown = text ? JSON.parse(text) : null;
   return {
@@ -718,11 +726,11 @@ describe("legacy REST routes (the face) answer as the hand-written handlers did"
   const logged = new Map<string, Array<string>>();
 
   beforeAll(async () => {
-    const world = await seed();
+    await fx.run(seed);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     for (const scenario of SCENARIOS) {
       const before = log.mock.calls.length;
-      results.set(scenario.name, await run(world, scenario));
+      results.set(scenario.name, await run(scenario));
       logged.set(
         scenario.name,
         log.mock.calls

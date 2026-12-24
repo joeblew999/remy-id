@@ -6,8 +6,8 @@
 //   bun run fake:providers                       # local Remy ID at http://localhost:5174
 //   bun run fake:providers -- --url http://localhost:5173 --port 5176
 //
-// It registers itself in the LOCAL D1 (runtime_setting `dev.fake_providers`, through the Local
-// Explorer like `bun run db:seed`): the URL and the fake Apple team's throwaway key. A local Remy ID
+// It registers itself in the LOCAL D1 (runtime_setting `dev.fake_providers`, through the dev
+// server's Local Explorer): the URL and the fake Apple team's throwaway key. A local Remy ID
 // then sends its Apple and Google calls here (src/lib/dev-providers.ts); a deployed one ignores the
 // row, and setup.status warns if one is ever there. Ctrl+C removes the row.
 //
@@ -22,8 +22,8 @@
 // endpoints. Pick who signs in next (otherwise a default person per provider):
 //   POST /control/web-identity {"provider": "google"|"apple", "sub", "email", "isPrivateEmail"?}
 import { z } from "zod";
-import { DEV_PROVIDERS_KEY } from "../src/lib/dev-providers";
-import type { DevProviders } from "../src/lib/dev-providers";
+import { DEV_PROVIDERS_KEY } from "../src/lib/dev-providers-spec";
+import type { DevProviders } from "../src/lib/dev-providers-spec";
 import { FAKE_APPLE_ORIGIN, createFakeApple } from "../tests/_fake-apple";
 import type { FakeApple } from "../tests/_fake-apple";
 import { FAKE_GOOGLE_TOKEN_URL, createFakeGoogle } from "../tests/_fake-google";

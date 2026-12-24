@@ -13,12 +13,14 @@ How plans work (rule in AGENTS.md; `tests/plans.test.ts` fails when this index a
 
 ## Active
 
-| Plan                                                 | State    | What's left / waits on                                                                                                                               |
-| ---------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [scopes.md](scopes.md)                               | parked   | Scopes on the oRPC contract, one access check, account procedures, REST face, MCP by scope. Step 12 (delete legacy REST) from 2027-01-06.            |
-| [apps-on-remy-id.md](apps-on-remy-id.md)             | building | Shared client, `idp_hint`, "add app" and token exchange built; left: each app's real ids, phone runs. Social next, then Remotion.                    |
-| [remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) | building | Remy ID side: gaps 1–6, N1 deployed; N2, N3 built (deploy pending). Audit: not ready — Remy Sport moves only when every gate is ticked and you say.  |
-| [mobile-sign-in.md](mobile-sign-in.md)               | building | Phones: sheet + native Apple on iPhone; token exchange, "add app", Apple revoke retry, account linking built (fakes); left: day 7, phone runs, Sport |
+| Plan                                                 | State    | What's left / waits on                                                                                                                                   |
+| ---------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [scopes.md](scopes.md)                               | parked   | Scopes on the oRPC contract, one access check, account procedures, REST face, MCP by scope. Step 12 (delete legacy REST) from 2027-01-06.                |
+| [apps-on-remy-id.md](apps-on-remy-id.md)             | building | Shared client, `idp_hint`, "add app" and token exchange built; left: each app's real ids, phone runs. Social next, then Remotion.                        |
+| [remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) | building | Remy ID side: gaps 1–6, N1 deployed; N2 (dormant), N3 deployed. Audit: not ready — Remy Sport moves only when every gate is ticked and you say.          |
+| [mobile-sign-in.md](mobile-sign-in.md)               | building | Phones: sheet + native Apple on iPhone; token exchange, "add app", Apple revoke retry, account linking built (fakes); left: day 7, phone runs, Sport     |
+| [void-follow-ups.md](void-follow-ups.md)             | agreed   | What's left after the move to Void's way: enforce the CSP, audit at the door, two Void issues to file.                                                   |
+| [typed-data.md](typed-data.md)                       | done     | The data layer the way Void wants it: `void/db`, derived outputs, `createTestEnv()`/`createTestApp()`, read replicas and bookmarks; deployed 2026-12-24. |
 
 ## Done
 

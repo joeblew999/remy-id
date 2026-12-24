@@ -2,29 +2,18 @@
 // through oRPC (`setup.remove` / `setup.restore`) without a deploy or a terminal.
 // Today: whether 6-digit email sign-in codes are on. Read by src/auth.ts (rejects the email-OTP
 // endpoints when off), /api/config (the sign-in page hides the email form) and `setup.status`.
-import type { D1DatabaseLike } from "./admin";
+// The table is `runtimeSetting` in @schema (created by the migrations).
+import { runtimeSetting } from "@schema";
+import { db, eq } from "void/db";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
-
-const CREATE_SETTING_TABLE_SQL = `
-CREATE TABLE IF NOT EXISTS runtime_setting (
-  key TEXT PRIMARY KEY NOT NULL,
-  value TEXT NOT NULL,
-  updatedAt INTEGER NOT NULL,
-  updatedBy TEXT
-)`;
 
 export const EMAIL_OTP_SETTING_KEY = "email_otp_enabled";
 
 /** Shown to anyone who tries an email-OTP endpoint while codes are off. */
 export const EMAIL_OTP_OFF_MESSAGE =
   "Email sign-in codes are turned off. Use another sign-in option, or ask a Remy admin.";
-
-/** Writes only (rare): reads treat a missing table as "never changed". The migration creates it too. */
-async function ensureTable(db: D1DatabaseLike): Promise<void> {
-  await db.prepare(CREATE_SETTING_TABLE_SQL).all();
-}
 
 /**
  * Better Auth paths served by the emailOTP plugin: `/email-otp/*`, `/sign-in/email-otp` and
@@ -35,19 +24,17 @@ export function isEmailOtpPath(path: string): boolean {
 }
 
 /**
- * True unless an admin turned email codes off. No row or table (fresh install), no database or a
- * read error all mean "on": email codes are the default way in, and without D1 nobody can sign in
- * anyway. One D1 read per call (the sign-in endpoints and /api/config call it).
+ * True unless an admin turned email codes off. No row (fresh install), no database or a read error
+ * all mean "on": email codes are the default way in, and without D1 nobody can sign in anyway.
+ * One D1 read per call (the sign-in endpoints and /api/config call it).
  */
-export async function isEmailOtpEnabled(db: D1DatabaseLike | undefined): Promise<boolean> {
-  if (!db) {
-    return true;
-  }
+export async function isEmailOtpEnabled(): Promise<boolean> {
   try {
     const row = await db
-      .prepare("SELECT value FROM runtime_setting WHERE key = ?")
-      .bind(EMAIL_OTP_SETTING_KEY)
-      .first<{ value: string }>();
+      .select({ value: runtimeSetting.value })
+      .from(runtimeSetting)
+      .where(eq(runtimeSetting.key, EMAIL_OTP_SETTING_KEY))
+      .get();
     return row?.value !== "off";
   } catch {
     return true;
@@ -59,26 +46,24 @@ export async function isEmailOtpEnabled(db: D1DatabaseLike | undefined): Promise
  * callers can say "nothing to do" instead of pretending they changed something.
  */
 export async function setEmailOtpEnabled(
-  db: D1DatabaseLike,
   enabled: boolean,
   actorEmail: string,
   meta: RequestMeta,
 ): Promise<boolean> {
-  const before = await isEmailOtpEnabled(db);
+  const before = await isEmailOtpEnabled();
   if (before === enabled) {
     return false;
   }
-  await ensureTable(db);
+  const row = {
+    value: enabled ? "on" : "off",
+    updatedAt: Date.now(),
+    updatedBy: actorEmail,
+  };
   await db
-    .prepare(
-      `INSERT INTO runtime_setting (key, value, updatedAt, updatedBy)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt,
-         updatedBy = excluded.updatedBy`,
-    )
-    .bind(EMAIL_OTP_SETTING_KEY, enabled ? "on" : "off", Date.now(), actorEmail)
-    .run();
-  await logAudit(db, {
+    .insert(runtimeSetting)
+    .values({ key: EMAIL_OTP_SETTING_KEY, ...row })
+    .onConflictDoUpdate({ target: runtimeSetting.key, set: row });
+  await logAudit({
     action: enabled ? AUDIT_ACTIONS.emailOtpEnabled : AUDIT_ACTIONS.emailOtpDisabled,
     actorEmail,
     target: "email-otp",

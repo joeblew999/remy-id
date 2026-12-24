@@ -1,6 +1,9 @@
 // Schemas for the identity lifecycle procedures (plans/identity-lifecycle.md): users.disable,
 // users.enable, users.delete, users.merge (src/contract/admin.ts), account.delete (src/contract/account.ts) and
 // audit.notices. Kept here so those files only name the procedures. Same shapes for Web, CLI, MCP.
+// The notice and revoke rows are derived from their tables in @schema (plans/typed-data.md).
+import { providerRevocation, securityEventDelivery } from "@schema";
+import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
 import { DELIVERY_STATUSES, SECURITY_EVENT_TYPES } from "../lib/security-event-types";
 
@@ -95,41 +98,49 @@ export const NoticeListInputSchema = z.object({
   limit: z.number().int().min(1).max(250).optional(),
 });
 
-export const NoticeSchema = z.object({
-  id: z.string(),
-  clientId: z.string(),
-  appName: z.string(),
-  event: SecurityEventTypeSchema,
-  subject: z.string(),
-  email: z.string().nullable(),
-  status: DeliveryStatusSchema,
-  attempts: z.number(),
-  lastStatus: z.number().nullable(),
-  lastError: z.string().nullable(),
-  createdAt: z.number(),
-  lastAttemptAt: z.number().nullable(),
-  nextAttemptAt: z.number().nullable(),
-  deliveredAt: z.number().nullable(),
-});
+/**
+ * A notice to an app (a `security_event_delivery` row, never its token), with the app's name, the
+ * event and status as their known values, and nextAttemptAt only while it is pending.
+ */
+export const NoticeSchema = createSelectSchema(securityEventDelivery)
+  .pick({
+    id: true,
+    clientId: true,
+    subject: true,
+    email: true,
+    attempts: true,
+    lastStatus: true,
+    lastError: true,
+    createdAt: true,
+    lastAttemptAt: true,
+    deliveredAt: true,
+  })
+  .extend({
+    appName: z.string(),
+    event: SecurityEventTypeSchema,
+    status: DeliveryStatusSchema,
+    nextAttemptAt: z.number().nullable(),
+  });
 
 /**
  * An Apple revoke a deletion could not finish, retried by the 5-minute cron for 24 hours
- * (src/lib/provider-revocations.ts). Never the token.
+ * (src/lib/provider-revocations.ts): a `provider_revocation` row, never its token. `clientId` is
+ * the client the token was issued to (Apple: Services ID or an app's bundle id).
  */
-export const ProviderRevocationSchema = z.object({
-  id: z.string(),
-  provider: z.string(),
-  providerLabel: z.string(),
-  /** The client the token was issued to (Apple: Services ID or an app's bundle id). */
-  clientId: z.string(),
-  userId: z.string(),
-  email: z.string().nullable(),
-  attempts: z.number(),
-  lastError: z.string().nullable(),
-  createdAt: z.number(),
-  lastAttemptAt: z.number().nullable(),
-  nextAttemptAt: z.number(),
-});
+export const ProviderRevocationSchema = createSelectSchema(providerRevocation)
+  .pick({
+    id: true,
+    provider: true,
+    clientId: true,
+    userId: true,
+    email: true,
+    attempts: true,
+    lastError: true,
+    createdAt: true,
+    lastAttemptAt: true,
+    nextAttemptAt: true,
+  })
+  .extend({ providerLabel: z.string() });
 
 export const NoticeListSchema = z.object({
   deliveries: z.array(NoticeSchema),

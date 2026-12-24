@@ -2,24 +2,19 @@
 // the address to fill in and the sign-in method to go straight to. The hints travel in the query
 // @better-auth/oauth-provider signs and hands to /sign-in (checked against the real src/auth.ts),
 // and the page decides from them what to show first (src/lib/sign-in-hints.ts).
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import {
   autoStartProvider,
   focusedMethod,
   readIdpHint,
   readLoginHint,
 } from "../src/lib/sign-in-hints";
-import { Browser, SCOPE, authWorld, insertClient, location, pkce } from "./auth-harness";
-import type { Mailbox } from "./auth-harness";
+import { Browser, Mailbox, SCOPE, authWorld, insertClient, location, pkce } from "./auth-harness";
+import { setupTestEnv } from "./_env";
 
-const mail = vi.hoisted((): Mailbox => ({ sent: [] }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
+const fx = setupTestEnv();
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
 
 const ALL = { google: true, apple: true, email: true };
 
@@ -65,8 +60,8 @@ describe("what the page shows first", () => {
 
 describe("the hints reach /sign-in in the signed query (real src/auth.ts)", () => {
   it("passes login_hint and idp_hint through untouched, under the signature", async () => {
-    const w = await authWorld("admin@remy-id.test");
-    const client = await insertClient(w.sqlite, "remy-sport-staging");
+    const w = await authWorld(fx, "admin@remy-id.test");
+    const client = await insertClient(w.db, "remy-sport-staging");
     const p = pkce();
     const query = new URLSearchParams({
       response_type: "code",

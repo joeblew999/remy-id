@@ -1,16 +1,19 @@
-// Signed-in user's connected-app grants, shared by REST (src/routes/api/grants.ts).
+// Signed-in user's connected-app grants, shared by REST (src/routes/api/grants.ts) and oRPC
+// (`account.grants.*`), on Void's `db` (plans/typed-data.md). Consents and tokens are Better Auth's
+// tables (@auth-schema). Better Auth writes them on its own session, and a grant just revoked must
+// not show as still there, so the list reads the D1 primary first (src/lib/primary-db.ts).
+import {
+  oauthAccessTokenTable,
+  oauthClientTable,
+  oauthConsentTable,
+  oauthRefreshTokenTable,
+} from "@auth-schema";
+import { and, db, desc, eq } from "void/db";
 import { safeParseStringArray } from "./admin";
-import type { D1DatabaseLike } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
-
-interface ConsentRow {
-  clientId: string;
-  name: string | null;
-  scopes: string | null;
-  updatedAt: number | string | null;
-}
+import { primaryDb } from "./primary-db";
 
 export interface GrantItem {
   clientId: string;
@@ -19,52 +22,58 @@ export interface GrantItem {
   updatedAt: number | null;
 }
 
-export async function listGrants(db: D1DatabaseLike, userId: string): Promise<Array<GrantItem>> {
-  const res = await db
-    .prepare(
-      `SELECT
-        oc.clientId AS clientId,
-        cl.name AS name,
-        oc.scopes AS scopes,
-        oc.updatedAt AS updatedAt
-      FROM oauthConsent oc
-      LEFT JOIN oauthClient cl ON cl.clientId = oc.clientId
-      WHERE oc.userId = ?
-      ORDER BY oc.updatedAt DESC`,
-    )
-    .bind(userId)
-    .all<ConsentRow>();
+/** The user's consents, newest first, each with its app's name (the client id when it has none). */
+export async function listGrants(userId: string): Promise<Array<GrantItem>> {
+  const rows = await primaryDb()
+    .select({
+      clientId: oauthConsentTable.clientId,
+      name: oauthClientTable.name,
+      scopes: oauthConsentTable.scopes,
+      updatedAt: oauthConsentTable.updatedAt,
+    })
+    .from(oauthConsentTable)
+    .leftJoin(oauthClientTable, eq(oauthClientTable.clientId, oauthConsentTable.clientId))
+    .where(eq(oauthConsentTable.userId, userId))
+    .orderBy(desc(oauthConsentTable.updatedAt));
 
-  return (res.results ?? []).map((row) => ({
+  return rows.map((row) => ({
     clientId: row.clientId,
     name: row.name?.trim() || row.clientId,
+    // Drizzle decodes the JSON column once: an array for rows Remy ID wrote, a JSON string for rows
+    // Better Auth wrote (it encodes arrays itself, then the column encodes again). Both read here.
     scopes: safeParseStringArray(row.scopes),
-    updatedAt: row.updatedAt ? Number(row.updatedAt) : null,
+    updatedAt: row.updatedAt?.getTime() || null,
   }));
 }
 
 /** Deletes the user's consent and every OAuth access/refresh token issued to that client. */
 export async function revokeGrant(
-  db: D1DatabaseLike,
   userId: string,
   userEmail: string | null,
   clientId: string,
   meta?: RequestMeta,
 ): Promise<{ ok: true; clientId: string }> {
-  await db
-    .prepare("DELETE FROM oauthAccessToken WHERE userId = ? AND clientId = ?")
-    .bind(userId, clientId)
-    .run();
-  await db
-    .prepare("DELETE FROM oauthRefreshToken WHERE userId = ? AND clientId = ?")
-    .bind(userId, clientId)
-    .run();
-  await db
-    .prepare("DELETE FROM oauthConsent WHERE userId = ? AND clientId = ?")
-    .bind(userId, clientId)
-    .run();
+  // One batch: the tokens and the consent go together or not at all.
+  await db.batch([
+    db
+      .delete(oauthAccessTokenTable)
+      .where(
+        and(eq(oauthAccessTokenTable.userId, userId), eq(oauthAccessTokenTable.clientId, clientId)),
+      ),
+    db
+      .delete(oauthRefreshTokenTable)
+      .where(
+        and(
+          eq(oauthRefreshTokenTable.userId, userId),
+          eq(oauthRefreshTokenTable.clientId, clientId),
+        ),
+      ),
+    db
+      .delete(oauthConsentTable)
+      .where(and(eq(oauthConsentTable.userId, userId), eq(oauthConsentTable.clientId, clientId))),
+  ]);
 
-  await logAudit(db, {
+  await logAudit({
     action: AUDIT_ACTIONS.grantRevoked,
     actorEmail: userEmail,
     target: clientId,

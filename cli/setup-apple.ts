@@ -2,7 +2,7 @@
 // user ids are team-scoped, so never switch it on for another team).
 // Steps come from src/lib/setup-providers.ts (appleGuide), the same steps /admin/setup shows.
 // Remy ID keeps the key, not a client secret: the Worker mints a short ES256 client secret from it
-// (src/lib/apple.ts), so nothing expires or needs rotating except the key itself.
+// (src/lib/apple-protocol.ts), so nothing expires or needs rotating except the key itself.
 //
 //   bun run setup apple                    in sync? probe Apple; else store what NodeWarden has
 //   bun run setup apple -- --wizard        walk the console steps, then import Team ID, Key ID,
@@ -23,8 +23,8 @@ import {
   probeAppleSetup,
   readAppleSettings,
   createAppleClientSecret,
-} from "../src/lib/apple";
-import type { AppleSettings } from "../src/lib/apple";
+} from "../src/lib/apple-protocol";
+import type { AppleSettings } from "../src/lib/apple-protocol";
 import { appleGuide } from "../src/lib/setup-providers";
 import type { GuideStep } from "../src/lib/setup-providers";
 import {
@@ -289,7 +289,7 @@ async function calibrate(settings: AppleSettings) {
   }
   if (!ok) {
     stop(
-      "Apple doesn't behave as src/lib/apple.ts expects. A brand-new key can take a few minutes: wait 10 minutes and run --calibrate again; if it still fails, fix the probe before relying on `bun run doctor`.",
+      "Apple doesn't behave as src/lib/apple-protocol.ts expects. A brand-new key can take a few minutes: wait 10 minutes and run --calibrate again; if it still fails, fix the probe before relying on `bun run doctor`.",
     );
   }
   say("ok   the probe's assumptions hold for this team");

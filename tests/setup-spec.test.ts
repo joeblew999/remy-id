@@ -45,6 +45,7 @@ import {
   toNumberedSteps,
 } from "../src/lib/setup-providers";
 import { asSession } from "./_callers";
+import { toBase64Url } from "./_bytes";
 
 /** The remove note a setup item shows next to its Remove button ("" when it has none). */
 function removeNoteOf(id: string): string {
@@ -73,8 +74,8 @@ describe("setup-spec SSOT", () => {
     expect(parseGcpProjectNumber("not-a-google-id")).toBeNull();
 
     const expSeconds = 2_000_000_000;
-    const fakeHeader = Buffer.from(JSON.stringify({ alg: "ES256" })).toString("base64url");
-    const fakePayload = Buffer.from(JSON.stringify({ exp: expSeconds })).toString("base64url");
+    const fakeHeader = toBase64Url(JSON.stringify({ alg: "ES256" }));
+    const fakePayload = toBase64Url(JSON.stringify({ exp: expSeconds }));
     expect(decodeJwtExp(`${fakeHeader}.${fakePayload}.sig`)).toBe(expSeconds * 1000);
     expect(decodeJwtExp("not-a-jwt")).toBeNull();
   });

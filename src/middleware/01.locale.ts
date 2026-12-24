@@ -9,6 +9,7 @@
 //
 // The staff tool (/admin/*) stays English.
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { MiddlewarePaths } from "void/routes";
 import { defineMiddleware } from "void";
 import { getSession } from "void/auth";
 import { overwriteServerAsyncLocalStorage } from "../paraglide/runtime.js";
@@ -23,6 +24,16 @@ function savedLanguage(): string | null {
   const user = getSession()?.user;
   return user && "locale" in user && typeof user.locale === "string" ? user.locale : null;
 }
+
+/** Pages and the APIs that answer in words; static assets skip the Worker (Void's `paths`). */
+export const paths = [
+  "/",
+  "/sign-in",
+  "/consent",
+  "/account",
+  "/admin/**",
+  "/api/**",
+] as const satisfies MiddlewarePaths;
 
 export default defineMiddleware(async (c, next) => {
   const path = c.req.path;

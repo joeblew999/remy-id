@@ -8,7 +8,7 @@
 //   required.
 // The sign-in half runs remy-id's real Better Auth config (tests/auth-harness.ts).
 import { call } from "@orpc/server";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import {
@@ -25,20 +25,15 @@ import {
   REMY_ID_ORIGINS,
 } from "../src/lib/setup-spec";
 import { asSignedCli } from "./_callers";
-import { d1 as testD1, freshSqlite as freshTestSqlite } from "./_d1";
-import { Browser, authWorld, location, pkce } from "./auth-harness";
-import type { AuthWorld, Mailbox, Pkce } from "./auth-harness";
-
-const mail = vi.hoisted((): Mailbox => ({ sent: [] }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
+import { exec, setupTestEnv } from "./_env";
+import { Browser, Mailbox, authWorld, location, pkce } from "./auth-harness";
+import type { AuthWorld, Pkce } from "./auth-harness";
 
 const ADMIN = "admin@remy-id.test";
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
+
 const META = { ip: null, country: null, userAgent: null };
 const PRODUCTION = REMY_ID_ORIGINS[0];
 const LOCAL = "http://localhost:5174";
@@ -113,21 +108,17 @@ describe("the shared rule", () => {
   });
 });
 
-function contextFor(origin: string, db: ReturnType<typeof testD1>) {
-  return asSignedCli(
-    { ADMIN_EMAILS: ADMIN, DB: db },
-    new Request(`${origin}/api/rpc/clients/register`, { method: "POST" }),
-  );
+function contextFor(origin: string) {
+  return asSignedCli(fx.env, new Request(`${origin}/api/rpc/clients/register`, { method: "POST" }));
 }
 
 describe("clients.register follows the Remy ID it runs on (CLI, Web, MCP, REST)", () => {
   it("refuses an http://localhost web redirect on production, with the reason", async () => {
-    const db = testD1(freshTestSqlite());
     await expect(
       call(
         router.clients.register,
         { name: "Remy Sport (dev)", clientId: "remy-sport-dev", redirectUris: [DEV_REDIRECT] },
-        { context: contextFor(PRODUCTION, db) },
+        { context: contextFor(PRODUCTION) },
       ),
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
@@ -136,24 +127,22 @@ describe("clients.register follows the Remy ID it runs on (CLI, Web, MCP, REST)"
   });
 
   it("accepts it on a local Remy ID, and clients.update applies the same rule", async () => {
-    const db = testD1(freshTestSqlite());
     const created = await call(
       router.clients.register,
       { name: "Remy Sport (dev)", clientId: "remy-sport-dev", redirectUris: [DEV_REDIRECT] },
-      { context: contextFor(LOCAL, db) },
+      { context: contextFor(LOCAL) },
     );
     expect(created.outcome).toBe("created");
     await expect(
       call(
         router.clients.update,
         { clientId: "remy-sport-dev", redirectUris: [DEV_REDIRECT] },
-        { context: contextFor(PRODUCTION, db) },
+        { context: contextFor(PRODUCTION) },
       ),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("lets remy-id-mcp keep Claude Code's callbacks on production (bun run setup mcp)", async () => {
-    const db = testD1(freshTestSqlite());
     const saved = await call(
       router.clients.register,
       {
@@ -164,7 +153,7 @@ describe("clients.register follows the Remy ID it runs on (CLI, Web, MCP, REST)"
         staffOnly: true,
         skipConsent: false,
       },
-      { context: contextFor(PRODUCTION, db) },
+      { context: contextFor(PRODUCTION) },
     );
     expect(saved.outcome).toBe("created");
     expect(saved.clientSecret).toBeTruthy();
@@ -172,7 +161,7 @@ describe("clients.register follows the Remy ID it runs on (CLI, Web, MCP, REST)"
       call(
         router.clients.register,
         { clientId: "remy-social", name: "Remy Social", redirectUris: [CLAUDE_CODE_LOCALHOST] },
-        { context: contextFor(PRODUCTION, db) },
+        { context: contextFor(PRODUCTION) },
       ),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
@@ -239,7 +228,7 @@ function redeemAt(
 ): Promise<Response> {
   // clients.register makes web clients client_secret_basic (what Claude Code and genericOAuth send).
   const basic = `Basic ${btoa(`${client.clientId}:${client.secret}`)}`;
-  return w.auth.handler(
+  return w.handle(
     new Request(`${w.base}/api/auth/oauth2/token`, {
       method: "POST",
       headers: {
@@ -258,35 +247,36 @@ function redeemAt(
 }
 
 /** Inserts a web client as an older Remy ID might have stored it (no validation). */
-function storeWebClient(w: AuthWorld, clientId: string, redirectUri: string): WebClient {
+async function storeWebClient(
+  w: AuthWorld,
+  clientId: string,
+  redirectUri: string,
+): Promise<WebClient> {
   const now = Date.now();
-  w.sqlite
-    .prepare(
-      `INSERT INTO oauthClient (
+  await exec(
+    w.db,
+    `INSERT INTO oauthClient (
         id, clientId, clientSecret, disabled, skipConsent, enableEndSession, scopes,
         clientCredentialsScopes, createdAt, updatedAt, name, redirectUris, postLogoutRedirectUris,
         tokenEndpointAuthMethod, applicationType, grantTypes, responseTypes, requirePKCE,
         dpopBoundAccessTokens
       ) VALUES (?, ?, NULL, 0, 1, 1, ?, '[]', ?, ?, ?, ?, '[]', 'client_secret_post', 'web',
         '["authorization_code","refresh_token"]', '["code"]', 1, 0)`,
-    )
-    .run(
-      crypto.randomUUID(),
-      clientId,
-      JSON.stringify(SCOPE.split(" ")),
-      now,
-      now,
-      clientId,
-      JSON.stringify([redirectUri]),
-    );
+    crypto.randomUUID(),
+    clientId,
+    JSON.stringify(SCOPE.split(" ")),
+    now,
+    now,
+    clientId,
+    JSON.stringify([redirectUri]),
+  );
   return { clientId, secret: "", redirectUri };
 }
 
 async function productionWithMcp() {
-  const w = await authWorld(ADMIN, {}, PRODUCTION);
+  const w = await authWorld(fx, ADMIN, {}, PRODUCTION);
   // What `bun run setup mcp` registers (cli/setup-remove.ts setupMcp), with production's rules.
   const saved = await registerClient(
-    w.db,
     RegisterClientInputSchema.parse({
       clientId: REMY_ID_MCP_CLIENT_ID,
       name: "Remy ID MCP",
@@ -335,7 +325,7 @@ describe("sign-in on a production Remy ID", () => {
 
   it("another web client asking for Claude Code's callback gets an error, not a code", async () => {
     const { w } = await productionWithMcp();
-    const stored = storeWebClient(w, "remy-social", CLAUDE_CODE_LOCALHOST);
+    const stored = await storeWebClient(w, "remy-social", CLAUDE_CODE_LOCALHOST);
     const browser = await signedIn(w);
     const res = await browser.send(authorizeFor(stored, pkce()));
     expect(res.status).toBe(400);
@@ -346,7 +336,7 @@ describe("sign-in on a production Remy ID", () => {
 
   it("a web client stored with an http://localhost redirect still can't sign anyone in", async () => {
     const { w } = await productionWithMcp();
-    const stored = storeWebClient(w, "remy-sport-dev", DEV_REDIRECT);
+    const stored = await storeWebClient(w, "remy-sport-dev", DEV_REDIRECT);
     const browser = await signedIn(w);
     const res = await browser.send(authorizeFor(stored, pkce()));
     // The provider's own error page: never a redirect to the http URI.
@@ -360,9 +350,8 @@ describe("sign-in on a production Remy ID", () => {
 
 describe("sign-in on a local Remy ID", () => {
   it("a web client registered with an http://localhost redirect signs someone in end to end", async () => {
-    const w = await authWorld(ADMIN, {}, LOCAL);
+    const w = await authWorld(fx, ADMIN, {}, LOCAL);
     const saved = await registerClient(
-      w.db,
       RegisterClientInputSchema.parse({
         clientId: "remy-sport-dev",
         name: "Remy Sport (dev)",
@@ -373,7 +362,7 @@ describe("sign-in on a local Remy ID", () => {
       META,
       { local: true },
     );
-    await setClientStaffOnly(w.db, "remy-sport-dev", false);
+    await setClientStaffOnly("remy-sport-dev", false);
     const client: WebClient = {
       clientId: "remy-sport-dev",
       secret: saved.clientSecret ?? "",

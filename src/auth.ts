@@ -7,7 +7,6 @@ import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "bette
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
-import { PROVIDER_NAME, refuseLinkConflict } from "./lib/account-methods";
 import { isAdminEmail, isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin";
 import { AUDIT_ACTIONS } from "./lib/admin-catalog";
 import {
@@ -15,14 +14,13 @@ import {
   appleClientSecret,
   currentAppleClientSecret,
   readAppleSettings,
-} from "./lib/apple";
-import { registryAppleBundleIds } from "./lib/app-registry";
-import { appleNotifications } from "./lib/apple-notifications";
+} from "./lib/apple-protocol";
+import { appleNotifications } from "./lib/apple-notifications-plugin";
 import { devSocialSignIn } from "./lib/dev-social";
-import type { D1DatabaseLike, RemyIdEnv } from "./lib/admin";
+import type { RemyIdEnv } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
 import { assertAuthSecret } from "./lib/auth-secret";
-import { JWKS_GRACE_SECONDS } from "./lib/keys";
+import { JWKS_GRACE_SECONDS } from "./lib/key-spec";
 import { authRequestLocale } from "./lib/locale";
 import { requestPlace, sessionPlaceHook } from "./lib/place";
 import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
@@ -34,16 +32,12 @@ import {
 } from "./lib/setup-spec";
 import { enforceStaffOnlyClients } from "./lib/staff-gate";
 import { TEST_SIGN_IN_CODE, enforceTestSignIn, isTestIdentity } from "./lib/test-sign-in";
-import {
-  enforceIdentityGate,
-  isAccountDisabledRefusal,
-  refuseDisabledSession,
-} from "./lib/identity-lifecycle";
+import { isAccountDisabledRefusal } from "./lib/account-disabled";
 import { remyBearer } from "./lib/bearer-plugin";
-import { tokenExchange } from "./lib/token-exchange";
+import { tokenExchangeGrant } from "./lib/token-exchange-plugin";
 import { refuseForeignMcpCallback } from "./lib/mcp-callback-gate";
 import { BEARER_SCOPES, OIDC_SCOPES } from "./lib/scopes";
-import { LINK_CONFLICT_CODE } from "./lib/sign-in-method-types";
+import { LINK_CONFLICT_CODE, PROVIDER_NAME } from "./lib/sign-in-method-types";
 import { localeClaim, setUserLocaleIfUnset } from "./lib/user-locale";
 import { m } from "./paraglide/messages.js";
 
@@ -58,10 +52,16 @@ async function staffClaimsFor(
   return { staff };
 }
 
+/**
+ * Cloudflare's siteverify, plus the hostname check its docs ask for: a token solved on another
+ * site (one that shares the sitekey's hostnames) is refused. `hostname` is the site the widget ran
+ * on; it must be this Remy ID's own.
+ */
 async function verifyTurnstileToken(
   token: string,
   secret: string,
   remoteIp: string | null,
+  expectedHostname: string,
 ): Promise<boolean> {
   const body = new URLSearchParams({ secret, response: token });
   if (remoteIp) {
@@ -75,23 +75,10 @@ async function verifyTurnstileToken(
     return false;
   }
   const data: unknown = await res.json();
-  return typeof data === "object" && data !== null && "success" in data && Boolean(data.success);
-}
-
-function isD1Database(value: unknown): value is D1DatabaseLike {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "prepare" in value &&
-    typeof value.prepare === "function"
-  );
-}
-
-function getDbFromCtx(ctx: unknown): D1DatabaseLike | undefined {
-  const env: unknown = typeof ctx === "object" && ctx !== null && "env" in ctx ? ctx.env : null;
-  return typeof env === "object" && env !== null && "DB" in env && isD1Database(env.DB)
-    ? env.DB
-    : undefined;
+  if (typeof data !== "object" || data === null || !("success" in data) || !data.success) {
+    return false;
+  }
+  return !("hostname" in data) || data.hostname === expectedHostname;
 }
 
 /** A fetch Response, told apart by shape: `instanceof` says false across realms (see audit.ts). */
@@ -150,7 +137,6 @@ function requestEmail(body: unknown): string | null {
 // is read in hooks from `ctx.request` / `ctx.headers`, never here.
 export default defineAuth(({ defaults, env, origin }) => {
   assertAuthSecret(env, origin);
-  const db = (env as { DB?: D1DatabaseLike } | undefined)?.DB;
   // A dev server on http://localhost: web clients may redirect to http loopback there, so apps can
   // develop against it; production allows only Claude Code's callbacks on remy-id-mcp.
   const local = isLocalRemyId(origin);
@@ -255,7 +241,7 @@ export default defineAuth(({ defaults, env, origin }) => {
     // RFC 8693 token exchange for Remy apps' native sign-in sheets (src/lib/token-exchange.ts):
     // only native clients registered through "add app" with a provider on; discovery lists it in
     // grant_types_supported, which the shared client checks before using the native sheet.
-    extensions: [tokenExchange({ db, env, defer: waitUntil })],
+    extensions: [tokenExchangeGrant({ env, defer: waitUntil })],
     advertisedMetadata: {
       scopes_supported: [...OIDC_SCOPES],
       claims_supported: [
@@ -306,11 +292,10 @@ export default defineAuth(({ defaults, env, origin }) => {
     user: {
       // A provider account that is already another Remy ID is never linked to this one: refused as
       // `link_conflict` (naming the other Remy ID, masked) and audited, so staff can merge the two.
-      validateUserInfo: (data, ctx) =>
-        refuseLinkConflict(data, {
-          db: db ?? getDbFromCtx(ctx),
-          meta: extractRequestMeta(ctx?.headers ?? null),
-        }),
+      validateUserInfo: async (data, ctx) => {
+        const { refuseLinkConflict } = await import("./lib/account-methods");
+        return refuseLinkConflict(data, { meta: extractRequestMeta(ctx?.headers ?? null) });
+      },
       // The person's language (one of src/lib/locale.ts's codes), sent to apps as the `locale`
       // claim. `input: false`: set on sign-in when the account has none yet, and by the person
       // through oRPC `account.setLocale` (src/lib/user-locale.ts), never by a client directly.
@@ -340,8 +325,8 @@ export default defineAuth(({ defaults, env, origin }) => {
           // A disabled Remy ID gets no session, so no sign-in by any method (email code, Google,
           // Apple: all create one) works (src/lib/identity-lifecycle.ts); then the place.
           before: async (session, ctx) => {
+            const { refuseDisabledSession } = await import("./lib/identity-lifecycle");
             await refuseDisabledSession(session.userId, {
-              db: db ?? getDbFromCtx(ctx),
               env,
               headers: ctx?.headers ?? null,
             });
@@ -350,16 +335,16 @@ export default defineAuth(({ defaults, env, origin }) => {
           // An account without a language yet (new, or from before languages) takes the sign-in
           // screen's, which the page hands over (src/lib/locale.ts authRequestLocale).
           after: async (session, ctx) => {
-            const targetDb = db ?? getDbFromCtx(ctx);
-            if (targetDb) {
-              await setUserLocaleIfUnset(targetDb, session.userId, authRequestLocale(ctx?.headers));
-            }
+            await setUserLocaleIfUnset(session.userId, authRequestLocale(ctx?.headers));
           },
         },
       },
     },
     rateLimit: {
       enabled: true,
+      // One count across every Worker instance, not one per instance (Void's guide/auth.md
+      // "Sign-in rate limits"); the table comes from `bun run db:generate`.
+      storage: "database",
       window: 60,
       max: 30,
       customRules: {
@@ -369,7 +354,6 @@ export default defineAuth(({ defaults, env, origin }) => {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        const targetDb = db ?? getDbFromCtx(ctx);
         const meta = extractRequestMeta(ctx.headers ?? null);
         // The Apple client secret Better Auth reads (the getter above): renewed here, at half its
         // life, because this instance outlives it. A cache hit costs a Map lookup.
@@ -385,7 +369,8 @@ export default defineAuth(({ defaults, env, origin }) => {
           if (ctx.path === "/oauth2/authorize") {
             await refuseForeignMcpCallback(ctx, local);
           }
-          const gateDeps = { db: targetDb, env };
+          const gateDeps = { env };
+          const { enforceIdentityGate } = await import("./lib/identity-lifecycle");
           return (
             (await enforceIdentityGate(ctx, gateDeps)) ??
             (await enforceStaffOnlyClients(ctx, gateDeps)) ??
@@ -395,9 +380,9 @@ export default defineAuth(({ defaults, env, origin }) => {
 
         // Email codes turned off by an admin (setup.remove "email-otp"): refuse every email-OTP
         // endpoint, so neither sending nor redeeming a code works until setup.restore.
-        if (isEmailOtpPath(ctx.path) && !(await isEmailOtpEnabled(targetDb))) {
+        if (isEmailOtpPath(ctx.path) && !(await isEmailOtpEnabled())) {
           if (ctx.path === "/email-otp/send-verification-otp") {
-            await logAudit(targetDb, {
+            await logAudit({
               action: "auth.otp_blocked",
               target: requestEmail(ctx.body),
               detail: "Blocked OTP request: email codes are turned off",
@@ -427,9 +412,9 @@ export default defineAuth(({ defaults, env, origin }) => {
             code: "TURNSTILE_REQUIRED",
           });
         }
-        const ok = await verifyTurnstileToken(token, secret, meta.ip);
+        const ok = await verifyTurnstileToken(token, secret, meta.ip, new URL(origin).hostname);
         if (!ok) {
-          await logAudit(targetDb, {
+          await logAudit({
             action: "auth.turnstile_failed",
             target: requestEmail(ctx.body),
             detail: "Blocked OTP request with invalid Turnstile token",
@@ -442,13 +427,12 @@ export default defineAuth(({ defaults, env, origin }) => {
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
-        const targetDb = db ?? getDbFromCtx(ctx);
         const meta = extractRequestMeta(ctx.headers ?? null);
         if (ctx.path === "/email-otp/send-verification-otp") {
           const email = requestEmail(ctx.body)?.toLowerCase() ?? null;
           const failed = failedResult(ctx.context.returned);
           waitUntil(
-            logAudit(targetDb, {
+            logAudit({
               action: failed ? "auth.otp_send_failed" : "auth.otp_sent",
               actorEmail: email,
               target: "email-otp",
@@ -469,7 +453,7 @@ export default defineAuth(({ defaults, env, origin }) => {
           const email = requestEmail(ctx.body)?.toLowerCase() ?? null;
           const failed = failedResult(ctx.context.returned);
           waitUntil(
-            logAudit(targetDb, {
+            logAudit({
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
               actorEmail: email,
               target: "email-otp",
@@ -506,7 +490,7 @@ export default defineAuth(({ defaults, env, origin }) => {
             const email = link.email.toLowerCase();
             const name = PROVIDER_NAME[provider] ?? provider;
             waitUntil(
-              logAudit(targetDb, {
+              logAudit({
                 action: error ? AUDIT_ACTIONS.methodConnectFailed : AUDIT_ACTIONS.methodConnected,
                 actorEmail: email,
                 target: provider,
@@ -530,7 +514,7 @@ export default defineAuth(({ defaults, env, origin }) => {
             (isResponse(returned) && returned.status >= 400) ||
             !newSessionEmail;
           waitUntil(
-            logAudit(targetDb, {
+            logAudit({
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
               actorEmail: newSessionEmail,
               target: provider,
@@ -620,17 +604,19 @@ export default defineAuth(({ defaults, env, origin }) => {
       // POST /api/auth/apple/notifications: Apple's server-to-server notices (consent revoked,
       // Apple Account deleted, relay email on/off); 404 while Apple isn't set up.
       appleNotifications({
-        db: () => db,
         env,
         audiences: async () =>
           appleSettings
-            ? appleAudiences(appleSettings.servicesId, await registryAppleBundleIds(db))
+            ? appleAudiences(
+                appleSettings.servicesId,
+                await (await import("./lib/app-registry")).registryAppleBundleIds(),
+              )
             : null,
         defer: waitUntil,
       }),
       // Local dev with `bun run fake:providers`: Google and Apple web sign-in against the fakes
       // (src/lib/dev-social.ts). Never on a deployed Remy ID.
-      ...(local ? [devSocialSignIn({ db, requestUrl: origin })] : []),
+      ...(local ? [devSocialSignIn({ requestUrl: origin })] : []),
     ],
   };
 });

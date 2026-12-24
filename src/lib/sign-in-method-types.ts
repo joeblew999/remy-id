@@ -2,6 +2,12 @@
 // plans/mobile-sign-in.md, "One person, several sign-in methods"). Pure data, safe for the
 // browser, the contract and tests; the logic is in src/lib/account-methods.ts.
 
+/** The longest display name a person may set (account.profile.update; /account's field). */
+export const DISPLAY_NAME_MAX = 100;
+
+/** A provider's name as people read it ("Google", "Apple"). */
+export const PROVIDER_NAME: Readonly<Record<string, string>> = { google: "Google", apple: "Apple" };
+
 /** Providers a person can connect from /account. */
 export const CONNECTABLE_PROVIDERS = ["google", "apple"] as const;
 export type ConnectableProvider = (typeof CONNECTABLE_PROVIDERS)[number];

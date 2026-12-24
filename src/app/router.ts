@@ -12,7 +12,6 @@ import { adminArea } from "../lib/admin-catalog";
 import { readAppleSettings } from "../lib/apple";
 import { DEV_PROVIDERS_STRAY, devProviders, storedDevProviders } from "../lib/dev-providers";
 import type { AppleSetupFacts, AppleSetupHealth } from "../lib/apple-setup";
-import { remyIdEnv } from "../lib/env";
 import {
   EMAIL_OTP_DETAIL,
   orderChecks,
@@ -23,7 +22,6 @@ import {
   setupProgress,
 } from "../lib/setup-checklist";
 import type { SetupCheck } from "../lib/setup-checklist";
-import type { D1DatabaseLike } from "../lib/admin";
 // Admin procedures (clients, users, audit, keys) live in ./routers — see plans/alignment.md.
 import { adminRouter } from "./routers";
 import { accountRouter } from "./routers/account";
@@ -176,14 +174,14 @@ function providerCheck(provider: ProviderSetup): SetupCheck {
 }
 
 /** setup.status's apps line: the registry's count and problems (never fails the status). */
-async function appsSummary(db: D1DatabaseLike, env: unknown, requestUrl: string | undefined) {
+async function appsSummary(env: unknown, requestUrl: string | undefined) {
   try {
     // Local dev with `bun run fake:providers`: the fake Apple's key stands in for Remy ID's.
-    const dev = await devProviders(db, requestUrl);
-    const { apps } = await listApps(db, env, dev?.apple ?? readAppleSettings(env));
+    const dev = await devProviders(requestUrl);
+    const { apps } = await listApps(env, dev?.apple ?? readAppleSettings(env));
     const summary = summarizeApps(apps);
     // Only `bun run fake:providers` writes this, to a LOCAL D1; a deployed Worker ignores it.
-    if (!dev && (await storedDevProviders(db))) {
+    if (!dev && (await storedDevProviders())) {
       summary.problems.push(DEV_PROVIDERS_STRAY);
     }
     return { ...summary, page: adminArea("apps").page, command: `${APP_COMMAND} list` };
@@ -202,14 +200,13 @@ export const router = assemble({
       const turnstileSiteKey = readEnvValue(context.env, "TURNSTILE_SITE_KEY");
       const googleId = readEnvValue(context.env, "GOOGLE_CLIENT_ID");
       const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");
-      const db = remyIdEnv(context.env).DB;
-      const appleFacts = await appleSetupFacts(context.env, await registryAppleBundleIds(db));
+      const appleFacts = await appleSetupFacts(context.env, await registryAppleBundleIds());
       // emailOtpEnabled: an admin can switch email codes off (setup.remove) and on (setup.restore).
       // The full (staff) view: setup:read (staff sessions, the signed CLI, MCP tokens with it).
       const staff = context.access.scopes.has("setup:read");
       const [mcpClient, emailOtpEnabled] = await Promise.all([
-        mcpClientState(remyIdEnv(context.env).DB),
-        isEmailOtpEnabled(remyIdEnv(context.env).DB),
+        mcpClientState(),
+        isEmailOtpEnabled(),
       ]);
       const turnstileEnabled = turnstileSiteKey.length > 0;
       const adminEmail = staff ? credentialEmail(context.credential) : null;
@@ -299,7 +296,7 @@ export const router = assemble({
           claudeCodeCommand: REMY_ID_MCP_CLAUDE_CODE_COMMAND,
         },
         providers: [google, apple],
-        apps: staff && db ? await appsSummary(db, context.env, context.request?.url) : null,
+        apps: staff ? await appsSummary(context.env, context.request?.url) : null,
       };
     }),
     remove: setupRemove,

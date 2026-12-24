@@ -71,6 +71,20 @@
       "when": 1798031476805,
       "tag": "20261223131116_wealthy_lightspeed",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798092638009,
+      "tag": "20261224061038_huge_salo",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798092747235,
+      "tag": "20261224061227_tiny_shaman",
+      "breakpoints": true
     }
   ]
 }

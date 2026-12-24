@@ -4,7 +4,8 @@
 // procedure (Better Auth's linkSocial called server side) and the provider's callback, as /account
 // does it; the HTTP /link-social and /unlink-account are off.
 import { call } from "@orpc/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { base64url } from "jose";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { accountAuthPort } from "../src/app/account-auth";
 import { router } from "../src/app/router";
 import type { RpcContext } from "../src/app/rpc";
@@ -14,19 +15,17 @@ import {
   STALE_DISCONNECT_MESSAGE,
 } from "../src/lib/account-methods";
 import { resetAppleCachesForTests } from "../src/lib/apple";
-import { disableUser, resetIdentityTablesForTests } from "../src/lib/identity-lifecycle";
-import {
-  resetSecurityEventTablesForTests,
-  setClientEventsUri,
-  setSignerFromAuth,
-} from "../src/lib/security-events";
+import { disableUser } from "../src/lib/identity-lifecycle";
+import { setClientEventsUri, setSignerFromAuth } from "../src/lib/security-events";
 import { securityEventUri } from "../src/lib/security-event-types";
 import { setEmailOtpEnabled } from "../src/lib/settings";
 import { asSignedCli } from "./_callers";
+import { exec, row, rows, setupTestEnv } from "./_env";
 import {
   BASE,
   Browser,
   ISSUER,
+  Mailbox,
   authWorld,
   codeFor,
   insertClient,
@@ -39,15 +38,6 @@ import { FAKE_APPLE_ORIGIN, createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";
 import { createFakeGoogle } from "./_fake-google";
 import type { FakeGoogle } from "./_fake-google";
-
-const mail = vi.hoisted(() => ({ sent: new Array<{ to: string; text: string }>() }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
 
 const ADMIN = "admin@remy-id.test";
 const PERSON = "somchai@remy-id.test";
@@ -62,12 +52,15 @@ const SPORT_EVENTS = "https://sport.example/events";
 const META = { ip: null, country: null, userAgent: null };
 const HOUR = 3_600_000;
 
+const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN });
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
+
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
+  mail.clear();
   resetAppleCachesForTests();
-  resetSecurityEventTablesForTests();
-  resetIdentityTablesForTests();
 });
 
 afterEach(() => {
@@ -116,7 +109,7 @@ async function world(): Promise<World> {
   };
   globalThis.fetch = Object.assign(fake, { preconnect: realFetch.preconnect });
   const s = apple.settings();
-  const w = await authWorld(ADMIN, {
+  const w = await authWorld(fx, ADMIN, {
     APPLE_CLIENT_ID: s.servicesId,
     APPLE_TEAM_ID: s.teamId,
     APPLE_KEY_ID: s.keyId,
@@ -159,6 +152,14 @@ async function rpcContext(t: World, browser: Browser): Promise<RpcContext> {
       browser.cookies.set(pair.slice(0, at), pair.slice(at + 1));
     }),
   };
+}
+
+/**
+ * One /api/rpc request: `fn` in its own request scope, which ends only once the work the procedure
+ * handed to waitUntil (the first delivery of notices to apps) is done, as the Worker does it.
+ */
+function asRequest<T>(t: World, fn: () => Promise<T>): Promise<T> {
+  return t.w.run(fn);
 }
 
 async function signedIn(t: World, email: string): Promise<Browser> {
@@ -250,30 +251,35 @@ async function methods(t: World, browser: Browser) {
   return call(router.account.methods.list, {}, { context: await rpcContext(t, browser) });
 }
 
-function userIdOf(t: World, email: string): string {
-  const row = t.w.sqlite.prepare("SELECT id FROM user WHERE email = ?").get(email);
-  return typeof row?.id === "string" ? row.id : "";
+async function userIdOf(t: World, email: string): Promise<string> {
+  const found = await row(t.w.db, "SELECT id FROM user WHERE email = ?", email);
+  return typeof found?.id === "string" ? found.id : "";
 }
 
-function links(t: World, userId: string): Array<string> {
-  return t.w.sqlite
-    .prepare("SELECT providerId FROM account WHERE userId = ? ORDER BY providerId")
-    .all(userId)
-    .map((row) => String(row.providerId));
+async function links(t: World, userId: string): Promise<Array<string>> {
+  return (
+    await rows(
+      t.w.db,
+      "SELECT providerId FROM account WHERE userId = ? ORDER BY providerId",
+      userId,
+    )
+  ).map((found) => String(found.providerId));
 }
 
-function audits(t: World, action: string): Array<string> {
-  return t.w.sqlite
-    .prepare("SELECT detail FROM audit_log WHERE action = ? ORDER BY rowid")
-    .all(action)
-    .map((row) => String(row.detail));
+async function audits(t: World, action: string): Promise<Array<string>> {
+  return (
+    await rows(t.w.db, "SELECT detail FROM audit_log WHERE action = ? ORDER BY rowid", action)
+  ).map((found) => String(found.detail));
 }
 
 /** Ages this browser's session, as if it signed in `hours` ago. */
-function ageSession(t: World, userId: string, hours: number): void {
-  t.w.sqlite
-    .prepare("UPDATE session SET createdAt = ? WHERE userId = ?")
-    .run(Date.now() - hours * HOUR, userId);
+async function ageSession(t: World, userId: string, hours: number): Promise<void> {
+  await exec(
+    t.w.db,
+    "UPDATE session SET createdAt = ? WHERE userId = ?",
+    Date.now() - hours * HOUR,
+    userId,
+  );
 }
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
@@ -289,7 +295,7 @@ describe("connecting a sign-in method", () => {
   it("HTTP /link-social and /unlink-account are off; the procedure links Google with another email", async () => {
     const t = await world();
     const browser = await signedIn(t, PERSON);
-    const userId = userIdOf(t, PERSON);
+    const userId = await userIdOf(t, PERSON);
 
     for (const path of ["/link-social", "/unlink-account"]) {
       const res = await browser.postJson(path, { provider: "google", providerId: "google" });
@@ -300,11 +306,11 @@ describe("connecting a sign-in method", () => {
     expect(`${landed.pathname}${landed.search}${landed.hash}`).toBe(
       "/account?connected=google#methods",
     );
-    expect(links(t, userId)).toEqual(["google"]);
+    expect(await links(t, userId)).toEqual(["google"]);
     // The Remy ID keeps its own address.
-    expect(userIdOf(t, PERSON)).toBe(userId);
-    expect(audits(t, "account.method_connected")).toEqual([`Connected Google to ${PERSON}`]);
-    expect(audits(t, "auth.sign_in_failed")).toEqual([]);
+    expect(await userIdOf(t, PERSON)).toBe(userId);
+    expect(await audits(t, "account.method_connected")).toEqual([`Connected Google to ${PERSON}`]);
+    expect(await audits(t, "auth.sign_in_failed")).toEqual([]);
 
     const list = await methods(t, browser);
     expect(list.email).toBe(PERSON);
@@ -355,8 +361,8 @@ describe("connecting a sign-in method", () => {
       email: GMAIL,
     });
     expect(first.pathname).toBe("/account");
-    const otherId = userIdOf(t, GMAIL);
-    expect(links(t, otherId)).toEqual(["google"]);
+    const otherId = await userIdOf(t, GMAIL);
+    expect(await links(t, otherId)).toEqual(["google"]);
 
     const browser = await signedIn(t, PERSON);
     const landed = await connect(t, browser, "google", { sub: GOOGLE_SUB, email: GMAIL });
@@ -366,12 +372,12 @@ describe("connecting a sign-in method", () => {
     expect(landed.searchParams.get("error")).toBe("link_conflict");
     expect(landed.searchParams.get("error_description")).toBe("s…@gmail.test");
 
-    expect(links(t, userIdOf(t, PERSON))).toEqual([]);
-    expect(links(t, otherId)).toEqual(["google"]);
-    expect(audits(t, "account.link_conflict")).toEqual([
+    expect(await links(t, await userIdOf(t, PERSON))).toEqual([]);
+    expect(await links(t, otherId)).toEqual(["google"]);
+    expect(await audits(t, "account.link_conflict")).toEqual([
       `${PERSON} tried to connect a Google account that is another Remy ID, ${GMAIL} (id ${otherId}): ask staff to merge`,
     ]);
-    expect(audits(t, "account.method_connected")).toEqual([]);
+    expect(await audits(t, "account.method_connected")).toEqual([]);
   });
 
   it("sign-in is unchanged: another email still makes a new Remy ID, never a link", async () => {
@@ -379,9 +385,9 @@ describe("connecting a sign-in method", () => {
     await signedIn(t, PERSON);
     const { landed } = await signInWithProvider(t, "google", { sub: GOOGLE_SUB, email: GMAIL });
     expect(landed.pathname).toBe("/account");
-    expect(links(t, userIdOf(t, PERSON))).toEqual([]);
-    expect(links(t, userIdOf(t, GMAIL))).toEqual(["google"]);
-    expect(audits(t, "account.method_connected")).toEqual([]);
+    expect(await links(t, await userIdOf(t, PERSON))).toEqual([]);
+    expect(await links(t, await userIdOf(t, GMAIL))).toEqual(["google"]);
+    expect(await audits(t, "account.method_connected")).toEqual([]);
   });
 });
 
@@ -390,9 +396,9 @@ describe("disconnecting a sign-in method", () => {
     const t = await world();
     const browser = await signedIn(t, PERSON);
     await connect(t, browser, "google", { sub: GOOGLE_SUB, email: GMAIL });
-    const userId = userIdOf(t, PERSON);
+    const userId = await userIdOf(t, PERSON);
     const [google] = (await methods(t, browser)).methods;
-    ageSession(t, userId, 25);
+    await ageSession(t, userId, 25);
 
     expect((await methods(t, browser)).signInFresh).toBe(false);
     expect(
@@ -404,15 +410,15 @@ describe("disconnecting a sign-in method", () => {
         ),
       ),
     ).toBe(STALE_DISCONNECT_MESSAGE);
-    expect(links(t, userId)).toEqual(["google"]);
+    expect(await links(t, userId)).toEqual(["google"]);
   });
 
   it("never the last way in: with email codes off, the only link stays", async () => {
     const t = await world();
     const browser = await signedIn(t, PERSON);
     await connect(t, browser, "google", { sub: GOOGLE_SUB, email: GMAIL });
-    const userId = userIdOf(t, PERSON);
-    await setEmailOtpEnabled(t.w.db, false, ADMIN, META);
+    const userId = await userIdOf(t, PERSON);
+    await setEmailOtpEnabled(false, ADMIN, META);
 
     const list = await methods(t, browser);
     expect(list.emailCodes).toEqual({ usable: false, reason: "off" });
@@ -437,8 +443,8 @@ describe("disconnecting a sign-in method", () => {
       { context: await rpcContext(t, browser) },
     );
     expect(result).toMatchObject({ ok: true, provider: "google", providers: [] });
-    expect(links(t, userId)).toEqual(["apple"]);
-    expect(audits(t, "account.method_disconnected")).toEqual([
+    expect(await links(t, userId)).toEqual(["apple"]);
+    expect(await audits(t, "account.method_disconnected")).toEqual([
       `Disconnected Google (${GMAIL}) from ${PERSON}`,
     ]);
   });
@@ -447,9 +453,9 @@ describe("disconnecting a sign-in method", () => {
     const t = await world();
     const browser = await signedIn(t, PERSON);
     await connect(t, browser, "apple", { sub: APPLE_SUB, email: "somchai@icloud.test" });
-    const userId = userIdOf(t, PERSON);
+    const userId = await userIdOf(t, PERSON);
     const refresh = String(
-      t.w.sqlite.prepare("SELECT refreshToken FROM account WHERE userId = ?").get(userId)
+      (await row(t.w.db, "SELECT refreshToken FROM account WHERE userId = ?", userId))
         ?.refreshToken,
     );
     const [apple] = (await methods(t, browser)).methods;
@@ -463,7 +469,7 @@ describe("disconnecting a sign-in method", () => {
       { provider: "apple", label: "Apple", ok: true, error: null },
     ]);
     expect(t.apple.tokens.get(refresh)?.revoked).toBe(true);
-    expect(links(t, userId)).toEqual([]);
+    expect(await links(t, userId)).toEqual([]);
 
     // Apple is down: the link still goes, the revoke is kept for the cron.
     await connect(t, browser, "apple", { sub: APPLE_SUB, email: "somchai@icloud.test" });
@@ -475,10 +481,11 @@ describe("disconnecting a sign-in method", () => {
       { context: await rpcContext(t, browser) },
     );
     expect(failed.providers[0]).toMatchObject({ provider: "apple", ok: false });
-    expect(links(t, userId)).toEqual([]);
-    const queued = t.w.sqlite
-      .prepare("SELECT provider, clientId, userId, email FROM provider_revocation")
-      .all();
+    expect(await links(t, userId)).toEqual([]);
+    const queued = await rows(
+      t.w.db,
+      "SELECT provider, clientId, userId, email FROM provider_revocation",
+    );
     expect(queued).toEqual([{ provider: "apple", clientId: SERVICES_ID, userId, email: PERSON }]);
   });
 
@@ -489,7 +496,7 @@ describe("disconnecting a sign-in method", () => {
       email: RELAY,
       isPrivateEmail: true,
     });
-    const userId = userIdOf(t, RELAY);
+    const userId = await userIdOf(t, RELAY);
     const first = await methods(t, browser);
     expect(first.emailIsRelay).toBe(true);
     expect(first.emailCodes).toEqual({ usable: true });
@@ -521,7 +528,7 @@ describe("disconnecting a sign-in method", () => {
     expect(after.methods).toMatchObject([
       { provider: "google", canDisconnect: false, blockedReason: "last_way_in" },
     ]);
-    expect(links(t, userId)).toEqual(["google"]);
+    expect(await links(t, userId)).toEqual(["google"]);
   });
 
   it("Apple's email-disabled stops codes to the relay counting; email-enabled restores them", async () => {
@@ -540,7 +547,7 @@ describe("disconnecting a sign-in method", () => {
         email: RELAY,
         isPrivateEmail: true,
       });
-      const res = await t.w.auth.handler(
+      const res = await t.w.handle(
         new Request(`${BASE}/api/auth/apple/notifications`, {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -564,10 +571,10 @@ describe("disconnecting a sign-in method", () => {
 describe("account.email.use", () => {
   it("uses a linked method's verified address; the apps that know the person are told", async () => {
     const t = await world();
-    const sport = await insertClient(t.w.sqlite, "remy-sport", { name: "Remy Sport" });
-    await setClientEventsUri(t.w.db, "remy-sport", SPORT_EVENTS);
+    const sport = await insertClient(t.w.db, "remy-sport", { name: "Remy Sport" });
+    await setClientEventsUri("remy-sport", SPORT_EVENTS);
     const browser = await signedIn(t, PERSON);
-    const userId = userIdOf(t, PERSON);
+    const userId = await userIdOf(t, PERSON);
     const p = pkce();
     expect((await redeem(t.w, sport, (await codeFor(browser, sport, p)) ?? "", p)).status).toBe(
       200,
@@ -575,10 +582,12 @@ describe("account.email.use", () => {
     await connect(t, browser, "google", { sub: GOOGLE_SUB, email: GMAIL });
     const [google] = (await methods(t, browser)).methods;
 
-    const result = await call(
-      router.account.email.use,
-      { methodId: google.id },
-      { context: await rpcContext(t, browser) },
+    const result = await asRequest(t, async () =>
+      call(
+        router.account.email.use,
+        { methodId: google.id },
+        { context: await rpcContext(t, browser) },
+      ),
     );
     expect(result).toMatchObject({
       ok: true,
@@ -586,19 +595,20 @@ describe("account.email.use", () => {
       previousEmail: PERSON,
       notified: [{ clientId: "remy-sport", name: "Remy Sport" }],
     });
-    expect(userIdOf(t, GMAIL)).toBe(userId);
+    expect(await userIdOf(t, GMAIL)).toBe(userId);
     expect(t.events).toHaveLength(1);
+    // jose's base64url, not Buffer: the tests program sees @cloudflare/workers-types (Buffer: any).
     const payload = JSON.parse(
-      Buffer.from(t.events[0].token.split(".")[1] ?? "", "base64url").toString(),
+      new TextDecoder().decode(base64url.decode(t.events[0].token.split(".")[1] ?? "")),
     );
     expect(Object.keys(payload.events)).toEqual([securityEventUri("identifier-changed")]);
     expect(payload.sub_id).toMatchObject({ sub: userId });
-    expect(audits(t, "account.email_changed")).toHaveLength(1);
+    expect(await audits(t, "account.email_changed")).toHaveLength(1);
 
     // The old address's codes no longer reach this Remy ID; the new one's do.
     const again = new Browser(t.w, mail);
     expect((await again.signIn(GMAIL)).status).toBe(200);
-    expect(userIdOf(t, PERSON)).toBe("");
+    expect(await userIdOf(t, PERSON)).toBe("");
   });
 
   it("refuses an address another Remy ID has (ask staff to merge) and a staff address", async () => {
@@ -610,18 +620,18 @@ describe("account.email.use", () => {
     expect(google).toMatchObject({ canUseAddress: false, addressBlockedReason: "taken" });
     expect(
       await refusal(
-        call(
-          router.account.email.use,
-          { methodId: google.id },
-          {
-            context: await rpcContext(t, browser),
-          },
+        asRequest(t, async () =>
+          call(
+            router.account.email.use,
+            { methodId: google.id },
+            { context: await rpcContext(t, browser) },
+          ),
         ),
       ),
     ).toBe(
       "That address belongs to your other Remy ID. Ask the Remy team to merge the two into one.",
     );
-    expect(audits(t, "account.link_conflict")).toHaveLength(1);
+    expect(await audits(t, "account.link_conflict")).toHaveLength(1);
 
     const admin = await signedIn(t, ADMIN);
     await connect(t, admin, "apple", { sub: APPLE_SUB, email: "admin@icloud.test" });
@@ -635,12 +645,12 @@ describe("sign-in audit for provider callbacks", () => {
     const t = await world();
     await signInWithProvider(t, "apple", { sub: APPLE_SUB, email: RELAY, isPrivateEmail: true });
     await signInWithProvider(t, "google", { sub: GOOGLE_SUB, email: GMAIL });
-    const rows = t.w.sqlite
-      .prepare(
+    expect(
+      await rows(
+        t.w.db,
         "SELECT action, target, detail FROM audit_log WHERE action LIKE 'auth.sign_in%' ORDER BY rowid",
-      )
-      .all();
-    expect(rows).toEqual([
+      ),
+    ).toEqual([
       { action: "auth.sign_in", target: "apple", detail: "Signed in with apple" },
       { action: "auth.sign_in", target: "google", detail: "Signed in with google" },
     ]);
@@ -657,9 +667,9 @@ function staff(t: World): RpcContext {
 
 /** Two Remy IDs of one person: email codes (kept) and an Apple Hide My Email sign-in (merged). */
 async function twoIdentities(t: World) {
-  const sport = await insertClient(t.w.sqlite, "remy-sport", { name: "Remy Sport" });
-  const docs = await insertClient(t.w.sqlite, "remy-docs", { name: "Remy Docs" });
-  await setClientEventsUri(t.w.db, "remy-sport", SPORT_EVENTS);
+  const sport = await insertClient(t.w.db, "remy-sport", { name: "Remy Sport" });
+  const docs = await insertClient(t.w.db, "remy-docs", { name: "Remy Docs" });
+  await setClientEventsUri("remy-sport", SPORT_EVENTS);
   const kept = await signedIn(t, PERSON);
   const p = pkce();
   expect((await redeem(t.w, sport, (await codeFor(kept, sport, p)) ?? "", p)).status).toBe(200);
@@ -674,16 +684,24 @@ async function twoIdentities(t: World) {
       200,
     );
   }
-  const keepId = userIdOf(t, PERSON);
-  const mergeId = userIdOf(t, RELAY);
-  t.w.sqlite
-    .prepare(
-      "INSERT INTO apple_grant (userId, appleClientId, refreshToken, updatedAt) VALUES (?, ?, ?, ?)",
-    )
-    .run(mergeId, "net.example.placeholder", "r-app-token", Date.now());
-  t.w.sqlite
-    .prepare("INSERT INTO apple_relay_off (appleSub, userId, email, since) VALUES (?, ?, ?, ?)")
-    .run(APPLE_SUB, mergeId, RELAY, Date.now());
+  const keepId = await userIdOf(t, PERSON);
+  const mergeId = await userIdOf(t, RELAY);
+  await exec(
+    t.w.db,
+    "INSERT INTO apple_grant (userId, appleClientId, refreshToken, updatedAt) VALUES (?, ?, ?, ?)",
+    mergeId,
+    "net.example.placeholder",
+    "r-app-token",
+    Date.now(),
+  );
+  await exec(
+    t.w.db,
+    "INSERT INTO apple_relay_off (appleSub, userId, email, since) VALUES (?, ?, ?, ?)",
+    APPLE_SUB,
+    mergeId,
+    RELAY,
+    Date.now(),
+  );
   t.events.length = 0;
   return { kept, merged, keepId, mergeId };
 }
@@ -693,10 +711,8 @@ describe("users.merge", () => {
     const t = await world();
     const { kept, merged, keepId, mergeId } = await twoIdentities(t);
 
-    const result = await call(
-      router.users.merge,
-      { keepUserId: keepId, mergeUserId: mergeId },
-      { context: staff(t) },
+    const result = await asRequest(t, () =>
+      call(router.users.merge, { keepUserId: keepId, mergeUserId: mergeId }, { context: staff(t) }),
     );
     expect(result).toMatchObject({
       ok: true,
@@ -708,19 +724,18 @@ describe("users.merge", () => {
     });
     expect(result.sessions).toBeGreaterThan(0);
 
-    expect(userIdOf(t, RELAY)).toBe("");
-    expect(links(t, keepId)).toEqual(["apple"]);
-    expect(t.w.sqlite.prepare("SELECT userId FROM apple_grant").all()).toEqual([
-      { userId: keepId },
-    ]);
-    expect(t.w.sqlite.prepare("SELECT userId FROM apple_relay_off").all()).toEqual([
-      { userId: keepId },
-    ]);
+    expect(await userIdOf(t, RELAY)).toBe("");
+    expect(await links(t, keepId)).toEqual(["apple"]);
+    expect(await rows(t.w.db, "SELECT userId FROM apple_grant")).toEqual([{ userId: keepId }]);
+    expect(await rows(t.w.db, "SELECT userId FROM apple_relay_off")).toEqual([{ userId: keepId }]);
     expect(
-      t.w.sqlite
-        .prepare("SELECT clientId FROM user_client_link WHERE userId = ? ORDER BY clientId")
-        .all(keepId)
-        .map((row) => row.clientId),
+      (
+        await rows(
+          t.w.db,
+          "SELECT clientId FROM user_client_link WHERE userId = ? ORDER BY clientId",
+          keepId,
+        )
+      ).map((found) => found.clientId),
     ).toEqual(["remy-docs", "remy-sport"]);
     // The merged identity's browser is signed out; the kept one now signs in with Apple too.
     expect(
@@ -731,8 +746,9 @@ describe("users.merge", () => {
     ]);
 
     expect(t.events).toHaveLength(1);
+    // jose's base64url, not Buffer: the tests program sees @cloudflare/workers-types (Buffer: any).
     const payload = JSON.parse(
-      Buffer.from(t.events[0].token.split(".")[1] ?? "", "base64url").toString(),
+      new TextDecoder().decode(base64url.decode(t.events[0].token.split(".")[1] ?? "")),
     );
     expect(payload.events).toEqual({
       "https://remy-id.ubuntusoftware.net/secevent/identity-merged": {
@@ -740,7 +756,7 @@ describe("users.merge", () => {
         into: { format: "iss_sub", iss: ISSUER, sub: keepId },
       },
     });
-    const [detail] = audits(t, "user.merged");
+    const [detail] = await audits(t, "user.merged");
     expect(detail).toContain(
       `Merged ${RELAY} (id ${mergeId}) into ${PERSON} (id ${keepId}): moved 1 sign-in link, removed 1 session and 0 consents; told 1 app (Remy Sport)`,
     );
@@ -750,9 +766,9 @@ describe("users.merge", () => {
     const t = await world();
     const { keepId, mergeId } = await twoIdentities(t);
     await signedIn(t, ADMIN);
-    const adminId = userIdOf(t, ADMIN);
+    const adminId = await userIdOf(t, ADMIN);
     const merge = (input: { keepUserId: string; mergeUserId: string; includeDisabled?: boolean }) =>
-      call(router.users.merge, input, { context: staff(t) });
+      asRequest(t, () => call(router.users.merge, input, { context: staff(t) }));
 
     expect(await refusal(merge({ keepUserId: keepId, mergeUserId: keepId }))).toBe(
       "Pick two different Remy IDs: one to keep and one to merge into it.",
@@ -762,7 +778,6 @@ describe("users.merge", () => {
     );
     await disableUser(
       {
-        db: t.w.db,
         env: t.w.env,
         meta: META,
         signer: () => setSignerFromAuth(t.w.auth),
@@ -775,6 +790,6 @@ describe("users.merge", () => {
     );
     const result = await merge({ keepUserId: keepId, mergeUserId: mergeId, includeDisabled: true });
     expect(result.ok).toBe(true);
-    expect(userIdOf(t, RELAY)).toBe("");
+    expect(await userIdOf(t, RELAY)).toBe("");
   });
 });

@@ -8,10 +8,10 @@
 //
 // A NEW BETTER_AUTH_SECRET (`bun run setup secrets` after a full `-- --remove`) changes more than
 // sessions: the jwt plugin's private signing keys are encrypted with it, so they are expired first
-// (expireProductionKeys here, expireKeysForNewSecret in src/lib/keys.ts). OAuth client secrets and
+// (expireProductionKeys here, expireKeysForNewSecret in cli/core-secrets-plan.ts). OAuth client secrets and
 // app tokens are SHA-256 hashes that don't involve the secret, so registered clients keep working.
-import type { D1DatabaseLike, D1PreparedResult } from "../src/lib/admin";
-import { JWKS_GRACE_DAYS, expireKeysForNewSecret } from "../src/lib/keys";
+import type { D1DatabaseLike, D1PreparedResult } from "./d1";
+import { JWKS_GRACE_DAYS } from "../src/lib/key-spec";
 import { setupItem } from "../src/lib/setup-checklist";
 import { REMY_ID_PRIMARY_HOST, REMY_ID_VAULT_FOLDER } from "../src/lib/setup-spec";
 import {
@@ -29,6 +29,7 @@ import {
 import {
   NEW_SECRET_EFFECTS,
   bulletLines,
+  expireKeysForNewSecret,
   firstStatementRows,
   inlineSql,
 } from "./core-secrets-plan";

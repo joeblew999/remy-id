@@ -3,7 +3,7 @@
 // email or Turnstile, and only apps with test sign-in on give it a code or tokens. Staff are never
 // test identities; a local Remy ID changes nothing. Runs remy-id's real Better Auth config.
 import { call } from "@orpc/server";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import { listClients, registerClient } from "../src/lib/clients";
@@ -11,9 +11,10 @@ import { REMY_ID_ORIGINS } from "../src/lib/setup-spec";
 import { TEST_SIGN_IN_CODE, isTestIdentity } from "../src/lib/test-sign-in";
 import { listUsers } from "../src/lib/users";
 import { asSignedCli } from "./_callers";
-import { d1 as testD1, freshSqlite as freshTestSqlite } from "./_d1";
+import { exec, rows, setupTestEnv } from "./_env";
 import {
   Browser,
+  Mailbox,
   authWorld,
   authorizePath,
   insertClient,
@@ -21,22 +22,23 @@ import {
   pkce,
   redeem,
 } from "./auth-harness";
-import type { AuthWorld, Client, Mailbox } from "./auth-harness";
-
-const mail = vi.hoisted((): Mailbox => ({ sent: [] }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
+import type { AuthWorld, Client } from "./auth-harness";
 
 const STAFF = "admin@remy-id.test";
 const TESTER = "player-1@remysport.test";
 const REAL = "pat@example.com";
 const PRODUCTION = REMY_ID_ORIGINS[0];
 const META = { ip: null, country: null, userAgent: null };
+
+const fx = setupTestEnv({ ADMIN_EMAILS: STAFF });
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
+beforeEach(() => mail.clear());
+
+/** The signed CLI's env: the test D1 with STAFF as ADMIN_EMAILS. */
+function staffEnv() {
+  return { ...fx.env, ADMIN_EMAILS: STAFF };
+}
 
 /** A production Remy ID (Turnstile on if asked), an app with test sign-in and one without. */
 async function production(turnstile = false, testSignIn = true) {
@@ -45,20 +47,20 @@ async function production(turnstile = false, testSignIn = true) {
     // Dormant unless the Worker sets TEST_SIGN_IN=on (src/auth.ts).
     ...(testSignIn ? { TEST_SIGN_IN: "on" } : null),
   };
-  const w = await authWorld(STAFF, extra, PRODUCTION);
-  const staging = await insertClient(w.sqlite, "remy-sport-staging");
-  const other = await insertClient(w.sqlite, "remy-workforce");
+  const w = await authWorld(fx, STAFF, extra, PRODUCTION);
+  const staging = await insertClient(w.db, "remy-sport-staging");
+  const other = await insertClient(w.db, "remy-workforce");
   await call(
     router.clients.update,
     { clientId: staging.clientId, testSignIn: true },
-    { context: asSignedCli({ ADMIN_EMAILS: STAFF, DB: w.db }) },
+    { context: asSignedCli(staffEnv()) },
   );
   return { w, staging, other };
 }
 
 /** The email-code sign-in as /sign-in does it, with whatever code the caller has. */
 async function signInWithCode(browser: Browser, email: string, otp: string): Promise<Response> {
-  mail.sent.length = 0;
+  mail.clear();
   const sent = await browser.postJson("/email-otp/send-verification-otp", {
     email,
     type: "sign-in",
@@ -73,11 +75,12 @@ async function testerBrowser(w: AuthWorld): Promise<Browser> {
   return browser;
 }
 
-function audits(w: AuthWorld, action: string): Array<{ target: string; detail: string }> {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the audit_log columns read here
-  return w.sqlite
-    .prepare("SELECT target, detail FROM audit_log WHERE action = ? ORDER BY createdAt")
-    .all(action) as Array<{ target: string; detail: string }>;
+function audits(w: AuthWorld, action: string): Promise<Array<{ target: string; detail: string }>> {
+  return rows<{ target: string; detail: string }>(
+    w.db,
+    "SELECT target, detail FROM audit_log WHERE action = ? ORDER BY createdAt",
+    action,
+  );
 }
 
 describe("who is a test identity", () => {
@@ -105,7 +108,7 @@ describe("on a production Remy ID", () => {
     const res = await signInWithCode(browser, TESTER, TEST_SIGN_IN_CODE);
     expect(res.status).toBe(200);
     expect(mail.sent).toEqual([]);
-    expect(audits(w, "auth.sign_in").map((row) => row.detail)).toEqual([
+    expect((await audits(w, "auth.sign_in")).map((row) => row.detail)).toEqual([
       "Signed in with the test code (test identity)",
     ]);
   });
@@ -166,7 +169,7 @@ describe("on a production Remy ID", () => {
     expect(back.origin + back.pathname).toBe(other.redirectUri);
     expect(back.searchParams.get("error")).toBe("access_denied");
     expect(back.searchParams.has("code")).toBe(false);
-    expect(audits(w, "auth.access_denied")).toEqual([
+    expect(await audits(w, "auth.access_denied")).toEqual([
       {
         target: other.clientId,
         detail: "Blocked a test identity: the app has no test sign-in",
@@ -182,7 +185,7 @@ describe("on a production Remy ID", () => {
     await call(
       router.clients.update,
       { clientId: staging.clientId, testSignIn: false },
-      { context: asSignedCli({ ADMIN_EMAILS: STAFF, DB: w.db }) },
+      { context: asSignedCli(staffEnv()) },
     );
     const res = await redeem(w, staging, code ?? "", p);
     expect(res.status).toBe(400);
@@ -229,8 +232,8 @@ describe("on a production Remy ID without TEST_SIGN_IN=on (the default)", () => 
 
 describe("on a local Remy ID nothing changes", () => {
   it("a .test address gets its code by email (Void's inbox), and every app accepts it", async () => {
-    const w = await authWorld(STAFF);
-    const app: Client = await insertClient(w.sqlite, "remy-workforce");
+    const w = await authWorld(fx, STAFF);
+    const app: Client = await insertClient(w.db, "remy-workforce");
     const browser = new Browser(w, mail);
     expect((await signInWithCode(browser, TESTER, TEST_SIGN_IN_CODE)).status).toBe(400);
     const res = await browser.signIn(TESTER);
@@ -242,37 +245,38 @@ describe("on a local Remy ID nothing changes", () => {
   });
 });
 
-function staffEnv(db: ReturnType<typeof testD1>) {
-  return { ADMIN_EMAILS: STAFF, DB: db };
+/** A client's test sign-in switch, as clients.list shows it. */
+async function testSignInOfClient(clientId: string): Promise<boolean | undefined> {
+  return (await listClients()).clients.find((c) => c.clientId === clientId)?.testSignIn;
 }
 
 describe("the switch (clients.register / clients.update, CLI and Web)", () => {
   it("is off on create, kept on re-sync, changed only when sent, and audited", async () => {
-    const db = testD1(freshTestSqlite());
+    const db = fx.db;
     const input = RegisterClientInputSchema.parse({
       clientId: "remy-sport-staging",
       name: "Remy Sport (staging)",
       redirectUris: ["https://staging.remysport.example/api/auth/callback/remy-id"],
     });
-    await registerClient(db, input, STAFF, META);
-    const testSignInOf = async () =>
-      (await listClients(db)).clients.find((c) => c.clientId === "remy-sport-staging")?.testSignIn;
-    expect(await testSignInOf()).toBe(false);
+    await registerClient(input, STAFF, META);
+    expect(await testSignInOfClient("remy-sport-staging")).toBe(false);
     const updated = await call(
       router.clients.update,
       { clientId: "remy-sport-staging", testSignIn: true },
-      { context: asSignedCli(staffEnv(db)) },
+      { context: asSignedCli(staffEnv()) },
     );
     expect(updated.client.testSignIn).toBe(true);
-    await registerClient(db, input, STAFF, META);
-    expect(await testSignInOf()).toBe(true);
-    await registerClient(db, { ...input, testSignIn: false }, STAFF, META);
-    expect(await testSignInOf()).toBe(false);
-    const rows = await db
-      .prepare("SELECT action, detail FROM audit_log WHERE target = ? ORDER BY createdAt")
-      .bind("remy-sport-staging")
-      .all<{ action: string; detail: string }>();
-    expect(rows.results).toEqual(
+    await registerClient(input, STAFF, META);
+    expect(await testSignInOfClient("remy-sport-staging")).toBe(true);
+    await registerClient({ ...input, testSignIn: false }, STAFF, META);
+    expect(await testSignInOfClient("remy-sport-staging")).toBe(false);
+    expect(
+      await rows<{ action: string; detail: string }>(
+        db,
+        "SELECT action, detail FROM audit_log WHERE target = ? ORDER BY createdAt",
+        "remy-sport-staging",
+      ),
+    ).toEqual(
       expect.arrayContaining([
         {
           action: "client.policy_updated",
@@ -287,9 +291,7 @@ describe("the switch (clients.register / clients.update, CLI and Web)", () => {
   });
 
   it("is refused on service clients", async () => {
-    const db = testD1(freshTestSqlite());
     await registerClient(
-      db,
       RegisterClientInputSchema.parse({
         clientId: "sync-worker",
         name: "Sync worker",
@@ -303,23 +305,26 @@ describe("the switch (clients.register / clients.update, CLI and Web)", () => {
       call(
         router.clients.update,
         { clientId: "sync-worker", testSignIn: true },
-        { context: asSignedCli(staffEnv(db)) },
+        { context: asSignedCli(staffEnv()) },
       ),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("users.list marks test identities, never staff", async () => {
-    const db = testD1(freshTestSqlite());
+    const db = fx.db;
     const now = Date.now();
     for (const email of [STAFF, TESTER, REAL]) {
-      await db
-        .prepare(
-          "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
-        )
-        .bind(`u-${email}`, email, email, now, now)
-        .run();
+      await exec(
+        db,
+        "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
+        `u-${email}`,
+        email,
+        email,
+        now,
+        now,
+      );
     }
-    const { users } = await listUsers(db, { ADMIN_EMAILS: STAFF });
+    const { users } = await listUsers({ ADMIN_EMAILS: STAFF });
     expect(Object.fromEntries(users.map((u) => [u.email, u.testIdentity]))).toEqual({
       [STAFF]: false,
       [TESTER]: true,

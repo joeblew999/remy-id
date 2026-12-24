@@ -106,10 +106,26 @@ export async function effectiveScopes(
   }
 }
 
-/** True when the request has no Origin header or it matches the request's own origin. */
+/**
+ * True when the request says it comes from this origin: its Origin header, else its Referer's
+ * origin. Neither means no: a cookie write must show where it came from (browsers send Origin on
+ * every POST; the CLI sends it with a stored session). Void's own admin does the same (csrf.ts).
+ */
 export function isSameOrigin(req: Request): boolean {
+  const own = new URL(req.url).origin;
   const origin = req.headers.get("origin");
-  return !origin || origin === new URL(req.url).origin;
+  if (origin) {
+    return origin === own;
+  }
+  const referer = req.headers.get("referer");
+  if (!referer) {
+    return false;
+  }
+  try {
+    return new URL(referer).origin === own;
+  } catch {
+    return false;
+  }
 }
 
 /** Who is calling, for `account.me` and the legacy GET /api/me. */

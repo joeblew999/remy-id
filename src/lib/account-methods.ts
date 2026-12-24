@@ -14,9 +14,16 @@
 // Better Auth's (a verified, equal email links) and stays as it is. A provider account already
 // linked to another Remy ID gets no link: src/auth.ts's validateUserInfo refuses it with
 // `link_conflict` (refuseLinkConflict below) and staff can merge the two (users.merge).
+//
+// On Void's `db` (plans/typed-data.md). Every read of the person's links and user row goes to the
+// D1 primary (primaryDb): Better Auth links and unlinks on its own primary session and never moves
+// this request's bookmark, and a stale list here could let the last way in be disconnected.
+import { accountTable, userTable, verificationTable } from "@auth-schema";
+import { appleGrant } from "@schema";
+import { and, asc, db, eq, ne, sql } from "void/db";
 import { z } from "zod";
 import { AdminError, isAdminEmail } from "./admin";
-import type { D1DatabaseLike, RemyIdEnv } from "./admin";
+import type { RemyIdEnv } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { APPLE_PROVIDER_ID, isApplePrivateRelayEmail } from "./apple";
 import { forgetRelayLink, relayForwardingOff } from "./apple-relay";
@@ -31,12 +38,14 @@ import {
   sendNotices,
 } from "./identity-lifecycle";
 import type { LifecycleDeps } from "./identity-lifecycle";
+import { primaryDb } from "./primary-db";
 import { providerRevokeDetail, revokeAppleLink } from "./provider-revokers";
 import {
   CONNECTABLE_PROVIDERS,
   LINK_CONFLICT_CODE,
   connectCallbacks,
   maskEmail,
+  PROVIDER_NAME,
 } from "./sign-in-method-types";
 import type {
   AddressBlocker,
@@ -50,7 +59,6 @@ import type { NoticeSummary } from "./security-events";
 import { isEmailOtpEnabled } from "./settings";
 
 /** Provider names (English; /account shows them in its own language). */
-export const PROVIDER_NAME: Readonly<Record<string, string>> = { google: "Google", apple: "Apple" };
 /** An Apple link whose address is a private relay. */
 export const APPLE_HIDE_MY_EMAIL_LABEL = "Apple · Hide My Email";
 
@@ -121,13 +129,22 @@ export function alreadyConnectedMessage(provider: string): string {
 // Reading the links
 // ---------------------------------------------------------------------------------------------
 
-interface AccountRow {
-  id: string;
-  providerId: string;
-  accountId: string;
-  idToken: string | null;
-  createdAt: number | string | null;
-}
+/** A client whose first read goes to the D1 primary; one per call, so its reads stay consistent. */
+type FreshDb = ReturnType<typeof primaryDb>;
+
+/** The columns of a link this file reads (Better Auth's `account` row). */
+const LINK_COLUMNS = {
+  id: accountTable.id,
+  providerId: accountTable.providerId,
+  accountId: accountTable.accountId,
+  idToken: accountTable.idToken,
+  createdAt: accountTable.createdAt,
+};
+
+type AccountRow = Pick<
+  typeof accountTable.$inferSelect,
+  "id" | "providerId" | "accountId" | "idToken" | "createdAt"
+>;
 
 interface Link {
   id: string;
@@ -168,14 +185,6 @@ function truthy(value: boolean | string | undefined): boolean {
   return value === true || value === "true";
 }
 
-function toMillis(value: number | string | null): number {
-  if (typeof value === "number") {
-    return value;
-  }
-  const parsed = value ? Date.parse(value) : Number.NaN;
-  return Number.isNaN(parsed) ? Number(value ?? 0) : parsed;
-}
-
 function toLink(row: AccountRow): Link {
   const claims = idTokenClaims(row.idToken);
   const address = claims.email?.trim() ? claims.email.trim().toLowerCase() : null;
@@ -188,18 +197,17 @@ function toLink(row: AccountRow): Link {
     relay:
       row.providerId === APPLE_PROVIDER_ID &&
       (truthy(claims.is_private_email) || isApplePrivateRelayEmail(address)),
-    linkedAt: toMillis(row.createdAt),
+    linkedAt: row.createdAt.getTime(),
   };
 }
 
-async function readLinks(db: D1DatabaseLike, userId: string): Promise<Array<Link>> {
-  const res = await db
-    .prepare(
-      "SELECT id, providerId, accountId, idToken, createdAt FROM account WHERE userId = ? ORDER BY createdAt, id",
-    )
-    .bind(userId)
-    .all<AccountRow>();
-  return (res.results ?? []).map(toLink);
+async function readLinks(fresh: FreshDb, userId: string): Promise<Array<Link>> {
+  const rows = await fresh
+    .select(LINK_COLUMNS)
+    .from(accountTable)
+    .where(eq(accountTable.userId, userId))
+    .orderBy(asc(accountTable.createdAt), asc(accountTable.id));
+  return rows.map(toLink);
 }
 
 function same(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -257,18 +265,20 @@ function disconnectBlocker(
 }
 
 async function addressOwner(
-  db: D1DatabaseLike,
+  fresh: FreshDb,
   address: string,
   userId: string,
-): Promise<{ id: string; email: string } | null> {
-  return db
-    .prepare("SELECT id, email FROM user WHERE lower(email) = ? AND id != ?")
-    .bind(address.toLowerCase(), userId)
-    .first<{ id: string; email: string }>();
+): Promise<{ id: string; email: string } | undefined> {
+  return fresh
+    .select({ id: userTable.id, email: userTable.email })
+    .from(userTable)
+    .where(and(eq(sql`lower(${userTable.email})`, address.toLowerCase()), ne(userTable.id, userId)))
+    .limit(1)
+    .get();
 }
 
 async function addressBlocker(
-  db: D1DatabaseLike,
+  fresh: FreshDb,
   env: RemyIdEnv | undefined,
   user: { id: string; email: string },
   link: Link,
@@ -285,7 +295,7 @@ async function addressBlocker(
   if ((await isAdminEmail(user.email, env)) || (await isAdminEmail(link.address, env))) {
     return "staff";
   }
-  if (await addressOwner(db, link.address, user.id)) {
+  if (await addressOwner(fresh, link.address, user.id)) {
     return "taken";
   }
   return null;
@@ -298,11 +308,8 @@ function labelOf(link: Link): string {
   return PROVIDER_NAME[link.provider] ?? link.provider;
 }
 
-async function codesContext(db: D1DatabaseLike, user: { id: string; email: string }) {
-  const [codesOn, relayOff] = await Promise.all([
-    isEmailOtpEnabled(db),
-    relayForwardingOff(db, user.id),
-  ]);
+async function codesContext(user: { id: string; email: string }): Promise<CodesContext> {
+  const [codesOn, relayOff] = await Promise.all([isEmailOtpEnabled(), relayForwardingOff(user.id)]);
   return { email: user.email, codesOn, relayOff };
 }
 
@@ -316,24 +323,25 @@ export interface MethodsInput {
 
 /** account.methods.list. */
 export async function listMethods(
-  db: D1DatabaseLike,
   env: RemyIdEnv | undefined,
   input: MethodsInput,
   now: number = Date.now(),
 ): Promise<SignInMethods> {
-  const user = await db
-    .prepare("SELECT id, email, createdAt FROM user WHERE id = ?")
-    .bind(input.userId)
-    .first<{ id: string; email: string; createdAt: number | string | null }>();
+  const fresh = primaryDb();
+  const user = await fresh
+    .select({ id: userTable.id, email: userTable.email, createdAt: userTable.createdAt })
+    .from(userTable)
+    .where(eq(userTable.id, input.userId))
+    .get();
   if (!user) {
     throw new AdminError(404, "Account not found");
   }
-  const links = await readLinks(db, user.id);
-  const ctx = await codesContext(db, user);
+  const links = await readLinks(fresh, user.id);
+  const ctx = await codesContext(user);
   const methods: Array<SignInMethod> = [];
   for (const link of links) {
     const blocked = disconnectBlocker(ctx, links, link);
-    const addressBlocked = await addressBlocker(db, env, user, link);
+    const addressBlocked = await addressBlocker(fresh, env, user, link);
     methods.push({
       id: link.id,
       provider: link.provider,
@@ -358,7 +366,7 @@ export async function listMethods(
       (provider) => input.offered.includes(provider) && !linked.has(provider),
     ),
     signInFresh: isFreshSignIn(input.sessionCreatedAt, now),
-    newIdentity: now - toMillis(user.createdAt) <= NEW_IDENTITY_HOURS * 60 * 60 * 1000,
+    newIdentity: now - user.createdAt.getTime() <= NEW_IDENTITY_HOURS * 60 * 60 * 1000,
   };
 }
 
@@ -376,19 +384,16 @@ export interface LinkStarter {
 }
 
 /** account.methods.connect: the provider's authorize URL, for a provider not yet connected. */
-export async function startConnect(
-  db: D1DatabaseLike,
-  input: {
-    userId: string;
-    provider: ConnectableProvider;
-    offered: ReadonlyArray<string>;
-    starter: LinkStarter;
-  },
-): Promise<{ url: string }> {
+export async function startConnect(input: {
+  userId: string;
+  provider: ConnectableProvider;
+  offered: ReadonlyArray<string>;
+  starter: LinkStarter;
+}): Promise<{ url: string }> {
   if (!input.offered.includes(input.provider)) {
     throw new AdminError(400, connectRefusal(input.provider));
   }
-  const links = await readLinks(db, input.userId);
+  const links = await readLinks(primaryDb(), input.userId);
   if (links.some((link) => link.provider === input.provider)) {
     throw new AdminError(400, alreadyConnectedMessage(input.provider));
   }
@@ -416,7 +421,6 @@ export interface DisconnectResult {
 }
 
 export interface MethodDeps {
-  db: D1DatabaseLike;
   env: RemyIdEnv | undefined;
   meta: RequestMeta;
   /** The request's URL: a local Remy ID may stand in fake providers (src/lib/dev-providers.ts). */
@@ -432,9 +436,9 @@ export async function disconnectMethod(
   deps: MethodDeps,
   input: { userId: string; methodId: string; sessionCreatedAt: number },
 ): Promise<DisconnectResult> {
-  const { db } = deps;
-  const user = await findUser(db, input.userId);
-  const links = await readLinks(db, user.id);
+  const fresh = primaryDb();
+  const user = await findUser(input.userId);
+  const links = await readLinks(fresh, user.id);
   const link = links.find((candidate) => candidate.id === input.methodId);
   if (!link) {
     throw new AdminError(404, METHOD_NOT_FOUND_MESSAGE);
@@ -442,7 +446,7 @@ export async function disconnectMethod(
   if (!isFreshSignIn(input.sessionCreatedAt, deps.now)) {
     throw new AdminError(403, STALE_DISCONNECT_MESSAGE);
   }
-  const blocked = disconnectBlocker(await codesContext(db, user), links, link);
+  const blocked = disconnectBlocker(await codesContext(user), links, link);
   if (blocked) {
     throw new AdminError(
       400,
@@ -450,26 +454,33 @@ export async function disconnectMethod(
     );
   }
   const providers: Array<ProviderRevokeOutcome> = [];
-  if (link.provider === APPLE_PROVIDER_ID) {
-    // The apps' per-client Apple tokens carry no Apple user id: they go with the only Apple link.
-    const onlyAppleLink = links.filter((l) => l.provider === APPLE_PROVIDER_ID).length === 1;
+  const apple = link.provider === APPLE_PROVIDER_ID;
+  // The apps' per-client Apple tokens carry no Apple user id: they go with the only Apple link.
+  const onlyAppleLink = apple && links.filter((l) => l.provider === APPLE_PROVIDER_ID).length === 1;
+  if (apple) {
     providers.push(
       await revokeAppleLink(
-        db,
         user.id,
         deps.env,
         { email: user.email, requestUrl: deps.requestUrl ?? null },
         { accountRowId: link.id, grants: onlyAppleLink },
       ),
     );
-    if (onlyAppleLink) {
-      await db.prepare("DELETE FROM apple_grant WHERE userId = ?").bind(user.id).run();
-    }
-    await forgetRelayLink(db, link.accountId);
   }
-  await db.prepare("DELETE FROM account WHERE id = ? AND userId = ?").bind(link.id, user.id).run();
+  // The link and (with the only Apple link) the apps' Apple tokens go together, or not at all.
+  const unlink = db
+    .delete(accountTable)
+    .where(and(eq(accountTable.id, link.id), eq(accountTable.userId, user.id)));
+  if (onlyAppleLink) {
+    await db.batch([db.delete(appleGrant).where(eq(appleGrant.userId, user.id)), unlink]);
+  } else {
+    await unlink;
+  }
+  if (apple) {
+    await forgetRelayLink(link.accountId);
+  }
   const label = labelOf(link);
-  await logAudit(db, {
+  await logAudit({
     action: AUDIT_ACTIONS.methodDisconnected,
     actorEmail: user.email,
     target: link.provider,
@@ -499,16 +510,18 @@ export async function useMethodAddress(
   deps: LifecycleDeps,
   input: { userId: string; methodId: string },
 ): Promise<UseAddressResult> {
-  const { db } = deps;
-  const user = await findUser(db, input.userId);
-  const link = (await readLinks(db, user.id)).find((candidate) => candidate.id === input.methodId);
+  const fresh = primaryDb();
+  const user = await findUser(input.userId);
+  const link = (await readLinks(fresh, user.id)).find(
+    (candidate) => candidate.id === input.methodId,
+  );
   if (!link) {
     throw new AdminError(404, METHOD_NOT_FOUND_MESSAGE);
   }
-  const blocked = await addressBlocker(db, deps.env, user, link);
+  const blocked = await addressBlocker(fresh, deps.env, user, link);
   if (blocked === "taken" && link.address) {
-    const other = await addressOwner(db, link.address, user.id);
-    await logAudit(db, {
+    const other = await addressOwner(fresh, link.address, user.id);
+    await logAudit({
       action: AUDIT_ACTIONS.linkConflict,
       actorEmail: user.email,
       target: link.provider,
@@ -524,22 +537,23 @@ export async function useMethodAddress(
   const prepared = await planNotices(deps, user, "identifier-changed");
   const now = deps.now ?? Date.now();
   try {
-    await db
-      .prepare('UPDATE "user" SET email = ?, emailVerified = 1, updatedAt = ? WHERE id = ?')
-      .bind(address, now, user.id)
-      .run();
+    // One batch: the new address, and no code asked for the old address signs anyone in any more.
+    await db.batch([
+      db
+        .update(userTable)
+        .set({ email: address, emailVerified: true, updatedAt: new Date(now) })
+        .where(eq(userTable.id, user.id)),
+      db
+        .delete(verificationTable)
+        .where(eq(verificationTable.identifier, `sign-in-otp-${user.email.toLowerCase()}`)),
+    ]);
   } catch {
     // The unique email index: another Remy ID took the address in the meantime.
     throw new AdminError(400, ADDRESS_MESSAGES.taken);
   }
-  // A code asked for the old address no longer signs anyone in.
-  await db
-    .prepare("DELETE FROM verification WHERE identifier = ?")
-    .bind(`sign-in-otp-${user.email.toLowerCase()}`)
-    .run();
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
-  await logAudit(db, {
+  await logAudit({
     action: AUDIT_ACTIONS.emailChanged,
     actorEmail: address,
     target: user.email,
@@ -572,13 +586,12 @@ export interface LinkValidation {
  */
 export async function refuseLinkConflict(
   data: LinkValidation,
-  deps: { db: D1DatabaseLike | undefined; meta: RequestMeta },
+  deps: { meta: RequestMeta },
 ): Promise<{ error: string; errorDescription: string } | undefined> {
   const { source } = data;
   const userId = typeof data.user.id === "string" ? data.user.id : null;
   const sub = source.oauth?.profile?.sub;
   if (
-    !deps.db ||
     !userId ||
     source.action !== "link-account" ||
     source.method !== "oauth" ||
@@ -588,22 +601,30 @@ export async function refuseLinkConflict(
     return undefined;
   }
   const provider = source.oauth.providerId;
-  const other = await deps.db
-    .prepare(
-      `SELECT u.id AS id, u.email AS email FROM account a JOIN user u ON u.id = a.userId
-       WHERE a.providerId = ? AND a.accountId = ? AND a.userId != ?`,
+  const fresh = primaryDb();
+  const other = await fresh
+    .select({ id: userTable.id, email: userTable.email })
+    .from(accountTable)
+    .innerJoin(userTable, eq(userTable.id, accountTable.userId))
+    .where(
+      and(
+        eq(accountTable.providerId, provider),
+        eq(accountTable.accountId, String(sub)),
+        ne(accountTable.userId, userId),
+      ),
     )
-    .bind(provider, String(sub), userId)
-    .first<{ id: string; email: string }>();
+    .limit(1)
+    .get();
   if (!other) {
     return undefined;
   }
-  const me = await deps.db
-    .prepare("SELECT email FROM user WHERE id = ?")
-    .bind(userId)
-    .first<{ email: string }>();
+  const me = await fresh
+    .select({ email: userTable.email })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .get();
   const name = PROVIDER_NAME[provider] ?? provider;
-  await logAudit(deps.db, {
+  await logAudit({
     action: AUDIT_ACTIONS.linkConflict,
     actorEmail: me?.email ?? null,
     target: provider,
@@ -612,3 +633,5 @@ export async function refuseLinkConflict(
   });
   return { error: LINK_CONFLICT_CODE, errorDescription: maskEmail(other.email) };
 }
+
+export { PROVIDER_NAME };

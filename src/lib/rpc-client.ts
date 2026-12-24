@@ -6,6 +6,8 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { ContractRouterClient } from "@orpc/contract";
 import type { Contract } from "../contract";
 import { signAdminRequest } from "./admin-signature";
+import { bookmarkFetch, browserBookmarks, memoryBookmarks } from "./db-bookmark";
+import type { BookmarkStore } from "./db-bookmark";
 
 export interface RpcClientOptions {
   /** Extra request headers, e.g. the CLI's session `cookie` (browsers send cookies themselves). */
@@ -17,6 +19,11 @@ export interface RpcClientOptions {
   signWith?: string;
   /** Tests: the fetch to send requests with (default: the global fetch). */
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /**
+   * Where the D1 bookmark is kept between calls (src/lib/db-bookmark.ts): this browser's tabs share
+   * one in localStorage; anywhere else (the CLI, tests) it lives as long as the client.
+   */
+  bookmarks?: BookmarkStore;
 }
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -41,7 +48,10 @@ export function createRpcClient(
   const origin =
     baseUrl ??
     (typeof window !== "undefined" ? window.location.origin : "https://remy-id.ubuntusoftware.net");
-  const send: FetchLike = options.fetch ?? ((url, init) => fetch(url, init));
+  const bookmarks =
+    options.bookmarks ??
+    (typeof localStorage !== "undefined" ? browserBookmarks(origin) : memoryBookmarks());
+  const send = bookmarkFetch(bookmarks, options.fetch ?? ((url, init) => fetch(url, init)));
   const link = new RPCLink({
     origin,
     url: "/api/rpc",

@@ -32,7 +32,7 @@ procedure_).
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `mise install && bun install`      | Install toolchain and dependencies (`void prepare`)                                                                    |
 | `bun run dev`                      | Local dev server (`fnox exec -- vp dev`); email codes in the Void inbox                                                |
-| `bun run db:seed`                  | Seed local D1 with sample users, clients and audit events                                                              |
+| `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after      |
 | `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                    |
 | `bun run deploy`                   | `check` → migrations → deploy to Cloudflare → `smoke`                                                                  |
 | `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down    |

@@ -12,7 +12,7 @@ import {
   serverOr,
   turnstileLanguage,
 } from "../lib/i18n";
-import type { PublicConfig } from "../lib/public-config";
+import type { PublicConfig } from "../contract/public";
 import { rpc } from "../lib/rpc-client";
 import {
   autoStartProvider,

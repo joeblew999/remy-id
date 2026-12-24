@@ -17,9 +17,9 @@ const serve = defineHandler(async (c) => {
   if (!caller.ok) {
     return caller.response;
   }
+  // Cookies Better Auth sets during a procedure (account.methods.connect's OAuth state) reach the
+  // browser through Void, which forwards what `getAuth(c).api.*` sets (tests/http.test.ts).
   const auth = getAuth(c);
-  // Cookies Better Auth sets during a procedure (account.methods.connect's OAuth state).
-  const setCookies: Array<string> = [];
   const { matched, response } = await handler.handle(caller.request, {
     prefix: "/api/rpc",
     // `request`: the Origin check for session writes and the audit's request meta. `auth`: signs
@@ -31,21 +31,14 @@ const serve = defineHandler(async (c) => {
       auth,
       account:
         caller.credential.kind === "session"
-          ? accountAuthPort(auth, caller.request.headers, (cookie) => setCookies.push(cookie))
+          ? accountAuthPort(auth, caller.request.headers)
           : undefined,
     },
   });
   if (!matched) {
     return c.notFound();
   }
-  if (setCookies.length === 0) {
-    return response;
-  }
-  const withCookies = new Response(response.body, response);
-  for (const cookie of setCookies) {
-    withCookies.headers.append("set-cookie", cookie);
-  }
-  return withCookies;
+  return response;
 });
 
 export const GET = serve;

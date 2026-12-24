@@ -4,13 +4,13 @@ import { listKeys, pruneKeys, retireKey } from "../../lib/keys";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const keysRouter = {
-  list: os.keys.list.handler(({ context }) => listKeys(adminOf(context).db)),
+  list: os.keys.list.handler(() => listKeys()),
   retire: os.keys.retire.handler(({ context, input }) => {
     const admin = adminOf(context);
-    return runAdminAsync(() => retireKey(admin.db, input.keyId, admin.email, admin.meta));
+    return runAdminAsync(() => retireKey(input.keyId, admin.email, admin.meta));
   }),
   prune: os.keys.prune.handler(({ context }) => {
     const admin = adminOf(context);
-    return pruneKeys(admin.db, admin.email, admin.meta);
+    return pruneKeys(admin.email, admin.meta);
   }),
 };

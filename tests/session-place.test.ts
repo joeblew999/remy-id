@@ -1,17 +1,9 @@
 // Devices with place labels (plans/remy-sport-on-remy-id.md, gap 2): where a session started, from
 // Cloudflare's `request.cf`, captured once when the session is created. Local dev and every request
 // that never crossed Cloudflare's edge store no place: none is invented. The last part signs in
-// through remy-id's REAL src/auth.ts (over the production D1 schema on node:sqlite) with and
+// through remy-id's REAL src/auth.ts (tests/auth-harness.ts, over Void's local D1) with and
 // without a Cloudflare-shaped request, and reads the session row.
-import { readFileSync, readdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { betterAuth } from "better-auth";
-import type { BetterAuthOptions } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import type { AsyncRemoteCallback } from "drizzle-orm/sqlite-proxy";
-import { drizzle } from "drizzle-orm/sqlite-proxy";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { adapterSchema } from "../.void/better-auth-schema";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import { deviceLabel } from "../src/lib/device";
 import {
   countryName,
@@ -20,15 +12,13 @@ import {
   requestPlace,
   sessionPlaceHook,
 } from "../src/lib/place";
+import { BASE, Mailbox, authWorld } from "./auth-harness";
+import type { AuthWorld } from "./auth-harness";
+import { rows, setupTestEnv } from "./_env";
 
-const mail = vi.hoisted(() => ({ sent: new Array<{ to: string; text: string }>() }));
-vi.mock("void", () => ({ waitUntil: (promise: Promise<unknown>) => promise }));
-vi.mock("void/email", () => ({
-  sendEmail: async (message: { to: string; text: string }) => {
-    mail.sent.push(message);
-    return { ok: true };
-  },
-}));
+const fx = setupTestEnv();
+const mail = new Mailbox();
+afterAll(() => mail.dispose());
 
 /** What Cloudflare puts on `request.cf` in Bangkok (trimmed to what matters, plus what must not leak). */
 const BANGKOK_CF = {
@@ -193,82 +183,6 @@ describe("deviceLabel names browser and system", () => {
 // The real src/auth.ts: sign in with an email code and read the session row it made.
 // ---------------------------------------------------------------------------------------------
 
-const BASE = "http://localhost:5199";
-const SECRET = "session-place-test-secret-0123456789abcdefghijkl";
-const MIGRATIONS = new URL("../src/db/migrations/", import.meta.url);
-
-type SqlValue = null | number | bigint | string;
-
-function toSqlValues(values: ReadonlyArray<unknown>): Array<SqlValue> {
-  return values.map((v) => {
-    if (v === null || typeof v === "number" || typeof v === "bigint" || typeof v === "string") {
-      return v;
-    }
-    if (typeof v === "boolean") {
-      return v ? 1 : 0;
-    }
-    throw new Error(`Unsupported bind value: ${String(v)}`);
-  });
-}
-
-function freshSqlite(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const name of readdirSync(MIGRATIONS)
-    .filter((n) => n.endsWith(".sql"))
-    .sort()) {
-    for (const statement of readFileSync(new URL(name, MIGRATIONS), "utf8").split(
-      "--> statement-breakpoint",
-    )) {
-      if (statement.trim()) {
-        sqlite.exec(statement);
-      }
-    }
-  }
-  return sqlite;
-}
-
-function drizzleOver(sqlite: DatabaseSync) {
-  const callback: AsyncRemoteCallback = async (sql, params, method) => {
-    const statement = sqlite.prepare(sql);
-    const values = toSqlValues(params);
-    if (method === "run") {
-      statement.run(...values);
-      return { rows: [] };
-    }
-    statement.setReturnArrays(true);
-    if (method === "get") {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- setReturnArrays(true): one row as an array
-      return { rows: (statement.get(...values) ?? []) as Array<unknown> };
-    }
-    return { rows: statement.all(...values) };
-  };
-  return drizzleAdapter(drizzle(callback), { provider: "sqlite", schema: adapterSchema });
-}
-
-type AuthConfigFactory = (ctx: {
-  defaults: BetterAuthOptions;
-  env: { BETTER_AUTH_SECRET: string; ADMIN_EMAILS: string };
-  dialect: "sqlite";
-  origin: string;
-}) => BetterAuthOptions;
-
-function isAuthConfigFactory(value: unknown): value is AuthConfigFactory {
-  return typeof value === "function";
-}
-
-/** Loaded through a non-literal specifier, as in staff-gate.test.ts (keeps workers types out). */
-const AUTH_CONFIG_MODULE = "../src/auth.ts";
-
-async function loadAuthConfig(): Promise<AuthConfigFactory> {
-  const mod: unknown = await import(/* @vite-ignore */ AUTH_CONFIG_MODULE);
-  const factory: unknown =
-    typeof mod === "object" && mod !== null && "default" in mod ? mod.default : null;
-  if (!isAuthConfigFactory(factory)) {
-    throw new Error("src/auth.ts has no default config function");
-  }
-  return factory;
-}
-
 interface PlaceRow {
   city: string | null;
   region: string | null;
@@ -286,32 +200,18 @@ interface From {
   ip: string;
 }
 
-type World = { sqlite: DatabaseSync; auth: { handler: (request: Request) => Promise<Response> } };
-
 /** One remy-id with its real config, built as Void builds it: once per origin, with no request. */
-async function world(): Promise<World> {
-  const sqlite = freshSqlite();
-  const options = (await loadAuthConfig())({
-    defaults: { secret: SECRET, baseURL: BASE, database: drizzleOver(sqlite) },
-    env: { BETTER_AUTH_SECRET: SECRET, ADMIN_EMAILS: "admin@remy-id.test" },
-    dialect: "sqlite",
-    origin: BASE,
-  });
-  const auth = betterAuth({
-    ...options,
-    rateLimit: { enabled: false },
-    logger: { disabled: true },
-  });
-  return { sqlite, auth };
+function world(): Promise<AuthWorld> {
+  return authWorld(fx, "admin@remy-id.test");
 }
 
 /** Signs `email` in on `w` from `from` (no `from`: a request without `cf`), and returns the new session's place. */
 async function signInWith(
   from: From | null,
-  w?: World,
+  w?: AuthWorld,
   email = "someone@remy-id.example",
 ): Promise<PlaceRow> {
-  const { sqlite, auth } = w ?? (await world());
+  const { handle } = w ?? (await world());
   // Not a .test address: on a production request that would be a test identity, which signs in
   // with the published test code and gets no email (src/lib/test-sign-in.ts).
   const post = (path: string, body: object) => {
@@ -327,20 +227,21 @@ async function signInWith(
     if (from) {
       Object.defineProperty(request, "cf", { value: from.cf });
     }
-    return auth.handler(request);
+    return handle(request);
   };
-  mail.sent.length = 0;
+  mail.clear();
   expect((await post("/email-otp/send-verification-otp", { email, type: "sign-in" })).status).toBe(
     200,
   );
   const otp = /\d{6}/.exec(mail.sent.find((m) => m.to === email)?.text ?? "")?.[0] ?? "";
   expect((await post("/sign-in/email-otp", { email, otp })).status).toBe(200);
-  const rows = sqlite
-    .prepare(
-      "SELECT s.city, s.region, s.country, s.network FROM session s JOIN user u ON u.id = s.userId WHERE u.email = ? ORDER BY s.createdAt DESC",
-    )
-    .all(email);
-  const [row] = rows;
+  // One D1 per test: a test that signs the same address in twice reads the newer session (rowid
+  // breaks a same-millisecond tie in insertion order).
+  const [row] = await rows(
+    fx.db,
+    "SELECT s.city, s.region, s.country, s.network FROM session s JOIN user u ON u.id = s.userId WHERE u.email = ? ORDER BY s.createdAt DESC, s.rowid DESC",
+    email,
+  );
   if (!isPlaceRow(row)) {
     throw new Error("session row has no place columns");
   }
@@ -379,11 +280,10 @@ describe("src/auth.ts stores where a session started", () => {
     );
   });
 
-  it("has no column for anything finer than a city", () => {
-    const columns = freshSqlite()
-      .prepare("SELECT name FROM pragma_table_info('session')")
-      .all()
-      .map((c) => (typeof c === "object" && c !== null && "name" in c ? String(c.name) : ""));
+  it("has no column for anything finer than a city", async () => {
+    const columns = (
+      await rows<{ name: string }>(fx.db, "SELECT name FROM pragma_table_info('session')")
+    ).map((c) => c.name);
     expect(columns).toEqual(expect.arrayContaining(["city", "region", "country", "network"]));
     for (const finer of ["latitude", "longitude", "postalCode", "timezone"]) {
       expect(columns).not.toContain(finer);

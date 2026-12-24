@@ -1,7 +1,9 @@
 // Pure parts of the core-secrets wizard (no Bun, no subprocesses), so tests can load them:
 // what a NEW BETTER_AUTH_SECRET changes, when setup makes one, and the SQL text `void db execute`
 // needs to reach D1 while the Worker refuses every request (cli/core-secrets.ts runs it).
-import { JWKS_GRACE_DAYS } from "../src/lib/keys";
+import type { D1DatabaseLike } from "./d1";
+import { AUDIT_ACTIONS } from "../src/lib/admin-catalog";
+import { JWKS_GRACE_DAYS, NEW_SECRET_KEYS_DETAIL } from "../src/lib/key-spec";
 
 /**
  * What a NEW BETTER_AUTH_SECRET does, printed by `-- --remove` (full) and when setup makes one.
@@ -102,4 +104,44 @@ export function firstStatementRows(stdout: string): Array<unknown> {
     Array.isArray(first.results)
     ? first.results
     : [];
+}
+
+/**
+ * Expires every key that can still sign (expiresAt unset or in the future) as of `now`, for a NEW
+ * BETTER_AUTH_SECRET: `bun run setup secrets` runs it on D1 before the new secret goes live (after a
+ * full `-- --remove`). Returns the ids it expired; logs one audit event when there were any.
+ *
+ * Why: Better Auth's jwt plugin keeps signing with the newest unexpired key, decrypting its private
+ * half with BETTER_AUTH_SECRET. Under a new secret that fails ("Failed to decrypt private key") and
+ * it does NOT mint a replacement, so every code exchange and refresh in every Remy app answers 500.
+ * Once no key is live it mints a fresh one under the new secret on the next token. The expired keys
+ * stay in the table, so /api/auth/jwks keeps publishing their public halves for JWKS_GRACE_DAYS and
+ * tokens other apps already hold keep verifying. Keys that had already expired keep their expiry.
+ */
+export async function expireKeysForNewSecret(
+  db: D1DatabaseLike,
+  actorEmail: string | null,
+  now = Date.now(),
+): Promise<Array<string>> {
+  const expired = await db
+    .prepare("UPDATE jwks SET expiresAt = ? WHERE expiresAt IS NULL OR expiresAt > ? RETURNING id")
+    .bind(now, now)
+    .all<{ id: string }>();
+  const ids = (expired.results ?? []).map((row) => row.id);
+  if (ids.length > 0) {
+    // The Worker refuses requests meanwhile, so the audit row is written here too.
+    await db
+      .prepare(
+        "INSERT INTO audit_log (id, action, actorEmail, target, detail, createdAt) VALUES (?, ?, ?, 'jwks', ?, ?)",
+      )
+      .bind(
+        crypto.randomUUID(),
+        AUDIT_ACTIONS.keysRetired,
+        actorEmail,
+        `${NEW_SECRET_KEYS_DETAIL} (${ids.length})`,
+        now,
+      )
+      .run();
+  }
+  return ids;
 }

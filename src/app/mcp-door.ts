@@ -76,7 +76,7 @@ export interface McpDoorDeps {
 
 export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps) {
   const env = remyIdEnv(rawEnv);
-  const scopesSupported = await mcpRegisteredScopes(env.DB);
+  const scopesSupported = await mcpRegisteredScopes();
   const authHeader = req.headers.get("authorization")?.trim() ?? "";
   const bearer = /^bearer\s+(.+)$/i.exec(authHeader)?.[1]?.trim();
   const door: Door = bearer

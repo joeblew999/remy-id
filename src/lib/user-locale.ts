@@ -4,35 +4,36 @@
 // Written in two places only: on sign-in when the account has none yet (the sign-in screen's
 // language), and by the person through oRPC `account.setLocale`. Never through Better Auth's own
 // endpoints (`input: false`).
-import type { D1DatabaseLike } from "./admin";
+import { and, db, eq, isNull } from "void/db";
 import type { Locale } from "./locale";
 import { savedLocale } from "./locale";
 
+/**
+ * Better Auth's user table, loaded when a write needs it: src/auth.ts imports this module, and Void
+ * reads src/auth.ts before it has generated @auth-schema (guide/auth.md, "load that helper inside
+ * the hook with `await import()`").
+ */
+async function users() {
+  const { userTable } = await import("@auth-schema");
+  return userTable;
+}
+
 /** Saves the person's language (`account.setLocale`). */
-export async function setUserLocale(
-  db: D1DatabaseLike,
-  userId: string,
-  locale: Locale,
-): Promise<void> {
-  await db
-    .prepare('UPDATE "user" SET locale = ?, updatedAt = ? WHERE id = ?')
-    .bind(locale, Date.now(), userId)
-    .run();
+export async function setUserLocale(userId: string, locale: Locale): Promise<void> {
+  const user = await users();
+  await db.update(user).set({ locale, updatedAt: new Date() }).where(eq(user.id, userId));
 }
 
 /**
  * On sign-in: the sign-in screen's language becomes the account's, unless it already has one
  * (a choice the person made is never overwritten by the screen they happen to sign in from).
  */
-export async function setUserLocaleIfUnset(
-  db: D1DatabaseLike,
-  userId: string,
-  locale: Locale,
-): Promise<void> {
+export async function setUserLocaleIfUnset(userId: string, locale: Locale): Promise<void> {
+  const user = await users();
   await db
-    .prepare('UPDATE "user" SET locale = ?, updatedAt = ? WHERE id = ? AND locale IS NULL')
-    .bind(locale, Date.now(), userId)
-    .run();
+    .update(user)
+    .set({ locale, updatedAt: new Date() })
+    .where(and(eq(user.id, userId), isNull(user.locale)));
 }
 
 /** The `locale` claim (BCP 47) for a user with the profile scope; nothing without either. */

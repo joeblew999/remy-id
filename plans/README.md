@@ -25,6 +25,7 @@ How plans work (rule in AGENTS.md; `tests/plans.test.ts` fails when this index a
 | [environments.md](environments.md)                   | done     | Target runner, names by convention, ids by name, the walk and remove-all; proven for real on staging: nothing left, rebuilt from nothing, smoke passed.                   |
 | [admin-access.md](admin-access.md)                   | building | Cloudflare Access in front of Admin and the staff procedures, built on fakes; left: the owner's Zero Trust step, then the live proof on staging, then production.         |
 | [secrets.md](secrets.md)                             | building | Sigillo on our own Cloudflare in place of NodeWarden; Remy ID runs on it, staging proven from nothing; left: Access in front, the cut-over, the other repos.              |
+| [product.md](product.md)                             | building | Remy ID as a product strangers can install, run, update and remove: settings not constants, any vault, a `remy-id` binary and releases, docs; waits on 3 owner decisions. |
 | [typed-data.md](typed-data.md)                       | done     | The data layer the way Void wants it: `void/db`, derived outputs, `createTestEnv()`/`createTestApp()`, read replicas and bookmarks; deployed 2026-12-24.                  |
 
 ## Done

@@ -63,8 +63,9 @@ comes with its maintainers' settings file, which names their own domain and stor
 
 ## The walk
 
-`bun run setup` takes a new Remy ID from nothing to fully set up, in this order. Each step looks first and skips
-what is already done, so you can run it again at any time:
+`bun run setup -- --target <environment>` takes a new Remy ID from nothing to fully set up, in this order. It needs
+the environment named, even the first one, so it never starts by accident. Each step looks first and skips what is
+already done, so you can run it again at any time:
 
 1. **Secrets:** checks that your Cloudflare API token is there and finds its account.
 2. **Core secrets:** makes the server's secret and asks for the staff list (the email addresses of the people who

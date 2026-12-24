@@ -4,6 +4,8 @@
 // in tests/environment.test.ts).
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import type { Leftover, StepReport } from "./environment";
+import { vaultWords } from "./vault-words";
+import type { VaultWords } from "./vault-words";
 
 /**
  * The walk, in order. Steps without a remove (the vault check, smoke) only look; `apps` are added
@@ -40,17 +42,18 @@ export const ENVIRONMENT_REMOVE_ORDER: ReadonlyArray<RemovableStep> =
 /** What each remove takes away on this target (the list remove-all shows before it asks). */
 export function removeAllList(
   target: DeployTarget,
-  options: { keepData: boolean },
+  options: { keepData: boolean; vault?: VaultWords },
 ): Array<{ id: RemovableStep; line: string }> {
+  const vault = options.vault ?? vaultWords("nodewarden", target);
   const lines: Record<RemovableStep, string> = {
     apps: `apps: every registered app (its OAuth clients and tokens)${options.keepData ? " — kept with the data" : ""}`,
-    access: `Cloudflare Access: ACCESS_* off the Worker, the "${target.worker} staff" application and policies, the ${target.worker}-cli service token, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (${target.vaultFolder})`,
-    mcp: `MCP: the remy-id-mcp client, MCP_CLIENT_ID and MCP_CLIENT_SECRET (${target.vaultFolder})`,
-    apple: `Apple: the Worker's Apple values, NodeWarden's copies, then the Services ID and key in Apple's console (walked)`,
+    access: `Cloudflare Access: ACCESS_* off the Worker, the "${target.worker} staff" application and policies, the ${target.worker}-cli service token, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (${vault.place})`,
+    mcp: `MCP: the remy-id-mcp client, MCP_CLIENT_ID and MCP_CLIENT_SECRET (${vault.place})`,
+    apple: `Apple: the Worker's Apple values, ${vault.name}'s copies, then the Services ID and key in Apple's console (walked)`,
     google: `Google: the ${target.worker} OAuth client (walked in Google Cloud), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET`,
     turnstile: `Turnstile: the "${target.worker}" widget, TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY`,
     "email-otp": `email codes: switched off${options.keepData ? " — kept with the data" : " (gone with the database anyway)"}`,
-    "core-secrets": `core secrets: BETTER_AUTH_SECRET, ADMIN_EMAILS (and profile values) off the Worker; NodeWarden's copies to its Trash`,
+    "core-secrets": `core secrets: BETTER_AUTH_SECRET, ADMIN_EMAILS (and profile values) off the Worker; ${vault.name}'s copies to ${vault.removedTo}`,
     deploy: `first deploy: Worker ${target.worker} (crons, workers.dev), domain ${target.host}, queues ${target.queues.join(", ")}, KV ${target.kvTitle}, ${options.keepData ? `D1 ${target.database.name} KEPT (--keep-data)` : `D1 ${target.database.name} with every row`}`,
     email: `email sending: ${target.host} (sending off, its DNS records deleted)`,
   };
@@ -83,8 +86,9 @@ export interface RemoveAllResult {
 export async function removeAll(
   target: DeployTarget,
   effects: RemoveAllEffects,
-  options: { yes: boolean; keepData: boolean },
+  options: { yes: boolean; keepData: boolean; vault?: VaultWords },
 ): Promise<RemoveAllResult> {
+  const vault = options.vault ?? vaultWords("nodewarden", target);
   const none = { ran: [], steps: [], leftovers: [] };
   if (target.name === "production") {
     const refused =
@@ -97,7 +101,7 @@ export async function removeAll(
     effects.say(`  ${String(index + 1).padStart(2)}. ${entry.line}`);
   }
   effects.say(
-    `  Left as they are: the Analytics Engine dataset (can't be deleted; counts only, kept 3 months), Workers Logs (kept 7 days), NodeWarden's Trash (restorable 30 days).`,
+    `  Left as they are: the Analytics Engine dataset (can't be deleted; counts only, kept 3 months), Workers Logs (kept 7 days), the removed vault values in ${vault.removedTo}.`,
   );
   if (!options.yes) {
     const answer = effects.ask(`\nType the environment's name (${target.name}) to remove it: `);

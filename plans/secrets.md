@@ -1,7 +1,8 @@
 # Secrets: Sigillo on our own Cloudflare, in place of NodeWarden
 
-Status: **building** — the Sigillo repo (`joeblew999/secrets`) is written and its deploy is next; left: deploy,
-Access in front, the owner's one sign-in, copying the values across, then Remy ID moves from fnox to Sigillo.
+Status: **building** — Sigillo is live (v0.15.0) and Remy ID's side is built on fakes (the runner reads Sigillo when
+the keychain holds its tokens, the Setup CLI stores and removes there, `bun run secrets:move`); left: the owner's
+sign-in, environments and two tokens, running the move, the staging cycle on Sigillo, then fnox and NodeWarden out.
 
 NodeWarden makes people unlock a vault, signs everyone out when its API key changes, and breaks when two commands use
 it at once. The owner decided (2026-12-24) to replace it with **Sigillo** (github.com/remorses/sigillo, MIT), a
@@ -46,18 +47,62 @@ Remy ID is identity only, and Remy ID's own secrets live in Sigillo, so Sigillo 
 ## Steps
 
 1. Agent: the repo and its scripts. **Done** (2026-12-24).
-2. Deploy Sigillo (keychain token from the Shared Cloudflare token), then `bun run status`.
+2. Deploy Sigillo (keychain token from the Shared Cloudflare token), then `bun run status`. **Live** at
+   `https://secrets.ubuntusoftware.net` (v0.15.0).
 3. Owner, once: turn on Zero Trust (free) and give the token the Access permissions; then `bun run access`.
 4. Owner, once: sign in at `https://secrets.ubuntusoftware.net`, create the organization, and a token for each machine
    project (Sigillo makes tokens only on its web page).
 5. Copy every value each repo's `fnox.toml` lists from NodeWarden into Sigillo (the last NodeWarden session), never
-   printing one.
-6. Remy ID: the target runner runs `sigillo run` with the target's environment instead of `fnox -P`; the Setup CLI
-   stores and removes through Sigillo's API; AGENTS.md, README and tests follow; the staging cycle proves it.
+   printing one. Remy ID's: `bun run secrets:move` (step 6).
+6. Remy ID: the target runner reads Sigillo instead of `fnox -P` when the keychain holds its tokens; the Setup CLI
+   stores and removes through Sigillo's API; AGENTS.md, README and tests follow. **Built on fakes** (2026-12-24;
+   _Remy ID on Sigillo_ below). Left, in order:
+   - [ ] Owner: in project `remy-id`, environments with the slugs `production` and `staging` (Sigillo's defaults are
+         `dev`, `preview`, `prod`; the runner looks for the target's name); project `shared` with `production`.
+   - [ ] Owner: a token for each project (Tokens page), stored once with
+         `security add-generic-password -U -s sigillo-token -a remy-id -w` (and `-a shared`).
+   - [ ] `bun run secrets:move -- --target staging`, then `bun run secrets:move` (production), each ending "the same
+         in both"; `-- --check` again any time.
+   - [ ] The staging cycle on Sigillo: `bun run setup:selftest -- --from-nothing --target staging` with the tokens in
+         the keychain (remove-all keeps removed values in the keychain; `bun run secrets:restore` puts them back).
+   - [ ] Cut-over: the names move from `fnox.toml` into Remy ID's own list, fnox and the NodeWarden helpers
+         (`mise run vault:*`, `vaultDiagnosis`, the `--fnox` runner option, `secrets:move`) go, and the staff screens
+         that say NodeWarden (`src/lib/setup-checklist.ts`, `/admin/setup`, the setup tool texts) say Sigillo. Until
+         then the Claude Code connect command (`mcpClaudeCodeCommand`, `fnox -P … exec -- claude mcp add`) reads
+         MCP_CLIENT_SECRET through fnox, which won't hold a secret `bun run setup mcp` stored in Sigillo.
+         `register:client` writes other apps' NodeWarden folders and moves with step 7.
 7. The other repos the same way. NodeWarden is left untouched for 30 days, then retired.
+
+## Remy ID on Sigillo
+
+- **The switch** is the keychain: with both tokens there (service `sigillo-token`, accounts `remy-id` and `shared`) the
+  target runner (`cli/target.ts`) downloads the target's environment of `remy-id` and `shared/production` over Sigillo's
+  REST API, hands the command exactly the names `fnox.toml` lists for the target (each from its place, plus
+  `fnox.toml`'s own defaults such as `REMY_ID_TARGET` and staging's `TEST_SIGN_IN`), stops naming any required one
+  that is missing and warns, as fnox does, about the optional ones. Without the tokens it runs `fnox -P <profile>
+  exec` exactly as before; with only one it says which is missing and reads fnox. It sets `REMY_ID_VAULT`
+  (`sigillo` or `nodewarden`), so the Setup CLI writes where the values came from (`cli/_lib.ts`), and its output
+  names that vault (`cli/vault-words.ts`).
+- **Store** sets the secret in the target's environment. **Remove** reads the value, keeps it in the keychain
+  (service `sigillo-removed`, account `<project>/<environment>/<NAME>`, base64), deletes it in Sigillo and checks it is
+  gone. **Restore**: `bun run secrets:restore [-- NAME …]` puts kept values back (never over a different value Sigillo
+  holds now), then the item's `-- --sync` puts them on the Worker; `--keep-vault` works as before.
+- **What Sigillo keeps on delete** (its source at tag `sigillo@0.15.0`): secrets are an append-only event log
+  (`secret_event`, "NEVER update or delete rows"); `DELETE …/secrets/{NAME}` only appends a `delete` event, so every
+  old value stays in its database, and a signed-in person can reveal old values on the project's event log page. No
+  token route reads an old value back (the API answers only current values), so a machine can't restore from Sigillo
+  itself: hence the keychain copy. Deleting an environment or project deletes its log with it.
+- **The move**: `bun run secrets:move [-- --check] [-- --overwrite]` runs under fnox (the runner's `--fnox`), copies
+  what Sigillo lacks, keeps and reports a value Sigillo holds differently (it may be the newer one; `--overwrite`
+  replaces it), then compares names and value hashes and exits 1 on any difference. Never prints a value.
+- **REST, not `sigillo run`**: nothing to install or pin on each Mac, one run merges two projects (`sigillo run` reads
+  one project and environment), and `fnox.toml`'s list and its missing-value rules stay the one contract until the
+  cut-over. What `sigillo run` would add is blanking secret values out of a command's output; Remy ID's CLIs never
+  print values, so that stays a possible later step, not a reason now.
 
 ## Decisions
 
 - **Sign-in for Sigillo's web page:** its author's hosted sign-in behind Access for now (no setup). Pointing it at Remy
   ID later needs a hand-registered client and a patched bundle on every update; not worth it yet.
-- **fnox:** replaced by `sigillo run` (one tool instead of fnox, `bw` and NodeWarden).
+- **fnox:** replaced by Sigillo (one store instead of fnox, `bw` and NodeWarden); Remy ID reads it over its REST API
+  rather than with `sigillo run` (above).

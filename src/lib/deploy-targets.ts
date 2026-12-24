@@ -20,6 +20,7 @@
 //   names         D1 <worker>-db, KV <worker>-kv, queues <worker>-<queue>, dataset remy_id_auth[_<name>]
 //   email sender  remy-id <remy-id@<address>>
 //   vault folder  Projects/<worker> (fnox profile: default for production, else the name)
+//   Sigillo       project remy-id, environment <name> (plans/secrets.md; SECRETS_ORIGIN below)
 //   rate limits   namespace ids offset by 1000 × the target's position
 //
 // The D1 and KV ids are Cloudflare's, not ours: the Setup CLI looks them up by name before each
@@ -40,6 +41,18 @@ export const REMY_ID_QUEUES = ["notices", "provider-revocations", "sign-in-codes
 export const REMY_ID_DATASET = "remy_id_auth";
 /** Rate-limit namespace ids are offset by this much per position in DEPLOY_TARGET_NAMES. */
 export const RATE_LIMIT_NAMESPACE_STEP = 1000;
+/**
+ * Sigillo, the secrets store that replaces NodeWarden (plans/secrets.md), self-hosted on the same
+ * account. The target runner reads from it when this Mac's keychain holds its tokens (cli/target.ts).
+ */
+export const SECRETS_ORIGIN = `https://secrets.${REMY_ID_DOMAIN}`;
+/** Where in Sigillo a set of secrets lives: a project (one per repo) and one of its environments. */
+export interface SecretsPlace {
+  readonly project: string;
+  readonly environment: string;
+}
+/** What several repos share (fnox.toml's `shared` provider, NodeWarden's Shared folder). */
+export const SHARED_SECRETS: SecretsPlace = { project: "shared", environment: "production" };
 
 export interface DeployTarget {
   readonly name: DeployTargetName;
@@ -74,6 +87,8 @@ export interface DeployTarget {
   readonly vaultFolder: string;
   /** The fnox profile the target runner (cli/target.ts) runs its commands under. */
   readonly fnoxProfile: string;
+  /** Its own secrets in Sigillo: project remy-id, the environment named after the target. */
+  readonly secrets: SecretsPlace;
 }
 
 /** The account's workers.dev subdomain: each Worker also answers at `<worker>.<this>.workers.dev`. */
@@ -98,6 +113,7 @@ export function deriveTarget(name: DeployTargetName): DeployTarget {
     sender: `${REMY_ID_SERVICE} <${REMY_ID_SERVICE}@${host}>`,
     vaultFolder: `Projects/${worker}`,
     fnoxProfile: production ? "default" : name,
+    secrets: { project: REMY_ID_SERVICE, environment: name },
   };
 }
 

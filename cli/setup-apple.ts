@@ -30,6 +30,7 @@ import type { GuideStep } from "../src/lib/setup-providers";
 import { providerDomains, providerRedirectUris, providerSecretNames } from "../src/lib/setup-spec";
 import {
   cliSite,
+  cliVault,
   copyValue,
   openUrl,
   putSecret,
@@ -184,7 +185,7 @@ async function store(values: ReadonlyArray<[string, string]>, onWorker: string, 
       await vaultSet(name, value);
     }
   }
-  say(`ok   Apple values in NodeWarden (${SITE.vaultFolder})`);
+  say(`ok   Apple values in ${cliVault().place}`);
   for (const [name, value] of values) {
     if (force || !hasOnWorker(onWorker, name)) {
       putSecret(name, value);
@@ -213,7 +214,7 @@ async function runWizard(onWorker: string) {
   const steps = appleGuide(SITE);
   say("\n=============================================================");
   say(`  Remy ID — Sign in with Apple (${steps.length} steps, organisation team only)`);
-  say("  Same steps as /admin/setup. The key stays in NodeWarden and on");
+  say(`  Same steps as /admin/setup. The key stays in ${cliVault().name} and on`);
   say("  the Worker; Remy ID mints its own short-lived client secrets.");
   say("=============================================================");
   for (let i = 0; i < steps.length; i++) {
@@ -230,7 +231,7 @@ async function runWizard(onWorker: string) {
         stop("Nothing stored. Fix the step Apple refused and run this again.");
       }
       await store(imported.values, onWorker, true);
-      say("     The downloaded .p8 can go now: NodeWarden keeps it.");
+      say(`     The downloaded .p8 can go now: ${cliVault().name} keeps it.`);
       say(
         `     Apps (Sign in with Apple on iPhone): ${targetCmd("bun run setup app add <appId> --name <name> --ios <bundle id>")}`,
       );
@@ -316,7 +317,7 @@ async function main() {
   if (flag("--probe") || flag("--calibrate")) {
     if (!settings) {
       stop(
-        `NodeWarden (${SITE.vaultFolder}) has no complete Apple values: ${targetCmd("bun run setup apple -- --wizard")}`,
+        `${cliVault().place} has no complete Apple values: ${targetCmd("bun run setup apple -- --wizard")}`,
       );
     }
     if (flag("--calibrate")) {
@@ -327,7 +328,7 @@ async function main() {
     return;
   }
   if (!settings) {
-    say(`...  NodeWarden (${SITE.vaultFolder}) has no complete Apple values: starting the wizard`);
+    say(`...  ${cliVault().place} has no complete Apple values: starting the wizard`);
     await runWizard(onWorker);
     await verifyLiveAppleEnabled();
     return;
@@ -336,7 +337,7 @@ async function main() {
   const values = Object.entries(env);
   const inSync = values.every(([name]) => hasOnWorker(onWorker, name));
   if (inSync && !flag("--sync")) {
-    say(`ok   Apple values in NodeWarden (${SITE.vaultFolder}) and on the Worker`);
+    say(`ok   Apple values in ${cliVault().place} and on the Worker`);
   } else {
     await store(values, onWorker, flag("--sync"));
   }

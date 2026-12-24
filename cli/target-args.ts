@@ -1,6 +1,7 @@
 // The pure half of the target runner (cli/target.ts), so tests can load it: how `--target <name>`
-// is read from a script's arguments, the environment a command gets, and the command line itself.
-// No Bun, no subprocesses.
+// is read from a script's arguments, where the target's secrets come from (fnox, or Sigillo when
+// this Mac's keychain holds its tokens), the environment a command gets, and the command line
+// itself. No Bun, no subprocesses.
 import { DEPLOY_TARGETS, DEPLOY_TARGET_NAMES, TARGET_FLAG } from "../src/lib/deploy-targets";
 import type { DeployTarget, DeployTargetName } from "../src/lib/deploy-targets";
 
@@ -55,28 +56,155 @@ export function pickTarget(args: ReadonlyArray<string>): TargetPick | { error: s
   return { target: DEPLOY_TARGETS[name], explicit: true, rest };
 }
 
-/** The runner's own options, before the command: `--no-vault`. */
+/** The runner's own options, before the command: `--no-vault` or `--fnox`. */
 export interface RunnerOptions {
-  /** Run without fnox: the command needs no secret (`bun run smoke`), so no vault call. */
+  /** Run without the vault: the command needs no secret (`bun run smoke`), so no vault call. */
   vault: boolean;
+  /**
+   * Read the vault through fnox even when Sigillo's tokens are in the keychain: for
+   * `bun run secrets:move`, which copies what fnox gives into Sigillo.
+   */
+  fnox: boolean;
   command: Array<string>;
 }
 
 export function parseRunnerArgs(args: ReadonlyArray<string>): RunnerOptions | { error: string } {
   let vault = true;
+  let fnox = false;
   let i = 0;
   for (; i < args.length && (args[i] ?? "").startsWith("--"); i++) {
     if (args[i] === "--no-vault") {
       vault = false;
+    } else if (args[i] === "--fnox") {
+      fnox = true;
     } else {
-      return { error: `Unknown runner option ${args[i]} (cli/target.ts takes --no-vault)` };
+      return {
+        error: `Unknown runner option ${args[i]} (cli/target.ts takes --no-vault or --fnox)`,
+      };
     }
+  }
+  if (!vault && fnox) {
+    return { error: "--no-vault and --fnox contradict each other: pick one" };
   }
   const command = args.slice(i);
   if (command.length === 0) {
-    return { error: "Usage (package.json only): bun cli/target.ts [--no-vault] <command…>" };
+    return {
+      error: "Usage (package.json only): bun cli/target.ts [--no-vault | --fnox] <command…>",
+    };
   }
-  return { vault, command };
+  return { vault, fnox, command };
+}
+
+/**
+ * Where a command's secrets come from. Sigillo when the keychain holds both its tokens (the
+ * `remy-id` project's and the `shared` one's) and the script didn't ask for fnox; fnox otherwise,
+ * exactly as before Sigillo; none for `--no-vault`. One token without the other is a half-done
+ * setup: fnox, with a note saying which token is missing.
+ */
+export function pickVault(
+  options: Pick<RunnerOptions, "vault" | "fnox">,
+  tokens: { readonly project: boolean; readonly shared: boolean },
+  projects: { readonly project: string; readonly shared: string },
+): { vault: "none" | "fnox" | "sigillo"; note?: string } {
+  if (!options.vault) {
+    return { vault: "none" };
+  }
+  if (options.fnox) {
+    return { vault: "fnox" };
+  }
+  if (tokens.project && tokens.shared) {
+    return { vault: "sigillo" };
+  }
+  if (tokens.project || tokens.shared) {
+    const missing = tokens.project ? projects.shared : projects.project;
+    return {
+      vault: "fnox",
+      note: `the keychain has Sigillo's ${tokens.project ? projects.project : projects.shared} token but not its ${missing} one, so this reads fnox; add it to read Sigillo`,
+    };
+  }
+  return { vault: "fnox" };
+}
+
+/** One name the target's fnox profile hands a command (fnox.toml), and where its value comes from. */
+export interface FnoxSecret {
+  readonly name: string;
+  /** `project`: the target's own folder (Sigillo: its environment of remy-id); `shared`: Shared. */
+  readonly from: "project" | "shared" | "default";
+  /** The value fnox.toml writes itself (`default = "…"`): not a secret, set by the profile. */
+  readonly value?: string;
+  /** fnox's rule for a missing value: stop (`error`, its default), `warn`, or `ignore`. */
+  readonly ifMissing: "error" | "warn" | "ignore";
+}
+
+function field(line: string, key: string): string | undefined {
+  return new RegExp(`\\b${key}\\s*=\\s*"([^"]*)"`).exec(line)?.[1];
+}
+
+/**
+ * Every name a fnox profile hands a command, as `fnox -P <profile> exec` resolves it: `[secrets]`,
+ * then the profile's own `[profiles.<profile>.secrets]` over it (`default` is production's, with
+ * none of its own).
+ */
+export function fnoxTargetSecrets(toml: string, profile: string): Array<FnoxSecret> {
+  const found = new Map<string, FnoxSecret>();
+  let section: "base" | "profile" | null = null;
+  const profileOnly = new Map<string, FnoxSecret>();
+  for (const raw of toml.split("\n")) {
+    const line = raw.trim();
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header) {
+      const name = header[1] ?? "";
+      section =
+        name === "secrets" ? "base" : name === `profiles.${profile}.secrets` ? "profile" : null;
+      continue;
+    }
+    const pair = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{(.*)\}\s*$/.exec(line);
+    if (!section || !pair?.[1]) {
+      continue;
+    }
+    const body = pair[2] ?? "";
+    const provider = field(body, "provider");
+    const value = field(body, "default");
+    const ifMissing = field(body, "if_missing");
+    const secret: FnoxSecret = {
+      name: pair[1],
+      from: provider === "shared" ? "shared" : provider === "project" ? "project" : "default",
+      ...(value === undefined ? null : { value }),
+      ifMissing: ifMissing === "warn" || ifMissing === "ignore" ? ifMissing : "error",
+    };
+    (section === "base" ? found : profileOnly).set(secret.name, secret);
+  }
+  for (const [name, secret] of profileOnly) {
+    found.set(name, secret);
+  }
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The values a command gets from Sigillo: each name fnox.toml lists for the target, from the
+ * target's environment of `remy-id` (`project`) or from `shared`, and fnox.toml's own defaults. Only
+ * listed names, as fnox. `missing` are names fnox would stop on; `warned` ones it would warn about.
+ */
+export function sigilloValues(
+  listed: ReadonlyArray<FnoxSecret>,
+  project: Readonly<Record<string, string>>,
+  shared: Readonly<Record<string, string>>,
+): { env: Record<string, string>; missing: Array<string>; warned: Array<string> } {
+  const env: Record<string, string> = {};
+  const missing: Array<string> = [];
+  const warned: Array<string> = [];
+  for (const secret of listed) {
+    const store = secret.from === "project" ? project : secret.from === "shared" ? shared : {};
+    const value = Object.hasOwn(store, secret.name) ? store[secret.name] : secret.value;
+    if (value !== undefined) {
+      env[secret.name] = value;
+    } else if (secret.ifMissing === "error") {
+      missing.push(secret.name);
+    } else if (secret.ifMissing === "warn") {
+      warned.push(secret.name);
+    }
+  }
+  return { env, missing, warned };
 }
 
 /**
@@ -124,12 +252,12 @@ export function fnoxProjectNames(toml: string): Array<string> {
 }
 
 /**
- * The environment a command runs with. Nothing fnox manages comes from the shell: no REMY_ID_TARGET
- * or FNOX_PROFILE (a stray one must not send a production command to staging, or the other way
- * round), and no secret or profile value (`managed`, from fnoxManagedNames), so a command only
- * ever sees its own target's values. With the vault, the target's fnox profile sets REMY_ID_TARGET
- * along with that target's secrets; without it, the runner sets REMY_ID_TARGET itself and the
- * command gets no secret at all.
+ * The environment a command runs with. Nothing fnox manages comes from the shell: no REMY_ID_TARGET,
+ * FNOX_PROFILE or REMY_ID_VAULT (a stray one must not send a production command to staging, or the
+ * other way round), and no secret or profile value (`managed`, from fnoxManagedNames), so a command
+ * only ever sees its own target's values. With the vault, the target's fnox profile (or the runner,
+ * from Sigillo: sigilloValues) sets REMY_ID_TARGET along with that target's secrets; without it,
+ * the runner sets REMY_ID_TARGET itself and the command gets no secret at all.
  */
 export function runnerEnv(
   env: Readonly<Record<string, string | undefined>>,
@@ -143,17 +271,27 @@ export function runnerEnv(
   }
   delete out.REMY_ID_TARGET;
   delete out.FNOX_PROFILE;
+  delete out[VAULT_ENV];
   if (!vault) {
     out.REMY_ID_TARGET = target.name;
   }
   return out;
 }
 
-/** The command line: under the target's fnox profile, always named (`-P default` for production). */
+/**
+ * Which vault the runner read (`sigillo` or `nodewarden`), for the Setup CLI to store and remove in
+ * the same one (cli/_lib.ts). The runner sets it; never by hand.
+ */
+export const VAULT_ENV = "REMY_ID_VAULT";
+
+/**
+ * The command line: under the target's fnox profile, always named (`-P default` for production), or
+ * the command itself when the runner already has the values (Sigillo) or needs none.
+ */
 export function runnerCommand(
   target: DeployTarget,
-  vault: boolean,
+  viaFnox: boolean,
   command: ReadonlyArray<string>,
 ): Array<string> {
-  return vault ? ["fnox", "-P", target.fnoxProfile, "exec", "--", ...command] : [...command];
+  return viaFnox ? ["fnox", "-P", target.fnoxProfile, "exec", "--", ...command] : [...command];
 }

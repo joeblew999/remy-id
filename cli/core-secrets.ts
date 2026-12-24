@@ -18,16 +18,17 @@ import { setupItem } from "../src/lib/setup-checklist";
 import {
   cliSite,
   cliTarget,
+  cliVault,
   deleteSecret,
   isDeployedTarget,
   readLine,
+  removeFromVault,
   remyIdOrigin,
   repoRoot,
   run,
   say,
   stop,
   targetCmd,
-  vaultRemove,
 } from "./_lib";
 import {
   NEW_SECRET_EFFECTS,
@@ -176,7 +177,7 @@ export async function expireTargetKeys(
     }
     const why = options.command
       ? "Fix D1 access (CLOUDFLARE_API_TOKEN needs D1 edit) and run this again."
-      : `Nothing changed: no new BETTER_AUTH_SECRET was made. A new secret can't decrypt the current keys, so every OAuth token request in every app would fail. Fix D1 access (CLOUDFLARE_API_TOKEN needs D1 edit) and run this again, or restore BETTER_AUTH_SECRET from NodeWarden's Trash and run ${targetCmd(CORE_SYNC_COMMAND)}.`;
+      : `Nothing changed: no new BETTER_AUTH_SECRET was made. A new secret can't decrypt the current keys, so every OAuth token request in every app would fail. Fix D1 access (CLOUDFLARE_API_TOKEN needs D1 edit) and run this again, or ${cliVault().undo(["BETTER_AUTH_SECRET"])} and run ${targetCmd(CORE_SYNC_COMMAND)}.`;
     stop(`Could not expire the signing keys in ${targetDb()}: ${errorText(error)}\n${why}`);
   }
   if (options.again) {
@@ -203,7 +204,7 @@ export async function expireLocalKeys(db: D1DatabaseLike = voidD1(false)): Promi
   try {
     const ids = await expireKeysForNewSecret(db, CLI_ACTOR);
     say(
-      `ok   expired ${keyCount(ids.length)} in this checkout's local dev database (bun run dev signs with NodeWarden's secret too)`,
+      `ok   expired ${keyCount(ids.length)} in this checkout's local dev database (bun run dev signs with ${cliVault().name}'s secret too)`,
     );
   } catch (error) {
     const reason = errorText(error);
@@ -293,7 +294,7 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
   const vaultFolder = cliSite().vaultFolder;
   if (!isDeployedTarget()) {
     stop(
-      `${item.label} live in the ${target.name} Worker's secrets and NodeWarden; a local dev server reads them from fnox. Unset REMY_ID_URL to remove them from ${target.name}.`,
+      `${item.label} live in the ${target.name} Worker's secrets and ${cliVault().name}; a local dev server reads the same values. Unset REMY_ID_URL to remove them from ${target.name}.`,
     );
   }
   const origin = remyIdOrigin();
@@ -309,12 +310,12 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
   say("     this CLI's signed door are down, and every browser session stops working.");
   if (options.keepVault) {
     say(
-      `     --keep-vault: NodeWarden keeps both values; \`${targetCmd(CORE_SYNC_COMMAND)}\` restores them`,
+      `     --keep-vault: ${cliVault().name} keeps both values; \`${targetCmd(CORE_SYNC_COMMAND)}\` restores them`,
     );
     say("     unchanged, so sessions, signing keys and OAuth tokens keep working afterwards.");
   } else {
     say(
-      `     NodeWarden's copies (${vaultFolder}) go to its Trash. \`${targetCmd(CORE_SETUP_COMMAND)}\` then makes a NEW`,
+      `     The copies in ${cliVault().place} go to ${cliVault().removedTo}. \`${targetCmd(CORE_SETUP_COMMAND)}\` then makes a NEW`,
     );
     say("     BETTER_AUTH_SECRET and asks for ADMIN_EMAILS. A new secret means:");
     for (const effect of NEW_SECRET_EFFECTS) {
@@ -324,13 +325,15 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
   }
   if (fromProfile.length > 0) {
     say(
-      `     ${fromProfile.join(", ")} come from the ${target.fnoxProfile} fnox profile, not NodeWarden.`,
+      `     ${fromProfile.join(", ")} come from fnox.toml's ${target.fnoxProfile} profile, not ${cliVault().name}.`,
     );
   }
   say(
     `     Don't run \`${targetCmd("bun run deploy")}\` before restoring: Void's deploy creates a random`,
   );
-  say("     BETTER_AUTH_SECRET when the Worker has none (NodeWarden's would no longer match).");
+  say(
+    `     BETTER_AUTH_SECRET when the Worker has none (${cliVault().name}'s would no longer match).`,
+  );
   if ("gone" in listed) {
     say(`--   ${listed.gone}`);
   } else if (present.length === 0) {
@@ -351,16 +354,7 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
     }
   }
   if (!options.keepVault) {
-    for (const name of CORE_SECRET_NAMES) {
-      const result = await vaultRemove(name, vaultFolder);
-      if (result === "absent") {
-        say(`--   ${name} was not in NodeWarden`);
-      } else if (result === "unavailable") {
-        say(
-          `warn this Mac's vault tooling has no vault:remove task yet: remove ${name} from NodeWarden (${vaultFolder}) in the web vault`,
-        );
-      }
-    }
+    await removeFromVault(CORE_SECRET_NAMES, vaultFolder);
   }
 
   // Prove it fails closed: the live Worker must stop serving (5xx), not run with a default secret.
@@ -384,8 +378,6 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
     `\nTo set it up again: ${targetCmd(options.keepVault ? CORE_SYNC_COMMAND : CORE_SETUP_COMMAND)}`,
   );
   if (!options.keepVault) {
-    say(
-      `     (or restore both items from NodeWarden's Trash in the web vault, then ${targetCmd(CORE_SYNC_COMMAND)})`,
-    );
+    say(`     (or ${cliVault().undo(CORE_SECRET_NAMES)}, then ${targetCmd(CORE_SYNC_COMMAND)})`);
   }
 }

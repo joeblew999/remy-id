@@ -229,7 +229,7 @@ function printSecret(ctx: CommandContext, clientId: string, secret: string | nul
   if (!secret) {
     return;
   }
-  ctx.print(`  Client secret for ${clientId} (shown once — store it in NodeWarden now):`);
+  ctx.print(`  Client secret for ${clientId} (shown once — store it in the vault now):`);
   ctx.print(`  ${secret}`);
 }
 

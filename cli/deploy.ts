@@ -19,7 +19,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DeployTarget } from "../src/lib/deploy-targets";
-import { cliTarget, readLine, repoRoot, say, stop, targetCmd, tryWorkerSecretNames } from "./_lib";
+import {
+  cliTarget,
+  cliVault,
+  readLine,
+  repoRoot,
+  say,
+  stop,
+  targetCmd,
+  tryWorkerSecretNames,
+} from "./_lib";
 import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import { resolveStorage } from "./environment";
@@ -112,7 +121,7 @@ async function preflight(target: DeployTarget): Promise<boolean> {
     const listed = tryWorkerSecretNames();
     if ("names" in listed && !/\bBETTER_AUTH_SECRET\b/.test(listed.names)) {
       say(
-        `\n!!   BETTER_AUTH_SECRET is not on the ${target.worker} Worker: Void's deploy would make a random one, and NodeWarden's would no longer match. Restore it first: ${targetCmd("bun run setup secrets -- --sync")} (or ${targetCmd("bun run setup secrets")} if NodeWarden has none).`,
+        `\n!!   BETTER_AUTH_SECRET is not on the ${target.worker} Worker: Void's deploy would make a random one, and ${cliVault().name}'s would no longer match. Restore it first: ${targetCmd("bun run setup secrets -- --sync")} (or ${targetCmd("bun run setup secrets")} if ${cliVault().name} has none).`,
       );
       return false;
     }

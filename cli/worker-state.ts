@@ -21,7 +21,7 @@ export async function workerState(target: DeployTarget = cliTarget()): Promise<W
   if (!api) {
     return {
       kind: "unknown",
-      reason: "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from NodeWarden)",
+      reason: "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from the vault)",
     };
   }
   return findWorker(api, target);

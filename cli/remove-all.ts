@@ -24,6 +24,7 @@ import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import {
   adminRpc,
   cliTarget,
+  cliVault,
   readLine,
   repoRoot,
   run,
@@ -56,7 +57,7 @@ function requireApi(): CfApi {
   const api = cloudflareApi();
   if (!api) {
     stop(
-      "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from NodeWarden, Shared).",
+      "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (they come from the vault's shared secrets).",
     );
   }
   return api;
@@ -152,20 +153,23 @@ async function removeOne(
       // No Worker to delete the client from (it goes with D1): NodeWarden's copies still go.
       const left = setupItem("mcp").removeKeys.filter((name) => process.env[name]?.trim());
       if (left.length === 0) {
-        return gone("MCP client", "no Worker serving and nothing in NodeWarden");
+        return gone("MCP client", `no Worker serving and nothing in ${cliVault().name}`);
       }
       for (const name of left) {
         await vaultRemove(name, target.vaultFolder);
       }
       return done(
         "MCP client",
-        `${left.join(", ")} to NodeWarden's Trash; the client goes with D1`,
+        `${left.join(", ")} to ${cliVault().removedTo}; the client goes with D1`,
       );
     }
     case "access": {
       const cloud = await accessLeftovers(api, target);
       if (!anyLeft("access", onWorker) && cloud.every((left) => left.expected)) {
-        return gone("Cloudflare Access", "nothing on the Worker, in NodeWarden or in Cloudflare");
+        return gone(
+          "Cloudflare Access",
+          `nothing on the Worker, in ${cliVault().name} or in Cloudflare`,
+        );
       }
       await removeItem("access", options);
       return done("Cloudflare Access");
@@ -183,7 +187,7 @@ async function removeOne(
       if (!anyLeft(id, onWorker)) {
         return gone(
           id === "google" ? "Google" : "Apple",
-          "nothing in NodeWarden or on the Worker (the provider side was removed with them)",
+          `nothing in ${cliVault().name} or on the Worker (the provider side was removed with them)`,
         );
       }
       await removeItem(id, options);
@@ -191,7 +195,7 @@ async function removeOne(
     }
     case "core-secrets": {
       if (!anyLeft("core-secrets", onWorker)) {
-        return gone("core secrets", "nothing in NodeWarden or on the Worker");
+        return gone("core secrets", `nothing in ${cliVault().name} or on the Worker`);
       }
       await removeCoreSecrets(options);
       return done("core secrets");
@@ -224,7 +228,7 @@ export async function environmentLeftovers(
   const left = await cloudflareLeftovers(api, target, { keepData });
   for (const name of projectNames()) {
     if (process.env[name]?.trim()) {
-      left.push({ where: "vault", what: `${name} in ${target.vaultFolder}` });
+      left.push({ where: "vault", what: `${name} in ${cliVault().place}` });
     }
   }
   left.push({
@@ -255,7 +259,7 @@ export async function runRemoveAll(flags: RemoveAllFlags): Promise<boolean> {
       leftovers: () =>
         api ? environmentLeftovers(api, target, flags.keepData) : Promise.resolve([]),
     },
-    flags,
+    { ...flags, vault: cliVault() },
   );
   if (result.ok) {
     say(`\nSet it up again from nothing: ${targetCmd("bun run setup")}`);

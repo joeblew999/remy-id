@@ -25,6 +25,7 @@ import { parseAdminEmails } from "./core-secrets-plan";
 import { promptAdminEmails, randomSecret } from "./core-secrets";
 import {
   cliTarget,
+  cliVault,
   readLine,
   repoRoot,
   say,
@@ -128,10 +129,12 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   const api = cloudflareApi();
   if (!api) {
     pause(
-      `No Cloudflare token came through fnox: NodeWarden is locked or unreachable. ${await vaultDiagnosis()}`,
+      cliVault().kind === "sigillo"
+        ? "No Cloudflare token came from Sigillo's shared project."
+        : `No Cloudflare token came through fnox: NodeWarden is locked or unreachable. ${await vaultDiagnosis()}`,
     );
   }
-  say(`ok   NodeWarden answers (${target.vaultFolder}, Shared)`);
+  say(`ok   ${cliVault().place} answers, with the shared Cloudflare token`);
 
   const worker = await findWorker(api, target);
   if (worker.kind === "unknown") {
@@ -139,18 +142,20 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
   const fresh = worker.kind !== "deployed";
 
-  heading(2, "core secrets in NodeWarden");
+  heading(2, `core secrets in ${cliVault().name}`);
   if (process.env.BETTER_AUTH_SECRET?.trim()) {
-    say("ok   BETTER_AUTH_SECRET is in NodeWarden");
+    say(`ok   BETTER_AUTH_SECRET is in ${cliVault().name}`);
   } else if (fresh && (await findDatabases(api, target)).items.length === 0) {
     // Brand new: no Worker and no database, so no signing key a new secret could orphan.
     await vaultSet("BETTER_AUTH_SECRET", randomSecret());
-    say(`ok   made a new BETTER_AUTH_SECRET and stored it in NodeWarden (${target.vaultFolder})`);
+    say(`ok   made a new BETTER_AUTH_SECRET and stored it in ${cliVault().place}`);
   } else {
-    say("--   none in NodeWarden: step 5 makes one and expires the signing keys it would orphan");
+    say(
+      `--   none in ${cliVault().name}: step 5 makes one and expires the signing keys it would orphan`,
+    );
   }
   if (process.env.ADMIN_EMAILS?.trim()) {
-    say("ok   ADMIN_EMAILS is in NodeWarden");
+    say(`ok   ADMIN_EMAILS is in ${cliVault().name}`);
   } else {
     const fromFlag = flags.admin ? parseAdminEmails(flags.admin) : null;
     if (flags.admin && !fromFlag) {
@@ -159,12 +164,12 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     const admins = fromFlag ?? promptAdminEmails();
     if (!admins) {
       pause(
-        `ADMIN_EMAILS (the staff list) is not in NodeWarden, and there is no terminal to ask in.`,
+        `ADMIN_EMAILS (the staff list) is not in ${cliVault().name}, and there is no terminal to ask in.`,
         targetCmd("bun run setup -- --admin you@example.com"),
       );
     }
     await vaultSet("ADMIN_EMAILS", admins);
-    say(`ok   stored ADMIN_EMAILS in NodeWarden (${target.vaultFolder})`);
+    say(`ok   stored ADMIN_EMAILS in ${cliVault().place}`);
   }
 
   heading(3, `email sending subdomain ${target.host}`);

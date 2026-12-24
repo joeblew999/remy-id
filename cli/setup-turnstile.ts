@@ -8,7 +8,7 @@
 // Ends with a live check: the live /sign-in renders this site key and Cloudflare accepts the secret.
 import { z } from "zod";
 import { providerDomains } from "../src/lib/setup-spec";
-import { cliSite, putSecret, remyIdOrigin, say, stop, targetCmd, vaultSet } from "./_lib";
+import { cliSite, cliVault, putSecret, remyIdOrigin, say, stop, targetCmd, vaultSet } from "./_lib";
 import { probeTurnstileSecret, shortSiteKey, waitForLiveTurnstile } from "./turnstile";
 import { requireWorkerSecretNames } from "./worker-state";
 
@@ -153,7 +153,7 @@ async function main() {
 
   if (siteKey && secretKey && hasSiteOnWorker && hasSecretOnWorker && !forceSync) {
     say(
-      `ok   TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY already in NodeWarden (${SITE.vaultFolder}) and on the Worker`,
+      `ok   TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY already in ${cliVault().place} and on the Worker`,
     );
     await verifyLive(siteKey, secretKey);
     return;
@@ -173,9 +173,7 @@ async function main() {
     fresh = true;
     await vaultSet("TURNSTILE_SITE_KEY", siteKey);
     await vaultSet("TURNSTILE_SECRET_KEY", secretKey);
-    say(
-      `ok   stored TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in NodeWarden (${SITE.vaultFolder})`,
-    );
+    say(`ok   stored TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in ${cliVault().place}`);
   }
 
   // Site key first: with only the site key set, the page shows the widget and the Worker doesn't

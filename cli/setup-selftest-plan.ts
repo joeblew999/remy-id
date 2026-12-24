@@ -185,7 +185,7 @@ export function planSelftest(
       return {
         id,
         label: item.label,
-        skip: "deployed target only (Worker secrets + NodeWarden): run with --live",
+        skip: "deployed target only (Worker secrets + the vault): run with --live",
       };
     }
     if (id === "core-secrets" && !flags.includeCoreSecrets) {

@@ -1,11 +1,15 @@
-// Shared CLI helpers for remy-id operational scripts (NodeWarden + Void secrets + macOS UX).
+// Shared CLI helpers for remy-id operational scripts (the vault + Void secrets + macOS UX).
 // Single source of truth so setup-google.ts, setup-secrets.ts, setup-turnstile.ts, and
 // register-client.ts don't duplicate subprocess, vault, or prompt code.
 //
 // The target (production or staging) comes from REMY_ID_TARGET, which the target runner
-// (cli/target.ts, `bun run <script> -- --target staging`) sets through the target's fnox profile:
-// its host, NodeWarden folder and Worker come from src/lib/deploy-targets.ts through cliSite(),
-// never written here. `void secret …` reaches the same Worker: void.config.ts reads REMY_ID_TARGET.
+// (cli/target.ts, `bun run <script> -- --target staging`) sets with the target's secrets: its host,
+// vault place and Worker come from src/lib/deploy-targets.ts through cliSite(), never written here.
+// `void secret …` reaches the same Worker: void.config.ts reads REMY_ID_TARGET.
+//
+// The vault is the one the runner read (REMY_ID_VAULT): NodeWarden through `mise run vault:*`, or
+// Sigillo through its API with the token in this Mac's keychain (cli/sigillo.ts). vaultSet and
+// vaultRemove store and remove in that one, and cliVault() names it in messages.
 import { resolve } from "node:path";
 import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../src/lib/admin-access";
 import { deployTarget, targetCommand } from "../src/lib/deploy-targets";
@@ -13,6 +17,11 @@ import type { DeployTarget } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { remyIdSite } from "../src/lib/setup-spec";
 import type { RemyIdSite } from "../src/lib/setup-spec";
+import { macKeychain } from "./keychain";
+import { removeSecret, sigilloClient, sigilloToken, tokenHint } from "./sigillo";
+import type { SigilloClient } from "./sigillo";
+import { vaultKind, vaultWords } from "./vault-words";
+import type { VaultWords } from "./vault-words";
 
 export const repoRoot = resolve(import.meta.dir, "..");
 
@@ -126,7 +135,54 @@ export function killTree(pid: number) {
   }
 }
 
+/** The vault the runner read for this command, in words (cli/vault-words.ts). */
+export function cliVault(): VaultWords {
+  return vaultWords(vaultKind(process.env), cliTarget());
+}
+
+let sigillo: SigilloClient | null = null;
+
+/** The client for the target's environment in Sigillo, with the remy-id token from the keychain. */
+function targetSigillo(folder: string): SigilloClient {
+  const target = cliTarget();
+  if (folder !== target.vaultFolder) {
+    stop(
+      `Sigillo holds only ${target.name}'s own secrets for this command, not NodeWarden's ${folder}.`,
+    );
+  }
+  if (!sigillo) {
+    const token = sigilloToken(macKeychain, target.secrets.project);
+    if (!token) {
+      stop(
+        `The runner read Sigillo, but the keychain has no ${target.secrets.project} token now. Store it with: ${tokenHint(target.secrets.project)}`,
+      );
+    }
+    sigillo = sigilloClient(target.secrets, token);
+  }
+  return sigillo;
+}
+
+/** Runs a Sigillo call, stopping with its words when it (or the keychain) fails. */
+async function viaSigillo<T>(what: string, call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof Error) {
+      stop(`Could not ${what}: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
 export async function vaultSet(name: string, value: string, folder = cliSite().vaultFolder) {
+  if (cliVault().kind === "sigillo") {
+    const client = targetSigillo(folder);
+    say(`...  storing ${name} in ${cliVault().place}`);
+    await viaSigillo(`store ${name}`, () => client.set({ [name]: value }));
+    // Same reason as below: later steps in this run see the new value.
+    process.env[name] = value;
+    return;
+  }
   say(`...  storing ${name} in NodeWarden (${folder})`);
   const cleanEnv = { ...process.env, VAULT_VALUE: value, FNOX_NON_INTERACTIVE: "1" };
   const proc = Bun.spawn(["mise", "run", "vault:set", name, "--folder", folder], {
@@ -183,13 +239,24 @@ export async function vaultDiagnosis(): Promise<string> {
 }
 
 /**
- * Moves one item to NodeWarden's Trash (restorable) with the vault's own `vault:remove` task.
- * "absent" when it isn't there; "unavailable" when this Mac's vault tooling has no remove task yet.
+ * Removes one item from the vault, so it can be put back: NodeWarden moves it to its Trash with the
+ * vault's own `vault:remove` task; Sigillo keeps no old value a token can read, so its value goes to
+ * this Mac's keychain first (cli/sigillo.ts removeSecret; `bun run secrets:restore` puts it back).
+ * "absent" when it isn't there; "unavailable" when this Mac's NodeWarden tooling has no remove task.
  */
 export async function vaultRemove(
   name: string,
   folder = cliSite().vaultFolder,
 ): Promise<"removed" | "absent" | "unavailable"> {
+  if (cliVault().kind === "sigillo") {
+    const client = targetSigillo(folder);
+    say(`...  removing ${name} from ${cliVault().place}`);
+    const result = await viaSigillo(`remove ${name}`, () =>
+      removeSecret(client, macKeychain, name),
+    );
+    delete process.env[name];
+    return result;
+  }
   say(`...  removing ${name} from NodeWarden (${folder})`);
   const proc = Bun.spawn(["mise", "run", "vault:remove", name, "--folder", folder], {
     cwd: repoRoot,
@@ -224,6 +291,34 @@ export async function vaultRemove(
     stop(`mise run vault:remove ${name} failed (exit ${code}):\n${errText}`);
   }
   return "removed";
+}
+
+/**
+ * Removes these items from the target's vault, saying what happened to each (vaultRemove). Returns
+ * the names it removed, for a message on how to get them back (cliVault().undo).
+ */
+export async function removeFromVault(
+  names: ReadonlyArray<string>,
+  folder = cliSite().vaultFolder,
+): Promise<Array<string>> {
+  const vault = cliVault();
+  const removed: Array<string> = [];
+  for (const name of names) {
+    const result = await vaultRemove(name, folder);
+    if (result === "removed") {
+      removed.push(name);
+    } else if (result === "absent") {
+      say(`--   ${name} was not in ${vault.name}`);
+    } else {
+      say(
+        `warn this Mac's vault tooling has no vault:remove task yet: remove ${name} from NodeWarden (${folder}) in the web vault`,
+      );
+    }
+  }
+  if (removed.length > 0) {
+    say(`ok   ${removed.join(", ")} removed from ${vault.place}; kept in ${vault.removedTo}`);
+  }
+  return removed;
 }
 
 /** Deletes one Worker secret; false when it wasn't set. */

@@ -49,12 +49,14 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 | `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`)                                                           |
 | `bun run void <args>`              | Any `void` command on the target, with its secrets: `secret list`, `project logs`, `db execute --remote …`                                                          |
 | `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                 |
-| `bun run doctor`                   | Setup checklist: NodeWarden vs Worker, live probes (Google, Turnstile, MCP), next action                                                                            |
+| `bun run doctor`                   | Setup checklist: the vault vs Worker, live probes (Google, Turnstile, MCP), next action                                                                             |
 | `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `access`, `email-otp` (`-- --wizard`, `-- --sync`)                                               |
-| `bun run setup <item> -- --remove` | Remove that item completely (Worker, NodeWarden, provider side); `--keep-vault`, `--keep-provider`, `--yes`                                                         |
+| `bun run setup <item> -- --remove` | Remove that item completely (Worker, the vault, provider side); `--keep-vault`, `--keep-provider`, `--yes`                                                          |
 | `bun run setup:selftest`           | Remove and set up again every ready item (`-- --live`, `--include-core-secrets`, `--json`); `-- --from-nothing`: the whole cycle                                    |
 | `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit` (incl. `audit health`), `keys` (incl. `keys revoke <id> --yes`); lists take `--limit`, `--cursor`, `--all` |
 | `bun run register:client`          | Register or re-sync an OAuth client for a downstream Remy app                                                                                                       |
+| `bun run secrets:move`             | Copy the target's secrets from NodeWarden into Sigillo, then compare the two by name and value hash (`-- --check` only compares)                                    |
+| `bun run secrets:restore`          | Put values removed from Sigillo back from this Mac's keychain (`-- NAME …`; none: every kept one)                                                                   |
 | `bun run setup app <action>`       | A Remy app: `add`, `check`, `update`, `remove`, `list` (its clients, bundle ids, the token-exchange grant)                                                          |
 | `bun run prove:exchange`           | Local proof of the token exchange (fake Apple via `bun run fake:providers`): sign-in, refusals, removal                                                             |
 | `bun run email:status`             | Check Cloudflare Email Sending status                                                                                                                               |
@@ -67,7 +69,8 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 ## Setup
 
 `bun run doctor` shows what is ready and the next step; `bun run setup <item>` walks through it (browser steps open in
-`REMY_ID_BROWSER`, Chrome by default via `mise.toml`), stores secrets in NodeWarden (`Projects/remy-id`), syncs them to
+`REMY_ID_BROWSER`, Chrome by default via `mise.toml`), stores secrets in the vault (NodeWarden `Projects/remy-id`, or
+Sigillo `remy-id/production` once its tokens are in the keychain; [plans/secrets.md](plans/secrets.md)), syncs them to
 the Worker, and verifies with a live probe. The same checklist, with the same remove and restore actions, is at
 `/admin/setup` and in the MCP tools `setup_status`, `setup_remove`, `setup_restore`.
 

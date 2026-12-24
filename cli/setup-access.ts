@@ -25,15 +25,16 @@ import { setupItem } from "../src/lib/setup-checklist";
 import {
   adminRpc,
   cliSite,
+  cliVault,
   deleteSecret,
   isDeployedTarget,
   putSecret,
   readLine,
+  removeFromVault,
   remyIdOrigin,
   say,
   stop,
   targetCmd,
-  vaultRemove,
   vaultSet,
 } from "./_lib";
 import {
@@ -154,7 +155,7 @@ async function setUp(sync: boolean) {
   const admins = parseAdminEmails(process.env.ADMIN_EMAILS ?? "");
   if (!admins) {
     stop(
-      `ADMIN_EMAILS is not in NodeWarden (${site.vaultFolder}): the staff policy is made from it. Run ${targetCmd("bun run setup secrets")} first.`,
+      `ADMIN_EMAILS is not in ${cliVault().place}: the staff policy is made from it. Run ${targetCmd("bun run setup secrets")} first.`,
     );
   }
   const names = adminAccessNames(target);
@@ -177,7 +178,7 @@ async function setUp(sync: boolean) {
   if (result.newSecret) {
     await vaultSet(idName, result.clientId);
     await vaultSet(secretName, result.newSecret);
-    say(`ok   stored ${idName} and ${secretName} in NodeWarden (${site.vaultFolder})`);
+    say(`ok   stored ${idName} and ${secretName} in ${cliVault().place}`);
   }
 
   // Last, and ACCESS_AUD last of all: the check starts once it and the team domain are there.
@@ -216,7 +217,7 @@ export async function removeAccess(options: RemoveOptions): Promise<void> {
   const target = cliSite().target;
   if (!isDeployedTarget()) {
     stop(
-      `${item.label} lives in the ${target.name} Worker's secrets, Cloudflare and NodeWarden. Unset REMY_ID_URL to remove it from ${target.name}.`,
+      `${item.label} lives in the ${target.name} Worker's secrets, Cloudflare and ${cliVault().name}. Unset REMY_ID_URL to remove it from ${target.name}.`,
     );
   }
   say(`\nRemove ${item.label} (${remyIdOrigin()})`);
@@ -225,7 +226,7 @@ export async function removeAccess(options: RemoveOptions): Promise<void> {
     say("     --keep-provider: the Access application, policies and token stay in Cloudflare.");
   }
   if (options.keepVault) {
-    say("     --keep-vault: NodeWarden keeps the service token.");
+    say(`     --keep-vault: ${cliVault().name} keeps the service token.`);
   }
   if (!options.yes) {
     const word = item.removeLabel.toLowerCase();
@@ -272,16 +273,7 @@ export async function removeAccess(options: RemoveOptions): Promise<void> {
 
   // 3. The vault's copy of the token.
   if (!options.keepVault) {
-    for (const name of ACCESS_VAULT_NAMES) {
-      const removed = await vaultRemove(name);
-      if (removed === "absent") {
-        say(`--   ${name} was not in NodeWarden`);
-      } else if (removed === "unavailable") {
-        say(
-          `warn this Mac's vault tooling has no vault:remove task yet: remove ${name} from NodeWarden (${target.vaultFolder}) in the web vault`,
-        );
-      }
-    }
+    await removeFromVault(ACCESS_VAULT_NAMES);
   }
 
   // 4. Nothing left?

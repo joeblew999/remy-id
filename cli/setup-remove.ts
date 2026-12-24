@@ -36,16 +36,17 @@ import {
 import {
   adminRpc,
   cliSite,
+  cliVault,
   deleteSecret,
   isDeployedTarget,
   openUrl,
   readLine,
+  removeFromVault,
   remyIdOrigin,
   run,
   say,
   stop,
   targetCmd,
-  vaultRemove,
   vaultSet,
   waitEnter,
 } from "./_lib";
@@ -77,20 +78,6 @@ async function waitForRow(id: SetupItemId, wantStatus: (status: string) => boole
   say(
     `warn live status for ${id} has not changed yet; check again with: ${targetCmd("bun run doctor")}`,
   );
-}
-
-async function removeFromVault(names: ReadonlyArray<string>) {
-  const folder = cliSite().vaultFolder;
-  for (const name of names) {
-    const result = await vaultRemove(name, folder);
-    if (result === "absent") {
-      say(`--   ${name} was not in NodeWarden`);
-    } else if (result === "unavailable") {
-      say(
-        `warn this Mac's vault tooling has no vault:remove task yet: remove ${name} from NodeWarden (${folder}) in the web vault`,
-      );
-    }
-  }
 }
 
 // ── Provider side ──────────────────────────────────────────────────────────────
@@ -143,7 +130,7 @@ async function currentGoogleClient(): Promise<{
     return {
       clientId: fromVault,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || null,
-      source: `NodeWarden (${cliSite().vaultFolder})`,
+      source: cliVault().place,
     };
   }
   const live = googleClientIdFromUrl(await fetchLiveGoogleAuthorizeUrl(remyIdOrigin()));
@@ -213,7 +200,7 @@ async function removeGoogleClient(): Promise<{
     }
   } else {
     say(
-      `warn no Google client ID in NodeWarden or on the live sign-in, so Google can't confirm the deletion: delete the ${site.clientName} client by name`,
+      `warn no Google client ID in ${cliVault().name} or on the live sign-in, so Google can't confirm the deletion: delete the ${site.clientName} client by name`,
     );
   }
   steps.forEach((step, i) => {
@@ -288,7 +275,7 @@ async function removeAppleConsole(): Promise<Array<GuideStep>> {
     await waitUntilAppleRefuses(servicesId);
   } else {
     say(
-      "warn no APPLE_CLIENT_ID in NodeWarden, so Apple can't confirm the removal: make sure the steps above are done",
+      `warn no APPLE_CLIENT_ID in ${cliVault().name}, so Apple can't confirm the removal: make sure the steps above are done`,
     );
   }
   return steps;
@@ -357,7 +344,7 @@ async function deleteTurnstileWidget(): Promise<boolean> {
     : undefined;
   if (foreign) {
     say(
-      `warn NodeWarden's TURNSTILE_SITE_KEY belongs to the widget "${foreign.name}", not "${widgetName}": left alone (other services may use it)`,
+      `warn ${cliVault().name}'s TURNSTILE_SITE_KEY belongs to the widget "${foreign.name}", not "${widgetName}": left alone (other services may use it)`,
     );
   }
   const widgets = all.filter((w) => w.name === widgetName);
@@ -404,7 +391,7 @@ function setUpAgain(
   if (id === "google" && providerRemoved) {
     const restore = options.keepVault
       ? `restore it there, then ${command} -- --sync`
-      : `restore it there, restore GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET from NodeWarden's Trash, then ${command} -- --sync`;
+      : `restore it there, ${cliVault().undo(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"])}, then ${command} -- --sync`;
     return [
       `Google keeps the deleted client for about ${GOOGLE_RESTORE_DAYS} days under Clients → Restore deleted OAuth clients.`,
       `To undo this removal: ${restore}`,
@@ -437,7 +424,7 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   const target = cliSite().target;
   if (item.removeVia === "terminal" && !deployed) {
     stop(
-      `${item.label} lives in the ${target.name} Worker's secrets and NodeWarden; a local dev server reads it from fnox. Unset REMY_ID_URL to remove it from ${target.name}.`,
+      `${item.label} lives in the ${target.name} Worker's secrets and ${cliVault().name}; a local dev server reads the same values. Unset REMY_ID_URL to remove it from ${target.name}.`,
     );
   }
   // A deleted Turnstile widget or a revoked Apple key can't come back, so keys kept for
@@ -452,7 +439,7 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
       : `     ${item.removeNote}`,
   );
   if (options.keepVault) {
-    say("     --keep-vault: NodeWarden keeps its copy, so `-- --sync` can restore it.");
+    say(`     --keep-vault: ${cliVault().name} keeps its copy, so \`-- --sync\` can restore it.`);
   }
   if (keepProvider && item.removeVia === "terminal") {
     say(
@@ -509,7 +496,7 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   }
   if (!deployed) {
     if (item.removeKeys.length > 0) {
-      say(`--   local dev server: NodeWarden left alone (it holds ${target.name}'s copy)`);
+      say(`--   local dev server: ${cliVault().name} left alone (it holds ${target.name}'s copy)`);
     }
   } else if (!options.keepVault) {
     await removeFromVault([...item.removeKeys, ...(item.optionalKeys ?? [])]);
@@ -576,7 +563,9 @@ export async function setupMcp(args: ReadonlyArray<string> = []) {
   if (result.outcome === "updated") {
     say("ok   client already registered: redirect URIs, scopes and staff-only policy re-synced");
   } else {
-    say(`ok   client ${result.outcome}${rotate ? " (new secret: NodeWarden had none)" : ""}`);
+    say(
+      `ok   client ${result.outcome}${rotate ? ` (new secret: ${cliVault().name} had none)` : ""}`,
+    );
   }
   say(`ok   Remy ID scopes: ${wanted.remy.join(" ") || "(none)"}`);
   const notGranted = BEARER_SCOPES.filter((scope) => !wanted.remy.includes(scope));
@@ -591,21 +580,19 @@ export async function setupMcp(args: ReadonlyArray<string> = []) {
   const site = cliSite();
   if (result.clientSecret && !isDeployedTarget()) {
     say(
-      `--   local dev server: secret not stored (NodeWarden holds ${site.target.name}'s MCP client)`,
+      `--   local dev server: secret not stored (${cliVault().name} holds ${site.target.name}'s MCP client)`,
     );
   } else if (result.clientSecret) {
     await vaultSet(REMY_ID_MCP_SECRET_NAMES[0], result.clientId);
     await vaultSet(REMY_ID_MCP_SECRET_NAMES[1], result.clientSecret);
-    say(
-      `ok   stored ${REMY_ID_MCP_SECRET_NAMES.join(" and ")} in NodeWarden (${site.vaultFolder})`,
-    );
+    say(`ok   stored ${REMY_ID_MCP_SECRET_NAMES.join(" and ")} in ${cliVault().place}`);
   }
   await waitForRow("mcp", (status) => status === "ok");
 
   say("\nConnect an MCP client (sign in with an email in ADMIN_EMAILS):");
   say(`  Claude (claude.ai / desktop): Settings → Connectors → Add custom connector`);
   say(`     URL ${site.mcpUrl}, Advanced: client ID ${REMY_ID_MCP_CLIENT_ID},`);
-  say(`     client secret = MCP_CLIENT_SECRET from NodeWarden (${site.vaultFolder})`);
+  say(`     client secret = MCP_CLIENT_SECRET from ${cliVault().place}`);
   say(`  Claude Code: ${site.mcpClaudeCodeCommand}`);
   say(`\nRemove it again with: ${targetCmd(removeCommand("mcp") ?? "")}`);
 }

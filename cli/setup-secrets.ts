@@ -15,6 +15,7 @@
 import {
   adminRpc,
   cliSite,
+  cliVault,
   isDeployedTarget,
   putSecret,
   remyIdOrigin,
@@ -75,7 +76,6 @@ async function verifyLive() {
 }
 
 async function main() {
-  const vaultFolder = cliSite().vaultFolder;
   if (process.argv.includes("--remove")) {
     await removeCoreSecrets({
       yes: process.argv.includes("--yes"),
@@ -103,7 +103,7 @@ async function main() {
     forceSync,
   });
   if (authStep.kind === "keep") {
-    say(`ok   BETTER_AUTH_SECRET already in NodeWarden (${vaultFolder}) and on the Worker`);
+    say(`ok   BETTER_AUTH_SECRET already in ${cliVault().place} and on the Worker`);
   } else if (authStep.kind === "sync") {
     putSecret("BETTER_AUTH_SECRET", existingAuth);
     changedCore = true;
@@ -121,7 +121,7 @@ async function main() {
     await expireTargetKeys();
     const secret = randomSecret();
     await vaultSet("BETTER_AUTH_SECRET", secret);
-    say(`ok   generated and stored BETTER_AUTH_SECRET in NodeWarden (${vaultFolder})`);
+    say(`ok   generated and stored BETTER_AUTH_SECRET in ${cliVault().place}`);
     // The signed CLI door (verifyLive) must sign with the new secret.
     process.env.BETTER_AUTH_SECRET = secret;
     putSecret("BETTER_AUTH_SECRET", secret);
@@ -147,7 +147,7 @@ async function main() {
   if (adminVal) {
     if (newAdmins) {
       await vaultSet("ADMIN_EMAILS", newAdmins);
-      say(`ok   stored ADMIN_EMAILS in NodeWarden (${vaultFolder})`);
+      say(`ok   stored ADMIN_EMAILS in ${cliVault().place}`);
       process.env.ADMIN_EMAILS = newAdmins;
     }
     if (!hasAdminOnWorker || newAdmins || forceSync) {
@@ -186,7 +186,7 @@ async function main() {
     if (val) {
       if (argVal) {
         await vaultSet(name, val);
-        say(`ok   stored ${name} in NodeWarden (${vaultFolder})`);
+        say(`ok   stored ${name} in ${cliVault().place}`);
       }
       if (!hasOnWorker || argVal || forceSync) {
         putSecret(name, val);

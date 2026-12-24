@@ -21,7 +21,7 @@ import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
 import { capabilityAccess } from "../src/lib/capability-access";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
-import { accessHeaders, readLine, remyIdOrigin, say, stop } from "./_lib";
+import { accessHeaders, cliVault, readLine, remyIdOrigin, say, stop } from "./_lib";
 import { ADMIN_CLI_ACTIONS, isUsageError } from "./admin-commands";
 
 const LOGIN_COMMAND = "bun run admin login --email <you@example.com>";
@@ -275,7 +275,7 @@ async function main() {
     const problem = rpcAccessProblem(error);
     if (problem === "signed_out") {
       stop(
-        `Not signed in to ${origin}. Run: ${LOGIN_COMMAND}, or put BETTER_AUTH_SECRET in the target's NodeWarden folder (bun run admin signs requests with it).`,
+        `Not signed in to ${origin}. Run: ${LOGIN_COMMAND}, or put BETTER_AUTH_SECRET in ${cliVault().place} (bun run admin signs requests with it).`,
       );
     }
     stop(rpcErrorMessage(error));

@@ -109,6 +109,7 @@ describe("the naming convention", () => {
       sender: "remy-id <remy-id@remy-id.ubuntusoftware.net>",
       vaultFolder: "Projects/remy-id",
       fnoxProfile: "default",
+      secrets: { project: "remy-id", environment: "production" },
     });
   });
 
@@ -129,6 +130,7 @@ describe("the naming convention", () => {
       sender: "remy-id <remy-id@remy-id-staging.ubuntusoftware.net>",
       vaultFolder: "Projects/remy-id-staging",
       fnoxProfile: "staging",
+      secrets: { project: "remy-id", environment: "staging" },
     });
   });
 
@@ -361,6 +363,7 @@ describe("the target runner (cli/target.ts)", () => {
         PATH: "/bin",
         REMY_ID_TARGET: "staging",
         FNOX_PROFILE: "staging",
+        REMY_ID_VAULT: "sigillo",
         TEST_SIGN_IN: "on",
         BETTER_AUTH_SECRET: "x",
       },
@@ -372,9 +375,16 @@ describe("the target runner (cli/target.ts)", () => {
     expect(runnerEnv({}, STAGING, false).REMY_ID_TARGET).toBe("staging");
     expect(parseRunnerArgs(["--no-vault", "bun", "x.ts"])).toEqual({
       vault: false,
+      fnox: false,
+      command: ["bun", "x.ts"],
+    });
+    expect(parseRunnerArgs(["--fnox", "bun", "x.ts"])).toEqual({
+      vault: true,
+      fnox: true,
       command: ["bun", "x.ts"],
     });
     expect(parseRunnerArgs(["--vault", "bun"])).toHaveProperty("error");
+    expect(parseRunnerArgs(["--no-vault", "--fnox", "bun"])).toHaveProperty("error");
   });
 
   it("writes commands as a person types them for the target", () => {
@@ -423,6 +433,13 @@ describe("package.json", () => {
     expect(scripts.get("deploy")).toBe("bun cli/target.ts bun cli/deploy.ts");
     expect(scripts.get("smoke")).toBe("bun cli/target.ts --no-vault bun cli/check-live.ts");
     expect(scripts.get("void")).toBe("bun cli/target.ts void");
+  });
+
+  it("reads fnox past Sigillo's tokens only for the move, which copies fnox into Sigillo", () => {
+    const pastSigillo = [...scripts].filter(([, command]) => /target\.ts --fnox /.test(command));
+    expect(pastSigillo).toEqual([
+      ["secrets:move", "bun cli/target.ts --fnox bun cli/secrets-move.ts"],
+    ]);
   });
 
   it("leaves every target fact to src/lib/deploy-targets.ts: no CLI hard-codes a target", () => {

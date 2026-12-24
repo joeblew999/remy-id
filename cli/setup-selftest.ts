@@ -39,9 +39,10 @@ import {
 import { providerRedirectUris } from "../src/lib/setup-spec";
 import {
   adminRpc,
+  cliSite,
+  cliVault,
   humanOutputFd,
   humanOutputToStderr,
-  cliSite,
   isDeployedTarget,
   killTree,
   readLine,
@@ -186,20 +187,20 @@ async function preflight(step: SelftestStep, before: SetupStatus): Promise<strin
   }
   const missing = setupItem(step.id).removeKeys.filter((name) => !env(name));
   if (missing.length > 0) {
-    return `NodeWarden has no ${missing.join(", ")}, so --sync could not put it back`;
+    return `${cliVault().name} has no ${missing.join(", ")}, so --sync could not put it back`;
   }
   const origin = remyIdOrigin();
   if (step.id === "turnstile") {
     if ((await liveTurnstileSiteKey(origin)) !== env("TURNSTILE_SITE_KEY")) {
-      return `NodeWarden's TURNSTILE_SITE_KEY is not the one the live /sign-in renders (see ${targetCmd("bun run doctor")})`;
+      return `${cliVault().name}'s TURNSTILE_SITE_KEY is not the one the live /sign-in renders (see ${targetCmd("bun run doctor")})`;
     }
     if ((await probeTurnstileSecret(env("TURNSTILE_SECRET_KEY"))) !== "valid") {
-      return `Cloudflare does not accept NodeWarden's TURNSTILE_SECRET_KEY (see ${targetCmd("bun run doctor")})`;
+      return `Cloudflare does not accept ${cliVault().name}'s TURNSTILE_SECRET_KEY (see ${targetCmd("bun run doctor")})`;
     }
   } else if (step.id === "google") {
     const liveId = googleClientIdFromUrl(await fetchLiveGoogleAuthorizeUrl(origin));
     if (liveId !== env("GOOGLE_CLIENT_ID")) {
-      return `NodeWarden's GOOGLE_CLIENT_ID is not the one the live sign-in uses (see ${targetCmd("bun run doctor")})`;
+      return `${cliVault().name}'s GOOGLE_CLIENT_ID is not the one the live sign-in uses (see ${targetCmd("bun run doctor")})`;
     }
     const secret = await probeGoogleClientSecret(
       env("GOOGLE_CLIENT_ID"),
@@ -207,14 +208,14 @@ async function preflight(step: SelftestStep, before: SetupStatus): Promise<strin
       providerRedirectUris("google", cliSite())[0],
     );
     if (secret !== "valid") {
-      return `Google answers "${secret}" for NodeWarden's GOOGLE_CLIENT_SECRET (see ${targetCmd("bun run doctor")})`;
+      return `Google answers "${secret}" for ${cliVault().name}'s GOOGLE_CLIENT_SECRET (see ${targetCmd("bun run doctor")})`;
     }
   } else if (step.id === "core-secrets") {
     // The signed status call already proved NodeWarden's BETTER_AUTH_SECRET is the live one; the
     // Worker reports its first ADMIN_EMAILS entry (who signed requests act as).
     const first = env("ADMIN_EMAILS").split(",")[0]?.trim().toLowerCase();
     if (!before.adminEmail || before.adminEmail.toLowerCase() !== first) {
-      return "the live first ADMIN_EMAILS entry is not NodeWarden's, so --sync would change who is admin";
+      return `the live first ADMIN_EMAILS entry is not ${cliVault().name}'s, so --sync would change who is admin`;
     }
   }
   return null;
@@ -406,7 +407,7 @@ function runSetup(args: ReadonlyArray<string>, env: Record<string, string | unde
 /**
  * `-- --from-nothing` (not production): remove-all, the nothing-left check, then the walk from
  * nothing and smoke, each as its own `bun cli/setup.ts` run on this target. The walk starts with
- * none of the vault values remove-all sent to the Trash (this process read them before). Pauses
+ * none of the vault values remove-all removed (this process read them before). Pauses
  * only where a person must act.
  */
 async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<string>) {
@@ -508,7 +509,7 @@ async function main() {
     );
     if (plan.some((entry) => entry.id === "mcp" && !isSkip(entry))) {
       say(
-        "The MCP client gets a new secret (NodeWarden keeps it): connected MCP clients reconnect.",
+        `The MCP client gets a new secret (${cliVault().name} keeps it): connected MCP clients reconnect.`,
       );
     }
     const answer = readLine(`Type the ${target.name} host (${target.host}) to run it: `);

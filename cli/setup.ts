@@ -72,6 +72,7 @@ import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import {
   accessHeaders,
   cliSite,
+  cliVault,
   remyIdOrigin,
   repoRoot,
   say,
@@ -133,7 +134,9 @@ function pairRow(
     return setupCheck(
       id,
       "ok",
-      meta?.detail ? `NodeWarden & Worker in sync · ${meta.detail}` : "NodeWarden & Worker in sync",
+      meta?.detail
+        ? `${cliVault().name} & Worker in sync · ${meta.detail}`
+        : `${cliVault().name} & Worker in sync`,
     );
   }
 
@@ -142,7 +145,7 @@ function pairRow(
     return setupCheck(
       id,
       "drifted",
-      `On Worker, missing in NodeWarden (${cliSite().vaultFolder}): ${missingVault.join(", ")}`,
+      `On Worker, missing in ${cliVault().place}: ${missingVault.join(", ")}`,
       `${command} -- --wizard`,
     );
   }
@@ -152,7 +155,7 @@ function pairRow(
     return setupCheck(
       id,
       "drifted",
-      `In NodeWarden, missing on Worker: ${missingWorker.join(", ")}`,
+      `In ${cliVault().name}, missing on Worker: ${missingWorker.join(", ")}`,
       `${command} -- --sync`,
     );
   }
@@ -192,7 +195,7 @@ function buildRows(onWorker: string, live: LiveStatus | null): Array<SetupCheck>
     const adminWorker = hasWorkerKey(onWorker, "ADMIN_EMAILS");
 
     if (authVault && authWorker && adminVault && adminWorker) {
-      return setupCheck("core-secrets", "ok", "NodeWarden & Worker in sync");
+      return setupCheck("core-secrets", "ok", `${cliVault().name} & Worker in sync`);
     }
     // In NodeWarden but not on the Worker (e.g. after `-- --remove --keep-vault`): sync them back.
     const vaultOnly = [
@@ -203,7 +206,7 @@ function buildRows(onWorker: string, live: LiveStatus | null): Array<SetupCheck>
       return setupCheck(
         "core-secrets",
         authWorker || adminWorker ? "drifted" : "missing",
-        `In NodeWarden, missing on Worker: ${vaultOnly.join(", ")}${authWorker ? "" : ` (${WORKER_DOWN})`}`,
+        `In ${cliVault().name}, missing on Worker: ${vaultOnly.join(", ")}${authWorker ? "" : ` (${WORKER_DOWN})`}`,
         CORE_SYNC_COMMAND,
       );
     }
@@ -386,7 +389,7 @@ async function withAppleProbe(
   const vaultKey = facts.thumbprint ? shortThumbprint(facts.thumbprint) : null;
   const otherKey =
     liveKey && vaultKey && liveKey !== vaultKey
-      ? `The live Worker holds key ${liveKey}, NodeWarden has ${vaultKey}.`
+      ? `The live Worker holds key ${liveKey}, ${cliVault().name} has ${vaultKey}.`
       : null;
   const warning = health.warning ?? otherKey;
   const command = setupItem("apple").command ?? "";
@@ -475,14 +478,14 @@ async function withTurnstileProbe(rows: Array<SetupCheck>): Promise<Array<SetupC
       ? setupCheck(
           "turnstile",
           "warn",
-          "Cloudflare rejects NodeWarden's TURNSTILE_SECRET_KEY (widget deleted?): every email code request fails",
+          `Cloudflare rejects ${cliVault().name}'s TURNSTILE_SECRET_KEY (widget deleted?): every email code request fails`,
           `${command} -- --wizard`,
         )
       : typeof live === "string" && live !== siteKey
         ? setupCheck(
             "turnstile",
             "drifted",
-            `Live /sign-in renders site key ${shortSiteKey(live)}, NodeWarden has ${shortSiteKey(siteKey)}`,
+            `Live /sign-in renders site key ${shortSiteKey(live)}, ${cliVault().name} has ${shortSiteKey(siteKey)}`,
             `${command} -- --sync`,
           )
         : null;
@@ -588,7 +591,7 @@ async function accessRow(onWorker: string): Promise<SetupCheck> {
       (name) => `${name} not on the Worker`,
     ),
     ...ACCESS_VAULT_NAMES.filter((name) => !inVault.includes(name)).map(
-      (name) => `${name} not in NodeWarden (${cliSite().vaultFolder})`,
+      (name) => `${name} not in ${cliVault().place}`,
     ),
     ...cloud.problems,
   ];
@@ -596,7 +599,7 @@ async function accessRow(onWorker: string): Promise<SetupCheck> {
     return setupCheck(
       "access",
       "ok",
-      ["Worker, NodeWarden and Cloudflare in sync", ...cloud.facts].join(" · "),
+      [`Worker, ${cliVault().name} and Cloudflare in sync`, ...cloud.facts].join(" · "),
     );
   }
   // An ending token or a changed staff list still works today: it needs attention, not a repair.
@@ -779,7 +782,7 @@ async function main() {
   const next = pickNextAction(rows);
 
   if (!next) {
-    say("\nAll checks clean — NodeWarden, Worker, and MCP are in sync.");
+    say(`\nAll checks clean — ${cliVault().name}, Worker, and MCP are in sync.`);
     return;
   }
 

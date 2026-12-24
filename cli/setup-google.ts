@@ -24,6 +24,7 @@ import type { GuideStep } from "../src/lib/setup-providers";
 import { providerRedirectUris } from "../src/lib/setup-spec";
 import {
   cliSite,
+  cliVault,
   copyValue,
   openUrl,
   putSecret,
@@ -207,7 +208,7 @@ function trashClientJson(path: string) {
   const target = join(homedir(), ".Trash", `${Date.now()}-${basename(path)}`);
   try {
     renameSync(path, target);
-    say(`ok   moved ${basename(path)} to the Trash (the secret now lives in NodeWarden)`);
+    say(`ok   moved ${basename(path)} to the Trash (the secret now lives in ${cliVault().name})`);
   } catch {
     say(`warn could not move ${path} to the Trash — delete it yourself, it contains the secret`);
   }
@@ -353,9 +354,7 @@ async function main() {
     say(`ok   read Web client ${file.clientId.split("-")[0]}-… from ${basename(file.path)}`);
     await vaultSet("GOOGLE_CLIENT_ID", file.clientId);
     await vaultSet("GOOGLE_CLIENT_SECRET", file.clientSecret);
-    say(
-      `ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in NodeWarden (${SITE.vaultFolder})`,
-    );
+    say(`ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in ${cliVault().place}`);
     putSecret("GOOGLE_CLIENT_ID", file.clientId);
     putSecret("GOOGLE_CLIENT_SECRET", file.clientSecret);
     trashClientJson(file.path);
@@ -379,7 +378,7 @@ async function main() {
     !forceWizard
   ) {
     say(
-      `ok   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already in NodeWarden (${SITE.vaultFolder}) and on the Worker`,
+      `ok   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET already in ${cliVault().place} and on the Worker`,
     );
     await verifyLiveGoogleEnabled();
     say(
@@ -397,9 +396,7 @@ async function main() {
 
     await vaultSet("GOOGLE_CLIENT_ID", clientId);
     await vaultSet("GOOGLE_CLIENT_SECRET", clientSecret);
-    say(
-      `ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in NodeWarden (${SITE.vaultFolder})`,
-    );
+    say(`ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in ${cliVault().place}`);
   }
 
   if (!hasIdOnWorker || forceSync || forceWizard) {

@@ -63,7 +63,7 @@ const token = ownToken || process.env.CLOUDFLARE_API_TOKEN?.trim();
 if (!accountId || !token) {
   stop(
     "CLOUDFLARE_ACCOUNT_ID and a token (CLOUDFLARE_OBSERVABILITY_TOKEN or CLOUDFLARE_API_TOKEN) " +
-      "come from NodeWarden: run this as `bun run logs`, which goes through fnox.",
+      "come from the vault: run this as `bun run logs`, which goes through the target runner.",
   );
 }
 // The target's Worker (production, or `-- --target staging`): the one way to pick it.

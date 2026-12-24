@@ -26,12 +26,7 @@ import { countRefusal, grantKindOf, oauthClientOf, reasonOf, recordMetric } from
 import { authRequestLocale } from "./lib/locale";
 import { requestPlace, sessionPlaceHook } from "./lib/place";
 import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
-import {
-  APPLE_TRUSTED_ORIGIN,
-  REMY_ID_MCP_CLIENT_NAME,
-  readStringProp,
-  siteForUrl,
-} from "./lib/setup-spec";
+import { APPLE_TRUSTED_ORIGIN, REMY_ID_MCP_CLIENT_NAME, readStringProp } from "./lib/setup-spec";
 import { enforceStaffOnlyClients } from "./lib/staff-gate";
 import { TEST_SIGN_IN_CODE, enforceTestSignIn, isTestIdentity } from "./lib/test-sign-in";
 import { isAccountDisabledRefusal } from "./lib/account-disabled";
@@ -39,6 +34,7 @@ import { remyBearer } from "./lib/bearer-plugin";
 import { tokenExchangeGrant } from "./lib/token-exchange-plugin";
 import { refuseForeignMcpCallback } from "./lib/mcp-callback-gate";
 import { BEARER_SCOPES, OIDC_SCOPES } from "./lib/scopes";
+import { requestSite } from "./lib/worker-site";
 import { LINK_CONFLICT_CODE, PROVIDER_NAME } from "./lib/sign-in-method-types";
 import { localeClaim, setUserLocaleIfUnset } from "./lib/user-locale";
 import { m } from "./paraglide/messages.js";
@@ -210,6 +206,11 @@ export default defineAuth(({ defaults, env, origin }) => {
     // this hook and, without one, let any signed-in session create, read, change and delete
     // clients; they are also off in `disabledPaths`. Remy ID writes clients itself (src/lib/clients.ts).
     clientPrivileges: () => false,
+    // /sign-in names the app from its registered client_name before anyone is signed in
+    // (src/pages/sign-in.server.ts), through this endpoint called server side: it answers only for
+    // an OAuth request Better Auth signed, for that request's own client. Over HTTP it stays off
+    // (`disabledPaths`).
+    allowPublicClientPrelogin: true,
     // OIDC scopes for every app, plus the Remy ID scopes an MCP token may carry (src/lib/scopes.ts);
     // a client only gets the ones it is registered for. Discovery advertises the OIDC ones only:
     // /api/mcp's own metadata says which Remy ID scopes the connector can ask for.
@@ -222,8 +223,10 @@ export default defineAuth(({ defaults, env, origin }) => {
     // /api/mcp's, and src/lib/app-resource-gate.ts applies them to the apps'.
     resources: [
       {
-        // This origin's target's /api/mcp (staging's on staging): src/lib/setup-spec.ts siteForUrl.
-        identifier: siteForUrl(origin).mcpUrl,
+        // This origin's target's /api/mcp (staging's on staging), never another instance's: the
+        // instance's own address for the origin, else the target this Worker was deployed as
+        // (src/lib/worker-site.ts requestSite).
+        identifier: requestSite(origin, env).mcpUrl,
         name: REMY_ID_MCP_CLIENT_NAME,
         allowedScopes: [...OIDC_SCOPES, ...BEARER_SCOPES],
       },
@@ -648,7 +651,7 @@ export default defineAuth(({ defaults, env, origin }) => {
       "/unlink-account",
       // The oauth-provider's client and consent management (tests/oauth-client-endpoints.test.ts):
       // apps are registered through `clients.register` and managed on /account (`account.apps.*`).
-      // The consent page reads the app's public fields server side; /oauth2/consent and
+      // The sign-in and consent pages read the app's public fields server side; /oauth2/consent and
       // /oauth2/continue stay for the sign-in flow.
       "/oauth2/create-client",
       "/oauth2/get-client",

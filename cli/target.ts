@@ -2,8 +2,8 @@
 // the remy-id binary's commands, cli/remy-id.ts), and it is the one way to pick one (AGENTS.md
 // "Staging: deploy there first"):
 //
-//   bun run <script> [args]                      production (the default)
-//   bun run <script> -- [args] --target staging  staging
+//   bun run <script> [args]                      the default environment (production)
+//   bun run <script> -- [args] --target staging  staging (any environment remy-id.instance.json lists)
 //   remy-id <command> [args] --target staging    the same, from the binary
 //
 // package.json writes each such script as `bun cli/target.ts [--no-vault | --fnox] <command…>`. The
@@ -31,7 +31,7 @@
 // never needs a secret. Either way nothing fnox.toml manages comes from the shell.
 // Rules: cli/target-args.ts; tests/deploy-targets.test.ts fails when a script skips the runner or a
 // staging-only script comes back.
-import { SHARED_SECRETS, targetCommand, workersDevHost } from "../src/lib/deploy-targets";
+import { SECRETS_ORIGIN, SHARED_SECRETS, targetCommand } from "../src/lib/deploy-targets";
 import { FNOX_TOML } from "./fnox-file";
 import { macKeychain } from "./keychain";
 import { alignLockSender } from "./lock-sender";
@@ -73,7 +73,8 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
     );
   }
   const projects = { project: target.secrets.project, shared: SHARED_SECRETS.project };
-  const looks = vaultOptions.vault && !vaultOptions.fnox;
+  // Sigillo only when the instance names one (remy-id.instance.json secretsOrigin).
+  const looks = vaultOptions.vault && !vaultOptions.fnox && SECRETS_ORIGIN !== null;
   const tokens = {
     project: looks ? sigilloToken(macKeychain, projects.project) : null,
     shared: looks ? sigilloToken(macKeychain, projects.shared) : null,
@@ -86,7 +87,7 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
   if (vault.note) {
     process.stderr.write(`note ${vault.note}\n`);
   }
-  if (target.name !== "production") {
+  if (!target.isDefault) {
     const from =
       vault.vault === "sigillo"
         ? `, Sigillo ${target.secrets.project}/${target.secrets.environment}`
@@ -94,7 +95,7 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
           ? `, fnox -P ${target.fnoxProfile}`
           : "";
     process.stderr.write(
-      `==>  ${target.name}: Worker ${target.worker} at https://${target.host} (also ${workersDevHost(target)})${from}\n`,
+      `==>  ${target.name}: Worker ${target.worker} at https://${target.host}${target.workersDev ? ` (also ${target.workersDev})` : ""}${from}\n`,
     );
   }
 

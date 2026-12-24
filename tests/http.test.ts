@@ -26,9 +26,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp } from "void/testing";
+import { z } from "zod";
 import type { TestApp } from "void/testing";
 import { DB_BOOKMARK_HEADER, memoryBookmarks } from "../src/lib/db-bookmark";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { DEPLOY_TARGETS, WORKER_TARGET_VAR, deployTarget } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { toBase64 } from "./_bytes";
 
@@ -336,13 +337,13 @@ describe("pages arrive filled in (loaders call the router in-process, src/app/pa
     expect(html).toMatch(/<a [^>]*href="\/account"/);
   });
 
-  it("/sign-in has its ways in (public.config) and the app's name in its first HTML", async () => {
+  it("/sign-in has its ways in (public.config) in its first HTML", async () => {
+    // The app's registered name for a signed request: tests/public-screens.test.ts.
     const page = await app.fetch(at("/sign-in?client_id=remy-sport"), { redirect: "manual" });
     expect(page.status, errorLogs()).toBe(200);
     const html = await page.text();
     // Google is configured for this Worker (vars above).
     expect(html).toContain("Continue with Google");
-    expect(html).toContain("Remy Sport");
   });
 
   it("/consent has the app, its scopes and who is signed in, in its first HTML", async () => {
@@ -353,7 +354,8 @@ describe("pages arrive filled in (loaders call the router in-process, src/app/pa
     });
     expect(page.status, errorLogs()).toBe(200);
     const html = await page.text();
-    expect(html).toContain("remy-unknown-app");
+    // No app is registered as remy-unknown-app, so the page names none (tests/public-screens.test.ts).
+    expect(html).toContain("Allow this Remy app to use your Remy ID account?");
     expect(html).toContain("consenting@remy-id.test");
   });
 });
@@ -536,7 +538,7 @@ describe("a local Remy ID (app.url: loopback http, as `vp dev` serves it)", () =
   });
 });
 
-describe("each target's MCP metadata names its own address (siteForUrl, src/lib/setup-spec.ts)", () => {
+describe("each target's MCP metadata names its own address (requestSite, src/lib/worker-site.ts)", () => {
   // Staging's /.well-known/oauth-protected-resource once named production's /api/mcp.
   for (const target of Object.values(DEPLOY_TARGETS)) {
     it(`${target.name}: the protected resource metadata and the /api/mcp challenge`, async () => {
@@ -564,4 +566,46 @@ describe("each target's MCP metadata names its own address (siteForUrl, src/lib/
       );
     });
   }
+});
+
+const ProtectedResourceSchema = z.object({ resource: z.string() });
+
+/** The MCP resource a Worker names for a request to `origin`. */
+async function mcpResource(worker: TestApp, origin: string): Promise<string> {
+  const metadata = await worker.fetch(`${origin}/.well-known/oauth-protected-resource`, {
+    redirect: "manual",
+  });
+  expect(metadata.status).toBe(200);
+  return ProtectedResourceSchema.parse(await metadata.json()).resource;
+}
+
+describe("a host the instance doesn't name: the target the Worker was deployed as (WORKER_TARGET_VAR)", () => {
+  const resource = mcpResource;
+
+  it("this build's target (void.config.ts sets the var from REMY_ID_TARGET)", async () => {
+    const built = deployTarget(process.env.REMY_ID_TARGET);
+    expect(await resource(app, ORIGIN)).toBe(`https://${built.host}/api/mcp`);
+  });
+
+  // A Worker deployed as another target answers as that one on a host it doesn't recognise (a
+  // local dev server of staging), and still by host on the instance's own addresses.
+  const other = Object.values(DEPLOY_TARGETS).find((target) => !target.isDefault);
+  it.runIf(other)("another target's Worker answers as that target", async () => {
+    if (!other) {
+      return;
+    }
+    const worker = await createTestApp({
+      vars: { BETTER_AUTH_SECRET: SECRET, [WORKER_TARGET_VAR]: other.name },
+    });
+    try {
+      expect(await resource(worker, ORIGIN)).toBe(`https://${other.host}/api/mcp`);
+      for (const target of Object.values(DEPLOY_TARGETS)) {
+        expect(await resource(worker, `https://${target.host}`)).toBe(
+          `https://${target.host}/api/mcp`,
+        );
+      }
+    } finally {
+      await worker.dispose();
+    }
+  });
 });

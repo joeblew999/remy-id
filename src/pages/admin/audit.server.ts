@@ -2,10 +2,10 @@
 // (`?category=`, `?outcome=`, `?q=`, the page at `?cursor=` and `?back=`: src/lib/paging.ts) and the
 // newest notices to apps come from the oRPC router in-process (src/app/page-rpc.ts). The page gate
 // has already sent anyone who isn't staff away.
-import { defineHandler } from "void";
+import { defineHandler, defineHead } from "void";
 import type { InferProps } from "void";
 import { pageRead, pageRpc, pageViewer } from "../../app/page-rpc";
-import { AUDIT_CATEGORIES, AUDIT_OUTCOMES } from "../../lib/admin-catalog";
+import { adminArea, AUDIT_CATEGORIES, AUDIT_OUTCOMES } from "../../lib/admin-catalog";
 import { PAGE_DEFAULT_LIMIT, pageAt } from "../../lib/paging";
 
 export type Props = InferProps<typeof loader>;
@@ -56,3 +56,6 @@ export const loader = defineHandler(async (c) => {
     noticesError: notices.error,
   };
 });
+
+// Staff pages stay English: the tab says the area's title (src/lib/admin-catalog.ts).
+export const head = defineHead(() => ({ title: adminArea("audit").title }));

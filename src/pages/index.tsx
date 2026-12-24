@@ -23,6 +23,13 @@ export default function HomePage({ signedIn }: Props) {
       </div>
 
       <p className="text-xs leading-relaxed text-muted-foreground">{m.home_identity_only()}</p>
+
+      <a
+        href="/docs"
+        className="self-start text-xs text-muted-foreground underline underline-offset-4"
+      >
+        {m.home_developers()}
+      </a>
     </div>
   );
 }

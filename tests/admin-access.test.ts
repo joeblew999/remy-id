@@ -41,15 +41,16 @@ import {
 } from "../src/lib/admin-access";
 import type { AccessConfig } from "../src/lib/admin-access";
 import { procedureAccess } from "../src/lib/capability-access";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
 import { contractProcedures } from "../src/lib/mcp-tools";
 import { scopeInfo } from "../src/lib/scopes";
 import { accessFetch, accessWorld } from "./_fake-access";
 import type { AccessWorld } from "./_fake-access";
+import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");
-const STAGING = DEPLOY_TARGETS.staging;
-const PRODUCTION = DEPLOY_TARGETS.production;
+// Another operator's instance (tests/_instance.ts).
+const STAGING = ACME_STAGING;
+const PRODUCTION = ACME_PRODUCTION;
 const TEAM = "https://remy.cloudflareaccess.com";
 const AUD = "aud-staff-pages";
 const CLI_ID = "client-1.access";
@@ -145,12 +146,12 @@ describe("what Access covers", () => {
 
   it("names each target's pieces by the naming convention, on its own host", () => {
     expect(adminAccessNames(STAGING)).toEqual({
-      application: "remy-id-staging staff",
-      staffPolicy: "remy-id-staging staff",
-      cliPolicy: "remy-id-staging cli",
-      serviceToken: "remy-id-staging-cli",
+      application: "acme-id-staging staff",
+      staffPolicy: "acme-id-staging staff",
+      cliPolicy: "acme-id-staging cli",
+      serviceToken: "acme-id-staging-cli",
     });
-    expect(adminAccessNames(PRODUCTION).serviceToken).toBe("remy-id-cli");
+    expect(adminAccessNames(PRODUCTION).serviceToken).toBe("acme-id-cli");
     const uris = adminAccessDestinations(STAGING).map((d) => d.uri);
     expect(uris).toContain(`${STAGING.host}/admin`);
     expect(uris).toContain(`${STAGING.host}/api/rpc/setup`);
@@ -404,19 +405,19 @@ describe("the setup item's Cloudflare side (cli/admin-access.ts)", () => {
       return;
     }
     expect(world.idps.map((idp) => idp.type)).toEqual(["onetimepin"]);
-    expect(world.tokens.map((t) => t.name)).toEqual(["remy-id-staging-cli"]);
+    expect(world.tokens.map((t) => t.name)).toEqual(["acme-id-staging-cli"]);
     expect(result.clientId).toBe(world.tokens[0]?.client_id);
     expect(result.newSecret).toBe(world.tokens[0]?.client_secret);
     const [app] = world.apps;
-    expect(app?.name).toBe("remy-id-staging staff");
+    expect(app?.name).toBe("acme-id-staging staff");
     expect(result.aud).toBe(app?.aud);
     expect(app?.session_duration).toBe("24h");
     expect(app?.allowed_idps).toEqual([world.idps[0]?.id]);
     expect(app?.destinations.map((d) => d.uri)).toEqual(
       adminAccessDestinations(STAGING).map((d) => d.uri),
     );
-    const staff = world.policies.find((p) => p.name === "remy-id-staging staff");
-    const cli = world.policies.find((p) => p.name === "remy-id-staging cli");
+    const staff = world.policies.find((p) => p.name === "acme-id-staging staff");
+    const cli = world.policies.find((p) => p.name === "acme-id-staging cli");
     expect(staff).toMatchObject({
       decision: "allow",
       include: admins.map((email) => ({ email: { email } })),
@@ -519,8 +520,8 @@ describe("the setup item's Cloudflare side (cli/admin-access.ts)", () => {
       "service_tokens",
     ]);
     expect(await accessLeftovers(api(world), STAGING)).toEqual([]);
-    expect(world.apps.map((a) => a.name)).toEqual(["remy-id staff"]);
-    expect(world.tokens.map((t) => t.name)).toEqual(["remy-id-cli"]);
+    expect(world.apps.map((a) => a.name)).toEqual([`${PRODUCTION.worker} staff`]);
+    expect(world.tokens.map((t) => t.name)).toEqual([`${PRODUCTION.worker}-cli`]);
     // The login method is the account's: it stays.
     expect(world.idps).toHaveLength(1);
 

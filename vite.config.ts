@@ -19,6 +19,8 @@ export default defineConfig({
       "**/.void/**",
       "**/.wrangler/**",
       "**/.cloudflare/**",
+      // Agents' git worktrees (Claude Code), each a whole checkout with its own gate.
+      ".claude/worktrees/**",
       // Compiled by Paraglide from messages/*.json (`bun run messages`).
       "src/paraglide/**",
     ],
@@ -31,6 +33,7 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
+      ".claude/worktrees/**",
       "src/db/migrations/meta/**",
       // Written by Void (`void connect` / `void deploy`) in its own style; formatting them would only
       // churn generated files and fail `bun run check` whenever Void rewrites them.

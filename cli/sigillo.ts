@@ -70,7 +70,13 @@ export function sigilloClient(
   token: string,
   options: { origin?: string; fetch?: FetchLike } = {},
 ): SigilloClient {
-  const origin = (options.origin ?? SECRETS_ORIGIN).replace(/\/$/, "");
+  const configured = options.origin ?? SECRETS_ORIGIN;
+  if (!configured) {
+    throw new SigilloError(
+      "This instance names no Sigillo (secretsOrigin in remy-id.instance.json): the runner reads fnox.",
+    );
+  }
+  const origin = configured.replace(/\/$/, "");
   const fetchImpl = options.fetch ?? fetch;
   const where = `Sigillo ${place.project}/${place.environment}`;
 

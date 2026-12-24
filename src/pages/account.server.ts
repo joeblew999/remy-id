@@ -2,9 +2,10 @@
 // sign-in methods come from the oRPC router in-process (src/app/page-rpc.ts), as /api/rpc would
 // answer this request. One list failing still shows the rest (`loadError: "partial"`, worded by
 // the page in its language). The page gate (src/middleware/02.page-gate.ts) needs a session here.
-import { defineHandler } from "void";
+import { defineHandler, defineHead } from "void";
 import type { InferProps } from "void";
 import { pageRead, pageRpc, pageViewer } from "../app/page-rpc";
+import { m } from "../lib/i18n";
 import { can } from "../lib/viewer";
 
 export type Props = InferProps<typeof loader>;
@@ -32,3 +33,5 @@ export const loader = defineHandler(async (c) => {
     loadError: partial ? ("partial" as const) : null,
   };
 });
+
+export const head = defineHead(() => ({ title: m.nav_account() }));

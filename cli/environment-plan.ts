@@ -79,9 +79,10 @@ export interface RemoveAllResult {
 }
 
 /**
- * Removes a whole environment: shows the list, asks for the target's name (`yes` skips only that),
- * runs each item's remove in reverse order (a failure is reported and the rest still run), then
- * checks that nothing is left. Production is refused outright, with no flag to override.
+ * Removes a whole environment: shows the list, asks for the target's address (`yes` skips only
+ * that), runs each item's remove in reverse order (a failure is reported and the rest still run),
+ * then checks that nothing is left. A protected environment (remy-id.instance.json) is refused
+ * outright, with no flag to override: only its `protected` setting, changed by its operator.
  */
 export async function removeAll(
   target: DeployTarget,
@@ -90,9 +91,8 @@ export async function removeAll(
 ): Promise<RemoveAllResult> {
   const vault = options.vault ?? vaultWords("nodewarden", target);
   const none = { ran: [], steps: [], leftovers: [] };
-  if (target.name === "production") {
-    const refused =
-      "remove-all refuses production, with no flag to override: production is never removed by a script.";
+  if (target.protected) {
+    const refused = `remove-all refuses ${target.name}, with no flag to override: it is protected (remy-id.instance.json), so it is never removed by a script.`;
     effects.say(refused);
     return { ok: false, refused, ...none };
   }
@@ -104,8 +104,8 @@ export async function removeAll(
     `  Left as they are: the Analytics Engine dataset (can't be deleted; counts only, kept 3 months), Workers Logs (kept 7 days), the removed vault values in ${vault.removedTo}.`,
   );
   if (!options.yes) {
-    const answer = effects.ask(`\nType the environment's name (${target.name}) to remove it: `);
-    if (answer !== target.name) {
+    const answer = effects.ask(`\nType the environment's address (${target.host}) to remove it: `);
+    if (answer.trim().toLowerCase() !== target.host) {
       const refused = "Cancelled: nothing removed.";
       effects.say(refused);
       return { ok: false, refused, ...none };

@@ -5,8 +5,9 @@
 //
 // Also the walk's gate: the walk (`setup` with no item) starts only on a target someone named with
 // --target, or after a person types the target's name; a bare `setup` prints help. It never starts
-// on production because nothing said otherwise. No Bun-only APIs: tests load it.
-import { DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
+// on the default environment because nothing said otherwise. Target names in the help come from
+// the instance (remy-id.instance.json). No Bun-only APIs: tests load it.
+import { DEFAULT_TARGET, DEPLOY_TARGETS, DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
 import { OPTIONAL_STEPS } from "./setup-walk-plan";
 import { BINARY_NAME, COMPILED, cliCommand, cliVersion, versionLine } from "./runtime";
 import type { CliScript } from "./runtime";
@@ -34,7 +35,9 @@ export interface CommandSpec {
 }
 
 const TARGETS = DEPLOY_TARGET_NAMES.join(" or ");
-const TARGET_OPTION = `  --target <name>        ${TARGETS} (production when absent)`;
+const TARGET_OPTION = `  --target <name>        ${TARGETS} (${DEFAULT_TARGET.name} when absent)`;
+/** Where a change is proven before the default environment: the instance's first other one. */
+const TRIAL = DEPLOY_TARGET_NAMES.find((name) => !DEPLOY_TARGETS[name].isDefault);
 
 export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
   setup: {
@@ -60,7 +63,8 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
       "      smoke, selftest (status: the same as bun run doctor)",
       "  bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]",
       "  bun run setup -- --remove-all --target <name> [--yes] [--keep-data]",
-      "      Every item's remove, newest first, then a check that nothing is left. Never production.",
+      "      Every item's remove, newest first, then a check that nothing is left. Never a protected",
+      "      environment.",
       "",
       "Options:",
       TARGET_OPTION,
@@ -156,7 +160,7 @@ export const COMMANDS: Readonly<Record<CommandName, CommandSpec>> = {
       "Usage: bun run deploy -- [options] --target <name>",
       "",
       "Looks up the target's D1 and KV by name, runs the gate (bun run check), deploys with",
-      "`void deploy`, then runs smoke. Prove a change on staging first.",
+      `\`void deploy\`, then runs smoke.${TRIAL ? ` Prove a change on ${TRIAL} first.` : ""}`,
       "It builds the Worker from source, so it runs in a Remy ID checkout with Bun installed.",
       "",
       "Options:",
@@ -215,7 +219,7 @@ export function mainHelp(): string {
     "Commands:",
     ...COMMAND_NAMES.map((name) => `  ${name.padEnd(width)}  ${COMMANDS[name].summary}`),
     "",
-    `Every command takes --target <name> (${TARGETS}; production when absent) and --help.`,
+    `Every command takes --target <name> (${TARGETS}; ${DEFAULT_TARGET.name} when absent) and --help.`,
     `${COMPILED ? `${BINARY_NAME} --version` : "--version"} prints the version and the commit it was built from.`,
   ].join("\n");
 }

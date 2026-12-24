@@ -21,7 +21,7 @@ import { CLI_SCRIPTS, binaryCommand, unattendedProblem } from "../cli/runtime";
 import { parseSelftestArgs, walkArgsOf } from "../cli/setup-selftest-plan";
 import { OPTIONAL_STEPS, parseWalkChoices } from "../cli/setup-walk-plan";
 import { TARGET_NAMED_ENV, asksForHelp, runnerEnv } from "../cli/target-args";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
+import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
 import { REMY_ID_VERSION } from "../src/lib/version";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -86,25 +86,21 @@ describe("the commands", () => {
 
 describe("binaryCommand", () => {
   it("writes `bun run` commands the way the binary takes them", () => {
-    expect(binaryCommand("bun run setup google -- --wizard --target staging")).toBe(
-      "remy-id setup google --wizard --target staging",
+    expect(binaryCommand("bun run setup google -- --wizard --target trial")).toBe(
+      "remy-id setup google --wizard --target trial",
     );
-    expect(binaryCommand("bun run doctor -- --target staging")).toBe(
-      "remy-id doctor --target staging",
-    );
+    expect(binaryCommand("bun run doctor -- --target trial")).toBe("remy-id doctor --target trial");
     expect(
-      binaryCommand(
-        "Then run it again: bun run setup -- --target staging (done steps are skipped).",
-      ),
-    ).toBe("Then run it again: remy-id setup --target staging (done steps are skipped).");
+      binaryCommand("Then run it again: bun run setup -- --target trial (done steps are skipped)."),
+    ).toBe("Then run it again: remy-id setup --target trial (done steps are skipped).");
     expect(binaryCommand("Run `bun run admin login --email <you@example.com>` first")).toBe(
       "Run `remy-id admin login --email <you@example.com>` first",
     );
     expect(binaryCommand("bun run setup:selftest -- --from-nothing")).toBe(
       "remy-id setup selftest --from-nothing",
     );
-    expect(binaryCommand("bun run setup:google:open -- --target staging")).toBe(
-      "remy-id setup google --open --target staging",
+    expect(binaryCommand("bun run setup:google:open -- --target trial")).toBe(
+      "remy-id setup google --open --target trial",
     );
     expect(binaryCommand("bun run email:setup")).toBe("remy-id setup email");
     // Two commands in one sentence: each is its own.
@@ -126,16 +122,14 @@ describe("binaryCommand", () => {
 
 describe("the walk's gate", () => {
   it("walks a named target, prints help when bare, asks in a terminal, refuses without one", () => {
-    expect(walkGate([], true, false, "staging")).toEqual({ kind: "walk" });
-    expect(walkGate(["--admin", "a@b.co"], true, false, "production")).toEqual({ kind: "walk" });
-    expect(walkGate([], false, true, "production")).toEqual({ kind: "help" });
-    expect(walkGate([], false, false, "production")).toEqual({ kind: "help" });
-    expect(walkGate(["--with", "none"], false, true, "production")).toEqual({ kind: "ask" });
-    const refused = walkGate(["--with", "none"], false, false, "production");
+    expect(walkGate([], true, false, "trial")).toEqual({ kind: "walk" });
+    expect(walkGate(["--admin", "a@b.co"], true, false, "live")).toEqual({ kind: "walk" });
+    expect(walkGate([], false, true, "live")).toEqual({ kind: "help" });
+    expect(walkGate([], false, false, "live")).toEqual({ kind: "help" });
+    expect(walkGate(["--with", "none"], false, true, "live")).toEqual({ kind: "ask" });
+    const refused = walkGate(["--with", "none"], false, false, "live");
     expect(refused.kind).toBe("refuse");
-    expect("message" in refused ? refused.message : "").toContain(
-      "bun run setup -- --target production",
-    );
+    expect("message" in refused ? refused.message : "").toContain("bun run setup -- --target live");
   });
 
   it("is only the walk: an item or remove-all is not", () => {
@@ -147,8 +141,8 @@ describe("the walk's gate", () => {
 
   it("knows the target was named from the runner, never from the shell", () => {
     const shell = { PATH: "/bin", [TARGET_NAMED_ENV]: "1" };
-    expect(runnerEnv(shell, DEPLOY_TARGETS.production, true)).toEqual({ PATH: "/bin" });
-    expect(runnerEnv(shell, DEPLOY_TARGETS.staging, true, [], true)).toEqual({
+    expect(runnerEnv(shell, DEFAULT_TARGET, true)).toEqual({ PATH: "/bin" });
+    expect(runnerEnv(shell, DEFAULT_TARGET, true, [], true)).toEqual({
       PATH: "/bin",
       [TARGET_NAMED_ENV]: "1",
     });
@@ -223,7 +217,7 @@ describe("remy-id from the checkout (never reaching a vault)", () => {
   });
 
   it("prints a command's help without the runner", () => {
-    const help = remyId(["setup", "--help", "--target", "staging"]);
+    const help = remyId(["setup", "--help", "--target", DEFAULT_TARGET.name]);
     expect(help.code).toBe(0);
     expect(help.out).toMatch(/^Usage: bun run setup/);
     expect(help.err).not.toContain("==>");

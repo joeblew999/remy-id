@@ -3,8 +3,8 @@
 // missing message is a type error. A missing *translation* is not (Paraglide falls back to
 // English): tests/i18n-messages.test.ts catches that.
 //
-// The language itself is decided once per request, on the server (src/middleware/01.locale.ts),
-// and written into `<html lang>`. In the browser, Paraglide reads it back from there, so a page
+// The language itself is decided once per request, on the server (src/lib/request-locale.ts: by
+// src/middleware/01.locale.ts, or by an error page's head()), and written into `<html lang>`. In the browser, Paraglide reads it back from there, so a page
 // hydrates in the language the server rendered and never guesses on its own.
 import { baseLocale, getLocale, overwriteGetLocale, toLocale } from "../paraglide/runtime.js";
 import type { Locale } from "../paraglide/runtime.js";

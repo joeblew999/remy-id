@@ -30,7 +30,16 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   Auth: sign-in by email code, Google and Apple; consent; EdDSA-signed tokens with key rotation;
   native (public PKCE) apps; the token exchange for native Sign in with Apple; RFC 8417 security
   notices to apps, with retries.
-- **People's screens** (`/sign-in`, `/consent`, `/account`) in 27 languages.
+- **People's screens** (`/sign-in`, `/consent`, `/account`) in 27 languages, with the app's
+  registered name on sign-in, a title per page, translated not-found and error pages, and sign-in
+  errors as sentences.
+- **Settings, not our constants:** one `remy-id.instance.json` (service, domain, zone, environments
+  with a `protected` flag, and optional workers.dev subdomain, secrets origin, privacy address and
+  sender name) names every target. The first environment listed is the default; a protected one is
+  never removed by a script. The D1 and KV ids the Setup CLI records live in
+  `instance-state/<service>.<domain>.json`.
+- **Docs for strangers:** `/docs` (quick start, adding an app, notices, staff guide, MCP, security
+  model, FAQ), `llms.txt` and a `remy-id` agent skill.
 - **Staff tools**: `/admin/*` (setup, apps, OAuth clients, users, audit, keys), the Admin CLI and
   MCP, all on one oRPC contract with one access rule per procedure and an audit row for every
   write; Cloudflare Access in front of Admin, off until a target is set up.
@@ -41,15 +50,19 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 
 ### Changed
 
-- A bare `setup` prints its help. The walk starts only on a target named with `--target` (for
-  production too: `bun run setup -- --target production`), or after a person types the target's
-  name in a terminal.
+- A bare `setup` prints its help. The walk starts only on a target named with `--target` (the
+  default environment too: `bun run setup -- --target <name>`), or after a person types the
+  target's name in a terminal.
 - The MCP server reports Remy ID's version instead of `1.0.0`.
 
 ### Upgrade notes
 
 - Run the walk as `bun run setup -- --target <name>` (or `remy-id setup --target <name>`): a bare
-  `bun run setup` now prints help instead of starting the walk on production.
+  `bun run setup` now prints help instead of starting the walk on the default environment.
 - Scripts that ran the walk or the selftest unattended must answer the optional steps up front with
   `--with` or `--without`; without them the run stops at the first question instead of skipping it.
+- A checkout that recorded D1 and KV ids in `src/lib/cloudflare-ids.ts` now keeps them in
+  `instance-state/<service>.<domain>.json`; the next deploy looks them up by name and writes the
+  file. Commit it.
+- Removing an unprotected environment asks for its address (not its name) unless `--yes`.
 - Nothing changes in the database or the Worker's secrets.

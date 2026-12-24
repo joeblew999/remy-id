@@ -10,7 +10,7 @@ import type { AppWriteContext } from "../../lib/app-registry";
 import type { AuditNote } from "../../lib/audit";
 import { devProviderFetch, devProviders } from "../../lib/dev-providers";
 import { remyIdEnv } from "../../lib/env";
-import { siteForUrl } from "../../lib/setup-spec";
+import { requestSite } from "../../lib/worker-site";
 import { adminOf, os, runAdminAsync } from "../rpc";
 import type { AdminScope, RpcContext } from "../rpc";
 
@@ -39,7 +39,7 @@ function writeContext(
     actorEmail: admin.email,
     meta: admin.meta,
     audit: context.audit,
-    origin: url && URL.canParse(url) ? new URL(url).origin : siteForUrl(url).origin,
+    origin: url && URL.canParse(url) ? new URL(url).origin : requestSite(url, context.env).origin,
     redirects: { local: isLocalRemyId(url) },
     appleSettings: providers.appleSettings,
   };

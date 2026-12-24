@@ -584,12 +584,12 @@ describe("D11: each client row says where it sends people", () => {
       clientSummary({
         ...web,
         redirectUris: [
-          "https://remy-workforce.gedw99.workers.dev/api/auth/callback/remy-id",
-          "https://remy-workforce.gedw99.workers.dev/other",
+          "https://remy-workforce.example.workers.dev/api/auth/callback/remy-id",
+          "https://remy-workforce.example.workers.dev/other",
           "http://localhost:5173/api/auth/callback/remy-id",
         ],
       }),
-    ).toBe("remy-workforce.gedw99.workers.dev, localhost:5173");
+    ).toBe("remy-workforce.example.workers.dev, localhost:5173");
     expect(clientSummary({ ...web, redirectUris: [] })).toBe("");
   });
 

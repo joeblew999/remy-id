@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
 import { capabilityAccess } from "../src/lib/capability-access";
+import { DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
 import { accessHeaders, cliVault, readLine, remyIdOrigin, say, stop } from "./_lib";
@@ -107,7 +108,7 @@ function sessionCookie(): string | null {
 function printHelp() {
   say("Remy ID admin CLI — same capabilities, labels and data as the Web admin and MCP.");
   say(
-    `Target: ${origin}  (bun run admin -- … --target staging for staging; --url for a local dev server)\n`,
+    `Target: ${origin}  (bun run admin -- … --target <name> for another environment: ${DEPLOY_TARGET_NAMES.join(", ")}; --url for a local dev server)\n`,
   );
   say("Session:");
   say(`  ${LOGIN_COMMAND}`);

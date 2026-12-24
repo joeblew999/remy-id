@@ -1,13 +1,17 @@
-// Targets beside production (AGENTS.md "Staging: deploy there first"; src/lib/deploy-targets.ts):
-// every fact about a target follows from its name by one convention, production's derived names
-// are today's live ones, each target's void.config.ts names its own Worker, custom domain, D1, KV,
-// rate-limit namespaces, Analytics Engine dataset and email sender with the ids its names resolve
-// to, and the target runner (cli/target.ts) is the one way to pick a target: every script that
-// reaches one goes through it, no staging-only script comes back, and no CLI hard-codes a target.
-import { readFileSync, readdirSync } from "node:fs";
+// The instance's targets (AGENTS.md "Staging: deploy there first"; src/lib/deploy-targets.ts):
+// every fact about a target follows from the instance (remy-id.instance.json) and its name by one
+// convention, each target's void.config.ts names its own Worker, custom domain, D1, KV, rate-limit
+// namespaces, Analytics Engine dataset, email sender and Worker var with the ids its names resolve
+// to (the instance's state), the Worker answers for its own target and never another instance's,
+// and the target runner (cli/target.ts) is the one way to pick a target: every script that reaches
+// one goes through it, no staging-only script comes back, and no CLI hard-codes a target or picks
+// one by name. Expectations come from the instance and the fixtures in tests/_instance.ts; only
+// tests/instance.test.ts pins our own instance's names.
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { renderCloudflareIds } from "../cli/cloudflare-ids";
+import { CLOUDFLARE_IDS_FILE, readInstanceState } from "../cli/cloudflare-ids";
 import {
   fnoxManagedNames,
   fnoxProjectNames,
@@ -17,24 +21,59 @@ import {
   runnerEnv,
 } from "../cli/target-args";
 import { AUTH_LIMITERS } from "../src/lib/auth-rate-limits";
-import { CLOUDFLARE_IDS } from "../src/lib/cloudflare-ids";
 import {
+  DEFAULT_TARGET,
   DEPLOY_TARGETS,
   DEPLOY_TARGET_NAMES,
   REMY_ID_QUEUES,
+  WORKER_TARGET_VAR,
   deployTarget,
   deployTargetForUrl,
   deriveTarget,
   targetCommand,
+  targetOrigins,
 } from "../src/lib/deploy-targets";
+import { INSTANCE } from "../src/lib/instance";
+import { parseInstanceState, renderInstanceState } from "../src/lib/instance-state";
 import { remyIdSite } from "../src/lib/setup-spec";
+import {
+  ACME_PRODUCTION,
+  ACME_STAGING,
+  ACME_TARGETS,
+  ODD_LIVE,
+  ODD_PRODUCTION,
+  ODD_TARGETS,
+} from "./_instance";
+
+const ROOT = join(import.meta.dirname, "..");
 
 function read(path: string): string {
   return readFileSync(new URL(path, import.meta.url), "utf8");
 }
 
-const PRODUCTION = DEPLOY_TARGETS.production;
-const STAGING = DEPLOY_TARGETS.staging;
+/** Every .ts/.tsx file under `dir` (repo-relative), Paraglide's compiled output left out. */
+function codeFiles(dir: string): Array<string> {
+  return readdirSync(join(ROOT, dir)).flatMap((name) => {
+    const path = `${dir}/${name}`;
+    if (statSync(join(ROOT, path)).isDirectory()) {
+      return path === "src/paraglide" ? [] : codeFiles(path);
+    }
+    return /\.tsx?$/.test(name) ? [path] : [];
+  });
+}
+
+/** A file's code without its comment lines. */
+function codeOf(file: string): string {
+  return readFileSync(join(ROOT, file), "utf8")
+    .split("\n")
+    .filter((line) => !/^\s*(\/\/|\*|\/\*\*)/.test(line))
+    .join("\n");
+}
+
+/** Every target but the default one (ours: staging). */
+const OTHERS = Object.values(DEPLOY_TARGETS).filter((target) => !target.isDefault);
+/** The ids the Setup CLI recorded for this instance (src/lib/instance-state.ts). */
+const STATE = readInstanceState();
 /** The `cloudflare` keys that belong to one Worker: each target sets every one of them. */
 const PER_WORKER_KEYS = [
   "name",
@@ -88,6 +127,15 @@ function tomlSections(text: string): Map<string, Map<string, string>> {
   return sections;
 }
 
+/** The fixture instances' Worker resolution (deployTargetForUrl over their targets). */
+function acmeTargetFor(url: string | undefined, configured?: string) {
+  return deployTargetForUrl(url, configured, ACME_TARGETS);
+}
+
+function oddTargetFor(url: string | undefined, configured?: string) {
+  return deployTargetForUrl(url, configured, ODD_TARGETS);
+}
+
 const PackageSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 
 function packageScripts(): Map<string, string> {
@@ -96,54 +144,23 @@ function packageScripts(): Map<string, string> {
 }
 
 describe("the naming convention", () => {
-  it("derives production's every name exactly as it is live today (a mismatch re-creates resources)", () => {
-    expect(PRODUCTION).toEqual({
-      name: "production",
-      worker: "remy-id",
-      host: "remy-id.ubuntusoftware.net",
-      database: { name: "remy-id-db" },
-      kvTitle: "remy-id-kv",
-      queues: ["remy-id-notices", "remy-id-provider-revocations", "remy-id-sign-in-codes"],
-      rateLimitNamespaceOffset: 0,
-      datasetSuffix: "",
-      sender: "remy-id <remy-id@remy-id.ubuntusoftware.net>",
-      vaultFolder: "Projects/remy-id",
-      fnoxProfile: "default",
-      secrets: { project: "remy-id", environment: "production" },
-    });
-  });
-
-  it("derives staging's names as they are live today", () => {
-    expect(STAGING).toEqual({
-      name: "staging",
-      worker: "remy-id-staging",
-      host: "remy-id-staging.ubuntusoftware.net",
-      database: { name: "remy-id-staging-db" },
-      kvTitle: "remy-id-staging-kv",
-      queues: [
-        "remy-id-staging-notices",
-        "remy-id-staging-provider-revocations",
-        "remy-id-staging-sign-in-codes",
-      ],
-      rateLimitNamespaceOffset: 1000,
-      datasetSuffix: "_staging",
-      sender: "remy-id <remy-id@remy-id-staging.ubuntusoftware.net>",
-      vaultFolder: "Projects/remy-id-staging",
-      fnoxProfile: "staging",
-      secrets: { project: "remy-id", environment: "staging" },
-    });
-  });
-
-  it("writes no target's fact by hand: every target is deriveTarget(its name)", () => {
-    for (const name of DEPLOY_TARGET_NAMES) {
-      expect(DEPLOY_TARGETS[name], name).toEqual(deriveTarget(name));
+  it("derives every target from the instance and its name, the first one the default", () => {
+    expect(DEPLOY_TARGET_NAMES).toEqual(INSTANCE.environments.map((e) => e.name));
+    expect(Object.keys(DEPLOY_TARGETS)).toEqual(DEPLOY_TARGET_NAMES);
+    for (const [index, name] of DEPLOY_TARGET_NAMES.entries()) {
+      const target = DEPLOY_TARGETS[name];
+      expect(target, name).toEqual(deriveTarget(name));
+      expect(target?.isDefault, name).toBe(index === 0);
+      expect(target?.protected, name).toBe(INSTANCE.environments[index]?.protected);
     }
-    const source = read("../src/lib/deploy-targets.ts");
-    const block = /export const DEPLOY_TARGETS[^=]*= \{\n([\s\S]*?)\n\};/.exec(source)?.[1] ?? "";
-    expect(block.split("\n")).toEqual(
-      DEPLOY_TARGET_NAMES.map((name) => `  ${name}: deriveTarget("${name}"),`),
-    );
-    // No D1 or KV id in it either: those are looked up by name (src/lib/cloudflare-ids.ts).
+    expect(DEFAULT_TARGET).toBe(DEPLOY_TARGETS[DEPLOY_TARGET_NAMES[0] ?? ""]);
+    expect(() => deriveTarget("no-such-environment")).toThrow(/not an environment/);
+  });
+
+  it("names no environment, domain or id itself: those are the instance's", () => {
+    const source = codeOf("src/lib/deploy-targets.ts");
+    expect(source).not.toMatch(/"staging"|=== "production"|ubuntusoftware|gedw99/);
+    // No D1 or KV id either: those are looked up by name (src/lib/instance-state.ts).
     expect(source).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-|[0-9a-f]{32}/);
   });
 
@@ -155,7 +172,7 @@ describe("the naming convention", () => {
     expect([...REMY_ID_QUEUES].sort()).toEqual(files);
   });
 
-  it("matches what void.lock.json recorded for production", () => {
+  it("matches what void.lock.json recorded for the default target", () => {
     const LockSchema = z.object({
       resolved: z.object({
         name: z.string(),
@@ -167,116 +184,160 @@ describe("the naming convention", () => {
       }),
     });
     const lock = LockSchema.parse(JSON.parse(read("../void.lock.json"))).resolved;
-    // Committed in its production state (AGENTS.md); a staging run in this checkout skips it.
-    if (lock.name !== PRODUCTION.worker) {
+    // Committed in the default target's state (AGENTS.md); a staging run in this checkout skips it.
+    if (lock.name !== DEFAULT_TARGET.worker) {
       return;
     }
-    expect(lock.routes.map((route) => route.pattern)).toEqual([PRODUCTION.host]);
-    expect(lock.d1_databases[0]?.database_name).toBe(PRODUCTION.database.name);
-    expect(lock.d1_databases[0]?.database_id).toBe(CLOUDFLARE_IDS.production?.database);
-    expect(lock.kv_namespaces[0]?.id).toBe(CLOUDFLARE_IDS.production?.kv);
-    expect(lock.analytics_engine_datasets[0]?.dataset).toBe("remy_id_auth");
-    expect(lock.vars.__VOID_EMAIL_FROM).toBe(PRODUCTION.sender);
+    const ids = STATE.cloudflareIds[DEFAULT_TARGET.name];
+    expect(lock.routes.map((route) => route.pattern)).toEqual([DEFAULT_TARGET.host]);
+    expect(lock.d1_databases[0]?.database_name).toBe(DEFAULT_TARGET.database.name);
+    expect(lock.d1_databases[0]?.database_id).toBe(ids?.database);
+    expect(lock.kv_namespaces[0]?.id).toBe(ids?.kv);
+    expect(lock.analytics_engine_datasets[0]?.dataset).toBe(DEFAULT_TARGET.dataset);
+    expect(lock.vars.__VOID_EMAIL_FROM).toBe(DEFAULT_TARGET.sender);
   });
 
-  it("keeps src/lib/cloudflare-ids.ts in the one form cli/cloudflare-ids.ts writes", () => {
-    expect(read("../src/lib/cloudflare-ids.ts")).toBe(renderCloudflareIds(CLOUDFLARE_IDS));
-    expect(CLOUDFLARE_IDS.production).toEqual({
-      database: "856ec34a-9158-4257-95f7-02fa29c0f4ec",
-      kv: "a44d1eece0254be699723283723b8245",
-    });
+  it("keeps the instance's state in the one form cli/cloudflare-ids.ts writes, outside src/", () => {
+    expect(CLOUDFLARE_IDS_FILE).toBe(`instance-state/${DEFAULT_TARGET.host}.json`);
+    expect(existsSync(join(ROOT, "src/lib/cloudflare-ids.ts"))).toBe(false);
+    const path = join(ROOT, CLOUDFLARE_IDS_FILE);
+    if (!existsSync(path)) {
+      // A new instance: no deploy has recorded anything yet.
+      expect(STATE.cloudflareIds).toEqual({});
+      return;
+    }
+    const text = readFileSync(path, "utf8");
+    expect(text).toBe(renderInstanceState(parseInstanceState(text)));
+    for (const name of Object.keys(STATE.cloudflareIds)) {
+      expect(DEPLOY_TARGET_NAMES, name).toContain(name);
+    }
   });
 
   it("gives each target's site (issuer, MCP, vault, provider names) its own address", () => {
-    const site = remyIdSite(STAGING);
-    expect(site.origin).toBe("https://remy-id-staging.ubuntusoftware.net");
-    expect(site.issuer).toBe("https://remy-id-staging.ubuntusoftware.net/api/auth");
-    expect(site.mcpUrl).toBe("https://remy-id-staging.ubuntusoftware.net/api/mcp");
-    expect(site.vaultFolder).toBe(STAGING.vaultFolder);
-    expect(site.clientName).toBe("remy-id-staging");
-    expect(site.mcpClaudeCodeCommand).toContain("fnox -P staging exec");
-    expect(remyIdSite(PRODUCTION).mcpUrl).toBe("https://remy-id.ubuntusoftware.net/api/mcp");
+    for (const target of [...Object.values(DEPLOY_TARGETS), ...Object.values(ACME_TARGETS)]) {
+      const site = remyIdSite(target);
+      expect(site.origin).toBe(`https://${target.host}`);
+      expect(site.origins).toEqual(targetOrigins(target));
+      expect(site.issuer).toBe(`https://${target.host}/api/auth`);
+      expect(site.mcpUrl).toBe(`https://${target.host}/api/mcp`);
+      expect(site.vaultFolder).toBe(target.vaultFolder);
+      expect(site.clientName).toBe(target.worker);
+      expect(site.mcpClaudeCodeCommand).toContain(`fnox -P ${target.fnoxProfile} exec`);
+    }
+    expect(remyIdSite(ACME_STAGING).origins).toEqual([
+      "https://acme-id-staging.id.example.com",
+      "https://acme-id-staging.acme.workers.dev",
+    ]);
+    // Without a workers.dev subdomain in the instance, only the custom domain.
+    expect(remyIdSite(ODD_PRODUCTION).origins).toEqual(["https://odd-production.odd.test"]);
   });
 
-  it("knows a deployed Worker's target from the request's host", () => {
-    expect(deployTargetForUrl("https://remy-id-staging.ubuntusoftware.net/api/mcp")).toBe(STAGING);
-    expect(deployTargetForUrl("https://remy-id-staging.gedw99.workers.dev/")).toBe(STAGING);
-    expect(deployTargetForUrl("https://ab12cd34-remy-id-staging.gedw99.workers.dev/")).toBe(
-      STAGING,
-    );
-    expect(deployTargetForUrl("https://remy-id.ubuntusoftware.net/")).toBe(PRODUCTION);
-    expect(deployTargetForUrl("http://localhost:5173/")).toBe(PRODUCTION);
-    expect(deployTargetForUrl(undefined)).toBe(PRODUCTION);
+  it("knows a deployed Worker's target from the request's host, else its own, never another instance's", () => {
+    for (const target of Object.values(DEPLOY_TARGETS)) {
+      expect(deployTargetForUrl(`https://${target.host}/api/mcp`, undefined)).toBe(target);
+    }
+    const at = acmeTargetFor;
+    expect(at("https://acme-id-staging.id.example.com/api/mcp")).toBe(ACME_STAGING);
+    expect(at("https://acme-id-staging.acme.workers.dev/")).toBe(ACME_STAGING);
+    expect(at("https://ab12cd34-acme-id-staging.acme.workers.dev/")).toBe(ACME_STAGING);
+    expect(at("https://acme-id.id.example.com/", "staging")).toBe(ACME_PRODUCTION);
+    // Any other host: the target the Worker was deployed as (its WORKER_TARGET_VAR), else the
+    // default one, always one of this instance's.
+    expect(at("http://localhost:5173/")).toBe(ACME_PRODUCTION);
+    expect(at("http://localhost:5173/", "staging")).toBe(ACME_STAGING);
+    expect(at(undefined, "staging")).toBe(ACME_STAGING);
+    expect(at(undefined, "no-such-target")).toBe(ACME_PRODUCTION);
+    for (const ours of Object.values(DEPLOY_TARGETS)) {
+      expect(Object.values(ACME_TARGETS)).toContain(at(`https://${ours.host}/`, ours.name));
+    }
+    // An instance that doesn't name its workers.dev subdomain: the var says which target it is.
+    const odd = oddTargetFor;
+    expect(odd("https://odd-production.odd.test/")).toBe(ODD_PRODUCTION);
+    expect(odd("https://odd-production.someone.workers.dev/", "production")).toBe(ODD_PRODUCTION);
+    expect(odd("https://odd-production.someone.workers.dev/")).toBe(ODD_LIVE);
   });
 });
 
 describe("void.config.ts per target", () => {
-  it("is today's production Worker when REMY_ID_TARGET is unset or production", async () => {
-    for (const target of [undefined, "production"]) {
+  it("is the default target's Worker when REMY_ID_TARGET is unset or names it", async () => {
+    const ids = STATE.cloudflareIds[DEFAULT_TARGET.name] ?? {};
+    for (const target of [undefined, DEFAULT_TARGET.name]) {
       const config = await configFor(target);
       const cf = config.cloudflare;
-      expect(cf.name).toBe("remy-id");
-      expect(cf.routes).toEqual([{ pattern: "remy-id.ubuntusoftware.net", custom_domain: true }]);
+      expect(cf.name).toBe(DEFAULT_TARGET.worker);
+      expect(cf.routes).toEqual([{ pattern: DEFAULT_TARGET.host, custom_domain: true }]);
       expect(cf.d1_databases).toEqual([
         {
           binding: "DB",
-          database_name: "remy-id-db",
-          database_id: "856ec34a-9158-4257-95f7-02fa29c0f4ec",
+          database_name: DEFAULT_TARGET.database.name,
+          ...(ids.database ? { database_id: ids.database } : null),
           migrations_dir: "./src/db/migrations",
         },
       ]);
-      expect(cf.kv_namespaces).toEqual([{ binding: "KV", id: "a44d1eece0254be699723283723b8245" }]);
+      expect(cf.kv_namespaces).toEqual([{ binding: "KV", ...(ids.kv ? { id: ids.kv } : null) }]);
       expect(cf.ratelimits).toEqual(Object.values(AUTH_LIMITERS));
       expect(cf.analytics_engine_datasets).toEqual([
-        { binding: "AUTH_EVENTS", dataset: "remy_id_auth" },
+        { binding: "AUTH_EVENTS", dataset: DEFAULT_TARGET.dataset },
       ]);
-      expect(config.email.from).toBe("remy-id <remy-id@remy-id.ubuntusoftware.net>");
+      expect(config.email.from).toBe(DEFAULT_TARGET.sender);
     }
   });
 
-  it("is a Worker of staging's own when REMY_ID_TARGET is staging", async () => {
-    const prod = (await configFor("production")).cloudflare;
-    const cf = (await configFor("staging")).cloudflare;
-    expect(cf.name).toBe(STAGING.worker);
-    expect(cf.routes.map((route) => route.pattern)).toEqual([STAGING.host]);
-    expect(cf.d1_databases.map((db) => db.database_name)).toEqual([STAGING.database.name]);
-    // Staging's own ids (or none, so `void deploy` adopts staging's names), never production's.
-    expect(cf.d1_databases.map((db) => db.database_id)).toEqual([CLOUDFLARE_IDS.staging?.database]);
-    expect(cf.d1_databases.map((db) => db.database_id)).not.toContain(
-      CLOUDFLARE_IDS.production?.database,
-    );
-    expect(cf.kv_namespaces.map((kv) => kv.id)).not.toContain(CLOUDFLARE_IDS.production?.kv);
-    // The same limiters, counting in namespaces of their own.
-    expect(cf.ratelimits.map((limit) => limit.name)).toEqual(
-      prod.ratelimits.map((limit) => limit.name),
-    );
-    const prodIds = new Set(prod.ratelimits.map((limit) => limit.namespace_id));
-    expect(cf.ratelimits.filter((limit) => prodIds.has(limit.namespace_id))).toEqual([]);
-    // The same dataset bindings, written to datasets of their own.
-    expect(cf.analytics_engine_datasets.map((ds) => ds.binding)).toEqual(
-      prod.analytics_engine_datasets.map((ds) => ds.binding),
-    );
-    const prodDatasets = new Set(prod.analytics_engine_datasets.map((ds) => ds.dataset));
-    expect(cf.analytics_engine_datasets.filter((ds) => prodDatasets.has(ds.dataset))).toEqual([]);
+  it("is a Worker of each other target's own", async () => {
+    const prod = (await configFor(DEFAULT_TARGET.name)).cloudflare;
+    const prodIds = STATE.cloudflareIds[DEFAULT_TARGET.name] ?? {};
+    for (const target of OTHERS) {
+      const cf = (await configFor(target.name)).cloudflare;
+      expect(cf.name).toBe(target.worker);
+      expect(cf.routes.map((route) => route.pattern)).toEqual([target.host]);
+      expect(cf.d1_databases.map((db) => db.database_name)).toEqual([target.database.name]);
+      // Its own ids (or none, so `void deploy` adopts its names), never the default target's.
+      expect(cf.d1_databases.map((db) => db.database_id)).toEqual([
+        STATE.cloudflareIds[target.name]?.database,
+      ]);
+      if (prodIds.database) {
+        expect(cf.d1_databases.map((db) => db.database_id)).not.toContain(prodIds.database);
+      }
+      if (prodIds.kv) {
+        expect(cf.kv_namespaces.map((kv) => kv.id)).not.toContain(prodIds.kv);
+      }
+      // The same limiters, counting in namespaces of their own.
+      expect(cf.ratelimits.map((limit) => limit.name)).toEqual(
+        prod.ratelimits.map((limit) => limit.name),
+      );
+      const prodNamespaces = new Set(prod.ratelimits.map((limit) => limit.namespace_id));
+      expect(cf.ratelimits.filter((limit) => prodNamespaces.has(limit.namespace_id))).toEqual([]);
+      // The same dataset bindings, written to datasets of their own.
+      expect(cf.analytics_engine_datasets.map((ds) => ds.binding)).toEqual(
+        prod.analytics_engine_datasets.map((ds) => ds.binding),
+      );
+      const prodDatasets = new Set(prod.analytics_engine_datasets.map((ds) => ds.dataset));
+      expect(cf.analytics_engine_datasets.filter((ds) => prodDatasets.has(ds.dataset))).toEqual([]);
+    }
   });
 
-  it("sets every per-Worker key on both, so void.lock.json can't fill one in", async () => {
+  it("sets every per-Worker key on every target, so void.lock.json can't fill one in", async () => {
     for (const target of DEPLOY_TARGET_NAMES) {
       const keys = Object.keys((await configFor(target)).cloudflare);
       expect(keys, target).toEqual(expect.arrayContaining(PER_WORKER_KEYS));
     }
   });
 
-  it("sends each target's mail from its own sender", async () => {
+  it("sends each target's mail from its own sender, and tells its Worker which target it is", async () => {
     for (const target of DEPLOY_TARGET_NAMES) {
-      expect((await configFor(target)).email.from).toBe(DEPLOY_TARGETS[target].sender);
+      const config = await configFor(target);
+      expect(config.email.from).toBe(DEPLOY_TARGETS[target]?.sender);
+      expect(config.worker.vars).toEqual({ [WORKER_TARGET_VAR]: target });
     }
   });
 
   it("stops on an unknown target", () => {
-    expect(() => deployTarget("prod")).toThrow(/REMY_ID_TARGET/);
-    expect(deployTarget(undefined)).toBe(PRODUCTION);
-    expect(deployTarget("staging")).toBe(STAGING);
+    expect(() => deployTarget("no-such-target")).toThrow(/REMY_ID_TARGET/);
+    expect(deployTarget(undefined)).toBe(DEFAULT_TARGET);
+    expect(deployTarget("")).toBe(DEFAULT_TARGET);
+    for (const target of Object.values(DEPLOY_TARGETS)) {
+      expect(deployTarget(target.name)).toBe(target);
+    }
   });
 });
 
@@ -285,9 +346,11 @@ describe("fnox.toml", () => {
   const toml = tomlSections(text);
 
   it("has a profile per target that sets its name and reads its own vault folder", () => {
-    expect(toml.get("secrets")?.get("REMY_ID_TARGET")).toBe('{ default = "production" }');
-    expect(toml.get("providers.project")?.get("folder")).toBe(`"${PRODUCTION.vaultFolder}"`);
-    for (const target of Object.values(DEPLOY_TARGETS).filter((t) => t.name !== "production")) {
+    expect(toml.get("secrets")?.get("REMY_ID_TARGET")).toBe(
+      `{ default = "${DEFAULT_TARGET.name}" }`,
+    );
+    expect(toml.get("providers.project")?.get("folder")).toBe(`"${DEFAULT_TARGET.vaultFolder}"`);
+    for (const target of OTHERS) {
       const profile = `profiles.${target.fnoxProfile}`;
       expect(toml.get(`${profile}.secrets`)?.get("REMY_ID_TARGET"), target.name).toBe(
         `{ default = "${target.name}" }`,
@@ -317,26 +380,30 @@ describe("fnox.toml", () => {
 });
 
 describe("the target runner (cli/target.ts)", () => {
-  it("picks production unless --target names another, and refuses typos", () => {
+  it("picks the default target unless --target names another, and refuses typos", () => {
     expect(pickTarget(["--sync"])).toEqual({
-      target: PRODUCTION,
+      target: DEFAULT_TARGET,
       explicit: false,
       rest: ["--sync"],
     });
-    expect(pickTarget(["--sync", "--target", "staging"])).toEqual({
-      target: STAGING,
-      explicit: true,
-      rest: ["--sync"],
-    });
-    expect(pickTarget(["--target=staging", "x"])).toMatchObject({ target: STAGING, rest: ["x"] });
-    expect(pickTarget(["--target-dir", "../app"])).toMatchObject({ target: PRODUCTION });
-    expect(pickTarget(["--target", "stagin"])).toHaveProperty("error");
+    for (const target of OTHERS) {
+      expect(pickTarget(["--sync", "--target", target.name])).toEqual({
+        target,
+        explicit: true,
+        rest: ["--sync"],
+      });
+      expect(pickTarget([`--target=${target.name}`, "x"])).toMatchObject({ target, rest: ["x"] });
+      expect(pickTarget(["--target", target.name, "--target", DEFAULT_TARGET.name])).toHaveProperty(
+        "error",
+      );
+    }
+    expect(pickTarget(["--target-dir", "../app"])).toMatchObject({ target: DEFAULT_TARGET });
+    expect(pickTarget(["--target", "no-such-target"])).toHaveProperty("error");
     expect(pickTarget(["--target"])).toHaveProperty("error");
-    expect(pickTarget(["--target", "staging", "--target", "production"])).toHaveProperty("error");
   });
 
   it("runs under the target's profile, always named, and drops what the shell had", () => {
-    expect(runnerCommand(PRODUCTION, true, ["bun", "cli/setup.ts"])).toEqual([
+    expect(runnerCommand(DEFAULT_TARGET, true, ["bun", "cli/setup.ts"])).toEqual([
       "fnox",
       "-P",
       "default",
@@ -345,7 +412,7 @@ describe("the target runner (cli/target.ts)", () => {
       "bun",
       "cli/setup.ts",
     ]);
-    expect(runnerCommand(STAGING, true, ["void", "deploy"])).toEqual([
+    expect(runnerCommand(ACME_STAGING, true, ["void", "deploy"])).toEqual([
       "fnox",
       "-P",
       "staging",
@@ -354,7 +421,16 @@ describe("the target runner (cli/target.ts)", () => {
       "void",
       "deploy",
     ]);
-    expect(runnerCommand(STAGING, false, ["bun", "cli/check-live.ts"])).toEqual([
+    // The default environment's profile is "default", whatever it is called.
+    expect(runnerCommand(ODD_LIVE, true, ["void"])).toEqual([
+      "fnox",
+      "-P",
+      "default",
+      "exec",
+      "--",
+      "void",
+    ]);
+    expect(runnerCommand(ACME_STAGING, false, ["bun", "cli/check-live.ts"])).toEqual([
       "bun",
       "cli/check-live.ts",
     ]);
@@ -367,12 +443,12 @@ describe("the target runner (cli/target.ts)", () => {
         TEST_SIGN_IN: "on",
         BETTER_AUTH_SECRET: "x",
       },
-      PRODUCTION,
+      DEFAULT_TARGET,
       true,
       ["TEST_SIGN_IN", "BETTER_AUTH_SECRET"],
     );
     expect(env).toEqual({ PATH: "/bin" });
-    expect(runnerEnv({}, STAGING, false).REMY_ID_TARGET).toBe("staging");
+    expect(runnerEnv({}, ACME_STAGING, false).REMY_ID_TARGET).toBe("staging");
     expect(parseRunnerArgs(["--no-vault", "bun", "x.ts"])).toEqual({
       vault: false,
       fnox: false,
@@ -387,14 +463,21 @@ describe("the target runner (cli/target.ts)", () => {
     expect(parseRunnerArgs(["--no-vault", "--fnox", "bun"])).toHaveProperty("error");
   });
 
-  it("writes commands as a person types them for the target", () => {
-    expect(targetCommand("bun run setup google -- --wizard", PRODUCTION)).toBe(
+  it("writes commands as a person types them for the target (the default one needs no flag)", () => {
+    expect(targetCommand("bun run setup google -- --wizard", ACME_PRODUCTION)).toBe(
       "bun run setup google -- --wizard",
     );
-    expect(targetCommand("bun run setup google -- --wizard", STAGING)).toBe(
+    expect(targetCommand("bun run setup google -- --wizard", ACME_STAGING)).toBe(
       "bun run setup google -- --wizard --target staging",
     );
-    expect(targetCommand("bun run doctor", STAGING)).toBe("bun run doctor -- --target staging");
+    expect(targetCommand("bun run doctor", ACME_STAGING)).toBe(
+      "bun run doctor -- --target staging",
+    );
+    // By position, not by name: ODD's unprotected "production" is not its default.
+    expect(targetCommand("bun run doctor", ODD_LIVE)).toBe("bun run doctor");
+    expect(targetCommand("bun run doctor", ODD_PRODUCTION)).toBe(
+      "bun run doctor -- --target production",
+    );
   });
 });
 
@@ -415,9 +498,12 @@ describe("package.json", () => {
   ]);
 
   it("has no staging-only script: --target picks the target for every script", () => {
+    // Any of the instance's targets, named in a script, would make it that target's alone.
+    const named = new RegExp(`--target[ =](${DEPLOY_TARGET_NAMES.join("|")})\\b`);
     for (const [name, command] of scripts) {
       expect(name, command).not.toMatch(/staging/);
       expect(command, name).not.toMatch(/staging|REMY_ID_TARGET=|REMY_ID_URL=/);
+      expect(command, name).not.toMatch(named);
     }
   });
 
@@ -445,17 +531,27 @@ describe("package.json", () => {
   });
 
   it("leaves every target fact to src/lib/deploy-targets.ts: no CLI hard-codes a target", () => {
-    const cliDir = new URL("../cli/", import.meta.url);
-    for (const file of readdirSync(cliDir).filter((f) => f.endsWith(".ts"))) {
-      const code = readFileSync(new URL(file, cliDir), "utf8")
-        .split("\n")
-        .filter((line) => !/^\s*(\/\/|\*|\/\*\*)/.test(line))
-        .join("\n");
+    for (const file of codeFiles("cli")) {
+      const code = codeOf(file);
       expect(code, file).not.toMatch(/ubuntusoftware\.net|Projects\/remy-id|gedw99/);
       // The runner itself names the profile it runs under.
-      if (file !== "target-args.ts" && file !== "target.ts") {
+      if (file !== "cli/target-args.ts" && file !== "cli/target.ts") {
         expect(code, file).not.toMatch(/DEPLOY_TARGETS\.(production|staging)|fnox -P|fnox exec/);
       }
+    }
+  });
+});
+
+describe("protected, not production by name (remy-id.instance.json)", () => {
+  it("no code picks a target by its name: what a target may do is its `protected` and `isDefault`", () => {
+    for (const file of [...codeFiles("cli"), ...codeFiles("src")]) {
+      // Sigillo's shared project has one environment, called production (plans/secrets.md): a
+      // place in a store, not a target.
+      const code = codeOf(file)
+        .split("\n")
+        .filter((line) => !/SHARED_SECRETS: SecretsPlace = /.test(line))
+        .join("\n");
+      expect(code, file).not.toMatch(/["'`](production|staging)["'`]/);
     }
   });
 });

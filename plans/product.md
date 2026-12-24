@@ -1,8 +1,9 @@
 # Remy ID as a product other people can use
 
 Status: **building** — reviewed 2026-12-24 (install and operate, app developers, people and staff); the open
-client endpoints are closed and deployed; stage 4 built (the first release tag is the owner's); stages 1–3 in
-progress; waits on the owner for the three decisions below.
+client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
+docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built (left: Windows and Linux prompts, stage 3; the first tag is the owner's);
+waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
 Bun. A product works for someone who has never met us: they find it, install it, set it up, use it, update it and
@@ -50,26 +51,38 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 1. Public screens a stranger's people see (no decision needed)
 
-- [ ] The app's name from its registered `client_name` on `/sign-in` (as `/consent` does), not the hard-coded
+- [x] The app's name from its registered `client_name` on `/sign-in` (as `/consent` does), not the hard-coded
       `KNOWN_APPS` lists in `src/pages/sign-in.tsx` and `src/pages/consent.tsx`.
-- [ ] `_not-found` and `_error` pages in the layout, translated, with a way back; the staff-only 403 as a page, not
+- [x] `_not-found` and `_error` pages in the layout, translated, with a way back; the staff-only 403 as a page, not
       plain text naming `ADMIN_EMAILS`.
-- [ ] A title per page (`titleTemplate` and a translated `head()` title), not "remy-id" on every tab.
-- [ ] Readable sign-in errors: known codes mapped to sentences, a reference for the rest.
+- [x] A title per page (`titleTemplate` and a translated `head()` title), not "remy-id" on every tab.
+- [x] Readable sign-in errors: known codes mapped to sentences, a reference for the rest.
 
 ### 2. Settings, not our constants
 
-- [ ] One instance config (domain, zone, service slug, environments, `protected`, privacy URL, sender name) read by
-      `src/lib/deploy-targets.ts` and `void.config.ts`; ours becomes one instance's file. The workers.dev
-      subdomain read from Cloudflare (`GET /accounts/{a}/workers/subdomain`), not `gedw99`.
-- [ ] The Worker knows its own host from a deploy-time value; `deployTargetForUrl` never falls back to our
-      production (on a stranger's domain the MCP resource identifier says ours today).
-- [ ] Tests derive their expectations from a fixture instance, not ~50 lines pinning our hostnames.
-- [ ] Instance state out of `src/`: the D1/KV ids and `void.lock.json` per instance, so upstream updates never
-      conflict for a fork.
-- [ ] `protected: true` replaces the "production" name checks in `cli/environment.ts` and
-      `cli/environment-plan.ts`: any unprotected instance can be created and removed.
-- [ ] One `AUDIT_RETENTION_DAYS` (today 30 in `src/lib/retention.ts`, 90 in `src/lib/admin-catalog.ts`).
+- [x] One instance config, `remy-id.instance.json` (checked by `src/lib/instance.ts`: service slug, domain, zone,
+      environments with `protected`, optional workers.dev subdomain, secrets origin, privacy URL, sender name),
+      read by `src/lib/deploy-targets.ts` and `void.config.ts`; ours is one instance's file, and every derived name
+      came out byte for byte the same (`tests/instance.test.ts`). Without a workers.dev subdomain the instance has
+      only its custom domain, and the CLI asks Cloudflare (`GET /accounts/{a}/workers/subdomain`) where it needs one
+      (`register:client --redirect-path`; the deploy warns when the instance's differs from the account's).
+- [x] The Worker knows its own target: `void.config.ts` sets the Worker var `REMY_ID_TARGET`; `requestSite`
+      (`src/lib/worker-site.ts`) answers by the request's host among the instance's addresses, else as that target,
+      never ours (the MCP resource identifier, `/.well-known/oauth-protected-resource`, setup status, app checks).
+- [x] Tests derive their expectations from the instance or the fixture instances in `tests/_instance.ts` (another
+      domain in a parent zone; one whose default environment is "live" and whose "production" is unprotected); only
+      `tests/instance.test.ts` pins ours, and it fails if our domain or workers.dev subdomain appears in code.
+- [x] Instance state out of `src/`: the D1/KV ids in `instance-state/<service>.<domain>.json`, keyed per instance
+      so a fork's pulls never conflict. `void.lock.json` stays at the root: Void 1.20 reads it from there only, and
+      it carries the email binding and sender `void email setup` wrote, so a fork commits its own.
+- [x] `protected` replaces the "production" name checks in `cli/environment.ts`, `cli/environment-plan.ts`,
+      remove-all and the selftest: a protected environment is never removed and its storage never created over
+      data it had (only from nothing); an unprotected one is created and removed after typing its address. A test
+      fails on code that picks a target by the name "production" or "staging".
+- [x] One `AUDIT_RETENTION_DAYS` (30, the owner's 2026-12-24 decision) for the nightly job, the Web prune and the
+      contract's default.
+- [ ] The Worker's rate-limit namespace ids per instance: today every instance counts in 1001–1007 (+1000 per
+      environment), which collide when two instances share a Cloudflare account.
 
 ### 3. Secrets without our vault
 
@@ -106,6 +119,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       flag that answers it (`--yes`, `--email`, `--otp`, `--from-json`, …), and with no terminal a question stops
       the run at once. The Google and Apple console steps need a person (Google also takes `--from-json`).
 - [ ] Prompts and openers that work on Windows and Linux (`readLine` still uses `sh` and `stty`): stage 3.
+- [ ] The binary reads the operator's own `remy-id.instance.json` (in the checkout, or named by a flag) instead of
+      the one compiled into it: a release built from our checkout carries our instance (`src/lib/instance.ts`
+      imports the file), so today another instance needs a binary built from its own checkout.
 
 ### 5. Self-host from a release
 
@@ -121,13 +137,22 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 6. Docs for strangers
 
-- [ ] README rewritten for strangers (what it is, try it, self-host, add an app, licence); our operations notes move
+- [x] README rewritten for strangers (what it is, try it, self-host, add an app, licence); our operations notes move
       to `docs/operations.md`.
-- [ ] `/docs` pages through `@void/md` (already wired): quick start, add an app with any OIDC library (the issuer
+- [x] `/docs` pages through `@void/md` (already wired): quick start, add an app with any OIDC library (the issuer
       is `…/api/auth`, exactly; discovery, scopes, claims, lifetimes, PKCE, logout, `idp_hint` / `login_hint`,
-      errors, EdDSA), notices (all five events), staff guide, MCP, security model, FAQ.
-- [ ] `public/llms.txt` and a `skills/remy-id` agent skill (add sign-in to an app).
+      errors, EdDSA), notices (all five events), staff guide, MCP, security model, FAQ. Every fact checked against
+      the code and a local sign-in with openid-client, jose, go-oidc and Authlib; `tests/docs.test.ts` renders each
+      page and fails when discovery, the notice events or a lifetime drift from what the pages say.
+- [x] `public/llms.txt` and a `skills/remy-id` agent skill (add sign-in to an app).
 - [ ] `/docs/try`: a public PKCE client that runs the whole sign-in against the live site and shows the tokens.
+- [ ] The docs in Paraglide (27 languages): today `/docs` is English, with English page chrome (the locale middleware
+      skips it).
+- [ ] The docs' markdown served as text (`/docs/<page>.md`) and an `llms-full.txt`: Void serves no raw markdown, and
+      a route of our own would sit outside the contract (`tests/unity.test.ts`); look for a build-time way.
+- [ ] The README's "Try it" and `docs/operations.md` updated when self-host from a release (stage 5) lands, and
+      `run-your-own.md` when environment-variable secrets (stage 3) do. (The `remy-id` binary, stage 4: the README's
+      install note and `docs/operations.md`'s commands, done.)
 
 ### 7. App developers
 

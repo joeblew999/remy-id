@@ -3,7 +3,7 @@
 // `remyVerifyBearer` endpoint in src/lib/bearer-plugin.ts: signature or database row, expiry,
 // revocation, disabled client, ended session); these rules are Remy ID's:
 //   - issued to the MCP connector's client (remy-id-mcp), no other app's token;
-//   - for /api/mcp: its audience names its target's /api/mcp (siteForUrl), or it has none (an
+//   - for /api/mcp: its audience names its target's /api/mcp (requestSite), or it has none (an
 //     opaque token asked for without `resource`);
 //   - it acts with the Remy ID scopes it carries that remy-id-mcp is STILL registered for, so
 //     `bun run setup mcp -- --revoke <scope>` takes effect at once, even on tokens issued before;
@@ -66,7 +66,7 @@ export type McpBearerDecision =
 /**
  * Whether /api/mcp takes this token, as a `user-token` credential with its Remy ID scopes.
  * `registered`: the scopes remy-id-mcp is registered for right now. `resource`: the /api/mcp URL of
- * the target this Worker answers for (siteForUrl(request).mcpUrl, src/lib/setup-spec.ts).
+ * the target this Worker answers for (requestSite(request).mcpUrl, src/lib/worker-site.ts).
  */
 export function mcpBearerDecision(
   facts: BearerFacts,

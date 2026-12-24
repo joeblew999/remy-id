@@ -99,7 +99,7 @@ export function run(cmd: Array<string>, options?: { cwd?: string; input?: string
   };
 }
 
-/** The target this command runs on (REMY_ID_TARGET from the target runner; unset = production). */
+/** The target this command runs on (REMY_ID_TARGET from the target runner; unset = the default one). */
 export function cliTarget(): DeployTarget {
   try {
     return deployTarget(process.env.REMY_ID_TARGET);
@@ -122,8 +122,8 @@ export function targetCmd(command: string): string {
 }
 
 /**
- * The walk on this target, always naming it (a walk starts only on a named target, cli/setup.ts):
- * `bun run setup -- --target production`.
+ * The walk on this target, always naming it, the default one too (a walk starts only on a named
+ * target, cli/setup.ts): `bun run setup -- --target <name>`.
  */
 export function walkCmd(): string {
   return cliCommand(`bun run setup -- --target ${cliTarget().name}`);

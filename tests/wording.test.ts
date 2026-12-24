@@ -14,13 +14,24 @@ import { z } from "zod";
 
 const ROOT = join(import.meta.dirname, "..");
 
-/** The screens anyone sees: sign-in, consent, account, home, and the frame around them. */
+/** The screens anyone sees: sign-in, consent, account, home, the error pages, and the frame around them. */
 const PUBLIC_PAGES = [
   "src/pages/sign-in.tsx",
   "src/pages/consent.tsx",
   "src/pages/account.tsx",
   "src/pages/index.tsx",
   "src/pages/layout.tsx",
+  "src/pages/_not-found.tsx",
+  "src/pages/_error.tsx",
+  "src/components/ErrorScreen.tsx",
+];
+
+/** The error pages and what they render: Void's `error.message` is English, so they never show it. */
+const ERROR_SCREENS = [
+  "src/pages/_not-found.tsx",
+  "src/pages/_error.tsx",
+  "src/components/ErrorScreen.tsx",
+  "src/lib/error-page.ts",
 ];
 
 /** Names of Remy ID's own machinery: never in words a person signing in reads. */
@@ -206,6 +217,14 @@ describe("wording: public pages", () => {
         .filter((words) => INTERNAL_NAME.test(words.text))
         .map((words) => `${page}:${words.line} ${JSON.stringify(words.text)}`);
       expect(internal).toEqual([]);
+    });
+  }
+});
+
+describe("wording: error pages", () => {
+  for (const file of ERROR_SCREENS) {
+    it(`${file} shows no server message, only Paraglide's words by status`, () => {
+      expect(read(file)).not.toMatch(/\.message\b/);
     });
   }
 });

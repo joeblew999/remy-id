@@ -26,9 +26,9 @@
 //
 //   bun run setup:selftest -- --from-nothing --target staging [--yes] [--admin <emails>]
 //                           [--with <steps> | --without <steps>] [--delete-empty-worker]
-//       the whole environment (never production): remove-all, the nothing-left check, the walk from
-//       nothing, smoke. Pauses only where a person must act; the walk's flags answer its questions
-//       up front, and with no terminal an unanswered one stops the run at once.
+//       the whole environment (never a protected one): remove-all, the nothing-left check, the
+//       walk from nothing, smoke. Pauses only where a person must act; the walk's flags answer its
+//       questions up front, and with no terminal an unanswered one stops the run at once.
 //
 // Each script it runs is its own process (scriptCommand: `bun cli/<script>.ts`, or the remy-id
 // binary itself).
@@ -418,16 +418,16 @@ function runSetup(args: ReadonlyArray<string>, env: Record<string, string | unde
 }
 
 /**
- * `-- --from-nothing` (not production): remove-all, the nothing-left check, then the walk from
+ * `-- --from-nothing` (not a protected target): remove-all, the nothing-left check, then the walk from
  * nothing and smoke, each as its own `bun cli/setup.ts` run on this target. The walk starts with
  * none of the vault values remove-all removed (this process read them before). Pauses
  * only where a person must act.
  */
 async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<string>) {
   const target = cliSite().target;
-  if (target.name === "production") {
+  if (target.protected) {
     stop(
-      "--from-nothing removes the whole environment first: production is never removed by a script.",
+      `--from-nothing removes the whole environment first: ${target.name} is protected (remy-id.instance.json), so it is never removed by a script.`,
     );
   }
   if (process.env.REMY_ID_URL?.trim()) {
@@ -438,11 +438,11 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   say(`     2. the walk from nothing (${walkCmd()}), ending with smoke`);
   if (!flags.yes) {
     const answer = readLine(
-      `Type the environment's name (${target.name}) to remove and rebuild it: `,
+      `Type the environment's address (${target.host}) to remove and rebuild it: `,
       false,
       "--yes",
     );
-    if (answer !== target.name) {
+    if (answer.trim().toLowerCase() !== target.host) {
       stop("Cancelled: nothing removed.");
     }
   }
@@ -454,7 +454,7 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   for (const name of fnoxProjectNames(FNOX_TOML)) {
     delete fresh[name];
   }
-  // The target was named (production never gets here) and confirmed above: the walk starts on it.
+  // The target was named (a protected one never gets here) and confirmed above: the walk starts on it.
   fresh[TARGET_NAMED_ENV] = "1";
   if (runSetup(walkArgs, fresh) !== 0) {
     stop(`FAIL the walk from nothing stopped (see above): run it again with ${walkCmd()}.`);

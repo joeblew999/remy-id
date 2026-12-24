@@ -25,18 +25,20 @@ import {
 } from "../cli/target-args";
 import type { FnoxSecret } from "../cli/target-args";
 import { vaultKind, vaultWords } from "../cli/vault-words";
-import { DEPLOY_TARGETS, SHARED_SECRETS } from "../src/lib/deploy-targets";
+import { SHARED_SECRETS } from "../src/lib/deploy-targets";
 import { FAKE_SIGILLO_ORIGIN, fakeSigillo } from "./_fake-sigillo";
+import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
-const STAGING = DEPLOY_TARGETS.staging;
-const PRODUCTION = DEPLOY_TARGETS.production;
+// Another operator's instance (tests/_instance.ts): its Sigillo project is its service, acme-id.
+const STAGING = ACME_STAGING;
+const PRODUCTION = ACME_PRODUCTION;
 const FNOX_TOML = readFileSync(new URL("../fnox.toml", import.meta.url), "utf8");
 const SECRET = "s3cr3t-value-never-printed";
 
-/** A fake Sigillo laid out as plans/secrets.md says: remy-id (production, staging) and shared. */
+/** A fake Sigillo laid out as plans/secrets.md says: acme-id (production, staging) and shared. */
 function world() {
   const sigillo = fakeSigillo();
-  const remyId = sigillo.addProject("remy-id", ["production", "staging"]);
+  const remyId = sigillo.addProject("acme-id", ["production", "staging"]);
   const shared = sigillo.addProject("shared", ["production"]);
   const options = { origin: FAKE_SIGILLO_ORIGIN, fetch: sigillo.fetch };
   return {
@@ -75,7 +77,7 @@ describe("the Sigillo client (cli/sigillo.ts)", () => {
     // Staging's values stay in staging.
     expect(await w.production.download()).toEqual({});
     await w.staging.remove("ADMIN_EMAILS");
-    expect(w.sigillo.secrets("remy-id", "staging")).toEqual({ BETTER_AUTH_SECRET: SECRET });
+    expect(w.sigillo.secrets("acme-id", "staging")).toEqual({ BETTER_AUTH_SECRET: SECRET });
     // Each client checks its token once (staging's and production's), then uses the environment's id.
     expect(w.sigillo.requests.filter((r) => r === "GET /api/v0/projects")).toHaveLength(2);
     expect(w.sigillo.requests.at(-1)).toMatch(
@@ -87,18 +89,18 @@ describe("the Sigillo client (cli/sigillo.ts)", () => {
     const w = world();
     const swapped = sigilloClient(STAGING.secrets, w.tokens.shared, w.options);
     const message = await errorOf(swapped.download());
-    expect(message).toContain('belongs to Sigillo project "shared", not remy-id');
-    expect(message).toContain("security add-generic-password -U -s sigillo-token -a remy-id -w");
+    expect(message).toContain('belongs to Sigillo project "shared", not acme-id');
+    expect(message).toContain("security add-generic-password -U -s sigillo-token -a acme-id -w");
   });
 
   it("says when the environment is missing or the token may not use it", async () => {
     const sigillo = fakeSigillo();
-    const defaults = sigillo.addProject("remy-id", ["dev", "preview", "prod"]);
+    const defaults = sigillo.addProject("acme-id", ["dev", "preview", "prod"]);
     const options = { origin: FAKE_SIGILLO_ORIGIN, fetch: sigillo.fetch };
     expect(await errorOf(sigilloClient(STAGING.secrets, defaults, options).download())).toContain(
       "has no environment staging the token may use (it has: dev, preview, prod)",
     );
-    const limited = sigillo.addProject("remy-id", ["production", "staging"], ["production"]);
+    const limited = sigillo.addProject("acme-id", ["production", "staging"], ["production"]);
     expect(await errorOf(sigilloClient(STAGING.secrets, limited, options).download())).toContain(
       "(it has: production)",
     );
@@ -108,7 +110,7 @@ describe("the Sigillo client (cli/sigillo.ts)", () => {
     const w = world();
     const unknown = sigilloClient(STAGING.secrets, "sig_deleted", w.options);
     expect(await errorOf(unknown.download())).toContain(
-      "Sigillo refused the remy-id token in this Mac's keychain",
+      "Sigillo refused the acme-id token in this Mac's keychain",
     );
     const offline = sigilloClient(STAGING.secrets, w.tokens.remyId, {
       origin: FAKE_SIGILLO_ORIGIN,
@@ -120,13 +122,13 @@ describe("the Sigillo client (cli/sigillo.ts)", () => {
     await w.staging.download();
     w.sigillo.failNext = 500;
     const broken = await errorOf(w.staging.set({ A: SECRET }));
-    expect(broken).toBe("Sigillo remy-id/staging: HTTP 500: broken");
+    expect(broken).toBe("Sigillo acme-id/staging: HTTP 500: broken");
     expect(broken).not.toContain(SECRET);
   });
 
   it("reads tokens from the keychain (service sigillo-token, account = the project)", () => {
-    const keychain = memoryKeychain({ [`${TOKEN_SERVICE} remy-id`]: " sig_abc \n" });
-    expect(sigilloToken(keychain, "remy-id")).toBe("sig_abc");
+    const keychain = memoryKeychain({ [`${TOKEN_SERVICE} acme-id`]: " sig_abc \n" });
+    expect(sigilloToken(keychain, "acme-id")).toBe("sig_abc");
     expect(sigilloToken(keychain, "shared")).toBeNull();
   });
 });
@@ -137,16 +139,16 @@ describe("store, remove and restore (the Setup CLI on Sigillo)", () => {
     const keychain = memoryKeychain();
     await w.staging.set({ GOOGLE_CLIENT_SECRET: SECRET });
     expect(await removeSecret(w.staging, keychain, "GOOGLE_CLIENT_SECRET")).toBe("removed");
-    expect(w.sigillo.secrets("remy-id", "staging")).toEqual({});
+    expect(w.sigillo.secrets("acme-id", "staging")).toEqual({});
     const account = removedAccount(STAGING.secrets, "GOOGLE_CLIENT_SECRET");
-    expect(account).toBe("remy-id/staging/GOOGLE_CLIENT_SECRET");
+    expect(account).toBe("acme-id/staging/GOOGLE_CLIENT_SECRET");
     // Kept as base64, so `security -i` can take it whatever it holds.
     expect(keychain.read(REMOVED_SERVICE, account)).toBe(btoa(SECRET));
     // Sigillo keeps the old value in its log too, but no token route reads it back.
     expect(w.sigillo.events.map((e) => e.op)).toEqual(["set", "delete"]);
 
     expect(await restoreSecret(w.staging, keychain, "GOOGLE_CLIENT_SECRET")).toBe("restored");
-    expect(w.sigillo.secrets("remy-id", "staging")).toEqual({ GOOGLE_CLIENT_SECRET: SECRET });
+    expect(w.sigillo.secrets("acme-id", "staging")).toEqual({ GOOGLE_CLIENT_SECRET: SECRET });
     expect(keychain.items.size).toBe(0);
     expect(await restoreSecret(w.staging, keychain, "GOOGLE_CLIENT_SECRET")).toBe("none");
   });
@@ -166,7 +168,7 @@ describe("store, remove and restore (the Setup CLI on Sigillo)", () => {
     await removeSecret(w.staging, keychain, "MCP_CLIENT_SECRET");
     await w.staging.set({ MCP_CLIENT_SECRET: "new" });
     expect(await restoreSecret(w.staging, keychain, "MCP_CLIENT_SECRET")).toBe("conflict");
-    expect(w.sigillo.secrets("remy-id", "staging")).toEqual({ MCP_CLIENT_SECRET: "new" });
+    expect(w.sigillo.secrets("acme-id", "staging")).toEqual({ MCP_CLIENT_SECRET: "new" });
     expect(keychain.items.size).toBe(1);
     // Put back by hand to the same value: the kept copy goes.
     await w.staging.set({ MCP_CLIENT_SECRET: "old" });
@@ -180,15 +182,15 @@ describe("store, remove and restore (the Setup CLI on Sigillo)", () => {
     await w.production.set({ TURNSTILE_SECRET_KEY: "prod" });
     await w.staging.set({ TURNSTILE_SECRET_KEY: "stag" });
     await removeSecret(w.staging, keychain, "TURNSTILE_SECRET_KEY");
-    expect(w.sigillo.secrets("remy-id", "production")).toEqual({ TURNSTILE_SECRET_KEY: "prod" });
+    expect(w.sigillo.secrets("acme-id", "production")).toEqual({ TURNSTILE_SECRET_KEY: "prod" });
     expect([...keychain.items.keys()]).toEqual([
-      "sigillo-removed remy-id/staging/TURNSTILE_SECRET_KEY",
+      "sigillo-removed acme-id/staging/TURNSTILE_SECRET_KEY",
     ]);
   });
 });
 
 describe("the target runner's choice and merge (cli/target-args.ts)", () => {
-  const projects = { project: "remy-id", shared: "shared" };
+  const projects = { project: "acme-id", shared: "shared" };
 
   it("reads Sigillo only with both tokens, fnox otherwise, nothing with --no-vault", () => {
     const both = { project: true, shared: true };
@@ -205,7 +207,7 @@ describe("the target runner's choice and merge (cli/target-args.ts)", () => {
       projects,
     );
     expect(half.vault).toBe("fnox");
-    expect(half.note).toContain("has Sigillo's remy-id token but not its shared one");
+    expect(half.note).toContain("has Sigillo's acme-id token but not its shared one");
   });
 
   it("lists what each fnox profile hands a command, as fnox resolves it", () => {
@@ -287,7 +289,7 @@ describe("the move (cli/secrets-move-plan.ts)", () => {
     const first = run(w);
     const result = await first.done;
     expect(result.ok).toBe(true);
-    expect(w.sigillo.secrets("remy-id", "staging")).toEqual({
+    expect(w.sigillo.secrets("acme-id", "staging")).toEqual({
       ADMIN_EMAILS: "a@example.com",
       BETTER_AUTH_SECRET: SECRET,
     });
@@ -320,15 +322,15 @@ describe("the move (cli/secrets-move-plan.ts)", () => {
     const result = await kept.done;
     expect(result.ok).toBe(false);
     expect(result.comparison.differ).toEqual(["ADMIN_EMAILS"]);
-    expect(w.sigillo.secrets("remy-id", "staging").ADMIN_EMAILS).toBe("b@example.com");
+    expect(w.sigillo.secrets("acme-id", "staging").ADMIN_EMAILS).toBe("b@example.com");
     expect(kept.lines).toContain(
       "DIFF values differ: ADMIN_EMAILS (Sigillo's kept; --overwrite replaces them with NodeWarden's)",
     );
-    expect(kept.lines).toContain("--   also in Sigillo remy-id/staging, not in fnox.toml: EXTRA");
+    expect(kept.lines).toContain("--   also in Sigillo acme-id/staging, not in fnox.toml: EXTRA");
 
     const replaced = await run(w, { check: false, overwrite: true }).done;
     expect(replaced.ok).toBe(true);
-    expect(w.sigillo.secrets("remy-id", "staging").ADMIN_EMAILS).toBe("a@example.com");
+    expect(w.sigillo.secrets("acme-id", "staging").ADMIN_EMAILS).toBe("a@example.com");
   });
 
   it("only compares with --check, and reports what is only on one side", async () => {
@@ -358,12 +360,12 @@ describe("the vault's words (cli/vault-words.ts)", () => {
     expect(vaultKind({ REMY_ID_VAULT: "sigillo" })).toBe("sigillo");
     expect(vaultKind({})).toBe("nodewarden");
     const nodewarden = vaultWords("nodewarden", STAGING);
-    expect(nodewarden.place).toBe("NodeWarden (Projects/remy-id-staging)");
+    expect(nodewarden.place).toBe("NodeWarden (Projects/acme-id-staging)");
     expect(nodewarden.undo(["A", "B"])).toBe(
       "restore A and B from NodeWarden's Trash in the web vault",
     );
     const sigillo = vaultWords("sigillo", STAGING);
-    expect(sigillo.place).toBe("Sigillo (remy-id/staging)");
+    expect(sigillo.place).toBe("Sigillo (acme-id/staging)");
     expect(sigillo.removedTo).toBe("this Mac's keychain (sigillo-removed), until put back");
     expect(sigillo.undo(["A", "B"])).toBe(
       "put A and B back into Sigillo with `bun run secrets:restore -- A B --target staging`",

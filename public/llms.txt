@@ -1,0 +1,53 @@
+# Remy ID
+
+> Remy ID is a small, standard OpenID Connect / OAuth 2.1 identity provider. People sign in with a code sent to
+> their email, with Google or with Apple, on the web and in native apps. Apps get a verified identity (`sub`,
+> email address, name, language) and keep their own roles and permissions. Any OpenID Connect library that supports
+> EdDSA (Ed25519) works; no Remy ID SDK is needed.
+
+Links below are relative to the site that serves this file: each Remy ID serves its own copy. `<origin>` means that
+site's address, for example `https://id.example.com`.
+
+Facts an integration needs:
+
+- Issuer: `<origin>/api/auth`, exactly. A library given the bare `<origin>` fails its issuer check.
+- Discovery: `<origin>/api/auth/.well-known/openid-configuration` (also at `<origin>/.well-known/openid-configuration`).
+- Flow: authorization code with PKCE S256, required for every client. No implicit flow, no password grant.
+- Client authentication for web (confidential) clients: `client_secret_basic` (HTTP Basic). `client_secret_post` is
+  refused. Native clients are public: `client_id` only.
+- Scopes: `openid profile email offline_access`.
+- ID token: `iss`, `sub`, `aud`, `iat`, `exp` (10 hours), `auth_time`, `nonce`, `sid`, `at_hash`, `acr`, `locale`
+  (with `profile`), `staff`. No `email` or `name`: read them from userinfo.
+- Userinfo: `sub`, `email`, `email_verified`, `name`, `given_name`, `family_name`, `picture`, `locale`, `staff`.
+- Tokens: authorization code 10 minutes, single use; access token 1 hour (opaque); with
+  `resource=api://<app id>` the access token is a 15-minute JWT (`typ: at+jwt`); refresh token 30 days, rotated on
+  every use, reuse after 30 seconds ends the token family.
+- Signing: EdDSA (Ed25519) only; keys at `<origin>/api/auth/jwks`, rotated every 90 days.
+- Sign-out: revoke the refresh token at `<origin>/api/auth/oauth2/revoke`; optionally send the browser to
+  `<origin>/api/auth/oauth2/end-session` with `id_token_hint` and a registered `post_logout_redirect_uri`.
+- Hints on the authorization request: `login_hint`, `idp_hint` (`google`, `apple`, `email`), `prompt=login`,
+  `prompt=none`, `ui_locales`.
+- Registration: the Remy ID's staff register apps (no self-service, no dynamic client registration). Redirect URIs
+  match exactly: `https://` for web apps; a private-use scheme (`com.example.app:/oauth/callback`) or
+  `http://127.0.0.1/callback` for native apps.
+- Notices: Security Event Tokens (RFC 8417, `typ: secevent+jwt`) POSTed as `application/secevent+jwt` to the app's
+  events URL (RFC 8935); `aud` is the client ID; answer 202. Events: `account-disabled`, `account-enabled`,
+  `account-purged`, `identifier-changed` (under `https://schemas.openid.net/secevent/risc/event-type/`) and
+  `https://remy-id.ubuntusoftware.net/secevent/identity-merged` (with `into.sub`, the identity that stays).
+
+## Docs
+
+- [Overview](/docs): what Remy ID is, a five-minute start, common questions.
+- [Add sign-in to your app](/docs/add-sign-in): issuer, discovery, registration, redirect rules, scopes, claims,
+  token lifetimes, JWT access tokens for APIs, sign-out, hints, EdDSA and libraries, examples (openid-client, jose,
+  Authlib), errors.
+- [Native apps](/docs/native-apps): iPhone, Android and desktop apps, AppAuth-style libraries, the Tauri client
+  library, native Sign in with Apple through RFC 8693 token exchange.
+- [Notices to your app](/docs/notices): the five events, the token format, verification, answers, retries and a
+  receiver that handles every event.
+
+## Optional
+
+- [Run your own Remy ID](/docs/run-your-own): what self-hosting on Cloudflare needs today.
+- [Staff guide](/docs/staff-guide): the admin area, MCP for staff.
+- [Security model](/docs/security): sign-in codes, rate limits, tokens, signing keys, the audit log.

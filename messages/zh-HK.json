@@ -55,6 +55,7 @@
   "email_placeholder": "you@example.com",
   "err_internal_server_error": "我們這邊出現問題。請稍後再試。",
   "footer_tagline": "Remy 應用程式的登入與帳戶服務",
+  "home_developers": "開發人員專區",
   "home_go_to_account": "前往你的帳戶",
   "home_identity_only": "應用程式只會取得你已驗證的電郵地址、顯示名稱、語言和帳戶 ID。權限由各應用程式自行管理。",
   "home_intro": "使用 Google 帳戶或寄到你電郵的驗證碼登入。無需記住密碼。",

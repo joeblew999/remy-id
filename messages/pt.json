@@ -55,6 +55,7 @@
   "email_placeholder": "voce@exemplo.com",
   "err_internal_server_error": "Algo deu errado do nosso lado. Tente de novo daqui a pouco.",
   "footer_tagline": "Acesso e contas para os aplicativos Remy",
+  "home_developers": "Para desenvolvedores",
   "home_go_to_account": "Ir para sua conta",
   "home_identity_only": "Os aplicativos recebem apenas seu endereço de e-mail verificado, nome de exibição, idioma e ID da conta. Cada aplicativo gerencia as próprias permissões.",
   "home_intro": "Entre com sua conta Google ou com um código enviado para seu e-mail. Não há senha para lembrar.",

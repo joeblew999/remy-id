@@ -1,0 +1,34 @@
+/* The /docs pages: Void's markdown content styles (scoped to .void-md), in Remy ID's colours. */
+@import "@void/md/theme-content.css";
+
+.void-md {
+  --vmd-font-body:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --vmd-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --vmd-text: #09090b;
+  --vmd-text-muted: #71717a;
+  --vmd-border: #e4e4e7;
+  --vmd-bg-soft: #f4f4f5;
+  --vmd-line-height: 1.7;
+  font-size: 0.9375rem;
+}
+
+/* Wide tables scroll on their own instead of widening the page. */
+.void-md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* The site's base styles take list markers away; the docs need them back. */
+.void-md ul {
+  list-style-type: disc;
+}
+
+.void-md ol {
+  list-style-type: decimal;
+}
+
+.void-md .table-of-contents ul {
+  list-style-type: none;
+}

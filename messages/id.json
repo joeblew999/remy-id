@@ -55,6 +55,7 @@
   "email_placeholder": "anda@contoh.com",
   "err_internal_server_error": "Terjadi kesalahan di pihak kami. Silakan coba beberapa saat lagi.",
   "footer_tagline": "Layanan masuk dan akun untuk aplikasi Remy",
+  "home_developers": "Untuk pengembang",
   "home_go_to_account": "Buka akun Anda",
   "home_identity_only": "Aplikasi hanya menerima alamat email terverifikasi, nama tampilan, bahasa, dan ID akun Anda. Setiap aplikasi mengelola izinnya sendiri.",
   "home_intro": "Masuk dengan akun Google Anda atau dengan kode yang dikirim ke email Anda. Tidak ada kata sandi yang perlu diingat.",

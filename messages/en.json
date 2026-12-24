@@ -55,6 +55,7 @@
   "email_placeholder": "you@example.com",
   "err_internal_server_error": "Something went wrong on our side. Please try again in a moment.",
   "footer_tagline": "Sign-in and accounts for Remy apps",
+  "home_developers": "For developers",
   "home_go_to_account": "Go to your account",
   "home_identity_only": "Apps receive only your verified email address, display name, language and account ID. Each app manages its own permissions.",
   "home_intro": "Sign in with your Google account or a code sent to your email. There's no password to remember.",

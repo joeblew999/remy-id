@@ -55,6 +55,7 @@
   "email_placeholder": "tu@ejemplo.com",
   "err_internal_server_error": "Algo ha fallado por nuestra parte. Vuelve a intentarlo en unos momentos.",
   "footer_tagline": "Inicio de sesión y cuentas para las aplicaciones de Remy",
+  "home_developers": "Para desarrolladores",
   "home_go_to_account": "Ir a tu cuenta",
   "home_identity_only": "Las aplicaciones solo reciben tu dirección de correo verificada, tu nombre visible, tu idioma y el ID de tu cuenta. Cada aplicación gestiona sus propios permisos.",
   "home_intro": "Inicia sesión con tu cuenta de Google o con un código que te enviamos por correo. No tienes que recordar ninguna contraseña.",

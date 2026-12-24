@@ -55,6 +55,7 @@
   "email_placeholder": "you@example.com",
   "err_internal_server_error": "저희 쪽에서 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.",
   "footer_tagline": "Remy 앱을 위한 로그인과 계정",
+  "home_developers": "개발자용",
   "home_go_to_account": "내 계정으로 이동",
   "home_identity_only": "앱은 인증된 이메일 주소, 표시 이름, 언어, 계정 ID만 받습니다. 권한은 각 앱이 직접 관리합니다.",
   "home_intro": "Google 계정이나 이메일로 받은 코드로 로그인하세요. 기억해야 할 비밀번호가 없습니다.",

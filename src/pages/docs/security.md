@@ -1,0 +1,71 @@
+---
+title: Security model
+description: How Remy ID protects accounts and apps. Sign-in codes, rate limits, tokens, signing keys, the audit log and the admin area.
+order: 6
+nav: Security model
+---
+
+# Security model
+
+Remy ID holds as little as it can, and every change to it leaves a record. This page describes how it protects
+the people who sign in, the apps that rely on it, and its own admin area.
+
+[[toc]]
+
+## Signing in
+
+- **No passwords.** People sign in with a code sent to their email, with Google, or with Apple. There is no
+  password to steal or reuse.
+- **Sign-in codes** are 6 digits, work for 10 minutes and allow 3 tries. Remy ID stores only a hash of each code,
+  so reading the database never reveals a usable one.
+- **Turnstile** checks that a person, not a script, asks for each code on the sign-in page.
+- **Rate limits** count requests before they reach the sign-in logic: codes sent per email address and per IP
+  address, code checks per email address, token requests per app, userinfo calls per access token, and a loose
+  limit per IP address on everything else. A request over a limit gets 429.
+- **Linking providers** never joins two accounts by accident. A Google or Apple account that already belongs to
+  another Remy ID is refused, and only staff can merge the two.
+
+## Apps and tokens
+
+- **Only staff register apps.** There is no self-service or dynamic registration. Redirect URIs must match exactly:
+  `https://` for web apps, a private-use scheme or `http://127.0.0.1` for native apps.
+- **PKCE with S256** is required for every app. Each redirect carries `iss` (RFC 9207) so an app can't be tricked
+  into sending a code to the wrong provider.
+- **Client secrets and tokens are stored hashed.** A client secret is shown once, when it is created.
+- **Authorization codes** work once, for 10 minutes. Presenting a code again revokes the tokens it gave.
+- **Refresh tokens rotate.** Reusing an old one (after a 30-second grace for lost responses) ends every token from
+  that sign-in.
+- **Staff-only apps** give no code or token to anyone outside the staff list.
+- **A disabled account** gets no session, no code and no refreshed token, and the apps it used are told at once
+  through [notices](/docs/notices).
+
+## Signing keys
+
+- Tokens and notices are signed with **Ed25519** keys. The private halves are stored encrypted with the server's
+  secret.
+- A new key is published **48 hours** before it signs anything, so every app's cached keys already have it, and it
+  takes over every **90 days**. An old key stays published for **30 days** after it stops, so tokens it signed
+  still verify.
+- Staff can **retire** a key (it stops signing after a 25-hour grace period) or **revoke** a compromised key at
+  once.
+
+## The admin area
+
+- **Staff** are the email addresses on the staff list. The admin area and its actions check it on every request.
+- **Every action has one access rule.** The admin area, the command line and MCP call the same actions, so none
+  of them has a back door. MCP tokens carry only the scopes granted to the connector, and never the ones that
+  delete accounts or change keys.
+- **The audit log** records every change staff make. The record is written before the change runs; if it can't be
+  written, the change is refused. It also records sign-ins and failed sign-ins, and is kept for 30 days.
+- **Cloudflare Access** can stand in front of the admin area and the staff actions: staff prove their email address
+  with a one-time PIN before Remy ID's own sign-in, and the command line uses a service token.
+
+## What Remy ID keeps
+
+- About each person: their email address, display name, language, linked Google or Apple accounts, and their
+  sessions with the city and network each started from (so they can recognise their devices).
+- The audit log keeps, for each event, the email address involved and the request's IP address, country and
+  browser, for 30 days.
+- Log lines carry no email address, name, IP address or token.
+- Expired sessions, tokens and codes are deleted every day. Deleting an account removes the person's sessions,
+  linked accounts, tokens and consents, and tells the apps they used.

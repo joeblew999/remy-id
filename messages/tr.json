@@ -55,6 +55,7 @@
   "email_placeholder": "siz@ornek.com",
   "err_internal_server_error": "Bizim tarafımızda bir sorun oluştu. Lütfen biraz sonra yeniden deneyin.",
   "footer_tagline": "Remy uygulamaları için giriş ve hesaplar",
+  "home_developers": "Geliştiriciler için",
   "home_go_to_account": "Hesabınıza gidin",
   "home_identity_only": "Uygulamalar yalnızca doğrulanmış e-posta adresinizi, görünen adınızı, dilinizi ve hesap kimliğinizi alır. Her uygulama kendi izinlerini kendisi yönetir.",
   "home_intro": "Google hesabınızla ya da e-postanıza gönderilen bir kodla giriş yapın. Hatırlamanız gereken bir parola yok.",

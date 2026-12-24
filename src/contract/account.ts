@@ -5,7 +5,13 @@
 // (UNAUTHORIZED) and these are never MCP tools (account scopes never ride on a token).
 // tests/account-rpc.test.ts holds these rules. Implemented in src/app/routers/account.ts.
 // Sign-out stays on Better Auth's own endpoint (/api/auth).
-import { accountTable, oauthConsentTable, sessionTable, userTable } from "@auth-schema";
+import {
+  accountTable,
+  oauthClientTable,
+  oauthConsentTable,
+  sessionTable,
+  userTable,
+} from "@auth-schema";
 import { oc } from "@orpc/contract";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
@@ -17,19 +23,19 @@ import {
   DISPLAY_NAME_MAX,
 } from "../lib/sign-in-method-types";
 import { locales } from "../lib/locale";
-import { anonymous, requires } from "./access";
+import { anonymous, audits, requires } from "./access";
 import { AccountDeleteInputSchema, ProviderRevokeSchema, UserDeleteResultSchema } from "./identity";
 
 /** Contract paths under this key are self-service (tests/admin-alignment.test.ts skips them). */
 export const ACCOUNT_CONTRACT_KEY = "account";
 
-/** The caller's `user` row (from the table, plans/typed-data.md), in the order GET /api/me answers. */
+/** The caller's `user` row (from the table, plans/typed-data.md), in the order GET /api/me answered. */
 export const MeUserSchema = createSelectSchema(userTable, {
   /** As the session carries it, which may be without one. */
   name: z.string().nullable(),
 }).pick({ id: true, email: true, name: true, emailVerified: true });
 
-/** Who is calling, as the legacy GET /api/me has always answered. */
+/** Who is calling, as the legacy GET /api/me answered (removed 2026-12-24). */
 export const MeResponseSchema = z.object({
   /** A browser session (the signed CLI and MCP tokens are not "signed in": no session). */
   signedIn: z.boolean(),
@@ -44,11 +50,17 @@ export const AccountMeSchema = MeResponseSchema.extend({
   scopes: z.array(z.string()),
 });
 
-export const LauncherAppSchema = z.object({
-  clientId: z.string(),
-  name: z.string(),
-  launchUrl: z.string(),
-});
+/**
+ * An enabled web app on the launcher: its `oauthClient` row's id and name (from the table,
+ * plans/typed-data.md; the name falls back to the client id), plus where it opens. In the order
+ * GET /api/apps has always answered.
+ */
+export const LauncherAppSchema = createSelectSchema(oauthClientTable, { name: z.string() })
+  .pick({ clientId: true, name: true })
+  .extend({
+    /** The app's http(s) home, from its redirect URIs (src/lib/apps.ts). */
+    launchUrl: z.string(),
+  });
 
 /**
  * One of the caller's `oauthConsent` rows (from the table, plans/typed-data.md), scopes decoded and
@@ -149,7 +161,7 @@ export const accountContract = {
   profile: {
     /** Saves the caller's display name (trimmed, 1–100 characters), shared with apps they sign in to. */
     update: oc
-      .meta(requires("account:write"))
+      .meta(requires("account:write"), audits({ self: true }))
       .input(z.object({ name: z.string().trim().min(1).max(DISPLAY_NAME_MAX) }))
       .output(z.object({ ok: z.literal(true), name: z.string() })),
   },
@@ -158,10 +170,10 @@ export const accountContract = {
    * emails use it, and apps get it as the OIDC `locale` claim with the profile scope.
    */
   setLocale: oc
-    .meta(requires("account:write"))
+    .meta(requires("account:write"), audits({ self: true }))
     .input(z.object({ locale: z.enum(locales) }))
     .output(z.object({ ok: z.literal(true), locale: z.enum(locales) })),
-  /** Enabled Remy apps to launch; staff-only apps only for staff (same rule as /api/apps). */
+  /** Enabled Remy apps to launch; staff-only apps only for staff. */
   apps: oc
     .meta(requires("account:read"))
     .input(z.object({}))
@@ -173,7 +185,7 @@ export const accountContract = {
       .output(z.object({ grants: z.array(GrantSchema) })),
     /** Deletes the consent and that app's OAuth tokens for the caller (audited). */
     revoke: oc
-      .meta(requires("account:write"))
+      .meta(requires("account:write"), audits({ input: "clientId" }))
       .input(z.object({ clientId: z.string().min(1) }))
       .output(z.object({ ok: z.literal(true), clientId: z.string() })),
   },
@@ -184,12 +196,12 @@ export const accountContract = {
       .output(z.object({ sessions: z.array(AccountSessionSchema) })),
     /** Signs one of the caller's other devices out (not the current one: sign out for that). */
     revoke: oc
-      .meta(requires("account:write"))
+      .meta(requires("account:write"), audits({ input: "sessionId" }))
       .input(z.object({ sessionId: z.string().min(1) }))
       .output(z.object({ ok: z.literal(true), sessionId: z.string() })),
     /** Signs the caller out everywhere except this device. */
     revokeOthers: oc
-      .meta(requires("account:write"))
+      .meta(requires("account:write"), audits({ self: true }))
       .input(z.object({}))
       .output(z.object({ ok: z.literal(true), revoked: z.number() })),
   },
@@ -205,7 +217,7 @@ export const accountContract = {
      * that account is another Remy ID).
      */
     connect: oc
-      .meta(requires("account:write"))
+      .meta(requires("account:write"), audits({ input: "provider" }))
       .input(z.object({ provider: z.enum(CONNECTABLE_PROVIDERS) }))
       .output(z.object({ url: z.string() })),
     /**
@@ -213,7 +225,7 @@ export const accountContract = {
      * in. Apple is asked to revoke the link (retried for 24 hours when Apple fails).
      */
     disconnect: oc
-      .meta(requires("account:write"))
+      .meta(requires("account:write"), audits({ input: "methodId" }))
       .input(z.object({ methodId: z.string().min(1) }))
       .output(
         z.object({
@@ -232,7 +244,7 @@ export const accountContract = {
      * Remy ID's.
      */
     use: oc
-      .meta(requires("account:write"))
+      .meta(requires("account:write"), audits({ input: "methodId" }))
       .input(z.object({ methodId: z.string().min(1) }))
       .output(
         z.object({
@@ -250,7 +262,7 @@ export const accountContract = {
    * are told (plans/identity-lifecycle.md). The session goes with it.
    */
   delete: oc
-    .meta(requires("account:write"))
+    .meta(requires("account:write"), audits({ self: true }))
     .input(AccountDeleteInputSchema)
     .output(UserDeleteResultSchema),
 };

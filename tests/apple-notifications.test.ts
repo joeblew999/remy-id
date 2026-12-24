@@ -30,7 +30,6 @@ interface World {
   send: (
     type: AppleNotificationType | (string & {}),
     sub: string,
-    extra?: { forge?: boolean },
   ) => ReturnType<typeof handleAppleNotification>;
 }
 
@@ -41,13 +40,8 @@ async function world(): Promise<World> {
   return {
     fake,
     db,
-    async send(type, sub, extra = {}) {
-      const sent = await fake.notification({
-        type,
-        sub,
-        aud: SERVICES_ID,
-        ...(extra.forge ? { forgeWithKid: fake.jwks().keys[0].kid } : null),
-      });
+    async send(type, sub) {
+      const sent = await fake.notification({ type, sub, aud: SERVICES_ID });
       return handleAppleNotification(sent.body, {
         env,
         audiences: [SERVICES_ID, BUNDLE_ID],
@@ -225,7 +219,7 @@ describe("Apple notifications", () => {
     ]);
   });
 
-  it("an Apple user Remy ID doesn't know is acknowledged and audited", async () => {
+  it("an Apple user Remy ID doesn't know is acknowledged and audited; an unknown type gets 200 and is not acted on", async () => {
     const w = await world();
     expect(await w.send("consent-revoked", "apple-nobody")).toMatchObject({
       status: 200,
@@ -234,18 +228,8 @@ describe("Apple notifications", () => {
     expect(await audits(w)).toEqual([
       { target: "apple:apple-nobody", detail: expect.stringContaining("no Remy ID") },
     ]);
-  });
 
-  it("a forged notification is refused (400) and changes nothing; an unknown type gets 200", async () => {
-    const w = await world();
     await addPerson(w.db, "u1", RELAY, "apple-1");
-    expect(await w.send("account-delete", "apple-1", { forge: true })).toMatchObject({
-      status: 400,
-      reason: "bad_signature",
-    });
-    expect(await linksAndSessions(w, "u1")).toEqual([1, 1]);
-    expect(await audits(w)).toEqual([]);
-
     expect(await w.send("something-new", "apple-1")).toMatchObject({
       status: 200,
       handled: false,

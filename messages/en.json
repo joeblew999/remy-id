@@ -13,6 +13,8 @@
   "code_invalid": "Invalid or expired code. Check the latest email and try again.",
   "code_resend_failed": "Could not resend the code.",
   "code_resent": "A new 6-digit code has been sent.",
+  "code_send_bounced": "Email to this address can't be delivered. Check the address, or sign in another way.",
+  "code_send_delayed": "Sending your code is taking longer than usual. It should arrive within a few minutes.",
   "code_send_failed": "Could not send a sign-in code. Please try again.",
   "code_sent_to": "Code sent to {email}. It expires in 10 minutes.",
   "code_too_many_attempts": "Too many wrong tries for this code. Send a new code and try again.",

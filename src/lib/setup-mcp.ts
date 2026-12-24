@@ -4,7 +4,7 @@ import { oauthClientTable } from "@auth-schema";
 import { eq } from "void/db";
 import { tokenScopes } from "./access";
 import { safeParseStringArray } from "./admin";
-import type { RequestMeta } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
 import { mcpScopesSupported } from "./bearer";
 import { deleteClient } from "./clients";
 import { isClientStaffOnly } from "./policy";
@@ -64,12 +64,17 @@ export { MCP_CLIENT_DETAIL } from "./setup-spec";
  * Same deletion as `clients.delete` (src/lib/clients.ts `deleteClient`), without its safeguards:
  * setup owns this client, and `bun run setup mcp -- --remove` also clears its NodeWarden copy.
  */
-export async function deleteMcpClient(actorEmail: string, meta: RequestMeta): Promise<boolean> {
+export async function deleteMcpClient(
+  actorEmail: string,
+  meta: RequestMeta,
+  note?: AuditNote,
+): Promise<boolean> {
   const removed = await deleteClient(
     REMY_ID_MCP_CLIENT_ID,
     actorEmail,
     meta,
     "Removed the MCP connector client (setup remove)",
+    note,
   );
   return removed !== null;
 }

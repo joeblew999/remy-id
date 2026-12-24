@@ -1,7 +1,7 @@
 // Notices to apps about an identity (plans/identity-lifecycle.md): Security Event Tokens (RFC 8417)
 // with OpenID RISC event types, signed with Remy ID's own JWKS key (the one that signs id_tokens, so
 // apps verify them with the same /api/auth/jwks), pushed to each app's events URL (RFC 8935), and
-// retried with backoff for DELIVERY_RETRY_HOURS by src/crons/security-events.ts.
+// retried with backoff for DELIVERY_RETRY_HOURS through the `notices` Void queue (src/queues/notices.ts).
 //
 // Who is told: only the apps the person actually used (a consent, a token, or a code or refresh
 // token redeemed for them, recorded in user_client_link), never every registered app.
@@ -9,7 +9,14 @@
 // Lifecycle of one notice: prepareNotices signs one SET per app (no writes, so a signing failure
 // changes nothing), the caller applies the change (disable, enable, delete), queueNotices stores the
 // SETs as `pending` (closing older pending notices about the same person for the same app as
-// `superseded`), and deliverSecurityEvents sends them: right away in waitUntil, then from the cron.
+// `superseded`), and enqueueNotices hands each one to the `notices` queue as its own message (one
+// per app and notice). The consumer (deliverNoticeMessages) pushes it and, on failure, records the
+// attempt on the row and retries that message alone with RETRY_DELAYS_MS: one app that is down
+// delays only its own notices, never another app's. On the last attempt the row turns `failed` and
+// is audited: the D1 row is the record staff see (`audit notices`) and the dead-letter record,
+// since Void-managed queues have no dead-letter queue. The 5-minute cron (sweepNotices) re-sends a
+// pending row whose message was lost. Without a queue (createTestEnv, or the queue refusing a send)
+// deliverSecurityEvents sends right away in waitUntil and the cron retries, as before the queue.
 //
 // Queries run on Void's `db` (plans/typed-data.md); the tables are in @schema and its migrations.
 import {
@@ -22,14 +29,18 @@ import { clientEventReceiver, securityEventDelivery, userClientLink } from "@sch
 import type { GenericEndpointContext } from "better-auth";
 import { resolveSigningKey } from "better-auth/plugins";
 import type { JwtOptions } from "better-auth/plugins";
-import { and, asc, count, db, desc, eq, inArray, lt, lte, or, sql } from "void/db";
+import type { QueueBatch } from "void";
+import { and, asc, db, eq, inArray, lt, lte, or, sql } from "void/db";
 import type { AnyColumn, SQL } from "void/db";
+import { logger } from "void/log";
 import { AdminError } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
-import { logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { logAudit, recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
 import { toBase64Url } from "./clients";
+import { cappedCount, keyset, pageLimit } from "./keyset";
 import { primaryDb } from "./primary-db";
+import { SEND_BATCH_MAX, delaySecondsUntil, queueProducer } from "./queue-producer";
 import {
   DELIVERY_RETRY_HOURS,
   SECURITY_EVENT_LABEL,
@@ -61,8 +72,17 @@ export const DELIVERY_TIMEOUT_MS = 10_000;
 /** Delivered and superseded notices are kept this long, failed ones as long as the audit log. */
 export const DELIVERED_RETENTION_DAYS = 30;
 export const FAILED_RETENTION_DAYS = 90;
-/** Most notices one cron run (or one waitUntil) sends. */
+/** Most notices one cron run (or one waitUntil) sends without the queue. */
 export const DELIVERY_BATCH = 50;
+/**
+ * A queue message arriving this much before its row is due still claims it (the Worker's clock and
+ * the queue's are not the same clock); any earlier and it is a duplicate, acknowledged unsent.
+ */
+export const CLAIM_TOLERANCE_MS = 30_000;
+/** A pending notice this long past due has lost its queue message: the cron sends a new one. */
+export const SWEEP_GRACE_MS = 15 * 60_000;
+/** Most lost notices one cron run hands back to the queue. */
+export const SWEEP_BATCH = 500;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -79,7 +99,7 @@ export function inJsonList(expression: AnyColumn | SQL, values: ReadonlyArray<st
  * SQLite's implicit rowid of a notice (not a column of the schema): the insertion order that breaks
  * ties between notices queued in the same millisecond.
  */
-const deliveryRowid: SQL = sql`${securityEventDelivery}.rowid`;
+const deliveryRowid = sql<number>`${securityEventDelivery}.rowid`;
 
 // ---------------------------------------------------------------------------------------------
 // Events URL per app (clients.register / clients.update)
@@ -170,21 +190,27 @@ export async function saveClientEventsUri(
   input: { clientId: string; name: string; eventsUri: string | null },
   actorEmail: string | null,
   meta: RequestMeta,
+  note?: AuditNote,
 ): Promise<string | null> {
   const current = await getClientEventsUri(input.clientId);
   if (current === input.eventsUri) {
     return current;
   }
   await setClientEventsUri(input.clientId, input.eventsUri);
-  await logAudit({
-    action: AUDIT_ACTIONS.clientUpdated,
-    actorEmail,
-    target: input.clientId,
-    detail: input.eventsUri
-      ? `${input.name}: events URL set to ${input.eventsUri}`
-      : `${input.name}: events URL removed`,
-    meta,
-  });
+  // An aside on the door's row: it names the event only when nothing else changed.
+  await recordAudit(
+    note,
+    {
+      action: AUDIT_ACTIONS.clientUpdated,
+      actorEmail,
+      target: input.clientId,
+      detail: input.eventsUri
+        ? `${input.name}: events URL set to ${input.eventsUri}`
+        : `${input.name}: events URL removed`,
+      meta,
+    },
+    { names: false },
+  );
   return input.eventsUri;
 }
 
@@ -201,7 +227,11 @@ export async function deleteClientEventRows(clientId: string): Promise<void> {
 // Which apps know a person
 // ---------------------------------------------------------------------------------------------
 
-/** Remembers that `clientId` learned who `userId` is (called from the /oauth2/token gate). */
+/**
+ * Remembers that `clientId` learned who `userId` is (called from the /oauth2/token gate and the
+ * token exchange). Only the first time writes: what matters is that the row exists (appsThatKnow),
+ * and refreshing lastSeenAt on every token refresh was a primary write per refresh at 1M people.
+ */
 export async function recordClientUse(
   userId: string,
   clientId: string,
@@ -210,10 +240,7 @@ export async function recordClientUse(
   await db
     .insert(userClientLink)
     .values({ userId, clientId, firstSeenAt: now, lastSeenAt: now })
-    .onConflictDoUpdate({
-      target: [userClientLink.userId, userClientLink.clientId],
-      set: { lastSeenAt: now },
-    });
+    .onConflictDoNothing({ target: [userClientLink.userId, userClientLink.clientId] });
 }
 
 export interface AppRef {
@@ -634,16 +661,41 @@ function claimDue(now: number, limit: number, ids: ReadonlyArray<string> | undef
     .update(securityEventDelivery)
     .set({ nextAttemptAt: now + DELIVERY_LEASE_MS })
     .where(and(due, inArray(securityEventDelivery.id, oldestDue)))
-    .returning({
-      id: securityEventDelivery.id,
-      clientId: securityEventDelivery.clientId,
-      event: securityEventDelivery.event,
-      subject: securityEventDelivery.subject,
-      email: securityEventDelivery.email,
-      token: securityEventDelivery.token,
-      attempts: securityEventDelivery.attempts,
-      createdAt: securityEventDelivery.createdAt,
-    });
+    .returning(CLAIMED_FIELDS);
+}
+
+/** What a sender reads of a claimed notice. */
+const CLAIMED_FIELDS = {
+  id: securityEventDelivery.id,
+  clientId: securityEventDelivery.clientId,
+  event: securityEventDelivery.event,
+  subject: securityEventDelivery.subject,
+  email: securityEventDelivery.email,
+  token: securityEventDelivery.token,
+  attempts: securityEventDelivery.attempts,
+  createdAt: securityEventDelivery.createdAt,
+};
+
+type ClaimedNotice = Awaited<ReturnType<typeof claimDue>>[number];
+
+/**
+ * Claims one notice for its queue message: still pending and due (CLAIM_TOLERANCE_MS early at most).
+ * Null when it was delivered, superseded, failed or deleted meanwhile, or when it isn't due because
+ * another sender holds its lease or this message is a duplicate: either way there is nothing to send.
+ */
+async function claimOne(id: string, now: number): Promise<ClaimedNotice | null> {
+  const [row] = await db
+    .update(securityEventDelivery)
+    .set({ nextAttemptAt: now + DELIVERY_LEASE_MS })
+    .where(
+      and(
+        eq(securityEventDelivery.id, id),
+        eq(securityEventDelivery.status, "pending"),
+        lte(securityEventDelivery.nextAttemptAt, now + CLAIM_TOLERANCE_MS),
+      ),
+    )
+    .returning(CLAIMED_FIELDS);
+  return row ?? null;
 }
 
 /** Keeps only printable characters and at most `max` of them (for lastError). */
@@ -709,70 +761,233 @@ export async function deliverSecurityEvents(options: DeliverOptions = {}): Promi
   await Promise.all(
     claimed.map(async (row) => {
       run.attempted++;
-      const uri = uris.get(row.clientId);
-      const result = uri
-        ? await pushOnce(fetchImpl, uri, row.token)
-        : { ok: false, status: null, error: NO_EVENTS_URI_ERROR };
-      const attempts = row.attempts + 1;
-      const at = options.now ?? Date.now();
-      if (result.ok) {
-        run.delivered++;
-        await db
-          .update(securityEventDelivery)
-          .set({
-            status: "delivered",
-            attempts,
-            lastStatus: result.status,
-            lastError: null,
-            lastAttemptAt: at,
-            deliveredAt: at,
-          })
-          .where(eq(securityEventDelivery.id, row.id));
-        return;
-      }
-      const stillPending = and(
-        eq(securityEventDelivery.id, row.id),
-        eq(securityEventDelivery.status, "pending"),
-      );
-      const next = nextAttemptAt(row.createdAt, attempts, at);
-      if (next !== null) {
-        run.retrying++;
-        await db
-          .update(securityEventDelivery)
-          .set({
-            attempts,
-            lastStatus: result.status,
-            lastError: result.error,
-            lastAttemptAt: at,
-            nextAttemptAt: next,
-          })
-          .where(stillPending);
-        return;
-      }
-      run.failed++;
-      await db
-        .update(securityEventDelivery)
-        .set({
-          status: "failed",
-          attempts,
-          lastStatus: result.status,
-          lastError: result.error,
-          lastAttemptAt: at,
-        })
-        .where(stillPending);
-      const app = names.get(row.clientId) ?? row.clientId;
-      const phrase = isSecurityEventType(row.event)
-        ? SECURITY_EVENT_PHRASE[row.event]
-        : `had a ${row.event} event`;
-      await logAudit({
-        action: DELIVERY_FAILED_ACTION,
-        actorEmail: null,
-        target: row.clientId,
-        detail: `Gave up telling ${app} that ${row.email ?? row.subject} ${phrase} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h: ${result.error ?? "unknown error"}`,
+      const outcome = await attemptNotice(row, {
+        uri: uris.get(row.clientId),
+        appName: names.get(row.clientId) ?? row.clientId,
+        fetch: fetchImpl,
+        now: options.now,
       });
+      run[outcome.status]++;
     }),
   );
   return run;
+}
+
+/** What one attempt did to its notice. `at` is when it was recorded. */
+type AttemptOutcome =
+  | { status: "delivered" }
+  | { status: "retrying"; nextAttemptAt: number; at: number }
+  | { status: "failed" };
+
+/**
+ * One push of a claimed notice, recorded on its row: delivered; retry at the next RETRY_DELAYS_MS
+ * step; or failed once DELIVERY_RETRY_HOURS have passed since it was queued, audited as
+ * DELIVERY_FAILED_ACTION. Shared by deliverSecurityEvents and the queue consumer.
+ */
+async function attemptNotice(
+  row: ClaimedNotice,
+  context: { uri: string | undefined; appName: string; fetch: FetchLike; now: number | undefined },
+): Promise<AttemptOutcome> {
+  const result = context.uri
+    ? await pushOnce(context.fetch, context.uri, row.token)
+    : { ok: false, status: null, error: NO_EVENTS_URI_ERROR };
+  const attempts = row.attempts + 1;
+  const at = context.now ?? Date.now();
+  if (result.ok) {
+    await db
+      .update(securityEventDelivery)
+      .set({
+        status: "delivered",
+        attempts,
+        lastStatus: result.status,
+        lastError: null,
+        lastAttemptAt: at,
+        deliveredAt: at,
+      })
+      .where(eq(securityEventDelivery.id, row.id));
+    return { status: "delivered" };
+  }
+  const stillPending = and(
+    eq(securityEventDelivery.id, row.id),
+    eq(securityEventDelivery.status, "pending"),
+  );
+  const next = nextAttemptAt(row.createdAt, attempts, at);
+  if (next !== null) {
+    await db
+      .update(securityEventDelivery)
+      .set({
+        attempts,
+        lastStatus: result.status,
+        lastError: result.error,
+        lastAttemptAt: at,
+        nextAttemptAt: next,
+      })
+      .where(stillPending);
+    return { status: "retrying", nextAttemptAt: next, at };
+  }
+  await db
+    .update(securityEventDelivery)
+    .set({
+      status: "failed",
+      attempts,
+      lastStatus: result.status,
+      lastError: result.error,
+      lastAttemptAt: at,
+    })
+    .where(stillPending);
+  const phrase = isSecurityEventType(row.event)
+    ? SECURITY_EVENT_PHRASE[row.event]
+    : `had a ${row.event} event`;
+  await logAudit({
+    action: DELIVERY_FAILED_ACTION,
+    actorEmail: null,
+    target: row.clientId,
+    detail: `Gave up telling ${context.appName} that ${row.email ?? row.subject} ${phrase} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h: ${result.error ?? "unknown error"}`,
+  });
+  return { status: "failed" };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The `notices` queue (src/queues/notices.ts)
+// ---------------------------------------------------------------------------------------------
+
+/** One message per (app, notice): the notice's id. The SET and the attempts stay in D1. */
+export interface NoticeMessage {
+  id: string;
+}
+
+/** A message whose handling threw is retried after the lease it may have taken has expired. */
+const AFTER_LEASE_SECONDS = DELIVERY_LEASE_MS / 1000 + 30;
+
+/**
+ * Hands notices just stored by queueNotices to the `notices` queue, one message each. False when
+ * this runtime has no queue or the queue refused: the caller then sends them itself
+ * (deliverSecurityEvents in waitUntil), so a queue outage delays nothing.
+ */
+export async function enqueueNotices(ids: ReadonlyArray<string>): Promise<boolean> {
+  if (ids.length === 0) {
+    return true;
+  }
+  const queue = queueProducer("notices");
+  if (!queue) {
+    return false;
+  }
+  try {
+    for (let start = 0; start < ids.length; start += SEND_BATCH_MAX) {
+      await queue.sendBatch(
+        ids.slice(start, start + SEND_BATCH_MAX).map((id) => ({ body: { id } })),
+      );
+    }
+    return true;
+  } catch (error) {
+    logger.warn("remy-id: the notices queue refused; sending directly", { error });
+    return false;
+  }
+}
+
+/**
+ * The `notices` queue consumer: each message is one notice, claimed, pushed and recorded on its own
+ * (attemptNotice). A failed push retries that message alone after the next RETRY_DELAYS_MS step, so
+ * an app that is down never holds up another app's notices; the last attempt marks the row failed
+ * and audits it (the dead-letter record). A message with nothing to send is acknowledged.
+ */
+export async function deliverNoticeMessages(
+  batch: QueueBatch<NoticeMessage>,
+  options: { now?: number; fetch?: FetchLike } = {},
+): Promise<DeliveryRun> {
+  const fetchImpl: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
+  const run: DeliveryRun = { attempted: 0, delivered: 0, retrying: 0, failed: 0 };
+  const claims = await Promise.all(
+    batch.messages.map(async (message) => {
+      try {
+        const row = await claimOne(message.body.id, options.now ?? Date.now());
+        if (!row) {
+          message.ack();
+        }
+        return { message, row };
+      } catch (error) {
+        logger.error("remy-id: could not claim a notice; retrying its message", { error });
+        message.retry({ delaySeconds: AFTER_LEASE_SECONDS });
+        return { message, row: null };
+      }
+    }),
+  );
+  const claimed = claims.flatMap((claim) => (claim.row ? [claim.row] : []));
+  const [uris, names] =
+    claimed.length > 0
+      ? await Promise.all([getClientEventsUriMap(), clientNames(claimed)])
+      : [new Map<string, string>(), new Map<string, string>()];
+
+  await Promise.all(
+    claims.map(async ({ message, row }) => {
+      if (!row) {
+        return;
+      }
+      run.attempted++;
+      try {
+        const outcome = await attemptNotice(row, {
+          uri: uris.get(row.clientId),
+          appName: names.get(row.clientId) ?? row.clientId,
+          fetch: fetchImpl,
+          now: options.now,
+        });
+        run[outcome.status]++;
+        if (outcome.status === "retrying") {
+          message.retry({ delaySeconds: delaySecondsUntil(outcome.nextAttemptAt, outcome.at) });
+        } else {
+          message.ack();
+        }
+      } catch (error) {
+        logger.error("remy-id: a notice attempt failed to record; retrying its message", { error });
+        message.retry({ delaySeconds: AFTER_LEASE_SECONDS });
+      }
+    }),
+  );
+  return run;
+}
+
+export interface NoticeSweep {
+  /** Lost notices handed back to the queue. */
+  requeued: number;
+  /** Without a queue: what deliverSecurityEvents sent instead. */
+  direct: DeliveryRun | null;
+}
+
+/**
+ * The cron's part (src/crons/security-events.ts): a pending notice SWEEP_GRACE_MS past due has lost
+ * its queue message (a send refused after the row was stored, a consumer that kept crashing until
+ * Cloudflare dropped it), so it is made due again and gets a new message. Without a queue, sends
+ * every due notice directly, as before the queue.
+ */
+export async function sweepNotices(
+  options: { now?: number; fetch?: FetchLike } = {},
+): Promise<NoticeSweep> {
+  const queue = queueProducer("notices");
+  if (!queue) {
+    return { requeued: 0, direct: await deliverSecurityEvents(options) };
+  }
+  const now = options.now ?? Date.now();
+  const lost = and(
+    eq(securityEventDelivery.status, "pending"),
+    lte(securityEventDelivery.nextAttemptAt, now - SWEEP_GRACE_MS),
+  );
+  const oldestLost = db
+    .select({ id: securityEventDelivery.id })
+    .from(securityEventDelivery)
+    .where(lost)
+    .orderBy(asc(securityEventDelivery.nextAttemptAt))
+    .limit(SWEEP_BATCH);
+  // Due now for the new message's claim, and not "lost" again until SWEEP_GRACE_MS from now.
+  const rearmed = await db
+    .update(securityEventDelivery)
+    .set({ nextAttemptAt: now })
+    .where(and(lost, inArray(securityEventDelivery.id, oldestLost)))
+    .returning({ id: securityEventDelivery.id });
+  const ids = rearmed.map((row) => row.id);
+  if (ids.length > 0 && !(await enqueueNotices(ids))) {
+    return { requeued: 0, direct: await deliverSecurityEvents({ ...options, now, ids }) };
+  }
+  return { requeued: ids.length, direct: null };
 }
 
 function isSecurityEventType(value: string): value is SecurityEventType {
@@ -837,27 +1052,39 @@ export type DeliveryItem = Pick<
   nextAttemptAt: number | null;
 };
 
+/** One page of notices (src/contract/paging.ts), newest first, with counts that stop at COUNT_CAP. */
 export interface DeliveryList {
-  deliveries: Array<DeliveryItem>;
-  /** Notices matching the filter; `deliveries` is the newest `limit` of them. */
+  items: Array<DeliveryItem>;
+  nextCursor: string | null;
+  /** Notices matching the filter (every notice without one). */
   matched: number;
-  /** Exact counts by status over every stored notice. */
+  /** Notices by status, each count stopping at COUNT_CAP (index security_event_delivery_due_idx). */
   summary: Record<DeliveryStatus, number>;
 }
+
+/** Newest first; notices queued in the same millisecond, the last queued first (rowid). */
+const NOTICE_ORDER = keyset<{ createdAt: number; rowid: number }>("notices", [
+  { key: securityEventDelivery.createdAt, order: "desc", kind: "number", of: (n) => n.createdAt },
+  { key: deliveryRowid, order: "desc", kind: "number", of: (n) => n.rowid },
+]);
 
 function toStatus(value: string): DeliveryStatus {
   return value === "delivered" || value === "failed" || value === "superseded" ? value : "pending";
 }
 
+/** One page of notices; a bad cursor throws AdminError 400. */
 export async function listDeliveries(
-  opts: { status?: DeliveryStatus | null; limit?: number | null } = {},
+  opts: { status?: DeliveryStatus | null; cursor?: string | null; limit?: number | null } = {},
 ): Promise<DeliveryList> {
-  const limit = Math.min(Math.max(1, Math.floor(opts.limit ?? 100)), 250);
+  const limit = pageLimit(opts.limit);
   const where = opts.status ? eq(securityEventDelivery.status, opts.status) : undefined;
+  const after = NOTICE_ORDER.after(opts.cursor);
   const d = securityEventDelivery;
-  const [rows, [matched], counts] = await db.batch([
+  const byStatus = (status: DeliveryStatus) => cappedCount(d, eq(d.status, status));
+  const [rows, [matched], [pending], [delivered], [failed], [superseded]] = await db.batch([
     db
       .select({
+        rowid: deliveryRowid,
         id: d.id,
         clientId: d.clientId,
         appName: oauthClientTable.name,
@@ -875,23 +1102,25 @@ export async function listDeliveries(
       })
       .from(d)
       .leftJoin(oauthClientTable, eq(oauthClientTable.clientId, d.clientId))
-      .where(where)
-      .orderBy(desc(d.createdAt), desc(deliveryRowid))
-      .limit(limit),
-    db.select({ n: count() }).from(d).where(where),
-    db.select({ status: d.status, n: count() }).from(d).groupBy(d.status),
+      .where(and(where, after))
+      .orderBy(...NOTICE_ORDER.orderBy)
+      .limit(limit + 1),
+    cappedCount(d, where),
+    byStatus("pending"),
+    byStatus("delivered"),
+    byStatus("failed"),
+    byStatus("superseded"),
   ]);
   const summary: Record<DeliveryStatus, number> = {
-    pending: 0,
-    delivered: 0,
-    failed: 0,
-    superseded: 0,
+    pending: Number(pending?.n ?? 0),
+    delivered: Number(delivered?.n ?? 0),
+    failed: Number(failed?.n ?? 0),
+    superseded: Number(superseded?.n ?? 0),
   };
-  for (const row of counts) {
-    summary[toStatus(row.status)] += Number(row.n ?? 0);
-  }
+  const page = NOTICE_ORDER.page(rows, limit);
   return {
-    deliveries: rows.map((row) => {
+    nextCursor: page.nextCursor,
+    items: page.items.map((row) => {
       const status = toStatus(row.status);
       return {
         id: row.id,

@@ -50,10 +50,14 @@ app links to the old one. To keep someone out, keep them disabled; don't delete 
    `/oauth2/token` records each redemption in `user_client_link`. Apps without an events URL are listed in the
    result and the audit entry ("1 app has no events URL (Remy Docs)") instead of being silently skipped.
 5. **Reliability**: sign first (a signing failure changes nothing), apply the change, store each SET as `pending`
-   in D1 (`security_event_delivery`), send in `waitUntil`, and retry from a Void cron (`src/crons/security-events.ts`,
-   every 5 minutes) with backoff 1m, 5m, 15m, 1h, 3h, 6h… until 24 hours after it was queued; then `failed` and an
-   audit entry `event.delivery_failed`. A claim is a 2-minute lease, so the cron and the waitUntil never send one
-   notice at once. The same signed SET (same `jti`) goes out on every attempt. A newer notice about the same person
+   in D1 (`security_event_delivery`), and hand each one to the `notices` Void queue (`src/queues/notices.ts`) as its
+   own message (one per app and notice), retried on its own clock with backoff 1m, 5m, 15m, 1h, 3h, 6h… until 24
+   hours after it was queued; then `failed` and an audit entry `event.delivery_failed` (the row is the dead-letter
+   record: Void-managed queues have none). An app that is down delays only its own notices (changed 2026-12-24 for
+   1M people: the cron alone let one app's failures hold up the others and capped retries near 14k a day). The
+   cron (`src/crons/security-events.ts`, every 5 minutes) re-sends a message a pending row lost; without a queue
+   (`createTestEnv`, or the queue refusing) the first attempt goes in `waitUntil` and the cron retries, as before.
+   A claim is a 2-minute lease, so no two senders send one notice at once. The same signed SET (same `jti`) goes out on every attempt. A newer notice about the same person
    for the same app marks an older undelivered one `superseded` (the app only needs the latest state). Delivered and
    superseded rows are pruned after 30 days, failed ones after 90 (as long as the audit log).
 6. **Events URL** is a client field (`eventsUri` on `clients.register` / `clients.update`, stored in
@@ -280,6 +284,8 @@ Afterwards the events URL was cleared and `bun run db:seed` restored the seed us
 - `bun run deploy` already runs `db:generate` and applies migrations; the new migration
   (`src/db/migrations/20261223102236_bright_leper_queen.sql`) only adds the four tables, with `IF NOT EXISTS` (the
   code may already have created them).
+- The `notices` queue (`remy-id-notices` on Cloudflare) is created by `void deploy`, like the
+  `provider-revocations` and `sign-in-codes` queues.
 - The cron (`*/5 * * * *`) is registered by `void deploy` (Cloudflare Cron Triggers on the Worker; `vp build` already
   writes `triggers.crons` into `dist/ssr/wrangler.json`, nothing to add to `.void-wrangler.jsonc`); check with the
   Cloudflare dashboard after the first deploy. Locally it runs only when triggered:
@@ -291,7 +297,7 @@ Afterwards the events URL was cleared and `bun run db:seed` restored the seed us
 `src/lib/identity-lifecycle.ts` (procedures, refusal rules, gates) · `src/lib/security-events.ts` (SET, signing,
 recipients, queue, delivery, retries, events URL, listing) · `src/lib/security-event-types.ts` (format constants,
 browser-safe) · `src/lib/provider-revokers.ts` · `src/contract/identity.ts` (schemas) · `src/app/lifecycle.ts`
-(deps from the oRPC context) · `src/db/schema/identity-lifecycle.ts` · `src/crons/security-events.ts` ·
+(deps from the oRPC context) · `src/db/schema/identity-lifecycle.ts` · `src/queues/notices.ts` · `src/crons/security-events.ts` ·
 `tests/identity-lifecycle.test.ts` (real `src/auth.ts` on node:sqlite via `tests/auth-harness.ts`). Wired into
 `src/auth.ts`, the contract (`admin.ts`, `account.ts`), the routers (`users`, `clients`, `audit`, `account`),
 `src/lib/admin-catalog.ts`, `cli/admin-commands.ts` and the pages (`/account`, `/admin/users`, `/admin/clients`,

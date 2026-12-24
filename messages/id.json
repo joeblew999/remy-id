@@ -13,6 +13,8 @@
   "code_invalid": "Kode salah atau sudah kedaluwarsa. Periksa email terbaru lalu coba lagi.",
   "code_resend_failed": "Kode tidak dapat dikirim ulang.",
   "code_resent": "Kode 6 digit yang baru telah dikirim.",
+  "code_send_bounced": "Email ke alamat ini tidak dapat dikirim. Periksa alamatnya, atau masuk dengan cara lain.",
+  "code_send_delayed": "Pengiriman kode Anda memakan waktu lebih lama dari biasanya. Kode akan tiba dalam beberapa menit.",
   "code_send_failed": "Kode masuk tidak dapat dikirim. Silakan coba lagi.",
   "code_sent_to": "Kode dikirim ke {email}. Kode berlaku 10 menit.",
   "code_too_many_attempts": "Terlalu banyak percobaan yang salah untuk kode ini. Kirim kode baru lalu coba lagi.",

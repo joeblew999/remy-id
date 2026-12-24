@@ -1,13 +1,14 @@
 // Runtime switches the Worker keeps in D1 (not Worker secrets), so admins and agents can flip them
 // through oRPC (`setup.remove` / `setup.restore`) without a deploy or a terminal.
 // Today: whether 6-digit email sign-in codes are on. Read by src/auth.ts (rejects the email-OTP
-// endpoints when off), /api/config (the sign-in page hides the email form) and `setup.status`.
+// endpoints when off), `public.config` (the sign-in page hides the email form) and `setup.status`.
 // The table is `runtimeSetting` in @schema (created by the migrations).
 import { runtimeSetting } from "@schema";
 import { db, eq } from "void/db";
 import { AUDIT_ACTIONS } from "./admin-catalog";
-import { logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
+import { EMAIL_OTP_CACHE_KEY, forgetSetting } from "./public-cache";
 
 export const EMAIL_OTP_SETTING_KEY = "email_otp_enabled";
 
@@ -26,7 +27,7 @@ export function isEmailOtpPath(path: string): boolean {
 /**
  * True unless an admin turned email codes off. No row (fresh install), no database or a read error
  * all mean "on": email codes are the default way in, and without D1 nobody can sign in anyway.
- * One D1 read per call (the sign-in endpoints and /api/config call it).
+ * One D1 read per call (the sign-in endpoints and `public.config` call it).
  */
 export async function isEmailOtpEnabled(): Promise<boolean> {
   try {
@@ -49,6 +50,7 @@ export async function setEmailOtpEnabled(
   enabled: boolean,
   actorEmail: string,
   meta: RequestMeta,
+  note?: AuditNote,
 ): Promise<boolean> {
   const before = await isEmailOtpEnabled();
   if (before === enabled) {
@@ -63,7 +65,9 @@ export async function setEmailOtpEnabled(
     .insert(runtimeSetting)
     .values({ key: EMAIL_OTP_SETTING_KEY, ...row })
     .onConflictDoUpdate({ target: runtimeSetting.key, set: row });
-  await logAudit({
+  // The sign-in page's copy (public.config, src/lib/public-cache.ts).
+  await forgetSetting(EMAIL_OTP_CACHE_KEY);
+  await recordAudit(note, {
     action: enabled ? AUDIT_ACTIONS.emailOtpEnabled : AUDIT_ACTIONS.emailOtpDisabled,
     actorEmail,
     target: "email-otp",

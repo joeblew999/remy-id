@@ -96,7 +96,7 @@ describe("who is a test identity", () => {
 });
 
 describe("on a production Remy ID", () => {
-  it("a test identity gets no email and no Turnstile check, and signs in with the published code", async () => {
+  it("a test identity gets no email and no Turnstile check, and signs in with the published code only", async () => {
     const { w } = await production(true);
     const browser = new Browser(w, mail);
     // No x-turnstile-token header, Turnstile on: a real address is refused, a test identity is not.
@@ -105,29 +105,13 @@ describe("on a production Remy ID", () => {
       type: "sign-in",
     });
     expect(real.status).toBe(400);
+    expect((await signInWithCode(browser, TESTER, "123456")).status).toBe(400);
     const res = await signInWithCode(browser, TESTER, TEST_SIGN_IN_CODE);
     expect(res.status).toBe(200);
     expect(mail.sent).toEqual([]);
     expect((await audits(w, "auth.sign_in")).map((row) => row.detail)).toEqual([
       "Signed in with the test code (test identity)",
     ]);
-  });
-
-  it("any other code is wrong for a test identity", async () => {
-    const { w } = await production();
-    const res = await signInWithCode(new Browser(w, mail), TESTER, "123456");
-    expect(res.status).toBe(400);
-  });
-
-  it("an app with test sign-in gives the test identity a code and tokens", async () => {
-    const { w, staging } = await production();
-    const browser = await testerBrowser(w);
-    const p = pkce();
-    const res = await browser.send(authorizePath(staging, p));
-    expect(res.status).toBe(302);
-    const code = location(res).searchParams.get("code");
-    expect(code).toBeTruthy();
-    expect((await redeem(w, staging, code ?? "", p)).status).toBe(200);
   });
 
   it("the whole path a staging test drives: authorize → /sign-in → test code → back with a code", async () => {
@@ -177,9 +161,16 @@ describe("on a production Remy ID", () => {
     ]);
   });
 
-  it("a code issued while test sign-in was on is refused once it is off", async () => {
+  it("an app with test sign-in gives the test identity a code and tokens; a code issued while it was on is refused once it is off", async () => {
     const { w, staging } = await production();
     const browser = await testerBrowser(w);
+    const first = pkce();
+    const issued = await browser.send(authorizePath(staging, first));
+    expect(issued.status).toBe(302);
+    const firstCode = location(issued).searchParams.get("code");
+    expect(firstCode).toBeTruthy();
+    expect((await redeem(w, staging, firstCode ?? "", first)).status).toBe(200);
+
     const p = pkce();
     const code = location(await browser.send(authorizePath(staging, p))).searchParams.get("code");
     await call(
@@ -192,7 +183,7 @@ describe("on a production Remy ID", () => {
     expect(await res.json()).toMatchObject({ error: "invalid_grant" });
   });
 
-  it("staff are never test identities: a .test staff address gets an emailed code, not the published one", async () => {
+  it("staff are never test identities (a .test staff address gets an emailed code), and real addresses are not affected", async () => {
     const { w, other } = await production();
     const browser = new Browser(w, mail);
     expect((await signInWithCode(browser, STAFF, TEST_SIGN_IN_CODE)).status).toBe(400);
@@ -204,15 +195,11 @@ describe("on a production Remy ID", () => {
       "code",
     );
     expect(code).toBeTruthy();
-  });
 
-  it("people with real addresses are not affected", async () => {
-    const { w, other } = await production();
-    const browser = new Browser(w, mail);
-    const res = await browser.signIn(REAL);
-    expect(res.status).toBe(200);
+    const person = new Browser(w, mail);
+    expect((await person.signIn(REAL)).status).toBe(200);
     expect(
-      location(await browser.send(authorizePath(other, pkce()))).searchParams.get("code"),
+      location(await person.send(authorizePath(other, pkce()))).searchParams.get("code"),
     ).toBeTruthy();
   });
 });
@@ -247,7 +234,7 @@ describe("on a local Remy ID nothing changes", () => {
 
 /** A client's test sign-in switch, as clients.list shows it. */
 async function testSignInOfClient(clientId: string): Promise<boolean | undefined> {
-  return (await listClients()).clients.find((c) => c.clientId === clientId)?.testSignIn;
+  return (await listClients({ clientId })).items[0]?.testSignIn;
 }
 
 describe("the switch (clients.register / clients.update, CLI and Web)", () => {
@@ -324,7 +311,7 @@ describe("the switch (clients.register / clients.update, CLI and Web)", () => {
         now,
       );
     }
-    const { users } = await listUsers({ ADMIN_EMAILS: STAFF });
+    const { items: users } = await listUsers({ ADMIN_EMAILS: STAFF });
     expect(Object.fromEntries(users.map((u) => [u.email, u.testIdentity]))).toEqual({
       [STAFF]: false,
       [TESTER]: true,

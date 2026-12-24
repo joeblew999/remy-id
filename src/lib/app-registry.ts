@@ -5,7 +5,8 @@
 //
 // What is typed in: the app's key and name, its bundle id / package / desktop loopback, which sign-in
 // methods are on, and its web client's redirects. Everything else is derived (deriveApp): the native
-// client's redirect URIs and grants, and the audiences the grant accepts. apps.add creates what
+// client's redirect URIs and grants, the audiences the grant accepts, and the app's resource
+// (`api://<id>`, the `aud` of its JWT access tokens; src/lib/app-resource.ts). apps.add creates what
 // apps.remove takes away; no app id is final yet, so changing one is apps.update (keeps the clients)
 // or apps.remove + apps.add.
 //
@@ -13,10 +14,15 @@
 // write of an app one `db.batch`. What a stale read would get wrong reads the D1 primary
 // (src/lib/primary-db.ts): the clients' state in Better Auth's `oauthClient` (written right before
 // it is read back), the Apple refresh tokens a removal revokes, and the token-exchange records.
-import { oauthClientTable, userTable } from "@auth-schema";
+import {
+  oauthClientResourceTable,
+  oauthClientTable,
+  oauthResourceTable,
+  userTable,
+} from "@auth-schema";
 import { app as appTable, appPlatform, appleGrant, tokenExchangeRedemption } from "@schema";
 import { symmetricDecrypt } from "better-auth/crypto";
-import { and, asc, db, eq, inArray, lt, ne, or } from "void/db";
+import { and, asc, db, eq, inArray, lt, ne, notInArray, or } from "void/db";
 import type {
   AddAppInput,
   AddAppResult,
@@ -29,6 +35,7 @@ import type {
   UpdateAppResult,
 } from "../contract/apps";
 import { AdminError, PRODUCTION_REDIRECTS, safeParseStringArray } from "./admin";
+import { APP_ACCESS_TOKEN_SECONDS, appResource } from "./app-resource";
 import type { RedirectContext } from "./admin";
 import {
   appleClientSecret,
@@ -40,14 +47,15 @@ import {
 import type { AppleFetch, AppleSettings } from "./apple-protocol";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { queueProviderRevocation } from "./provider-revocations";
-import { logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
 import { TOKEN_EXCHANGE_GRANT, deleteClient, registerClient } from "./clients";
 import { primaryDb } from "./primary-db";
 import { DOCTOR_COMMAND } from "./setup-checklist";
 import { googleClientsUrl, toNumberedSteps } from "./setup-providers";
 import type { GuideStep } from "./setup-providers";
 import { deleteClientEventRows, parseEventsUriInput, saveClientEventsUri } from "./security-events";
+import { OIDC_SCOPES } from "./scopes";
 import { REMY_ID_MCP_CLIENT_ID, providerSecretNames, readStringProp } from "./setup-spec";
 
 // ── Names ─────────────────────────────────────────────────────────────────────────
@@ -368,6 +376,12 @@ export async function appView(
 ): Promise<AppView> {
   const derived = deriveApp(app, googleWebClientId(env));
   const clients = await clientStates(app, derived);
+  const resource = appResource(app.id);
+  const [resourceRow] = await primaryDb()
+    .select({ id: oauthResourceTable.id })
+    .from(oauthResourceTable)
+    .where(eq(oauthResourceTable.identifier, resource))
+    .limit(1);
   return {
     ...app,
     redirectUris: derived.redirectUris,
@@ -375,8 +389,16 @@ export async function appView(
     appleAudiences: derived.appleAudiences,
     googleAudiences: derived.googleAudiences,
     googleAuthorizedParties: derived.googleAuthorizedParties,
+    resource,
     clients,
-    problems: appProblems(app, clients, env, appleSettings !== null),
+    problems: [
+      ...appProblems(app, clients, env, appleSettings !== null),
+      ...(resourceRow
+        ? []
+        : [
+            `No access-token resource ${resource} yet (added before JWT access tokens): ${APP_COMMAND} update ${app.id} --name "${app.name}" creates it.`,
+          ]),
+    ],
   };
 }
 
@@ -535,6 +557,53 @@ async function writeApp(app: RegisteredApp): Promise<void> {
 }
 
 /**
+ * The app's resource (src/lib/app-resource.ts): the `oauthResource` row oauth-provider issues JWT
+ * access tokens for (short-lived, OIDC scopes only), linked to exactly the app's clients, which the
+ * gate (src/lib/app-resource-gate.ts) and introspection (the web client may introspect the native
+ * client's tokens, RFC 7662) read. One batch; apps.remove deletes the row and with it the links.
+ */
+async function syncAppResource(app: RegisteredApp, now: number): Promise<void> {
+  const identifier = appResource(app.id);
+  const clientIds = unique([app.nativeClientId, app.webClientId]);
+  const policy = {
+    name: app.name,
+    accessTokenTtl: APP_ACCESS_TOKEN_SECONDS,
+    allowedScopes: [...OIDC_SCOPES],
+    disabled: false,
+    updatedAt: new Date(now),
+  };
+  await db.batch([
+    db
+      .insert(oauthResourceTable)
+      .values({ id: crypto.randomUUID(), identifier, createdAt: new Date(now), ...policy })
+      .onConflictDoUpdate({ target: oauthResourceTable.identifier, set: policy }),
+    db
+      .delete(oauthClientResourceTable)
+      .where(
+        and(
+          eq(oauthClientResourceTable.resourceId, identifier),
+          notInArray(oauthClientResourceTable.clientId, clientIds),
+        ),
+      ),
+    ...(clientIds.length > 0
+      ? [
+          db
+            .insert(oauthClientResourceTable)
+            .values(
+              clientIds.map((clientId) => ({
+                id: crypto.randomUUID(),
+                clientId,
+                resourceId: identifier,
+                createdAt: new Date(now),
+              })),
+            )
+            .onConflictDoNothing(),
+        ]
+      : []),
+  ]);
+}
+
+/**
  * Registers (or re-syncs) the native client through clients.register's code, then sets its
  * derived grants: registerClient writes only the base ones.
  */
@@ -544,6 +613,7 @@ async function syncNativeClient(
   actorEmail: string | null,
   meta: RequestMeta,
   redirects: RedirectContext,
+  note: AuditNote | undefined,
 ): Promise<"created" | "updated"> {
   if (!app.nativeClientId) {
     throw new AdminError(500, "No native client id");
@@ -565,6 +635,7 @@ async function syncNativeClient(
     actorEmail,
     meta,
     redirects,
+    note,
   );
   await db
     .update(oauthClientTable)
@@ -675,7 +746,7 @@ interface TauriPlugins {
     desktop: { schemes: Array<string> };
     mobile: Array<{ scheme: Array<string>; appLink: boolean }>;
   };
-  "remy-id": { issuer: string; clientId: string | null; nativeApple?: boolean };
+  "remy-id": { issuer: string; clientId: string | null; resource: string; nativeApple?: boolean };
 }
 
 /** What the app pastes into tauri.conf.json `plugins` (clients/README.md). */
@@ -694,6 +765,7 @@ export function appConfig(app: RegisteredApp, origin: string, env: unknown): App
     "remy-id": {
       issuer: origin,
       clientId: app.nativeClientId,
+      resource: appResource(app.id),
       ...(nativeApple ? { nativeApple: true } : null),
     },
   };
@@ -704,6 +776,7 @@ export function appConfig(app: RegisteredApp, origin: string, env: unknown): App
     loopbackRedirectUri: app.desktop?.loopback ? DESKTOP_LOOPBACK_REDIRECT : null,
     nativeApple,
     googleServerClientId: derived.googleAudiences.length > 0 ? googleWebClientId(env) : null,
+    resource: appResource(app.id),
     tauriConf: JSON.stringify(plugins, null, 2),
   };
 }
@@ -714,6 +787,8 @@ export interface AppWriteContext {
   env: unknown;
   actorEmail: string | null;
   meta: RequestMeta;
+  /** The procedure's audit note (src/app/rpc.ts): the clients it registers go on the app's row. */
+  audit?: AuditNote;
   /** Remy ID's origin as the caller reached it (the issuer the app config names). */
   origin: string;
   redirects?: RedirectContext;
@@ -791,12 +866,13 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
 
   // Clients first: a refused redirect leaves no row behind.
   if (app.nativeClientId && (input.native || existing?.nativeClientId)) {
-    await syncNativeClient(app, derived, ctx.actorEmail, ctx.meta, redirects);
+    await syncNativeClient(app, derived, ctx.actorEmail, ctx.meta, redirects, ctx.audit);
     if (nativeEvents !== undefined) {
       await saveClientEventsUri(
         { clientId: app.nativeClientId, name: app.name, eventsUri: nativeEvents },
         ctx.actorEmail,
         ctx.meta,
+        ctx.audit,
       );
     }
   }
@@ -814,6 +890,7 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
       ctx.actorEmail,
       ctx.meta,
       redirects,
+      ctx.audit,
     );
     webClientSecret = web.clientSecret;
     if (webEvents !== undefined) {
@@ -821,11 +898,13 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
         { clientId: app.webClientId, name: app.name, eventsUri: webEvents },
         ctx.actorEmail,
         ctx.meta,
+        ctx.audit,
       );
     }
   }
   await writeApp(app);
-  await logAudit({
+  await syncAppResource(app, now);
+  await recordAudit(ctx.audit, {
     action: existing ? APP_AUDIT_ACTIONS.updated : APP_AUDIT_ACTIONS.added,
     actorEmail: ctx.actorEmail,
     target: app.id,
@@ -879,6 +958,7 @@ export async function updateApp(
       ctx.actorEmail,
       ctx.meta,
       ctx.redirects ?? PRODUCTION_REDIRECTS,
+      ctx.audit,
     );
   }
   if (app.nativeClientId && eventsUri !== undefined) {
@@ -886,10 +966,12 @@ export async function updateApp(
       { clientId: app.nativeClientId, name: app.name, eventsUri },
       ctx.actorEmail,
       ctx.meta,
+      ctx.audit,
     );
   }
   await writeApp(app);
-  await logAudit({
+  await syncAppResource(app, app.updatedAt);
+  await recordAudit(ctx.audit, {
     action: APP_AUDIT_ACTIONS.updated,
     actorEmail: ctx.actorEmail,
     target: app.id,
@@ -982,8 +1064,8 @@ async function revokeAppleGrants(
 
 /**
  * apps.remove: refused while any of the app's clients is enabled (disable is the switch, delete
- * the cleanup). Deletes its clients (tokens, consents, events URL, people links), its rows and its
- * redemption records, revokes the Apple tokens people got through it, and audits.
+ * the cleanup). Deletes its clients (tokens, consents, events URL, people links), its rows, its
+ * resource and its redemption records, revokes the Apple tokens people got through it, and audits.
  */
 export async function removeApp(
   ctx: Omit<AppWriteContext, "origin" | "redirects">,
@@ -1016,6 +1098,7 @@ export async function removeApp(
       ctx.meta,
       (r) =>
         `Deleted with app ${app.id}: ${r.accessTokens} access token(s), ${r.refreshTokens} refresh token(s), ${r.consents} consent(s)`,
+      ctx.audit,
     );
     await deleteClientEventRows(clientId);
     if (rows) {
@@ -1039,10 +1122,13 @@ export async function removeApp(
       .returning({ userId: appleGrant.userId }),
     db.delete(appPlatform).where(eq(appPlatform.appId, app.id)),
     db.delete(appTable).where(eq(appTable.id, app.id)),
+    // Its resource, and with it the links: tokens already issued for it stay valid at the app's
+    // API until they expire (APP_ACCESS_TOKEN_SECONDS), but Remy ID no longer accepts them.
+    db.delete(oauthResourceTable).where(eq(oauthResourceTable.identifier, appResource(app.id))),
   ]);
   const redemptions = redeemed.length;
   const appleGrants = { ...revoked, deleted: grantsGone.length };
-  await logAudit({
+  await recordAudit(ctx.audit, {
     action: APP_AUDIT_ACTIONS.removed,
     actorEmail: ctx.actorEmail,
     target: app.id,

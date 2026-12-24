@@ -1,4 +1,4 @@
-// oRPC `users.*` — same logic as /api/users (src/lib/users.ts). `list` is also the MCP `users_list` tool.
+// oRPC `users.*` — logic in src/lib/users.ts. `list` is also the MCP `users_list` tool.
 // Access: users:read / users:revoke / users:disable / users:delete / users:merge
 // (src/contract/admin.ts), enforced by `os`. disable/enable/delete: src/lib/identity-lifecycle.ts
 // (plans/identity-lifecycle.md); merge: src/lib/identity-merge.ts (plans/mobile-sign-in.md).
@@ -16,20 +16,26 @@ import { lifecycleDeps } from "../lifecycle";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const usersRouter = {
-  list: os.users.list.handler(async ({ context, input }) => {
-    const list = await listUsers(remyIdEnv(context.env), {
-      search: input.search,
-      limit: input.limit,
-    });
-    return {
-      ...list,
-      users: await withDisabledState(list.users),
-      summary: { ...list.summary, disabledUsers: await countDisabledUsers() },
-    };
-  }),
+  // One page (src/contract/paging.ts); a bad cursor is BAD_REQUEST.
+  list: os.users.list.handler(({ context, input }) =>
+    runAdminAsync(async () => {
+      const list = await listUsers(remyIdEnv(context.env), {
+        search: input.search,
+        cursor: input.cursor,
+        limit: input.limit,
+      });
+      return {
+        ...list,
+        items: await withDisabledState(list.items),
+        summary: { ...list.summary, disabledUsers: await countDisabledUsers() },
+      };
+    }),
+  ),
   revokeSessions: os.users.revokeSessions.handler(({ context, input }) => {
     const admin = adminOf(context);
-    return runAdminAsync(() => revokeUserSessions(input.userId, admin.email, admin.meta));
+    return runAdminAsync(() =>
+      revokeUserSessions(input.userId, admin.email, admin.meta, context.audit),
+    );
   }),
   disable: os.users.disable.handler(({ context, input }) => {
     const admin = adminOf(context);

@@ -1,14 +1,8 @@
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
-import { MeResponseSchema, SetupRemoveResultSchema, SetupStatusSchema } from "../src/contract";
 import {
-  REMY_ID_ISSUER,
-  REMY_ID_MCP_CLAUDE_CODE_COMMAND,
-  REMY_ID_MCP_CLIENT_ID,
-  REMY_ID_MCP_REDIRECT_URIS,
   REMY_ID_ORIGINS,
-  REMY_ID_VAULT_FOLDER,
   decodeJwtExp,
   hasNonEmptyStringProp,
   parseGcpProjectNumber,
@@ -46,6 +40,7 @@ import {
 } from "../src/lib/setup-providers";
 import { asSession } from "./_callers";
 import { toBase64Url } from "./_bytes";
+import { rows, setupTestEnv } from "./_env";
 
 /** The remove note a setup item shows next to its Remove button ("" when it has none). */
 function removeNoteOf(id: string): string {
@@ -69,7 +64,7 @@ describe("setup-spec SSOT", () => {
     ]);
   });
 
-  it("extracts public GCP project number and decodes JWT exp safely", () => {
+  it("extracts public GCP project number, decodes JWT exp and reads non-empty strings safely", () => {
     expect(parseGcpProjectNumber("123456789012-example-client")).toBe("123456789012");
     expect(parseGcpProjectNumber("not-a-google-id")).toBeNull();
 
@@ -78,131 +73,11 @@ describe("setup-spec SSOT", () => {
     const fakePayload = toBase64Url(JSON.stringify({ exp: expSeconds }));
     expect(decodeJwtExp(`${fakeHeader}.${fakePayload}.sig`)).toBe(expSeconds * 1000);
     expect(decodeJwtExp("not-a-jwt")).toBeNull();
-  });
 
-  it("narrows non-empty string properties safely", () => {
     expect(hasNonEmptyStringProp({ key: "value" }, "key")).toBe(true);
     expect(hasNonEmptyStringProp({ key: "   " }, "key")).toBe(false);
     expect(hasNonEmptyStringProp({ key: 123 }, "key")).toBe(false);
     expect(hasNonEmptyStringProp(null, "key")).toBe(false);
-  });
-
-  it("validates SetupStatusSchema payload shape with required/optional progress and nextAction", () => {
-    const parsed = SetupStatusSchema.safeParse({
-      issuer: REMY_ID_ISSUER,
-      origins: [...REMY_ID_ORIGINS],
-      vaultFolder: REMY_ID_VAULT_FOLDER,
-      emailOtpEnabled: true,
-      turnstileEnabled: true,
-      adminEmail: null,
-      readiness: [
-        {
-          id: "email-otp",
-          label: "Email OTP",
-          tier: "required",
-          status: "ok",
-          done: true,
-          detail: "Ready",
-          command: null,
-          removeVia: "server",
-          removeCommand: "bun run setup email-otp -- --remove",
-          restoreVia: "server",
-        },
-        {
-          id: "google",
-          label: "Google Sign-In",
-          tier: "optional",
-          status: "drifted",
-          done: false,
-          detail: "Partial",
-          command: "bun run setup google",
-          removeVia: "terminal",
-          removeCommand: "bun run setup google -- --remove",
-          restoreVia: "terminal",
-        },
-      ],
-      progress: {
-        requiredCompleted: 1,
-        requiredTotal: 1,
-        optionalCompleted: 0,
-        optionalTotal: 1,
-      },
-      nextAction: {
-        id: "google",
-        title: "Finish Google Sign-In setup",
-        reason: "Missing GOOGLE_CLIENT_SECRET.",
-        command: "bun run setup google",
-      },
-      mcp: {
-        url: `${new URL(REMY_ID_ISSUER).origin}/api/mcp`,
-        metadataUrl: `${new URL(REMY_ID_ISSUER).origin}/.well-known/oauth-protected-resource`,
-        authMode: "oauth2_admin",
-        tools: ["setup_status"],
-        clientRegistered: false,
-        clientId: REMY_ID_MCP_CLIENT_ID,
-        clientState: "missing",
-        redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
-        claudeCodeCommand: REMY_ID_MCP_CLAUDE_CODE_COMMAND,
-      },
-      providers: [
-        {
-          id: "google",
-          name: "Google Sign-In",
-          required: false,
-          state: "partial",
-          vaultFolder: REMY_ID_VAULT_FOLDER,
-          secretNames: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
-          configuredKeys: ["GOOGLE_CLIENT_ID"],
-          missingKeys: ["GOOGLE_CLIENT_SECRET"],
-          hint: "GCP project 123456789012",
-          warning: null,
-          callbackUrl: providerRedirectUris("google")[0],
-          setupCommand: "bun run setup google",
-          openCommand: "bun run setup google -- --open",
-          steps: [],
-          removeSteps: [],
-        },
-        {
-          id: "apple",
-          name: "Sign in with Apple",
-          required: false,
-          state: "not_configured",
-          vaultFolder: REMY_ID_VAULT_FOLDER,
-          secretNames: ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
-          configuredKeys: [],
-          missingKeys: ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
-          hint: null,
-          warning: null,
-          callbackUrl: providerRedirectUris("apple")[0],
-          setupCommand: "bun run setup apple",
-          openCommand: "bun run setup apple -- --open",
-          steps: [],
-          removeSteps: [],
-        },
-      ],
-    });
-    expect(parsed.success).toBe(true);
-  });
-
-  it("validates MeResponseSchema payload shape", () => {
-    expect(
-      MeResponseSchema.safeParse({ signedIn: false, isAdmin: false, user: null }).success,
-    ).toBe(true);
-    expect(
-      MeResponseSchema.safeParse({
-        signedIn: true,
-        isAdmin: true,
-        user: {
-          id: "u_1",
-          email: "admin@remysport.com",
-          name: "Admin",
-          emailVerified: true,
-        },
-      }).success,
-    ).toBe(true);
-    expect(MeResponseSchema.safeParse({ signedIn: true, staff: true, user: null }).success).toBe(
-      false,
-    );
   });
 });
 
@@ -327,16 +202,6 @@ describe("setup-providers SSOT (wizard ↔ web guide)", () => {
     }
   });
 
-  it("numbers web steps 01, 02, … in guide order", () => {
-    expect(toNumberedSteps(googleGuide({})).map((s) => s.number)).toEqual([
-      "01",
-      "02",
-      "03",
-      "04",
-      "05",
-    ]);
-  });
-
   it("classifies Google's answer to the authorize request", () => {
     expect(classifyGoogleAuthorize("<title>Error 400: redirect_uri_mismatch</title>")).toBe(
       "redirect_uri_mismatch",
@@ -388,7 +253,14 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
     }
   });
 
-  it("marks browser steps and terminal steps in every provider guide", () => {
+  it("numbers (01, 02, …) and marks browser steps and terminal steps in every provider guide", () => {
+    expect(toNumberedSteps(googleGuide({})).map((s) => s.number)).toEqual([
+      "01",
+      "02",
+      "03",
+      "04",
+      "05",
+    ]);
     for (const steps of [toNumberedSteps(googleGuide()), toNumberedSteps(appleGuide())]) {
       expect(steps.at(-1)?.actor).toBe("terminal");
       expect(steps.slice(0, -1).every((step) => step.actor === "browser")).toBe(true);
@@ -483,26 +355,6 @@ describe("provider removal guides (CLI ↔ Web ↔ MCP)", () => {
     expect(removeNoteOf("apple")).toContain("revokes the Sign in with Apple key");
     expect(removeNoteOf("turnstile")).toContain("Turnstile widget");
   });
-
-  it("carries the steps in setup.remove's result", () => {
-    const steps = toNumberedSteps(removalGuide("google", { clientId: CLIENT_ID }));
-    const parsed = SetupRemoveResultSchema.safeParse({
-      id: "google",
-      outcome: "terminal",
-      message: "m",
-      command: removeCommand("google"),
-      steps,
-    });
-    expect(parsed.success).toBe(true);
-    expect(
-      SetupRemoveResultSchema.safeParse({
-        id: "mcp",
-        outcome: "removed",
-        message: "m",
-        command: null,
-      }).success,
-    ).toBe(false);
-  });
 });
 
 describe("Google deleted-client probe", () => {
@@ -540,19 +392,16 @@ describe("Google deleted-client probe", () => {
 
 describe("setup.remove hands the console steps to Web and MCP", () => {
   const ADMIN = "admin@remy-id.test";
-  const NO_DB = {
-    prepare() {
-      throw new Error("database must not be used");
-    },
-  };
-  const env = {
-    ADMIN_EMAILS: ADMIN,
-    DB: NO_DB,
+  const GOOGLE = {
     GOOGLE_CLIENT_ID: "377002961699-abc123.apps.googleusercontent.com",
     GOOGLE_CLIENT_SECRET: "never-returned",
   };
+  // Nothing changes on the Worker for terminal items, but the call is still audited at the door
+  // (src/app/rpc.ts), so it runs on Void's local D1.
+  const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN, ...GOOGLE });
 
   it("returns the terminal command plus the Google client to delete (never the secret)", async () => {
+    const env = fx.env;
     const result = await call(
       router.setup.remove,
       { id: "google" },
@@ -566,11 +415,14 @@ describe("setup.remove hands the console steps to Web and MCP", () => {
       value: env.GOOGLE_CLIENT_ID,
     });
     expect(JSON.stringify(result)).not.toContain(env.GOOGLE_CLIENT_SECRET);
+    expect(await rows(fx.db, "SELECT action, target, status, detail FROM audit_log")).toEqual([
+      { action: "setup.remove", target: "google", status: "success", detail: null },
+    ]);
   });
 
   it("has no console steps for items without a provider side done by hand", async () => {
     for (const id of ["turnstile", "core-secrets"] as const) {
-      const result = await call(router.setup.remove, { id }, { context: asSession(ADMIN, env) });
+      const result = await call(router.setup.remove, { id }, { context: asSession(ADMIN, fx.env) });
       expect(result.steps, id).toEqual([]);
     }
   });

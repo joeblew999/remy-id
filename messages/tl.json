@@ -13,6 +13,8 @@
   "code_invalid": "Mali o expired na ang code. Tingnan ang pinakabagong email at subukang muli.",
   "code_resend_failed": "Hindi maipadalang muli ang code.",
   "code_resent": "Naipadala na ang bagong 6-digit na code.",
+  "code_send_bounced": "Hindi maihatid ang email sa address na ito. Suriin ang address, o mag-sign in sa ibang paraan.",
+  "code_send_delayed": "Mas matagal kaysa karaniwan ang pagpapadala ng iyong code. Darating ito sa loob ng ilang minuto.",
   "code_send_failed": "Hindi maipadala ang sign-in code. Pakisubukang muli.",
   "code_sent_to": "Ipinadala ang code sa {email}. Mag-e-expire ito sa loob ng 10 minuto.",
   "code_too_many_attempts": "Masyadong maraming maling subok para sa code na ito. Magpadala ng bagong code at subukang muli.",

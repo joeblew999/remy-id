@@ -1,14 +1,22 @@
-//! id_token verification against Remy ID's JWKS (`/api/auth/jwks`).
+//! JWT verification against Remy ID's JWKS (`/api/auth/jwks`): the id_token a sign-in returns
+//! ([`verify`], OpenID Connect Core §3.1.3.7) and the access tokens an app's API receives
+//! ([`verify_access_token`], RFC 9068).
 //!
-//! Remy ID signs id_tokens with EdDSA over Ed25519 only (`id_token_signing_alg_values_supported:
+//! Remy ID signs with EdDSA over Ed25519 only (`id_token_signing_alg_values_supported:
 //! ["EdDSA"]`), so that is the only algorithm accepted here: `none`, HMAC and the RSA/EC families
-//! are refused before any key is looked up. The checks follow OpenID Connect Core §3.1.3.7.
+//! are refused before any key is looked up. These functions check one token against a key set the
+//! caller holds; [`crate::AccessTokenVerifier`] fetches and caches the key set for an API.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use ed25519_dalek::{Signature, VerifyingKey};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+/// The `typ` header of an access token (RFC 9068 §2.1). An id_token or any other JWT Remy ID
+/// signs has another, so it can't pass as an access token.
+pub const ACCESS_TOKEN_TYP: &str = "at+jwt";
 
 /// A JSON Web Key Set as served at `jwks_uri`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -39,6 +47,8 @@ struct Header {
     #[serde(default)]
     kid: Option<String>,
     #[serde(default)]
+    typ: Option<String>,
+    #[serde(default)]
     crit: Option<Value>,
 }
 
@@ -51,10 +61,10 @@ pub enum Audience {
 }
 
 impl Audience {
-    pub fn contains(&self, client_id: &str) -> bool {
+    pub fn contains(&self, audience: &str) -> bool {
         match self {
-            Audience::One(aud) => aud == client_id,
-            Audience::Many(auds) => auds.iter().any(|aud| aud == client_id),
+            Audience::One(aud) => aud == audience,
+            Audience::Many(auds) => auds.iter().any(|aud| aud == audience),
         }
     }
 
@@ -86,7 +96,7 @@ pub struct IdTokenClaims {
     pub other: Map<String, Value>,
 }
 
-/// What the token must say.
+/// What the id_token must say.
 #[derive(Debug, Clone, Copy)]
 pub struct Expectations<'a> {
     /// The issuer from discovery, compared exactly.
@@ -103,16 +113,75 @@ pub struct Expectations<'a> {
     pub leeway: i64,
 }
 
-/// Why an id_token was refused.
+/// The verified claims of an access token (RFC 9068 §2.2). Link your records by `sub`: Remy ID's
+/// id for the person, the same in every Remy app.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccessTokenClaims {
+    pub iss: String,
+    /// The person (Remy ID's user id).
+    pub sub: String,
+    /// The app's resource (`api://<app>`), plus Remy ID's userinfo endpoint when `openid` was
+    /// granted.
+    pub aud: Audience,
+    pub exp: i64,
+    #[serde(default)]
+    pub iat: Option<i64>,
+    #[serde(default)]
+    pub nbf: Option<i64>,
+    /// The app client the token was issued to (the native app's, or the web client's).
+    pub client_id: String,
+    #[serde(default)]
+    pub azp: Option<String>,
+    /// The granted scopes, space-separated.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// The Remy ID session it came from, while that session lasts.
+    #[serde(default)]
+    pub sid: Option<String>,
+    #[serde(default)]
+    pub jti: Option<String>,
+    /// Every other claim, as sent.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
+impl AccessTokenClaims {
+    /// The granted scopes.
+    pub fn scopes(&self) -> impl Iterator<Item = &str> {
+        self.scope.as_deref().unwrap_or_default().split_whitespace()
+    }
+
+    /// True when `scope` was granted.
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes().any(|s| s == scope)
+    }
+}
+
+/// What an access token must say.
+#[derive(Debug, Clone, Copy)]
+pub struct AccessExpectations<'a> {
+    /// Remy ID's issuer (from discovery), compared exactly.
+    pub issuer: &'a str,
+    /// The app's resource, which must be in `aud`: `api://<app id>` (`bun run setup app` prints it).
+    pub audience: &'a str,
+    /// Now, in seconds since the Unix epoch.
+    pub now: i64,
+    /// Allowed clock skew in seconds.
+    pub leeway: i64,
+}
+
+/// Why a token was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum IdTokenError {
+pub enum TokenError {
     #[error("not a compact JWS")]
     Malformed,
     #[error("alg {0:?} is not accepted (Remy ID signs with EdDSA)")]
     Algorithm(String),
     #[error("critical header extensions are not supported")]
     CriticalHeader,
+    #[error("typ is {0:?}, not at+jwt: not an access token")]
+    Type(Option<String>),
     #[error("no Ed25519 signing key {0:?} in the JWKS")]
     UnknownKey(Option<String>),
     #[error("the JWKS key is not a usable Ed25519 key")]
@@ -121,7 +190,7 @@ pub enum IdTokenError {
     Signature,
     #[error("iss is {found}, expected {expected}")]
     Issuer { expected: String, found: String },
-    #[error("aud does not contain this app's client_id")]
+    #[error("aud does not contain the expected audience")]
     Audience,
     #[error("azp is not this app's client_id")]
     AuthorizedParty,
@@ -135,82 +204,150 @@ pub enum IdTokenError {
     Subject,
 }
 
-impl IdTokenError {
+/// The id_token checks' name for [`TokenError`].
+pub type IdTokenError = TokenError;
+
+impl TokenError {
     /// The key may have rotated since the JWKS was fetched: fetch it again and retry once.
     pub fn is_unknown_key(&self) -> bool {
-        matches!(self, IdTokenError::UnknownKey(_))
+        matches!(self, TokenError::UnknownKey(_))
     }
 }
 
-/// Verifies `token` against `jwks` and `expect`, and returns its claims.
+/// Verifies id_token `token` against `jwks` and `expect`, and returns its claims.
 pub fn verify(
     token: &str,
     jwks: &Jwks,
     expect: &Expectations<'_>,
-) -> Result<IdTokenClaims, IdTokenError> {
-    let mut parts = token.split('.');
-    let (Some(h), Some(p), Some(s), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(IdTokenError::Malformed);
-    };
-    let header: Header = decode_json(h)?;
-    if header.alg != "EdDSA" && header.alg != "Ed25519" {
-        return Err(IdTokenError::Algorithm(header.alg));
-    }
-    if header.crit.is_some() {
-        return Err(IdTokenError::CriticalHeader);
-    }
-
-    let key = select_key(jwks, header.kid.as_deref())?;
-    let signature = B64.decode(s).map_err(|_| IdTokenError::Malformed)?;
-    let signature = Signature::from_slice(&signature).map_err(|_| IdTokenError::Signature)?;
-    let signed = &token[..h.len() + 1 + p.len()];
-    key.verify_strict(signed.as_bytes(), &signature)
-        .map_err(|_| IdTokenError::Signature)?;
-
-    let claims: IdTokenClaims = decode_json(p)?;
-    if claims.iss != expect.issuer {
-        return Err(IdTokenError::Issuer {
-            expected: expect.issuer.to_string(),
-            found: claims.iss,
-        });
-    }
+) -> Result<IdTokenClaims, TokenError> {
+    let claims: IdTokenClaims = verified_payload(token, jwks, None)?;
+    check_issuer(&claims.iss, expect.issuer)?;
     if !claims.aud.contains(expect.client_id) {
-        return Err(IdTokenError::Audience);
+        return Err(TokenError::Audience);
     }
     if (claims.aud.is_multiple() || claims.azp.is_some())
         && claims.azp.as_deref() != Some(expect.client_id)
     {
-        return Err(IdTokenError::AuthorizedParty);
+        return Err(TokenError::AuthorizedParty);
     }
-    if claims.exp + expect.leeway <= expect.now {
-        return Err(IdTokenError::Expired);
-    }
-    let future = |t: Option<i64>| t.is_some_and(|t| t - expect.leeway > expect.now);
-    if future(claims.iat) || future(claims.nbf) {
-        return Err(IdTokenError::NotYetValid);
-    }
+    check_times(
+        claims.exp,
+        claims.iat,
+        claims.nbf,
+        expect.now,
+        expect.leeway,
+    )?;
     if let Some(nonce) = expect.nonce
         && claims.nonce.as_deref() != Some(nonce)
     {
-        return Err(IdTokenError::Nonce);
+        return Err(TokenError::Nonce);
     }
     if let Some(subject) = expect.subject
         && claims.sub != subject
     {
-        return Err(IdTokenError::Subject);
+        return Err(TokenError::Subject);
     }
     Ok(claims)
 }
 
-fn decode_json<T: serde::de::DeserializeOwned>(part: &str) -> Result<T, IdTokenError> {
-    let bytes = B64.decode(part).map_err(|_| IdTokenError::Malformed)?;
-    serde_json::from_slice(&bytes).map_err(|_| IdTokenError::Malformed)
+/// Verifies access token `token` against `jwks` and `expect` (RFC 9068 §4: `typ` at+jwt, EdDSA
+/// signature by a key in the set, `iss`, `aud`, `exp`, `nbf`/`iat`), and returns its claims. Which
+/// scopes or clients an endpoint takes is the app's to decide, on the returned claims.
+pub fn verify_access_token(
+    token: &str,
+    jwks: &Jwks,
+    expect: &AccessExpectations<'_>,
+) -> Result<AccessTokenClaims, TokenError> {
+    let claims: AccessTokenClaims = verified_payload(token, jwks, Some(ACCESS_TOKEN_TYP))?;
+    check_issuer(&claims.iss, expect.issuer)?;
+    if !claims.aud.contains(expect.audience) {
+        return Err(TokenError::Audience);
+    }
+    check_times(
+        claims.exp,
+        claims.iat,
+        claims.nbf,
+        expect.now,
+        expect.leeway,
+    )?;
+    Ok(claims)
+}
+
+/// The header checks and the signature, then the payload. `typ`: the header `typ` required
+/// (case-insensitive, with or without `application/`), if any.
+fn verified_payload<T: DeserializeOwned>(
+    token: &str,
+    jwks: &Jwks,
+    typ: Option<&str>,
+) -> Result<T, TokenError> {
+    let mut parts = token.split('.');
+    let (Some(h), Some(p), Some(s), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(TokenError::Malformed);
+    };
+    let header: Header = decode_json(h)?;
+    if header.alg != "EdDSA" && header.alg != "Ed25519" {
+        return Err(TokenError::Algorithm(header.alg));
+    }
+    if header.crit.is_some() {
+        return Err(TokenError::CriticalHeader);
+    }
+    if let Some(expected) = typ {
+        let found = header
+            .typ
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if found.strip_prefix("application/").unwrap_or(&found) != expected {
+            return Err(TokenError::Type(header.typ));
+        }
+    }
+
+    let key = select_key(jwks, header.kid.as_deref())?;
+    let signature = B64.decode(s).map_err(|_| TokenError::Malformed)?;
+    let signature = Signature::from_slice(&signature).map_err(|_| TokenError::Signature)?;
+    let signed = &token[..h.len() + 1 + p.len()];
+    key.verify_strict(signed.as_bytes(), &signature)
+        .map_err(|_| TokenError::Signature)?;
+    decode_json(p)
+}
+
+fn check_issuer(found: &str, expected: &str) -> Result<(), TokenError> {
+    if found == expected {
+        Ok(())
+    } else {
+        Err(TokenError::Issuer {
+            expected: expected.to_string(),
+            found: found.to_string(),
+        })
+    }
+}
+
+fn check_times(
+    exp: i64,
+    iat: Option<i64>,
+    nbf: Option<i64>,
+    now: i64,
+    leeway: i64,
+) -> Result<(), TokenError> {
+    if exp + leeway <= now {
+        return Err(TokenError::Expired);
+    }
+    let future = |t: Option<i64>| t.is_some_and(|t| t - leeway > now);
+    if future(iat) || future(nbf) {
+        return Err(TokenError::NotYetValid);
+    }
+    Ok(())
+}
+
+fn decode_json<T: DeserializeOwned>(part: &str) -> Result<T, TokenError> {
+    let bytes = B64.decode(part).map_err(|_| TokenError::Malformed)?;
+    serde_json::from_slice(&bytes).map_err(|_| TokenError::Malformed)
 }
 
 /// The key named by `kid`; with no `kid`, the only Ed25519 signing key in the set.
-fn select_key(jwks: &Jwks, kid: Option<&str>) -> Result<VerifyingKey, IdTokenError> {
+fn select_key(jwks: &Jwks, kid: Option<&str>) -> Result<VerifyingKey, TokenError> {
     let usable = |k: &&Jwk| {
         k.kty == "OKP"
             && k.crv.as_deref() == Some("Ed25519")
@@ -227,10 +364,10 @@ fn select_key(jwks: &Jwks, kid: Option<&str>) -> Result<VerifyingKey, IdTokenErr
         None if candidates.len() == 1 => candidates.into_iter().next(),
         None => None,
     }
-    .ok_or_else(|| IdTokenError::UnknownKey(kid.map(str::to_string)))?;
+    .ok_or_else(|| TokenError::UnknownKey(kid.map(str::to_string)))?;
     let x = B64
         .decode(jwk.x.as_deref().unwrap_or_default())
-        .map_err(|_| IdTokenError::BadKey)?;
-    let x: [u8; 32] = x.try_into().map_err(|_| IdTokenError::BadKey)?;
-    VerifyingKey::from_bytes(&x).map_err(|_| IdTokenError::BadKey)
+        .map_err(|_| TokenError::BadKey)?;
+    let x: [u8; 32] = x.try_into().map_err(|_| TokenError::BadKey)?;
+    VerifyingKey::from_bytes(&x).map_err(|_| TokenError::BadKey)
 }

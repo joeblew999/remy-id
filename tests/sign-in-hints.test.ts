@@ -1,7 +1,8 @@
 // login_hint and idp_hint (plans/remy-sport-on-remy-id.md N3): an app's authorize request names
 // the address to fill in and the sign-in method to go straight to. The hints travel in the query
-// @better-auth/oauth-provider signs and hands to /sign-in (checked against the real src/auth.ts),
-// and the page decides from them what to show first (src/lib/sign-in-hints.ts).
+// @better-auth/oauth-provider signs and hands to /sign-in (checked against the real src/auth.ts,
+// with ui_locales, the app's language), and the page decides from them what to show first
+// (src/lib/sign-in-hints.ts).
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import {
   autoStartProvider,
@@ -59,7 +60,7 @@ describe("what the page shows first", () => {
 });
 
 describe("the hints reach /sign-in in the signed query (real src/auth.ts)", () => {
-  it("passes login_hint and idp_hint through untouched, under the signature", async () => {
+  it("passes login_hint, idp_hint and ui_locales through untouched, under the signature", async () => {
     const w = await authWorld(fx, "admin@remy-id.test");
     const client = await insertClient(w.db, "remy-sport-staging");
     const p = pkce();
@@ -73,6 +74,7 @@ describe("the hints reach /sign-in in the signed query (real src/auth.ts)", () =
       code_challenge_method: "S256",
       login_hint: "pat@example.com",
       idp_hint: "email",
+      ui_locales: "th en",
     });
     const res = await new Browser(w, mail).send(`/oauth2/authorize?${query.toString()}`);
     expect(res.status).toBe(302);
@@ -81,5 +83,6 @@ describe("the hints reach /sign-in in the signed query (real src/auth.ts)", () =
     expect(signIn.searchParams.get("sig")).toBeTruthy();
     expect(readLoginHint(signIn.search)).toBe("pat@example.com");
     expect(readIdpHint(signIn.search)).toBe("email");
+    expect(signIn.searchParams.get("ui_locales")).toBe("th en");
   });
 });

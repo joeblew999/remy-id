@@ -50,7 +50,7 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
       };
     }
     if (input.id === "email-otp") {
-      const turnedOff = await setEmailOtpEnabled(false, admin.email, admin.meta);
+      const turnedOff = await setEmailOtpEnabled(false, admin.email, admin.meta, context.audit);
       return {
         id: input.id,
         outcome: turnedOff ? ("removed" as const) : ("absent" as const),
@@ -61,7 +61,7 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
         steps: [],
       };
     }
-    const removed = await deleteMcpClient(admin.email, admin.meta);
+    const removed = await deleteMcpClient(admin.email, admin.meta, context.audit);
     return {
       id: input.id,
       outcome: removed ? ("removed" as const) : ("absent" as const),

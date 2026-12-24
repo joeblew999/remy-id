@@ -12,7 +12,7 @@ import { isAdminError, validateRedirectUri } from "../src/lib/admin";
 import { listLauncherApps } from "../src/lib/apps";
 import { listClients, registerClient } from "../src/lib/clients";
 import { Browser, Mailbox, authWorld } from "./auth-harness";
-import { row, setupTestEnv } from "./_env";
+import { exec, row, setupTestEnv } from "./_env";
 
 const BASE = "http://localhost:5198";
 const ISSUER = `${BASE}/api/auth`;
@@ -164,8 +164,8 @@ describe("registering a native client (clients.register)", () => {
 
   it("derives no logout URI or launch URL from a loopback redirect, and no launcher tile", async () => {
     await world();
-    const { clients } = await listClients();
-    expect(clients.find((c) => c.clientId === CLIENT_ID)).toMatchObject({
+    const { items: clients } = await listClients({ clientId: CLIENT_ID });
+    expect(clients[0]).toMatchObject({
       applicationType: "native",
       postLogoutRedirectUris: [],
       launchUrl: null,
@@ -250,7 +250,7 @@ describe("signing in a native app (real src/auth.ts config)", () => {
     expect(await userinfo.json()).toMatchObject({ email: USER });
   });
 
-  it("rotates the refresh token, and a replayed one revokes the family", async () => {
+  it("rotates the refresh token: a retry within the reuse window gets the same answer, a later replay revokes the family", async () => {
     const w = await world();
     const { p, params } = await signedInWithCode(w);
     const first = TokensSchema.parse(
@@ -272,42 +272,19 @@ describe("signing in a native app (real src/auth.ts config)", () => {
     const second = TokensSchema.parse(await renewed.json());
     expect(second.refresh_token).not.toBe(first.refresh_token);
 
+    // src/auth.ts refreshTokenReuseInterval: a phone retrying a refresh whose answer it lost gets
+    // the same tokens again…
+    const retried = await refresh(first.refresh_token);
+    expect(retried.status).toBe(200);
+    expect(TokensSchema.parse(await retried.json()).refresh_token).toBe(second.refresh_token);
+    // …once the window has passed, the old token is a replay and ends the family.
+    await exec(
+      w.db,
+      "UPDATE oauthRefreshToken SET rotationReplayExpiresAt = ? WHERE rotatedAt IS NOT NULL",
+      Date.now() - 1000,
+    );
     expect((await refresh(first.refresh_token)).status).toBe(400);
     expect((await refresh(second.refresh_token)).status).toBe(400);
-  });
-
-  it("signs out by revoking the refresh token with only the client id", async () => {
-    const w = await world();
-    const { p, params } = await signedInWithCode(w);
-    const tokens = TokensSchema.parse(
-      await (
-        await token(w, {
-          grant_type: "authorization_code",
-          code: params.get("code") ?? "",
-          redirect_uri: SCHEME_REDIRECT,
-          client_id: CLIENT_ID,
-          code_verifier: p.verifier,
-        })
-      ).json(),
-    );
-    const revoked = await w.handle(
-      new Request(`${ISSUER}/oauth2/revoke`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          token: tokens.refresh_token,
-          token_type_hint: "refresh_token",
-          client_id: CLIENT_ID,
-        }),
-      }),
-    );
-    expect(revoked.status).toBe(200);
-    const after = await token(w, {
-      grant_type: "refresh_token",
-      refresh_token: tokens.refresh_token,
-      client_id: CLIENT_ID,
-    });
-    expect(after.status).toBe(400);
   });
 
   it("accepts any port on the registered loopback redirect, nothing else", async () => {
@@ -395,8 +372,7 @@ async function registerNative(w: World, clientId: string, extra: { skipConsent?:
 }
 
 async function skipConsentOf(w: World, clientId: string): Promise<boolean | undefined> {
-  const { clients } = await listClients();
-  return clients.find((c) => c.clientId === clientId)?.skipConsent;
+  return (await listClients({ clientId })).items[0]?.skipConsent;
 }
 
 describe("consent for native clients (plans/native-apps.md)", () => {

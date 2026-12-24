@@ -1,8 +1,9 @@
 // oRPC contract for remy-id admin capabilities (clients, users, audit, keys).
-// The SAME zod schemas validate the legacy REST routes (src/routes/api/*.ts) and the oRPC procedures
-// (src/app/routers/*.ts), so Web, CLI and MCP see one shape. Every procedure declares who may call it
-// with `requires(scope)` (src/contract/access.ts, scopes in src/lib/scopes.ts); procedures whose scope
-// may ride on an MCP token also name their tool there, and the tool's hints come from the scope.
+// The SAME zod schemas validate the oRPC procedures (src/app/routers/*.ts) and the one legacy REST
+// route, POST /api/clients (src/app/rest-face.ts), so Web, CLI and MCP see one shape. Every
+// procedure declares who may call it with `requires(scope)` (src/contract/access.ts, scopes in
+// src/lib/scopes.ts); procedures whose scope may ride on an MCP token also name their tool there,
+// and the tool's hints come from the scope.
 // Names and labels come from src/lib/admin-catalog.ts.
 import { jwksTable, oauthClientTable, userTable } from "@auth-schema";
 import { oc } from "@orpc/contract";
@@ -20,10 +21,10 @@ import {
   CLIENT_TYPES,
   DEFAULT_USER_SCOPES,
   KEY_STATUSES,
-  LIST_MAX_LIMIT,
   MCP_CONNECTOR_CLIENT_ID,
 } from "../lib/admin-catalog";
-import { requires } from "./access";
+import { audits, requires } from "./access";
+import { HealthReportSchema } from "./health";
 import {
   NoticeListInputSchema,
   NoticeListSchema,
@@ -35,6 +36,7 @@ import {
   UserMergeResultSchema,
   UserRefInputSchema,
 } from "./identity";
+import { CappedCountSchema, PageInputSchema, pageOf, pagedTool } from "./paging";
 
 // ---------------------------------------------------------------------------------------------
 // OAuth clients
@@ -155,7 +157,15 @@ export const ClientSchema = createSelectSchema(oauthClientTable, {
     eventsUri: true,
   });
 
-export const ClientListSchema = z.object({ clients: z.array(ClientSchema) });
+/** `clients.list` input: a page (src/contract/paging.ts), or the one client with this id. */
+export const ClientListInputSchema = PageInputSchema.extend({
+  clientId: z.string().min(1).optional(),
+});
+
+/** A page of clients in client id order, plus counts over every client (capped, COUNT_CAP). */
+export const ClientListSchema = pageOf(ClientSchema).extend({
+  summary: z.object({ registered: CappedCountSchema, disabled: CappedCountSchema }),
+});
 
 /** What `clients.register` did: new client, re-synced existing client, or rotated its secret. */
 export const ClientSaveOutcomeSchema = z.enum(CLIENT_SAVE_OUTCOMES);
@@ -190,11 +200,13 @@ export const DeleteClientResultSchema = z.object({
 // Users & sessions
 // ---------------------------------------------------------------------------------------------
 
-const LimitSchema = z.number().int().min(1).max(LIST_MAX_LIMIT).optional();
-
-export const UserListInputSchema = z.object({
+/**
+ * `users.list` input: a page (src/contract/paging.ts). `search` finds the exact Remy ID id, or the
+ * addresses that start with it (any case: addresses are stored lower-case), in address order, both
+ * through an index.
+ */
+export const UserListInputSchema = PageInputSchema.extend({
   search: z.string().optional(),
-  limit: LimitSchema,
 });
 
 /**
@@ -236,17 +248,21 @@ export const AdminUserSchema = createSelectSchema(userTable, { createdAt: z.numb
     disabledAt: true,
   });
 
-export const UserListSchema = z.object({
-  users: z.array(AdminUserSchema),
-  /** Users matching the search (all users without one); `users` is the first `limit` of them. */
-  matched: z.number(),
-  /** Exact counts over the whole user table (SQL COUNT, no row cap). */
+/**
+ * A page of users, newest first (same millisecond: id order), or with a search in address order,
+ * plus counts (capped, COUNT_CAP).
+ */
+export const UserListSchema = pageOf(AdminUserSchema).extend({
+  /** Users matching the search (all users without one). */
+  matched: CappedCountSchema,
+  /** Counts over the whole user table. */
   summary: z.object({
-    totalUsers: z.number(),
+    totalUsers: CappedCountSchema,
+    /** Exact: at most the ADMIN_EMAILS list. */
     adminUsers: z.number(),
-    activeSessions: z.number(),
+    activeSessions: CappedCountSchema,
     /** Disabled identities (set by users.list). */
-    disabledUsers: z.number().optional(),
+    disabledUsers: CappedCountSchema.optional(),
   }),
 });
 
@@ -268,14 +284,22 @@ export const RevokeSessionsResultSchema = z.object({
 export const AuditCategorySchema = z.enum(AUDIT_CATEGORIES);
 export const AuditOutcomeSchema = z.enum(AUDIT_OUTCOMES);
 
-export const AuditListInputSchema = z.object({
+/**
+ * `audit.list` input: a page (src/contract/paging.ts) and its filters. `search` finds events whose
+ * actor or target is exactly it (as typed or lower-case), or whose action starts with it, each
+ * through an index.
+ */
+export const AuditListInputSchema = PageInputSchema.extend({
   category: AuditCategorySchema.optional(),
   outcome: AuditOutcomeSchema.optional(),
   search: z.string().optional(),
-  limit: LimitSchema,
 });
 
-/** A row of the audit log (from the table, plans/typed-data.md), plus its derived category and outcome. */
+/**
+ * A row of the audit log (from the table, plans/typed-data.md), plus its category (from the action)
+ * and outcome (success only when its status is). `status`, `code` and `procedure` come from the
+ * audit door (src/app/rpc.ts): pending before the change, then success or failed with the oRPC code.
+ */
 export const AuditEventSchema = createSelectSchema(auditLog)
   .pick({
     id: true,
@@ -288,21 +312,25 @@ export const AuditEventSchema = createSelectSchema(auditLog)
     userAgent: true,
     createdAt: true,
   })
-  .extend({ category: AuditCategorySchema, outcome: AuditOutcomeSchema });
+  .extend({ category: AuditCategorySchema, outcome: AuditOutcomeSchema })
+  .extend(createSelectSchema(auditLog).pick({ status: true, code: true, procedure: true }).shape);
 
+/**
+ * The last 24 hours, counted over their newest COUNT_CAP events (an index range, never more rows):
+ * exact below the cap. When `total` is COUNT_CAP, the parts describe those newest COUNT_CAP events.
+ */
 export const AuditSummarySchema = z.object({
-  total: z.number(),
-  succeeded: z.number(),
-  failed: z.number(),
-  auth: z.number(),
-  admin: z.number(),
+  total: CappedCountSchema,
+  succeeded: CappedCountSchema,
+  failed: CappedCountSchema,
+  auth: CappedCountSchema,
+  admin: CappedCountSchema,
 });
 
-export const AuditListSchema = z.object({
-  events: z.array(AuditEventSchema),
-  /** Events matching the filters across the whole log; `events` is the newest `limit` of them. */
-  matched: z.number(),
-  /** Exact counts over the last 24 hours (SQL COUNT, no row cap). */
+/** A page of events, newest first (same millisecond: id order), plus counts (capped, COUNT_CAP). */
+export const AuditListSchema = pageOf(AuditEventSchema).extend({
+  /** Events matching the filters across the whole log. */
+  matched: CappedCountSchema,
   summary24h: AuditSummarySchema,
 });
 
@@ -314,9 +342,6 @@ export const AuditPruneInputSchema = z.object({
     .max(AUDIT_RETENTION_MAX_DAYS)
     .default(AUDIT_RETENTION_DAYS),
 });
-
-/** Legacy REST body for POST /api/audit. */
-export const AuditPruneRestSchema = AuditPruneInputSchema.extend({ action: z.literal("prune") });
 
 export const AuditPruneResultSchema = z.object({ deleted: z.number(), days: z.number() });
 
@@ -335,22 +360,20 @@ export const SigningKeySchema = createSelectSchema(jwksTable, {
 })
   .pick({ id: true, alg: true, crv: true, createdAt: true, expiresAt: true })
   .extend({
-    /** active = no expiry scheduled, retiring = expires in the future, expired = past expiresAt. */
+    /**
+     * next = published, starts signing at createdAt; active = no expiry scheduled; retiring = expires
+     * in the future; expired = past expiresAt (src/lib/key-schedule.ts).
+     */
     status: KeyStatusSchema,
-    /** The key new tokens are signed with: the newest unexpired key, even while it is retiring. */
+    /** The key new tokens are signed with: the newest started, unexpired key, even while it is retiring. */
     signing: z.boolean(),
   });
 
 export const KeyListSchema = z.object({ keys: z.array(SigningKeySchema) });
 export const RetireKeyInputSchema = z.object({ keyId: z.string().min(1) });
+export const RevokeKeyInputSchema = z.object({ keyId: z.string().min(1) });
 /** `keys.prune` also reports how many expired keys it removed. */
 export const KeyPruneResultSchema = KeyListSchema.extend({ pruned: z.number() });
-
-/** Legacy REST body for POST /api/keys. */
-export const KeyActionRestSchema = z.discriminatedUnion("action", [
-  RetireKeyInputSchema.extend({ action: z.literal("retire") }),
-  z.object({ action: z.literal("prune") }),
-]);
 
 // ---------------------------------------------------------------------------------------------
 // Contract
@@ -360,21 +383,24 @@ export const adminContract = {
   clients: {
     list: oc
       .meta(
-        requires("clients:read", {
-          name: "clients_list",
-          title: "Remy ID OAuth clients",
-          description:
-            "List registered OAuth clients (web, native, service) with status, staff-only policy, redirect URIs and scopes. Never returns client secrets.",
-        }),
+        requires(
+          "clients:read",
+          pagedTool({
+            name: "clients_list",
+            title: "Remy ID OAuth clients",
+            description:
+              "List registered OAuth clients (web, native, service) in client id order with status, staff-only policy, redirect URIs and scopes, plus how many are registered and disabled. Never returns client secrets. Give `clientId` to get just that client.",
+          }),
+        ),
       )
-      .input(z.object({}))
+      .input(ClientListInputSchema)
       .output(ClientListSchema),
     register: oc
-      .meta(requires("clients:write"))
+      .meta(requires("clients:write"), audits({ input: "clientId" }))
       .input(RegisterClientInputSchema)
       .output(RegisterClientResultSchema),
     update: oc
-      .meta(requires("clients:write"))
+      .meta(requires("clients:write"), audits({ input: "clientId" }))
       .input(UpdateClientInputSchema)
       .output(UpdateClientResultSchema),
     delete: oc
@@ -385,38 +411,42 @@ export const adminContract = {
           description: `Delete one OAuth client that an admin has ALREADY DISABLED (admins only, audited). ${CLIENT_DELETE_EFFECT} Only works on disabled clients; an active client is refused. Disabling is done by a human, in the Web admin (/admin/clients → Manage → Disable) or with \`bun run admin clients disable <clientId>\`: this tool cannot disable or enable a client, so ask the person to disable it first. Check clients_list first (the client must show disabled: true). ${MCP_CONNECTOR_CLIENT_ID}, this MCP connector's own client, is refused: setup_remove (or \`bun run setup mcp -- --remove\`) removes it.`,
         }),
       )
+      .meta(audits({ input: "clientId" }))
       .input(DeleteClientInputSchema)
       .output(DeleteClientResultSchema),
   },
   users: {
     list: oc
       .meta(
-        requires("users:read", {
-          name: "users_list",
-          title: "Remy ID users & sessions",
-          description:
-            "List Remy ID accounts with staff flag (ADMIN_EMAILS), active session and app token counts and last activity, plus exact totals. Optional search by email, name or id.",
-        }),
+        requires(
+          "users:read",
+          pagedTool({
+            name: "users_list",
+            title: "Remy ID users & sessions",
+            description:
+              "List Remy ID accounts, newest first, with staff flag (ADMIN_EMAILS), active session and app token counts and last activity, plus totals. Optional `search`: an exact Remy ID id, or an email address or its start (any case), listed in address order.",
+          }),
+        ),
       )
       .input(UserListInputSchema)
       .output(UserListSchema),
     revokeSessions: oc
-      .meta(requires("users:revoke"))
+      .meta(requires("users:revoke"), audits({ input: "userId" }))
       .input(RevokeSessionsInputSchema)
       .output(RevokeSessionsResultSchema),
     /** No sign-in anywhere, sessions and app tokens revoked, apps told; never ADMIN_EMAILS. */
     disable: oc
-      .meta(requires("users:disable"))
+      .meta(requires("users:disable"), audits({ input: "userId" }))
       .input(UserDisableInputSchema)
       .output(UserDisableResultSchema),
     /** Lets a disabled identity sign in again; apps told. */
     enable: oc
-      .meta(requires("users:disable"))
+      .meta(requires("users:disable"), audits({ input: "userId" }))
       .input(UserRefInputSchema)
       .output(UserEnableResultSchema),
     /** Deletes a disabled identity (never ADMIN_EMAILS); audit kept, apps told. */
     delete: oc
-      .meta(requires("users:delete"))
+      .meta(requires("users:delete"), audits({ input: "userId" }))
       .input(UserRefInputSchema)
       .output(UserDeleteResultSchema),
     /**
@@ -424,37 +454,55 @@ export const adminContract = {
      * deleted and its apps are told (`identity-merged`); never an ADMIN_EMAILS identity merged away.
      */
     merge: oc
-      .meta(requires("users:merge"))
+      .meta(requires("users:merge"), audits({ input: "keepUserId" }))
       .input(UserMergeInputSchema)
       .output(UserMergeResultSchema),
   },
   audit: {
     list: oc
       .meta(
-        requires("audit:read", {
-          name: "audit_list",
-          title: "Remy ID audit log",
-          description:
-            "List recent audit events (sign-ins, OAuth client changes, key lifecycle, revoked grants) with a 24h summary. Filter by category (auth|admin), outcome (success|failure) or search text.",
-        }),
+        requires(
+          "audit:read",
+          pagedTool({
+            name: "audit_list",
+            title: "Remy ID audit log",
+            description:
+              "List audit events, newest first (sign-ins, OAuth client changes, key lifecycle, revoked grants), with a 24h summary. Filter by category (auth|admin), outcome (success|failure) or `search`: an exact actor email or target (a client id, user email, key id), or the start of an action name (e.g. `auth.` or `client.`).",
+          }),
+        ),
       )
       .input(AuditListInputSchema)
       .output(AuditListSchema),
     prune: oc
-      .meta(requires("audit:prune"))
+      .meta(requires("audit:prune"), audits({ fixed: "audit_log" }))
       .input(AuditPruneInputSchema)
       .output(AuditPruneResultSchema),
     notices: oc
       .meta(
-        requires("audit:read", {
-          name: "audit_notices",
-          title: "Remy ID notices to apps",
-          description:
-            "List the notices Remy ID sent apps about people (account disabled, enabled, deleted, email changed, merged) with their delivery status (pending, delivered, failed, superseded), attempts and last error, plus counts by status. Filter by status. Notices are retried for 24 hours. Also lists the Sign in with Apple revokes a deletion or disconnect could not finish yet (retried for 24 hours; never the token).",
-        }),
+        requires(
+          "audit:read",
+          pagedTool({
+            name: "audit_notices",
+            title: "Remy ID notices to apps",
+            description:
+              "List the notices Remy ID sent apps about people (account disabled, enabled, deleted, email changed, merged), newest first, with their delivery status (pending, delivered, failed, superseded), attempts and last error, plus counts by status. Filter by status. Notices are retried for 24 hours. Also lists the oldest Sign in with Apple revokes a deletion or disconnect could not finish yet (retried for 24 hours; never the token).",
+          }),
+        ),
       )
       .input(NoticeListInputSchema)
       .output(NoticeListSchema),
+    /** Health checks (src/lib/health-spec.ts): what the health job emails staff about. */
+    health: oc
+      .meta(
+        requires("audit:read", {
+          name: "audit_health",
+          title: "Remy ID health checks",
+          description:
+            "Remy ID's health checks over the last 15 minutes: sign-in failure share, failing sign-in code emails, notices to apps waiting, overdue or given up. Each with its value, the threshold that emails staff, and whether it tripped. Counts only, no people.",
+        }),
+      )
+      .input(z.object({}))
+      .output(HealthReportSchema),
   },
   keys: {
     list: oc
@@ -463,17 +511,32 @@ export const adminContract = {
           name: "keys_list",
           title: "Remy ID signing keys",
           description:
-            "List JWKS signing key metadata (id, algorithm, created/expires, active|retiring|expired, and which key currently signs). Never returns private keys.",
+            "List JWKS signing key metadata (id, algorithm, created (when it starts signing)/expires, next|active|retiring|expired, and which key currently signs). Never returns private keys.",
         }),
       )
       .input(z.object({}))
       .output(KeyListSchema),
-    retire: oc.meta(requires("keys:write")).input(RetireKeyInputSchema).output(KeyListSchema),
-    prune: oc.meta(requires("keys:prune")).input(z.object({})).output(KeyPruneResultSchema),
+    retire: oc
+      .meta(requires("keys:write"), audits({ input: "keyId" }))
+      .input(RetireKeyInputSchema)
+      .output(KeyListSchema),
+    prune: oc
+      .meta(requires("keys:prune"), audits({ fixed: "jwks" }))
+      .input(z.object({}))
+      .output(KeyPruneResultSchema),
+    /**
+     * A compromised key, now: deleted (out of JWKS on the next request, its tokens stop
+     * verifying); revoking the signing key starts a new one at once (src/lib/keys.ts).
+     */
+    revoke: oc
+      .meta(requires("keys:revoke"), audits({ input: "keyId" }))
+      .input(RevokeKeyInputSchema)
+      .output(KeyListSchema),
   },
 };
 
 export type OAuthClient = z.infer<typeof ClientSchema>;
+export type ClientList = z.infer<typeof ClientListSchema>;
 export type RegisterClientInput = z.infer<typeof RegisterClientInputSchema>;
 export type UpdateClientInput = z.infer<typeof UpdateClientInputSchema>;
 export type RegisterClientResult = z.infer<typeof RegisterClientResultSchema>;

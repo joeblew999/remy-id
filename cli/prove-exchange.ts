@@ -232,7 +232,7 @@ async function main() {
       "a native client without the grant is refused",
     );
 
-    const { users } = await rpc.users.list({ search: EMAIL });
+    const { items: users } = await rpc.users.list({ search: EMAIL });
     const person = users.find((u) => u.email === EMAIL);
     check(Boolean(person), `the person exists (${EMAIL})`);
     if (person) {

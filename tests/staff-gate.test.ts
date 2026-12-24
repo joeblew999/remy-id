@@ -6,11 +6,7 @@
 // signed in (the usual case) got a code, because the old gate read the session before Better Auth
 // had loaded it.
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import {
-  STAFF_ONLY_DENIED_ACTION,
-  STAFF_ONLY_MESSAGE,
-  storedTokenHash,
-} from "../src/lib/staff-gate";
+import { STAFF_ONLY_DENIED_ACTION, STAFF_ONLY_MESSAGE } from "../src/lib/staff-gate";
 import {
   BASE,
   Browser,
@@ -25,7 +21,7 @@ import {
   tokenRequest,
 } from "./auth-harness";
 import type { AuthWorld, Client, Pkce } from "./auth-harness";
-import { exec, row, rows, setupTestEnv } from "./_env";
+import { exec, rows, setupTestEnv } from "./_env";
 
 const STAFF = "admin@remy-id.test";
 const USER = "user@remy-id.test";
@@ -115,7 +111,7 @@ function expectAccessDenied(url: URL, client: Client): void {
 }
 
 describe("staff-only clients at /oauth2/authorize (real src/auth.ts config)", () => {
-  it("sends a signed-in non-staff user back with access_denied, not a code (the shipped bug)", async () => {
+  it("sends a signed-in non-staff user back with access_denied, not a code (the shipped bug), also for prompt=none", async () => {
     const w = await world();
     const user = await signedInBrowser(w, USER);
 
@@ -131,16 +127,11 @@ describe("staff-only clients at /oauth2/authorize (real src/auth.ts config)", ()
         detail: "Blocked non-staff access to staff-only OAuth client",
       },
     ]);
-  });
 
-  it("does the same for prompt=none (silent sign-in)", async () => {
-    const w = await world();
-    const user = await signedInBrowser(w, USER);
-
-    const res = await user.send(authorizePath(w.staffApp, pkce(), { prompt: "none" }));
-
-    expect(res.status).toBe(302);
-    expectAccessDenied(location(res), w.staffApp);
+    // Silent sign-in (prompt=none) is refused the same way.
+    const silent = await user.send(authorizePath(w.staffApp, pkce(), { prompt: "none" }));
+    expect(silent.status).toBe(302);
+    expectAccessDenied(location(silent), w.staffApp);
     expect(await authorizationCodesIssued(w)).toBe(0);
   });
 
@@ -178,7 +169,7 @@ describe("staff-only clients at /oauth2/authorize (real src/auth.ts config)", ()
     expect(await deniedAudits(w)).toHaveLength(0);
   });
 
-  it("leaves open clients alone: a non-staff user gets a code and tokens", async () => {
+  it("leaves open clients alone: a non-staff user gets a code and tokens, and keeps refreshing", async () => {
     const w = await world();
     const user = await signedInBrowser(w, USER);
     const p = pkce();
@@ -186,6 +177,11 @@ describe("staff-only clients at /oauth2/authorize (real src/auth.ts config)", ()
     const tokens = await redeem(w, w.openApp, await codeFor(user, w.openApp, p), p);
 
     expect(tokens.status).toBe(200);
+    const refreshed = await tokenRequest(w, w.openApp, {
+      grant_type: "refresh_token",
+      refresh_token: z_tokens(await tokens.json()).refresh_token,
+    });
+    expect(refreshed.status).toBe(200);
     expect(await deniedAudits(w)).toHaveLength(0);
   });
 
@@ -305,37 +301,6 @@ describe("staff-only clients at /oauth2/token (real src/auth.ts config)", () => 
     expect(refused.status).toBe(400);
     expect(await refused.json()).toMatchObject({ error: "invalid_grant" });
     expect(await deniedAudits(w)).toHaveLength(1);
-  });
-
-  it("keeps refreshing on open clients for non-staff users", async () => {
-    const w = await world();
-    const user = await signedInBrowser(w, USER);
-    const p = pkce();
-    const issued = await redeem(w, w.openApp, await codeFor(user, w.openApp, p), p);
-    const { refresh_token: refreshToken } = z_tokens(await issued.json());
-
-    const refreshed = await tokenRequest(w, w.openApp, {
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-    });
-
-    expect(refreshed.status).toBe(200);
-  });
-
-  it("hashes refresh tokens exactly like @better-auth/oauth-provider stores them", async () => {
-    const w = await world();
-    const user = await signedInBrowser(w, USER);
-    const p = pkce();
-    const issued = await redeem(w, w.openApp, await codeFor(user, w.openApp, p), p);
-    const { refresh_token: refreshToken } = z_tokens(await issued.json());
-
-    const stored = await row(
-      w.db,
-      "SELECT clientId FROM oauthRefreshToken WHERE token = ?",
-      await storedTokenHash(refreshToken),
-    );
-
-    expect(stored).toEqual({ clientId: "open-app" });
   });
 });
 

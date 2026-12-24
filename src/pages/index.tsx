@@ -1,32 +1,8 @@
-import { useEffect, useState } from "react";
 import { buttonVariants } from "../components/ui/button";
 import { m } from "../lib/i18n";
-import { loadViewer } from "../lib/viewer";
+import type { Props } from "./index.server";
 
-/** null until account.me answers (and if it fails), so the page renders the signed-out action first. */
-function useSignedIn(): boolean | null {
-  const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  useEffect(() => {
-    let active = true;
-    loadViewer()
-      .then((me) => {
-        if (active) {
-          setSignedIn(me.signedIn);
-        }
-      })
-      .catch(() => {
-        // Keep the default "Sign in" action.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  return signedIn;
-}
-
-export default function HomePage() {
-  const signedIn = useSignedIn();
-
+export default function HomePage({ signedIn }: Props) {
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-6 sm:mt-4">
       <header className="flex flex-col gap-2">

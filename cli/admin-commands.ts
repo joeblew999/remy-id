@@ -11,6 +11,8 @@ import {
   DELIVERY_STATUS_LABEL,
   SECURITY_EVENT_LABEL,
 } from "../src/lib/security-event-types";
+import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, countText, followPages } from "../src/lib/paging";
+import type { Page } from "../src/lib/paging";
 import type { DeliveryStatus } from "../src/lib/security-event-types";
 import {
   AUDIT_CATEGORIES,
@@ -27,10 +29,10 @@ import {
   CLIENT_TYPE_LABEL,
   FIRST_PARTY_LABEL,
   KEY_RETIRE_GRACE_HOURS,
+  KEY_REVOKE_EFFECT,
   KEY_SIGNING_HINT,
   KEY_SIGNING_LABEL,
   KEY_STATUS_LABEL,
-  LIST_DEFAULT_LIMIT,
   TEST_IDENTITY_LABEL,
   TEST_SIGN_IN_LABEL,
   USER_DELETE_EFFECT,
@@ -106,16 +108,43 @@ function requireArg(ctx: CommandContext, id: AdminCapabilityId, what: string): s
   return value;
 }
 
+/** `--limit <n>`: a page of 1..PAGE_MAX_LIMIT items (the most with `--all`, else the default). */
 function parseLimit(ctx: CommandContext, id: AdminCapabilityId): number {
   const raw = flag(ctx, "limit");
   if (raw === undefined) {
-    return LIST_DEFAULT_LIMIT;
+    return ctx.flags.has("all") ? PAGE_MAX_LIMIT : PAGE_DEFAULT_LIMIT;
   }
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) {
-    usage(id, `--limit must be a positive integer (got ${raw}).`);
+  if (!Number.isInteger(n) || n < 1 || n > PAGE_MAX_LIMIT) {
+    usage(id, `--limit must be a whole number from 1 to ${PAGE_MAX_LIMIT} (got ${raw}).`);
   }
   return n;
+}
+
+/**
+ * A paged list (src/contract/paging.ts): one page from `--cursor` (the first page without it), or
+ * with `--all` every page from there on, following `nextCursor`.
+ */
+async function readPages<P extends Page<unknown>>(
+  ctx: CommandContext,
+  id: AdminCapabilityId,
+  fetchPage: (page: { cursor: string | undefined; limit: number }) => Promise<P>,
+): Promise<P> {
+  const limit = parseLimit(ctx, id);
+  const cursor = flag(ctx, "cursor");
+  if (cursor === "true") {
+    usage(id, "--cursor needs the nextCursor of the page before.");
+  }
+  return ctx.flags.has("all")
+    ? followPages((next) => fetchPage({ cursor: next, limit }), cursor)
+    : fetchPage({ cursor, limit });
+}
+
+/** After a page that isn't the last: how to get the next one. */
+function printMore(ctx: CommandContext, id: AdminCapabilityId, nextCursor: string | null) {
+  if (nextCursor) {
+    ctx.print(`More: ${capability(id).cli} --cursor ${nextCursor} (or --all for every page)`);
+  }
 }
 
 function parseBool(raw: string | undefined, id: AdminCapabilityId, name: string) {
@@ -136,9 +165,9 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-/** "100 of 412 shown" when the page is a slice of the matches (same numbers as the Web). */
+/** "50 of 412 shown" when the page is a slice of the matches (same numbers as the Web). */
 function shown(count: number, matched: number): string {
-  return count < matched ? `${count} of ${matched} shown` : `${count} shown`;
+  return count < matched ? `${count} of ${countText(matched)} shown` : `${count} shown`;
 }
 
 /** Same formatting as the Web admin pages (local time, medium date + short time). */
@@ -205,8 +234,8 @@ function printSecret(ctx: CommandContext, clientId: string, secret: string | nul
 }
 
 async function findClient(ctx: CommandContext, clientId: string): Promise<OAuthClient | null> {
-  const { clients } = await ctx.rpc.clients.list({});
-  return clients.find((c) => c.clientId === clientId) ?? null;
+  const { items } = await ctx.rpc.clients.list({ clientId });
+  return items[0] ?? null;
 }
 
 /** clients.update with a fixed patch (disable/enable/staff-only/open/rotate). */
@@ -235,9 +264,9 @@ async function findUser(ctx: CommandContext, id: AdminCapabilityId): Promise<Adm
   return lookUpUser(ctx, requireArg(ctx, id, "<email|userId>"));
 }
 
-/** One user by email or id (exact match), through users.list. */
+/** One user by email or id (exact match), through users.list (its search: email start or id). */
 async function lookUpUser(ctx: CommandContext, ref: string): Promise<AdminUser> {
-  const { users } = await ctx.rpc.users.list({ search: ref });
+  const { items: users } = await ctx.rpc.users.list({ search: ref, limit: PAGE_MAX_LIMIT });
   const match = ref.includes("@")
     ? users.find((u) => u.email.toLowerCase() === ref.toLowerCase())
     : users.find((u) => u.id === ref);
@@ -283,21 +312,29 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
   "clients list": {
     capability: "clients.list",
     run: async (ctx) => {
-      const data = await ctx.rpc.clients.list({});
+      const id = "clients.list";
+      const clientId = flag(ctx, "client-id")?.trim() || undefined;
+      const data = await readPages(ctx, id, (page) => ctx.rpc.clients.list({ ...page, clientId }));
       if (ctx.json) {
         printJson(ctx, data);
         return;
       }
-      heading(ctx, "clients", `${data.clients.length} registered`);
+      const { summary } = data;
+      heading(
+        ctx,
+        "clients",
+        `${countText(summary.registered)} registered${summary.disabled ? ` · ${CLIENT_STATUS_LABEL.disabled} ${countText(summary.disabled)}` : ""} · ${data.items.length} shown`,
+      );
       // One row per client, like the Web list; --details adds what the Web shows under Manage.
       const details = ctx.flags.has("details");
-      for (const client of data.clients) {
+      for (const client of data.items) {
         if (details) {
           printClient(ctx, client);
         } else {
           printClientRow(ctx, client);
         }
       }
+      printMore(ctx, id, data.nextCursor);
     },
   },
   "clients register": {
@@ -429,10 +466,10 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
   "users list": {
     capability: "users.list",
     run: async (ctx) => {
-      const data = await ctx.rpc.users.list({
-        search: flag(ctx, "search"),
-        limit: parseLimit(ctx, "users.list"),
-      });
+      const search = flag(ctx, "search");
+      const data = await readPages(ctx, "users.list", (page) =>
+        ctx.rpc.users.list({ ...page, search }),
+      );
       if (ctx.json) {
         printJson(ctx, data);
         return;
@@ -441,9 +478,9 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
       heading(
         ctx,
         "users",
-        `Users ${summary.totalUsers} · ${USER_ROLE_LABEL.staff} ${summary.adminUsers} · Active sessions ${summary.activeSessions}${summary.disabledUsers ? ` · ${USER_DISABLED_LABEL} ${summary.disabledUsers}` : ""} · ${shown(data.users.length, data.matched)}`,
+        `Users ${countText(summary.totalUsers)} · ${USER_ROLE_LABEL.staff} ${summary.adminUsers} · Active sessions ${countText(summary.activeSessions)}${summary.disabledUsers ? ` · ${USER_DISABLED_LABEL} ${countText(summary.disabledUsers)}` : ""} · ${shown(data.items.length, data.matched)}`,
       );
-      for (const user of data.users) {
+      for (const user of data.items) {
         const role = userRole(user);
         const tags = [
           ...(role === "staff" ? [badge(USER_ROLE_LABEL.staff)] : []),
@@ -460,6 +497,7 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
           ctx.print(`      Signed in from: ${user.lastSessionPlace}`);
         }
       }
+      printMore(ctx, "users.list", data.nextCursor);
     },
   },
   "users revoke-sessions": {
@@ -469,7 +507,10 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
       let userId = requireArg(ctx, id, "<userId> (or email)");
       if (userId.includes("@")) {
         const email = userId.toLowerCase();
-        const { users } = await ctx.rpc.users.list({ search: email });
+        const { items: users } = await ctx.rpc.users.list({
+          search: email,
+          limit: PAGE_MAX_LIMIT,
+        });
         const match = users.find((u) => u.email.toLowerCase() === email);
         if (!match) {
           throw new UsageError(`No user with email ${email}.`);
@@ -619,12 +660,10 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
       if (outcome !== undefined && !isAuditOutcome(outcome)) {
         usage(id, `--outcome must be one of ${AUDIT_OUTCOMES.join(", ")}.`);
       }
-      const data = await ctx.rpc.audit.list({
-        category,
-        outcome,
-        search: flag(ctx, "search"),
-        limit: parseLimit(ctx, id),
-      });
+      const search = flag(ctx, "search");
+      const data = await readPages(ctx, id, (page) =>
+        ctx.rpc.audit.list({ ...page, category, outcome, search }),
+      );
       if (ctx.json) {
         printJson(ctx, data);
         return;
@@ -633,9 +672,9 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
       heading(
         ctx,
         "audit",
-        `24h total ${s.total} · ${AUDIT_OUTCOME_LABEL.success} ${s.succeeded} · ${AUDIT_OUTCOME_LABEL.failure} ${s.failed} · ${AUDIT_CATEGORY_LABEL.admin} ${s.admin} · ${shown(data.events.length, data.matched)}`,
+        `24h total ${countText(s.total)} · ${AUDIT_OUTCOME_LABEL.success} ${countText(s.succeeded)} · ${AUDIT_OUTCOME_LABEL.failure} ${countText(s.failed)} · ${AUDIT_CATEGORY_LABEL.admin} ${countText(s.admin)} · ${shown(data.items.length, data.matched)}`,
       );
-      for (const ev of data.events) {
+      for (const ev of data.items) {
         const where = [ev.ip, ev.country].filter(Boolean).join(" · ");
         ctx.print(
           `  ${when(ev.createdAt)} ${badge(AUDIT_OUTCOME_LABEL[ev.outcome])} ${badge(AUDIT_CATEGORY_LABEL[ev.category])} ${ev.action}${ev.target ? ` ${ev.target}` : ""}${where ? ` (${where})` : ""}`,
@@ -644,6 +683,7 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
           `      ${ev.actorEmail ?? AUDIT_NO_ACTOR_LABEL}${ev.detail ? ` · ${ev.detail}` : ""}`,
         );
       }
+      printMore(ctx, id, data.nextCursor);
     },
   },
   "audit prune": {
@@ -670,20 +710,20 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
       if (status !== undefined && !isDeliveryStatus(status)) {
         usage(id, `--status must be one of ${DELIVERY_STATUSES.join(", ")}.`);
       }
-      const data = await ctx.rpc.audit.notices({ status, limit: parseLimit(ctx, id) });
+      const data = await readPages(ctx, id, (page) => ctx.rpc.audit.notices({ ...page, status }));
       if (ctx.json) {
         printJson(ctx, data);
         return;
       }
       const counts = DELIVERY_STATUSES.map(
-        (s) => `${DELIVERY_STATUS_LABEL[s]} ${data.summary[s]}`,
+        (s) => `${DELIVERY_STATUS_LABEL[s]} ${countText(data.summary[s])}`,
       ).join(" · ");
       heading(
         ctx,
         "audit",
-        `${capability(id).label}: ${counts} · ${shown(data.deliveries.length, data.matched)}`,
+        `${capability(id).label}: ${counts} · ${shown(data.items.length, data.matched)}`,
       );
-      for (const notice of data.deliveries) {
+      for (const notice of data.items) {
         ctx.print(
           `  ${when(notice.createdAt)} ${badge(DELIVERY_STATUS_LABEL[notice.status])} ${badge(SECURITY_EVENT_LABEL[notice.event])} ${notice.email ?? notice.subject} → ${notice.appName} (${notice.clientId})`,
         );
@@ -696,6 +736,7 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
             : "";
         ctx.print(`      ${tries}${next}${last}`);
       }
+      printMore(ctx, id, data.nextCursor);
       if (data.revocations.length > 0) {
         ctx.print(
           `\n  ${plural(data.revocations.length, "sign-in revoke")} still being retried after a deletion (for ${DELIVERY_RETRY_HOURS}h):`,
@@ -708,6 +749,28 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
             `      ${plural(r.attempts, "attempt")} · next try ${when(r.nextAttemptAt)}${r.lastError ? ` · last error: ${r.lastError}` : ""}`,
           );
         }
+      }
+    },
+  },
+  "audit health": {
+    capability: "audit.health",
+    run: async (ctx) => {
+      const id = "audit.health";
+      const data = await ctx.rpc.audit.health({});
+      if (ctx.json) {
+        printJson(ctx, data);
+        return;
+      }
+      heading(
+        ctx,
+        "audit",
+        `${capability(id).label}, last ${data.windowMinutes} minutes: ${data.tripped === 0 ? "all clear" : `${plural(data.tripped, "problem")}`}`,
+      );
+      for (const check of data.checks) {
+        const limit = `${check.threshold}${check.unit === "percent" ? "%" : ""}`;
+        ctx.print(
+          `  ${badge(check.tripped ? "Tripped" : "OK")} ${check.label}: ${check.detail} (alerts at ${limit})`,
+        );
       }
     },
   },
@@ -759,6 +822,30 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
       printKeys(ctx, data.keys);
     },
   },
+  "keys revoke": {
+    capability: "keys.revoke",
+    run: async (ctx) => {
+      const id = "keys.revoke";
+      const cap = capability(id);
+      const keyId = requireArg(ctx, id, "<keyId>");
+      if (!ctx.flags.has("yes")) {
+        throw new UsageError(
+          `Not revoked: ${keyId}.\n${KEY_REVOKE_EFFECT}\nTo revoke: ${cap.cli} ${keyId} --yes`,
+        );
+      }
+      const data = await ctx.rpc.keys.revoke({ keyId });
+      if (ctx.json) {
+        printJson(ctx, data);
+        return;
+      }
+      ctx.print(`ok   Revoked signing key ${keyId}: it is out of JWKS.`);
+      const signer = data.keys.find((k) => k.signing);
+      if (signer) {
+        ctx.print(`     Signing now: ${signer.id}`);
+      }
+      printKeys(ctx, data.keys);
+    },
+  },
 };
 
 function printKeys(
@@ -767,7 +854,7 @@ function printKeys(
 ) {
   for (const key of keys) {
     ctx.print(
-      `  ${badge(KEY_STATUS_LABEL[key.status])}${key.signing ? ` ${badge(KEY_SIGNING_LABEL)}` : ""} ${key.id}  ${key.alg}${key.crv ? ` (${key.crv})` : ""} · Created ${when(key.createdAt)} · Expires ${when(key.expiresAt)}`,
+      `  ${badge(KEY_STATUS_LABEL[key.status])}${key.signing ? ` ${badge(KEY_SIGNING_LABEL)}` : ""} ${key.id}  ${key.alg}${key.crv ? ` (${key.crv})` : ""} · Signs from ${when(key.createdAt)} · Expires ${when(key.expiresAt)}`,
     );
   }
 }

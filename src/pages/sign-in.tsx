@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "@void/react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { LanguagePicker } from "../components/LanguagePicker";
 import { Button } from "../components/ui/button";
@@ -12,8 +13,6 @@ import {
   serverOr,
   turnstileLanguage,
 } from "../lib/i18n";
-import type { PublicConfig } from "../contract/public";
-import { rpc } from "../lib/rpc-client";
 import {
   autoStartProvider,
   focusedMethod,
@@ -22,6 +21,7 @@ import {
   readLoginHint,
 } from "../lib/sign-in-hints";
 import { cn } from "../lib/utils";
+import type { Props } from "./sign-in.server";
 
 const KNOWN_APPS: Record<string, string> = {
   "remy-workforce": "Remy Workforce",
@@ -54,40 +54,18 @@ declare global {
   }
 }
 
-/** oRPC `public.config` (emailOtpEnabled is false when an admin turned email codes off). */
-async function loadPublicConfig(): Promise<PublicConfig> {
-  return rpc.public.config({}).catch(() => ({}));
-}
-
-const noopSubscribe = () => () => {};
-
-function readAppName(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  const clientId = new URLSearchParams(window.location.search).get("client_id")?.trim();
+/** The app the OAuth request is for (its client_id), by name when it is one of Remy's. */
+function readAppName(search: string): string | null {
+  const clientId = new URLSearchParams(search).get("client_id")?.trim();
   if (!clientId) {
     return null;
   }
   return KNOWN_APPS[clientId] ?? clientId;
 }
 
-/** The app's `login_hint` (an email address to fill in), from the signed authorize query. */
-function readLoginHintFromUrl(): string | null {
-  return typeof window === "undefined" ? null : readLoginHint(window.location.search);
-}
-
-/** The app's `idp_hint` (google, apple or email), from the signed authorize query. */
-function readIdpHintFromUrl() {
-  return typeof window === "undefined" ? null : readIdpHint(window.location.search);
-}
-
 /** Plain words for ?error=<code> when Google/Apple (or Better Auth) sends someone back here. */
-function readSocialError(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  const code = new URLSearchParams(window.location.search).get("error");
+function readSocialError(search: string): string | null {
+  const code = new URLSearchParams(search).get("error");
   return code ? socialErrorMessage(code) : null;
 }
 
@@ -129,9 +107,20 @@ function socialErrorMessage(code: string): string {
   return m.sign_in_incomplete({ reason: code.replaceAll("_", " ") });
 }
 
+/**
+ * The code email didn't go out at once and is being retried (src/lib/sign-in-code-email.ts): the
+ * send answered `{ success: true, delayed: true }`.
+ */
+function sendWasDelayed(data: unknown): boolean {
+  return typeof data === "object" && data !== null && "delayed" in data && data.delayed === true;
+}
+
 const PROVIDER_NAME = { google: "Google", apple: "Apple" } as const;
 
-export default function SignInPage() {
+export default function SignInPage({ config }: Props) {
+  // The OAuth request's query, from the router: the same on the server and in the browser, so the
+  // app's name and hints are in the first HTML.
+  const search = useRouter().url.search;
   const [step, setStep] = useState<"email" | "code">("email");
   // What the person typed; until then the app's login_hint (N3), so the address is filled in.
   const [typedEmail, setEmail] = useState<string | null>(null);
@@ -144,24 +133,23 @@ export default function SignInPage() {
   const [errorState, setErrorState] = useState<string | null>(null);
   // Coming back from Google/Apple with ?error=<code>: shown until the person does something else
   // (every action sets or clears the error). Read from the URL, so no effect is needed.
-  const socialError = useSyncExternalStore(noopSubscribe, readSocialError, () => null);
+  const socialError = readSocialError(search);
   const [socialErrorSeen, setSocialErrorSeen] = useState(false);
   const error = errorState ?? (socialErrorSeen ? null : socialError);
   function setError(message: string | null) {
     setSocialErrorSeen(true);
     setErrorState(message);
   }
-  // The OAuth request's client_id (from the URL); null during server render.
-  const appName = useSyncExternalStore(noopSubscribe, readAppName, () => null);
-  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
-  const [googleEnabled, setGoogleEnabled] = useState(false);
-  const [appleEnabled, setAppleEnabled] = useState(false);
-  // On until /api/config says otherwise, so the usual form never flickers away.
-  const [emailOtpEnabled, setEmailOtpEnabled] = useState(true);
-  const [configLoaded, setConfigLoaded] = useState(false);
+  // The OAuth request's client_id (from the URL).
+  const appName = readAppName(search);
+  // The ways in (oRPC `public.config`, from the loader): email codes unless an admin turned them off.
+  const turnstileSiteKey = config.turnstileSiteKey ?? null;
+  const googleEnabled = Boolean(config.googleEnabled);
+  const appleEnabled = Boolean(config.appleEnabled);
+  const emailOtpEnabled = config.emailOtpEnabled !== false;
   // What the app asked for (N3): an address to fill in, and a method to go straight to.
-  const loginHint = useSyncExternalStore(noopSubscribe, readLoginHintFromUrl, () => null);
-  const idpHint = useSyncExternalStore(noopSubscribe, readIdpHintFromUrl, () => null);
+  const loginHint = readLoginHint(search);
+  const idpHint = readIdpHint(search);
   const [showAllMethods, setShowAllMethods] = useState(false);
   const email = typedEmail ?? loginHint ?? "";
   // Test identities (`.test`) sign in with the published test code and no Turnstile (src/auth.ts).
@@ -172,8 +160,7 @@ export default function SignInPage() {
   const turnstileWidgetIdRef = useRef<string | null>(null);
 
   const enabled = { google: googleEnabled, apple: appleEnabled, email: emailOtpEnabled };
-  // Until the config is in, nothing is focused, so a hinted method never hides the others early.
-  const focus = configLoaded && !showAllMethods ? focusedMethod(idpHint, enabled) : null;
+  const focus = showAllMethods ? null : focusedMethod(idpHint, enabled);
   const showGoogle = googleEnabled && (!focus || focus === "google");
   const showApple = appleEnabled && (!focus || focus === "apple");
   const showEmailForm = emailOtpEnabled && (!focus || focus === "email");
@@ -181,39 +168,17 @@ export default function SignInPage() {
   const showsSocial = showGoogle || showApple;
 
   useEffect(() => {
-    void loadPublicConfig()
-      .then((cfg) => {
-        if (cfg.turnstileSiteKey) {
-          setTurnstileSiteKey(cfg.turnstileSiteKey);
-        }
-        if (cfg.googleEnabled) {
-          setGoogleEnabled(true);
-        }
-        if (cfg.appleEnabled) {
-          setAppleEnabled(true);
-        }
-        if (cfg.emailOtpEnabled === false) {
-          setEmailOtpEnabled(false);
-        }
-        // idp_hint=google|apple: start that provider at once (not when it just sent the person
-        // back with an error: then they choose). The other methods stay one tap away.
-        const provider = autoStartProvider(
-          readIdpHint(window.location.search),
-          {
-            google: Boolean(cfg.googleEnabled),
-            apple: Boolean(cfg.appleEnabled),
-            email: cfg.emailOtpEnabled !== false,
-          },
-          window.location.search,
-        );
-        if (provider) {
-          void signInWithProvider(provider);
-        }
-      })
-      .catch(() => {
-        // Optional providers.
-      })
-      .finally(() => setConfigLoaded(true));
+    // idp_hint=google|apple: start that provider at once (not when it just sent the person back
+    // with an error: then they choose). The other methods stay one tap away.
+    const provider = autoStartProvider(
+      readIdpHint(window.location.search),
+      { google: googleEnabled, apple: appleEnabled, email: emailOtpEnabled },
+      window.location.search,
+    );
+    if (provider) {
+      void signInWithProvider(provider);
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, on load
   }, []);
 
   useEffect(() => {
@@ -329,6 +294,9 @@ export default function SignInPage() {
     setOtp("");
     setCooldown(30);
     setStep("code");
+    if (sendWasDelayed(res.data)) {
+      setNotice(m.code_send_delayed());
+    }
   }
 
   async function resendCode() {
@@ -357,7 +325,7 @@ export default function SignInPage() {
       return;
     }
     setCooldown(30);
-    setNotice(m.code_resent());
+    setNotice(sendWasDelayed(res.data) ? m.code_send_delayed() : m.code_resent());
     codeInputRef.current?.focus();
   }
 

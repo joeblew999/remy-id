@@ -5,12 +5,12 @@ supplies only its own ids; the protocol, the keychain, refresh and sign-out are 
 Decisions behind it: [`plans/apps-on-remy-id.md`](../plans/apps-on-remy-id.md),
 [`plans/native-apps.md`](../plans/native-apps.md), [`plans/mobile-sign-in.md`](../plans/mobile-sign-in.md).
 
-| Part                                            | What it is                                                                                                                                                                                                                                                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`remy-id-client/`](remy-id-client)             | Rust core, no UI. OIDC discovery, PKCE S256, the public-client code exchange, `iss` (RFC 9207) and id_token checks against Remy ID's JWKS (EdDSA only), userinfo, single-flight refresh with rotation, revocation, the keychain, and the RFC 8693 token exchange for native Apple.          |
-| [`tauri-plugin-remy-id/`](tauri-plugin-remy-id) | Tauri 3 plugin around the core: `sign_in`, `cancel_sign_in`, `current_user`, `access_token`, `sign_out`. Desktop: system browser plus deep link, or loopback. Phones: the system sign-in sheet (Swift and Kotlin parts in `ios/` and `android/`), plus native Sign in with Apple on iPhone. |
-| [`js/`](js)                                     | `tauri-plugin-remy-id-api`, the TypeScript bindings: `createRemyId(invoke)` → `signIn`, `cancelSignIn`, `currentUser`, `accessToken`, `signOut`, typed errors.                                                                                                                              |
-| [`examples/signin/`](examples/signin)           | A small Tauri app that uses all of it, with end-to-end proofs against a local Remy ID.                                                                                                                                                                                                      |
+| Part                                            | What it is                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`remy-id-client/`](remy-id-client)             | Rust core, no UI. OIDC discovery, PKCE S256, the public-client code exchange, `iss` (RFC 9207) and id_token checks against Remy ID's JWKS (EdDSA only), userinfo, single-flight refresh with rotation, revocation, the keychain, and the RFC 8693 token exchange for native Apple. `AccessTokenVerifier`: the app's API checks access tokens locally. |
+| [`tauri-plugin-remy-id/`](tauri-plugin-remy-id) | Tauri 3 plugin around the core: `sign_in`, `cancel_sign_in`, `current_user`, `access_token`, `sign_out`. Desktop: system browser plus deep link, or loopback. Phones: the system sign-in sheet (Swift and Kotlin parts in `ios/` and `android/`), plus native Sign in with Apple on iPhone.                                                           |
+| [`js/`](js)                                     | `tauri-plugin-remy-id-api`, the TypeScript bindings: `createRemyId(invoke)` → `signIn`, `cancelSignIn`, `currentUser`, `accessToken`, `signOut`, typed errors. `/verify`: `createAccessTokenVerifier`, the same access-token check for an API in TypeScript.                                                                                          |
+| [`examples/signin/`](examples/signin)           | A small Tauri app that uses all of it, with end-to-end proofs against a local Remy ID.                                                                                                                                                                                                                                                                |
 
 Versions: Tauri `3.0.0-alpha.6` (tauri-build and tauri-plugin `3.0.0-alpha.4`, deep-link and opener
 `3.0.0-alpha.3`), reqwest 0.13 with rustls and the ring provider, keyring 3.6. This is the line Remy
@@ -32,6 +32,12 @@ Sport is on. Move these together with it.
   session is deleted. A network error or a 5xx keeps the session.
 - Native Google (Credential Manager / Google Sign-In) is not built. The `NativeProviders` seam takes
   it later without changing apps.
+
+## The server side
+
+This folder is what apps install. What it talks to lives in Remy ID's `src/`: sign-in in `src/auth.ts`, discovery in
+`src/routes/.well-known/`, keys at `/api/auth/jwks` (`src/lib/keys.ts`), app registration at `POST /api/clients`, and
+notices to apps in `src/lib/security-events.ts`. The full map is "What other apps use" in [`../AGENTS.md`](../AGENTS.md).
 
 ## Adding Remy ID to an app
 
@@ -74,7 +80,8 @@ tauri::Builder::default()
   },
   "remy-id": {
     "issuer": "https://remy-id.ubuntusoftware.net",
-    "clientId": "<app>-native"
+    "clientId": "<app>-native",
+    "resource": "api://<app id>"
   }
 }
 ```
@@ -88,6 +95,7 @@ tauri::Builder::default()
 | `keychainService`     | the bundle identifier                                                         |
 | `signInTimeoutSecs`   | `600`                                                                         |
 | `nativeApple`         | `false`. On iPhone, Apple's own sheet for `signIn({ provider: "apple" })`.    |
+| `resource`            | none: opaque access tokens. `api://<app id>`: JWTs your API checks (below).   |
 
 Every field can also be set on the `Builder`. Staging and production config files can point at
 different Remy IDs.
@@ -114,7 +122,73 @@ await remyId.signOut(); // revokes at Remy ID, forgets the session here
 Every call rejects with `RemyIdError`. Branch on its `code`: `cancelled` (the person closed the
 page or sheet), `signed_out`, `network`, `browser`, `unsupported`, `config`, `discovery`,
 `state_mismatch`, `issuer_mismatch`, `authorization`, `token`, `id_token`, `userinfo`, `storage`,
-and `unknown` for anything else. `isSignedOut(error)` is the "show the sign-in button" check.
+`access_token` (only from the API-side verifier, below), and `unknown` for anything else. `isSignedOut(error)` is the "show the sign-in button" check.
+
+## Checking access tokens in your API
+
+Set `resource` to the app's resource, `api://<app id>`. `bun run setup app` prints it and
+`/admin/apps` shows it; Remy ID creates it when the app is added (an app added before this gets it
+from `bun run setup app update <app> --name "<App>"`). Every sign-in and refresh then asks for it,
+and the access token is a JWT (RFC 9068) that your API checks itself against Remy ID's JWKS, with
+no call to Remy ID per request. Without `resource` the token stays opaque, as before, and only
+Remy ID can check it. A web client (server side) gets the same by sending
+`resource=api://<app id>` on its authorize and token requests. Only the app's own clients may ask
+for its resource; Remy ID refuses others with `invalid_target`.
+
+What the token carries: header `typ: at+jwt`, `alg: EdDSA`, `kid`. Claims: `iss` (Remy ID's
+issuer, `https://remy-id.ubuntusoftware.net/api/auth`), `sub` (the person: Remy ID's user id, the
+same in every app, so link your records by it), `aud` (your resource, plus Remy ID's userinfo URL
+when `openid` was granted), `client_id` and `azp` (which of your app's clients), `scope`, `sid`
+(the Remy ID session), `iat`, `exp` (15 minutes) and `jti`. There is no email or name: those come
+from userinfo, or from the id_token at sign-in.
+
+Rust (on a server, use the core without the keychain:
+`remy-id-client = { git = "https://github.com/joeblew999/remy-id", tag = "clients-vX.Y.Z", default-features = false }`):
+
+```rust
+use remy_id_client::{AccessTokenVerifier, Error};
+
+let verifier = AccessTokenVerifier::new("https://remy-id.ubuntusoftware.net", "api://<app id>")?;
+// for each request, with the bearer value:
+match verifier.verify(bearer).await {
+    Ok(claims) => { /* claims.sub, claims.client_id, claims.has_scope("email") */ }
+    Err(Error::AccessToken(_)) => { /* 401 */ }
+    Err(_) => { /* no JWKS at all (Remy ID unreachable, none kept): 503 */ }
+}
+```
+
+TypeScript (Cloudflare Workers, Bun, Node 20+, Deno; WebCrypto Ed25519, no dependencies):
+
+```ts
+import { createAccessTokenVerifier, hasScope } from "tauri-plugin-remy-id-api/verify";
+
+const verifier = createAccessTokenVerifier({
+  issuer: "https://remy-id.ubuntusoftware.net",
+  audience: "api://<app id>",
+});
+// for each request; rejects with a RemyIdError: code "access_token" → 401,
+// "network" or "discovery" → 503
+const claims = await verifier.verify(bearer);
+```
+
+Create one verifier and share it. It finds the JWKS through discovery, keeps it 5 minutes, fetches
+it again when a token names a key it doesn't have (Remy ID rotated; at most once every 30 seconds,
+so made-up `kid`s can't make it hammer Remy ID), and keeps using the last copy while Remy ID is
+down. It allows 60 seconds of clock skew. All three can be changed (`with_jwks_ttl`,
+`with_refetch_cooldown`, `with_leeway`; `jwksTtlSeconds`, `refetchCooldownSeconds`,
+`leewaySeconds`). Which scopes or clients an endpoint accepts is your API's decision, made on the
+claims.
+
+**What local checking can't see.** A JWT stays good until `exp`. After sign-out, a staff disable
+or a revoked refresh token, Remy ID refuses the next refresh at once, but a token already issued
+still passes local checks for up to 15 minutes plus the 60-second leeway. A signing key Remy ID
+revokes stops passing once the verifier fetches the JWKS again: within 5 minutes by default.
+Where that gap matters (deleting data, payments), ask Remy ID live: userinfo with the token
+(refused as soon as its `sid` session has ended), or introspection by the app's web client
+(`POST /api/auth/oauth2/introspect` with its secret). Identity notices (RFC 8417) reach the app's
+server when a person is disabled or deleted. Revoking a JWT access token at `/oauth2/revoke` is
+refused (`unsupported_token_type`); sign-out revokes the refresh token, which is what ends the
+session.
 
 ## Platform notes
 
@@ -146,6 +220,9 @@ and `unknown` for anything else. `isSignedOut(error)` is the "show the sign-in b
   sign-in page.
 - Native Apple: a fresh nonce per sign-in. Apple gets its SHA-256, Remy ID gets the raw value and
   checks both. Apple's authorization code is exchanged at Remy ID, never kept.
+- Access tokens for the app's API (with `resource`): `typ` must be `at+jwt` (an id_token can't pass
+  as one), EdDSA only, `iss` exact, `aud` must hold the app's resource, `exp`/`nbf`/`iat` with
+  60 seconds of leeway, signed by a key in the current JWKS.
 - Tokens and nonces are redacted from `Debug` output and logs.
 
 ## Scripts (from the repo root)

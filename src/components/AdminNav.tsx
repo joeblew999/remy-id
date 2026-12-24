@@ -1,5 +1,10 @@
 // Admin console navigation. Labels, hrefs and order come from ADMIN_AREAS (the SSOT the CLI and
-// MCP also use), so the Web nav cannot drift from them; only the icons live here.
+// MCP also use), so the Web nav cannot drift from them; only the icons and caching live here.
+// Each tab is a Void `Link`: a client navigation that runs the page's loader, prefetched on hover
+// and kept for `cacheFor` (Void's guide/pages-routing/overview.md "Prefetching"), so going back to
+// a tab reuses what was loaded. Every tab is a read page; changes are rpc.*() calls on the page.
+import type { ComponentProps } from "react";
+import { Link } from "@void/react";
 import { KeyRound, ScrollText, ShieldCheck, Smartphone, Users, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -17,10 +22,25 @@ const AREA_ICONS: Record<AdminAreaId, LucideIcon> = {
   keys: ShieldCheck,
 };
 
+/**
+ * How long a prefetched tab is reused: fresh, then shown while it refreshes. Lists for 30 seconds
+ * (up to 5 minutes stale), the audit log for 5 seconds, setup only by the next visit (its checks
+ * are live).
+ */
+const AREA_CACHE: Record<AdminAreaId, ComponentProps<typeof Link>["cacheFor"]> = {
+  setup: 0,
+  apps: ["30s", "5m"],
+  clients: ["30s", "5m"],
+  users: ["30s", "5m"],
+  audit: ["5s", "5m"],
+  keys: ["30s", "5m"],
+};
+
 export const ADMIN_LINKS = ADMIN_AREAS.map((area) => ({
   href: area.page,
   label: area.label,
   icon: AREA_ICONS[area.id],
+  cacheFor: AREA_CACHE[area.id],
 }));
 
 export type AdminPath = AdminPage;
@@ -88,9 +108,11 @@ export function AdminNav({ current, orientation = "horizontal" }: AdminNavProps)
         const Icon = link.icon;
         const isCurrent = current === link.href;
         return (
-          <a
+          <Link
             key={link.href}
             href={link.href}
+            prefetch="hover"
+            cacheFor={link.cacheFor}
             className={cn(
               buttonVariants({
                 variant: isCurrent ? "secondary" : "ghost",
@@ -103,7 +125,7 @@ export function AdminNav({ current, orientation = "horizontal" }: AdminNavProps)
           >
             <Icon className={cn("h-4 w-4 shrink-0", horizontal && "hidden sm:block")} />
             {link.label}
-          </a>
+          </Link>
         );
       })}
     </nav>

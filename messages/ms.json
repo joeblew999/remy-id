@@ -13,6 +13,8 @@
   "code_invalid": "Kod tidak sah atau telah luput. Semak e-mel terbaharu dan cuba lagi.",
   "code_resend_failed": "Kod tidak dapat dihantar semula.",
   "code_resent": "Kod 6 digit baharu telah dihantar.",
+  "code_send_bounced": "E-mel ke alamat ini tidak dapat dihantar. Semak alamat itu, atau log masuk dengan cara lain.",
+  "code_send_delayed": "Penghantaran kod anda mengambil masa lebih lama daripada biasa. Kod itu sepatutnya tiba dalam beberapa minit.",
   "code_send_failed": "Kod log masuk tidak dapat dihantar. Sila cuba lagi.",
   "code_sent_to": "Kod dihantar ke {email}. Ia luput dalam 10 minit.",
   "code_too_many_attempts": "Terlalu banyak cubaan salah untuk kod ini. Hantar kod baharu dan cuba lagi.",

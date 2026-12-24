@@ -1,86 +1,118 @@
-// Users & sessions logic shared by REST (src/routes/api/users.ts) and oRPC (src/app/routers/users.ts),
-// on Void's `db` (plans/typed-data.md): Better Auth's tables from @auth-schema.
-// Counts and search run in SQL over the whole table (plans/alignment.md D7): no row cap, so
-// `summary` and `matched` are exact at any size; only the returned page is limited.
+// Users & sessions logic for oRPC (src/app/routers/users.ts), on Void's `db` (plans/typed-data.md):
+// Better Auth's tables from @auth-schema.
+// The list is keyset pages (src/lib/keyset.ts, src/contract/paging.ts), newest first; its counts stop
+// at COUNT_CAP (cappedCount), and its search goes through an index, so a page costs the same at a
+// million users.
 import {
   oauthAccessTokenTable,
   oauthRefreshTokenTable,
   sessionTable,
   userTable,
 } from "@auth-schema";
-import { and, count, db, desc, eq, gt, isNull, max, or, sql } from "void/db";
+import { and, count, db, eq, gt, gte, isNull, lt, max, sql } from "void/db";
 import type { SQL, SQLWrapper } from "void/db";
 import type { RevokeSessionsResult, UserList } from "../contract/admin";
 import { AdminError, readAdminEmails } from "./admin";
 import type { RemyIdEnv } from "./admin";
-import { AUDIT_ACTIONS, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from "./admin-catalog";
-import { logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { AUDIT_ACTIONS } from "./admin-catalog";
+import { recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
+import { cappedCount, keyset, pageLimit } from "./keyset";
 import { placeLabel } from "./place";
 import { isTestAddress } from "./sign-in-hints";
 
 export interface ListUsersOptions {
   search?: string | null;
+  cursor?: string | null;
   limit?: number | null;
 }
 
-/** Clamp a requested page size to 1..LIST_MAX_LIMIT (non-numbers fall back to the default). */
-export function clampLimit(raw: number | null | undefined): number {
-  const n = Number(raw ?? LIST_DEFAULT_LIMIT) || LIST_DEFAULT_LIMIT;
-  return Math.min(Math.max(1, n), LIST_MAX_LIMIT);
-}
+/** Newest first; users created in the same millisecond in id order (index user_createdAt_idx). */
+const USER_ORDER = keyset<{ createdAt: Date; id: string }>("users", [
+  { key: userTable.createdAt, order: "desc", kind: "date", of: (user) => user.createdAt },
+  { key: userTable.id, order: "asc", kind: "string", of: (user) => user.id },
+]);
+
+/** Sorts after every character, so `[prefix, prefix + PREFIX_END)` is "starts with prefix". */
+const PREFIX_END = "\u{10FFFF}";
 
 /**
  * `expression IN` a list, bound as ONE JSON parameter however long the list is: D1 allows 100
- * bound parameters per query and a page holds up to LIST_MAX_LIMIT users.
+ * bound parameters per query and a page holds up to PAGE_MAX_LIMIT users.
  */
 function inJsonList(expression: SQLWrapper, values: ReadonlyArray<string>): SQL {
   return sql`${expression} IN (SELECT value FROM json_each(${JSON.stringify(values)}))`;
 }
 
-/** Case-insensitive substring match on email, name or id. */
-function userSearch(q: string): SQL | undefined {
-  return or(
-    sql`instr(lower(${userTable.email}), ${q}) > 0`,
-    sql`instr(lower(coalesce(${userTable.name}, '')), ${q}) > 0`,
-    sql`instr(lower(${userTable.id}), ${q}) > 0`,
-  );
+/** A search's order: by address (user_email_unique), so a page of matches is one index range. */
+const USER_SEARCH_ORDER = keyset<{ email: string }>("users-search", [
+  { key: userTable.email, order: "asc", kind: "string", of: (user) => user.email },
+]);
+
+/**
+ * The users whose address starts with the search (any case: Better Auth and Remy ID store
+ * addresses lower-case), which includes the exact address: a range of user_email_unique, never a
+ * scan of every user.
+ */
+export function emailStartsWith(raw: string): SQL | undefined {
+  const prefix = raw.trim().toLowerCase();
+  return and(gte(userTable.email, prefix), lt(userTable.email, `${prefix}${PREFIX_END}`));
 }
 
-/** Users (newest first) with active-session and app-token counts, plus exact totals. */
+const USER_COLUMNS = {
+  id: userTable.id,
+  name: userTable.name,
+  email: userTable.email,
+  emailVerified: userTable.emailVerified,
+  createdAt: userTable.createdAt,
+};
+
+/**
+ * One page of users with active-session and app-token counts, plus counts that stop at COUNT_CAP.
+ * Newest first; a search is an exact id (that one user: ids are long and random, no address starts
+ * with one) or the start of an address, in address order, so every page reads one index range.
+ * A bad cursor throws AdminError 400.
+ */
 export async function listUsers(
   env: RemyIdEnv | undefined,
   opts: ListUsersOptions = {},
 ): Promise<UserList> {
-  const q = opts.search?.trim().toLowerCase() ?? "";
-  const limit = clampLimit(opts.limit);
+  const limit = pageLimit(opts.limit);
+  const q = opts.search?.trim() ?? "";
+  const byEmail = q ? emailStartsWith(q) : undefined;
+  const after = q ? USER_SEARCH_ORDER.after(opts.cursor) : USER_ORDER.after(opts.cursor);
+  const orderBy = q ? USER_SEARCH_ORDER.orderBy : USER_ORDER.orderBy;
   const now = new Date();
   const adminEmails = await readAdminEmails(env);
-  const where = q ? userSearch(q) : undefined;
 
-  const [[totalUsers], [adminUsers], [activeSessions], [matched], rows] = await db.batch([
-    db.select({ n: count() }).from(userTable),
+  const [[totalUsers], [adminUsers], [activeSessions], [searched], byId, rows] = await db.batch([
+    cappedCount(userTable),
+    // Exact: one index lookup per ADMIN_EMAILS address (addresses are stored lower-case).
+    db.select({ n: count() }).from(userTable).where(inJsonList(userTable.email, adminEmails)),
+    cappedCount(sessionTable, gt(sessionTable.expiresAt, now)),
+    // Without a search every user matches: `WHERE 0` reads nothing and totalUsers is used.
+    cappedCount(userTable, byEmail ?? sql`0`),
+    // The exact id, looked up on a search's first page only (the primary key).
     db
-      .select({ n: count() })
+      .select(USER_COLUMNS)
       .from(userTable)
-      .where(inJsonList(sql`lower(${userTable.email})`, adminEmails)),
-    db.select({ n: count() }).from(sessionTable).where(gt(sessionTable.expiresAt, now)),
-    db.select({ n: count() }).from(userTable).where(where),
+      .where(q && !opts.cursor ? eq(userTable.id, q) : sql`0`)
+      .limit(1),
     db
-      .select({
-        id: userTable.id,
-        name: userTable.name,
-        email: userTable.email,
-        emailVerified: userTable.emailVerified,
-        createdAt: userTable.createdAt,
-      })
+      .select(USER_COLUMNS)
       .from(userTable)
-      .where(where)
-      .orderBy(desc(userTable.createdAt))
-      .limit(limit),
+      .where(and(byEmail, after))
+      .orderBy(...orderBy)
+      .limit(limit + 1),
   ]);
+  const [idMatch] = byId;
 
-  const ids = rows.map((u) => u.id);
+  const page = idMatch
+    ? { items: [idMatch], nextCursor: null }
+    : q
+      ? USER_SEARCH_ORDER.page(rows, limit)
+      : USER_ORDER.page(rows, limit);
+  const ids = page.items.map((u) => u.id);
   const liveToken = (table: typeof oauthAccessTokenTable | typeof oauthRefreshTokenTable) =>
     db
       .select({ userId: table.userId, n: count() })
@@ -117,7 +149,7 @@ export async function listUsers(
   const adminSet = new Set(adminEmails);
 
   return {
-    users: rows.map((u) => {
+    items: page.items.map((u) => {
       const sess = sessionMap.get(u.id);
       const isAdmin = adminSet.has(u.email.toLowerCase());
       return {
@@ -134,7 +166,8 @@ export async function listUsers(
         createdAt: u.createdAt.getTime(),
       };
     }),
-    matched: matched?.n ?? 0,
+    nextCursor: page.nextCursor,
+    matched: idMatch ? 1 : ((q ? searched?.n : totalUsers?.n) ?? 0),
     summary: {
       totalUsers: totalUsers?.n ?? 0,
       adminUsers: adminUsers?.n ?? 0,
@@ -157,6 +190,7 @@ export async function revokeUserSessions(
   userId: string,
   actorEmail: string | null,
   meta: RequestMeta,
+  note?: AuditNote,
 ): Promise<RevokeSessionsResult> {
   const targetUser = await db
     .select({ id: userTable.id, email: userTable.email })
@@ -183,7 +217,7 @@ export async function revokeUserSessions(
       .where(eq(sessionTable.userId, targetUser.id))
       .returning({ id: sessionTable.id }),
   ]);
-  await logAudit({
+  await recordAudit(note, {
     action: AUDIT_ACTIONS.userSessionsRevoked,
     actorEmail,
     target: targetUser.email,

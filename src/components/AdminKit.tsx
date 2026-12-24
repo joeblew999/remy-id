@@ -1,85 +1,16 @@
-// Small building blocks shared by the /admin/* pages so every page reads the same way:
-// access states, fixed-size skeletons, the one-line summary, filters, Refresh and list rows.
+// Small building blocks shared by the /admin/* pages so every page reads the same way: times and
+// refreshing for pages filled in by their loaders, the one-line summary, filters, Refresh and list
+// rows.
+import { useRouter } from "@void/react";
 import { RefreshCw, Search } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
-import { rpcAccessProblem, rpcErrorMessage } from "../lib/rpc-errors";
-import type { AccessProblem as AccessProblemWord } from "../lib/rpc-errors";
+import { usePageTime } from "../lib/page-time";
+import { countText } from "../lib/paging";
+import type { TimeValue } from "../lib/page-time";
 import { cn } from "../lib/utils";
-import { InlineNotice } from "./Notice";
-import { Button, buttonVariants } from "./ui/button";
+import { Button } from "./ui/button";
 import { Card } from "./ui/card";
-
-export type AdminPageStatus = "loading" | "signed_out" | "forbidden" | "ready";
-
-type AdminLoad<T> =
-  | { kind: "ok"; data: T }
-  | { kind: "problem"; problem: AccessProblemWord }
-  | { kind: "error"; message: string };
-
-/** Runs an admin oRPC read and sorts the outcome: data, signed out / not staff, or a message. */
-async function adminLoad<T>(read: () => Promise<T>, fallback: string): Promise<AdminLoad<T>> {
-  try {
-    return { kind: "ok", data: await read() };
-  } catch (error_) {
-    const problem = rpcAccessProblem(error_);
-    if (problem) {
-      return { kind: "problem", problem };
-    }
-    return { kind: "error", message: rpcErrorMessage(error_, fallback) };
-  }
-}
-
-/**
- * Loads an admin page's data on mount and whenever `key` changes (e.g. the filters), keeping the
- * old data on screen while a newer request runs; only the newest request's answer is applied.
- * `refresh` is for the header button (spins it), `reload` for after a change.
- */
-export function useAdminData<T>(read: () => Promise<T>, fallback: string, key = "") {
-  const [status, setStatus] = useState<AdminPageStatus>("loading");
-  const [data, setData] = useState<T | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const latest = useRef(0);
-
-  function apply(result: AdminLoad<T>) {
-    if (result.kind === "problem") {
-      setStatus(result.problem);
-      return;
-    }
-    if (result.kind === "ok") {
-      setData(result.data);
-      setLoadError(null);
-    } else {
-      setLoadError(result.message);
-    }
-    setStatus("ready");
-  }
-
-  function reload(): Promise<void> {
-    const request = ++latest.current;
-    return adminLoad(read, fallback).then((result) => {
-      if (request === latest.current) {
-        apply(result);
-      }
-    });
-  }
-
-  // Not a dependency itself: it always reads the current `read` (filters) when `key` changes.
-  const loadForKey = useEffectEvent(() => {
-    void reload();
-  });
-  useEffect(() => {
-    loadForKey();
-  }, [key]);
-
-  function refresh() {
-    setRefreshing(true);
-    void reload().finally(() => setRefreshing(false));
-  }
-
-  return { status, data, setData, loadError, refreshing, refresh, reload };
-}
 
 /** Text input style shared with /account (shadcn/ui input). */
 export const fieldClass =
@@ -96,6 +27,40 @@ export function formatWhen(ms: number | null | undefined): string {
   return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+function formatWhenValue(value: TimeValue): string {
+  return formatWhen(typeof value === "number" ? value : null);
+}
+
+/**
+ * `formatWhen` for a server-rendered page (src/lib/page-time.ts): a UTC stamp on the server and in
+ * the first browser render, the viewer's local format after, so hydration matches.
+ */
+export function useWhen(): (ms: number | null | undefined) => string {
+  return usePageTime(formatWhenValue);
+}
+
+/**
+ * Refreshes the page's loader data (Void's `router.refresh()`): `reload` after a change, `refresh`
+ * for the header button (spins it while the new data loads). A change also drops every prefetched
+ * page (`flushAll`), as a Void action does, so another tab never shows what was there before it.
+ */
+export function usePageRefresh() {
+  const router = useRouter();
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function reload(): Promise<void> {
+    router.flushAll();
+    await router.refresh();
+  }
+
+  function refresh() {
+    setRefreshing(true);
+    void reload().finally(() => setRefreshing(false));
+  }
+
+  return { refreshing, refresh, reload };
+}
+
 export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -103,23 +68,6 @@ export function plural(n: number, word: string): string {
 /** Muted "a · b · c" line that skips empty parts. */
 export function metaLine(parts: Array<string | null | undefined | false>): string {
   return parts.filter(Boolean).join(" · ");
-}
-
-/** Signed out: a way to sign in. Signed in but not in ADMIN_EMAILS: say so. */
-export function AccessProblem({ status }: { status: "signed_out" | "forbidden" }) {
-  if (status === "forbidden") {
-    return (
-      <InlineNotice tone="error">Your account is not in ADMIN_EMAILS for Remy ID.</InlineNotice>
-    );
-  }
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <p className="text-sm text-muted-foreground">Sign in with an admin account to continue.</p>
-      <a href="/sign-in" className={buttonVariants()}>
-        Sign in
-      </a>
-    </div>
-  );
 }
 
 /** Header Refresh button. Shown (disabled) while the page loads so the header never shifts. */
@@ -140,55 +88,8 @@ export function RefreshButton({
   );
 }
 
-/** A grey bar exactly one text line tall, so swapping in the real text moves nothing. */
-export function SkeletonText({
-  className,
-  size = "sm",
-}: {
-  className?: string;
-  size?: "sm" | "xs";
-}) {
-  return (
-    <span className={cn("flex items-center", size === "sm" ? "h-5" : "h-4")} aria-hidden="true">
-      <span
-        className={cn(
-          "block animate-pulse rounded bg-muted",
-          size === "sm" ? "h-3.5" : "h-3",
-          className,
-        )}
-      />
-    </span>
-  );
-}
-
-/** Placeholder rows with the same height as a list row of `lines` text lines (2 or 3). */
-export function ListSkeleton({
-  rows = 5,
-  lines = 2,
-  label,
-}: {
-  rows?: number;
-  lines?: 2 | 3;
-  label: string;
-}) {
-  const ids = Array.from({ length: rows }, (_, i) => `skeleton-${i}`);
-  return (
-    <Card className="overflow-hidden" aria-busy="true">
-      <ul className="divide-y divide-border">
-        {ids.map((id) => (
-          <li key={id} className="space-y-0.5 px-4 py-3">
-            <SkeletonText className="w-48 max-w-full" />
-            <SkeletonText size="xs" className="w-80 max-w-full" />
-            {lines === 3 ? <SkeletonText size="xs" className="w-56 max-w-full" /> : null}
-          </li>
-        ))}
-      </ul>
-      <span className="sr-only">{label}</span>
-    </Card>
-  );
-}
-
 export interface SummaryItem {
+  /** A count; COUNT_CAP and over shows "10,000+" (src/lib/paging.ts: counts stop there). */
   value: number;
   label: string;
 }
@@ -201,7 +102,9 @@ export function SummaryLine({ items, lead }: { items: Array<SummaryItem>; lead?:
       {items.map((item, i) => (
         <span key={item.label} className="whitespace-nowrap">
           {i > 0 ? <span aria-hidden="true"> · </span> : null}
-          <span className="font-medium text-foreground tabular-nums">{item.value}</span>{" "}
+          <span className="font-medium text-foreground tabular-nums">
+            {countText(item.value)}
+          </span>{" "}
           {item.label}
         </span>
       ))}

@@ -21,6 +21,7 @@ import { isTestAddress } from "./sign-in-hints";
 import {
   accessDeniedUrl,
   grantOwner,
+  grantOwnerEmail,
   isRegisteredRedirectUri,
   stringField,
   wantsJson,
@@ -118,8 +119,7 @@ async function tokenGate(ctx: GenericEndpointContext, deps: TestSignInDeps): Pro
   if (!owner) {
     return;
   }
-  const user = await ctx.context.internalAdapter.findUserById(owner.userId);
-  const email = user?.email.toLowerCase() ?? null;
+  const email = await grantOwnerEmail(ctx, owner.userId);
   if (!email || !isTestIdentity(email, deps.env)) {
     return;
   }

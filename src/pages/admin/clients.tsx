@@ -1,22 +1,22 @@
+import { useRouter } from "@void/react";
 import { Ban, ChevronRight, Code, KeyRound, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { routeUrl } from "void/routes";
 import {
-  AccessProblem,
   EmptyState,
   ListCard,
-  ListSkeleton,
   RefreshButton,
-  SkeletonText,
   SummaryLine,
   fieldClass,
   metaLine,
   plural,
-  useAdminData,
+  usePageRefresh,
 } from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
 import { ConfirmAction } from "../../components/ConfirmAction";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Notice";
+import { Pager } from "../../components/Pager";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import type { OAuthClient } from "../../contract/admin";
@@ -41,13 +41,20 @@ import {
   clientSummary,
 } from "../../lib/admin-catalog";
 import type { ClientType } from "../../lib/admin-catalog";
+import { pagerQueries } from "../../lib/paging";
+import type { PageQuery } from "../../lib/paging";
 import { rpc } from "../../lib/rpc-client";
 import { rpcErrorMessage } from "../../lib/rpc-errors";
 import { cn } from "../../lib/utils";
-import { useViewer } from "../../lib/use-viewer";
 import { can } from "../../lib/viewer";
+import type { Props } from "./clients.server";
 
 const AREA = adminArea("clients");
+
+/** Another page of the list (src/lib/paging.ts). */
+function clientsPageHref(page: PageQuery | null) {
+  return page && routeUrl("/admin/clients", { query: { ...page } });
+}
 
 function buildGenericOAuthSnippet(clientId: string, origin: string): string {
   const discovery = `${origin}/.well-known/openid-configuration`;
@@ -272,26 +279,21 @@ function EventsUriField({
   );
 }
 
-export default function AdminClientsPage() {
-  const {
-    status,
-    data: clients,
-    setData: setClients,
-    loadError,
-    refreshing,
-    refresh,
-    reload,
-  } = useAdminData<Array<OAuthClient>>(
-    () => rpc.clients.list({}).then((data) => data.clients),
-    "Could not load clients.",
-  );
+export default function AdminClientsPage({
+  viewer,
+  paging,
+  clients,
+  nextCursor,
+  summary,
+  loadError,
+}: Props) {
+  const { refreshing, refresh, reload } = usePageRefresh();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
   const [snippetClientId, setSnippetClientId] = useState<string | null>(null);
   const [issuedSecret, setIssuedSecret] = useState<IssuedSecret | null>(null);
   const feedback = useFeedback();
   // Actions show only for a viewer who may take them; the server still decides every call.
-  const viewer = useViewer();
   const canWrite = can(viewer, "clients:write");
   const canDelete = can(viewer, "clients:delete");
 
@@ -306,7 +308,8 @@ export default function AdminClientsPage() {
   const [creating, setCreating] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  // The router's URL: the same on the server and in the browser.
+  const origin = useRouter().url.origin;
 
   useEffect(() => {
     if (showCreate) {
@@ -326,16 +329,12 @@ export default function AdminClientsPage() {
     });
   }
 
-  function replaceClient(client: OAuthClient) {
-    setClients((prev) => prev?.map((c) => (c.clientId === client.clientId ? client : c)) ?? prev);
-  }
-
   async function setDisabled(client: OAuthClient, disabled: boolean) {
     const at = `client:${client.clientId}`;
     setBusyId(`status:${client.clientId}`);
     try {
       const data = await rpc.clients.update({ clientId: client.clientId, disabled });
-      replaceClient(data.client);
+      await reload();
       feedback.success(
         at,
         `${data.client.name} is now ${CLIENT_STATUS_LABEL[data.client.disabled ? "disabled" : "active"].toLowerCase()}.`,
@@ -355,7 +354,7 @@ export default function AdminClientsPage() {
         clientId: client.clientId,
         staffOnly: !client.staffOnly,
       });
-      replaceClient(data.client);
+      await reload();
       feedback.success(
         at,
         `${data.client.name} is now ${CLIENT_ACCESS_LABEL[data.client.staffOnly ? "staff" : "everyone"].toLowerCase()}.`,
@@ -376,7 +375,7 @@ export default function AdminClientsPage() {
         clientId: client.clientId,
         skipConsent: !client.skipConsent,
       });
-      replaceClient(data.client);
+      await reload();
       feedback.success(at, `${data.client.name}: consent ${clientConsentText(data.client)}.`);
     } catch (error_) {
       feedback.error(at, rpcErrorMessage(error_));
@@ -391,7 +390,7 @@ export default function AdminClientsPage() {
     setBusyId(`test:${client.clientId}`);
     try {
       const data = await rpc.clients.update({ clientId: client.clientId, testSignIn });
-      replaceClient(data.client);
+      await reload();
       feedback.success(
         at,
         `${data.client.name}: ${TEST_SIGN_IN_LABEL.toLowerCase()} ${data.client.testSignIn ? "on" : "off"}.`,
@@ -407,7 +406,7 @@ export default function AdminClientsPage() {
     const at = `client:${client.clientId}`;
     try {
       const data = await rpc.clients.update({ clientId: client.clientId, rotate: true });
-      replaceClient(data.client);
+      await reload();
       if (data.clientSecret) {
         setIssuedSecret({ clientId: client.clientId, secret: data.clientSecret, at: "row" });
       }
@@ -424,7 +423,7 @@ export default function AdminClientsPage() {
   async function removeClient(client: OAuthClient) {
     try {
       const data = await rpc.clients.delete({ clientId: client.clientId });
-      setClients((prev) => prev?.filter((c) => c.clientId !== client.clientId) ?? prev);
+      await reload();
       setOpen(client.clientId, false);
       if (snippetClientId === client.clientId) {
         setSnippetClientId(null);
@@ -462,8 +461,12 @@ export default function AdminClientsPage() {
       return;
     }
     // Register creates; an existing client is changed with its row buttons (same rule as the CLI).
+    // Asked by id: the list is paged, so the client may be on another page.
     const wantedId = newClientId.trim();
-    if (wantedId && (clients ?? []).some((c) => c.clientId === wantedId)) {
+    const existing = wantedId
+      ? await rpc.clients.list({ clientId: wantedId }).catch(() => null)
+      : null;
+    if (existing && existing.items.length > 0) {
       feedback.error(
         "register",
         `Client ${wantedId} already exists. Change it from its row (Manage) or \`${capability("clients.update").cli} ${wantedId}\`.`,
@@ -511,8 +514,9 @@ export default function AdminClientsPage() {
   }
 
   const list = clients ?? [];
-  const disabledCount = list.filter((c) => c.disabled).length;
-  const showPage = status === "loading" || status === "ready";
+  const registered = summary?.registered ?? list.length;
+  const disabledCount = summary?.disabled ?? list.filter((c) => c.disabled).length;
+  const pages = pagerQueries(paging, nextCursor);
 
   return (
     <AdminLayout
@@ -520,507 +524,486 @@ export default function AdminClientsPage() {
       title={AREA.title}
       description={AREA.description}
       actions={
-        showPage ? (
-          <>
-            {canWrite ? (
-              <Button
-                size="sm"
-                aria-expanded={showCreate}
-                disabled={status === "loading"}
-                onClick={() => {
-                  if (feedback.at("register")) {
-                    feedback.clear();
-                  }
-                  setShowCreate((v) => !v);
-                }}
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                {capabilityLabel("clients.register")}
-              </Button>
-            ) : null}
-            <RefreshButton
-              onRefresh={refresh}
-              refreshing={refreshing}
-              disabled={status === "loading"}
-            />
-          </>
-        ) : undefined
+        <>
+          {canWrite ? (
+            <Button
+              size="sm"
+              aria-expanded={showCreate}
+              onClick={() => {
+                if (feedback.at("register")) {
+                  feedback.clear();
+                }
+                setShowCreate((v) => !v);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              {capabilityLabel("clients.register")}
+            </Button>
+          ) : null}
+          <RefreshButton onRefresh={refresh} refreshing={refreshing} />
+        </>
       }
     >
-      {status === "signed_out" || status === "forbidden" ? (
-        <AccessProblem status={status} />
-      ) : (
-        <>
-          {showCreate && canWrite ? (
-            <Card className="p-4 sm:p-5">
-              <form onSubmit={(e) => void createClient(e)} className="space-y-4">
-                <h2 className="text-base font-semibold tracking-tight">
-                  {capabilityLabel("clients.register")}
-                </h2>
-                <div className="space-y-1.5">
-                  <label htmlFor="client-type" className="text-sm font-medium">
-                    App type
-                  </label>
-                  <select
-                    id="client-type"
-                    className={fieldClass}
-                    value={newAppType}
-                    onChange={(e) => {
-                      const picked = CLIENT_TYPES.find((type) => type === e.target.value);
-                      if (picked) {
-                        setNewAppType(picked);
-                      }
-                    }}
-                  >
-                    {CLIENT_TYPES.map((type) => (
-                      <option key={type} value={type}>
-                        {CLIENT_TYPE_HINT[type]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label htmlFor="client-name" className="text-sm font-medium">
-                      App name
-                    </label>
-                    <input
-                      ref={nameInputRef}
-                      id="client-name"
-                      className={fieldClass}
-                      required
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder={
-                        newAppType === "service" ? "Workforce Sync Worker" : "Remy Social"
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label htmlFor="client-id" className="text-sm font-medium">
-                      Client ID{" "}
-                      <span className="font-normal text-muted-foreground">(optional)</span>
-                    </label>
-                    <input
-                      id="client-id"
-                      className={cn(fieldClass, "font-mono")}
-                      value={newClientId}
-                      onChange={(e) => setNewClientId(e.target.value)}
-                      placeholder="remy-social"
-                    />
-                  </div>
-                </div>
-                {newAppType === "service" ? (
-                  <div className="space-y-1.5">
-                    <label htmlFor="m2m-scopes" className="text-sm font-medium">
-                      Service scopes
-                    </label>
-                    <input
-                      id="m2m-scopes"
-                      className={cn(fieldClass, "font-mono")}
-                      required
-                      aria-describedby="m2m-scopes-hint"
-                      value={newM2mScopes}
-                      onChange={(e) => setNewM2mScopes(e.target.value)}
-                      placeholder="workforce:read workforce:sync"
-                    />
-                    <p id="m2m-scopes-hint" className="text-xs text-muted-foreground">
-                      Comma or space separated; no wildcards or openid/profile/email.
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="space-y-1.5">
-                      <label htmlFor="redirect-uris" className="text-sm font-medium">
-                        Redirect URIs
-                      </label>
-                      <textarea
-                        id="redirect-uris"
-                        className={textareaClass}
-                        required
-                        aria-describedby="redirect-uris-hint"
-                        value={newRedirectUris}
-                        onChange={(e) => setNewRedirectUris(e.target.value)}
-                        placeholder={
-                          newAppType === "native"
-                            ? "net.ubuntusoftware.remysport:/oauth/callback\nhttp://127.0.0.1/callback"
-                            : "/api/auth/callback/remy-id"
-                        }
-                      />
-                      <p id="redirect-uris-hint" className="text-xs text-muted-foreground">
-                        {newAppType === "native"
-                          ? "One per line: the app's bundle id as the scheme (scheme:/path), and/or http://127.0.0.1/path (any port matches). Native apps show the consent screen (another app could claim the same scheme); change it later under Manage."
-                          : "One per line. http://localhost only on a local Remy ID; native apps use http://127.0.0.1/path."}
-                      </p>
-                    </div>
-                    <div className="space-y-1.5">
-                      <label htmlFor="logout-uris" className="text-sm font-medium">
-                        Post-logout redirect URIs{" "}
-                        <span className="font-normal text-muted-foreground">(optional)</span>
-                      </label>
-                      <textarea
-                        id="logout-uris"
-                        className={textareaClass}
-                        value={newLogoutUris}
-                        onChange={(e) => setNewLogoutUris(e.target.value)}
-                        placeholder="Origin root URL ending with /"
-                      />
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 accent-primary"
-                        checked={newStaffOnly}
-                        onChange={(e) => setNewStaffOnly(e.target.checked)}
-                      />
-                      <span>
-                        {CLIENT_ACCESS_LABEL.staff}{" "}
-                        <span className="text-muted-foreground">
-                          (allow only emails in ADMIN_EMAILS)
-                        </span>
-                      </span>
-                    </label>
-                  </>
-                )}
-                <FeedbackNotice feedback={feedback.at("register")} onDismiss={feedback.clear} />
-                <div className="flex items-center gap-2">
-                  <Button type="submit" disabled={creating}>
-                    {creating ? "Creating..." : "Create client"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={creating}
-                    onClick={() => {
-                      setShowCreate(false);
-                      feedback.clear();
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            </Card>
-          ) : feedback.at("register") || issuedSecret?.at === "register" ? (
-            // The register outcome stays where the form was.
-            <div className="space-y-3">
-              <FeedbackNotice feedback={feedback.at("register")} onDismiss={feedback.clear} />
-              {issuedSecret?.at === "register" ? (
-                <SecretBox
-                  clientId={issuedSecret.clientId}
-                  secret={issuedSecret.secret}
-                  onDismiss={() => setIssuedSecret(null)}
-                  onCopyFail={() => feedback.error("register", COPY_FAILED)}
-                />
-              ) : null}
+      {showCreate && canWrite ? (
+        <Card className="p-4 sm:p-5">
+          <form onSubmit={(e) => void createClient(e)} className="space-y-4">
+            <h2 className="text-base font-semibold tracking-tight">
+              {capabilityLabel("clients.register")}
+            </h2>
+            <div className="space-y-1.5">
+              <label htmlFor="client-type" className="text-sm font-medium">
+                App type
+              </label>
+              <select
+                id="client-type"
+                className={fieldClass}
+                value={newAppType}
+                onChange={(e) => {
+                  const picked = CLIENT_TYPES.find((type) => type === e.target.value);
+                  if (picked) {
+                    setNewAppType(picked);
+                  }
+                }}
+              >
+                {CLIENT_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {CLIENT_TYPE_HINT[type]}
+                  </option>
+                ))}
+              </select>
             </div>
-          ) : null}
-
-          {clients ? (
-            <SummaryLine
-              items={[
-                {
-                  value: list.length,
-                  label: list.length === 1 ? "client registered" : "clients registered",
-                },
-                ...(disabledCount > 0
-                  ? [{ value: disabledCount, label: CLIENT_STATUS_LABEL.disabled.toLowerCase() }]
-                  : []),
-              ]}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="client-name" className="text-sm font-medium">
+                  App name
+                </label>
+                <input
+                  ref={nameInputRef}
+                  id="client-name"
+                  className={fieldClass}
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder={newAppType === "service" ? "Workforce Sync Worker" : "Remy Social"}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="client-id" className="text-sm font-medium">
+                  Client ID <span className="font-normal text-muted-foreground">(optional)</span>
+                </label>
+                <input
+                  id="client-id"
+                  className={cn(fieldClass, "font-mono")}
+                  value={newClientId}
+                  onChange={(e) => setNewClientId(e.target.value)}
+                  placeholder="remy-social"
+                />
+              </div>
+            </div>
+            {newAppType === "service" ? (
+              <div className="space-y-1.5">
+                <label htmlFor="m2m-scopes" className="text-sm font-medium">
+                  Service scopes
+                </label>
+                <input
+                  id="m2m-scopes"
+                  className={cn(fieldClass, "font-mono")}
+                  required
+                  aria-describedby="m2m-scopes-hint"
+                  value={newM2mScopes}
+                  onChange={(e) => setNewM2mScopes(e.target.value)}
+                  placeholder="workforce:read workforce:sync"
+                />
+                <p id="m2m-scopes-hint" className="text-xs text-muted-foreground">
+                  Comma or space separated; no wildcards or openid/profile/email.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <label htmlFor="redirect-uris" className="text-sm font-medium">
+                    Redirect URIs
+                  </label>
+                  <textarea
+                    id="redirect-uris"
+                    className={textareaClass}
+                    required
+                    aria-describedby="redirect-uris-hint"
+                    value={newRedirectUris}
+                    onChange={(e) => setNewRedirectUris(e.target.value)}
+                    placeholder={
+                      newAppType === "native"
+                        ? "net.ubuntusoftware.remysport:/oauth/callback\nhttp://127.0.0.1/callback"
+                        : "/api/auth/callback/remy-id"
+                    }
+                  />
+                  <p id="redirect-uris-hint" className="text-xs text-muted-foreground">
+                    {newAppType === "native"
+                      ? "One per line: the app's bundle id as the scheme (scheme:/path), and/or http://127.0.0.1/path (any port matches). Native apps show the consent screen (another app could claim the same scheme); change it later under Manage."
+                      : "One per line. http://localhost only on a local Remy ID; native apps use http://127.0.0.1/path."}
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="logout-uris" className="text-sm font-medium">
+                    Post-logout redirect URIs{" "}
+                    <span className="font-normal text-muted-foreground">(optional)</span>
+                  </label>
+                  <textarea
+                    id="logout-uris"
+                    className={textareaClass}
+                    value={newLogoutUris}
+                    onChange={(e) => setNewLogoutUris(e.target.value)}
+                    placeholder="Origin root URL ending with /"
+                  />
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-primary"
+                    checked={newStaffOnly}
+                    onChange={(e) => setNewStaffOnly(e.target.checked)}
+                  />
+                  <span>
+                    {CLIENT_ACCESS_LABEL.staff}{" "}
+                    <span className="text-muted-foreground">
+                      (allow only emails in ADMIN_EMAILS)
+                    </span>
+                  </span>
+                </label>
+              </>
+            )}
+            <FeedbackNotice feedback={feedback.at("register")} onDismiss={feedback.clear} />
+            <div className="flex items-center gap-2">
+              <Button type="submit" disabled={creating}>
+                {creating ? "Creating..." : "Create client"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={creating}
+                onClick={() => {
+                  setShowCreate(false);
+                  feedback.clear();
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
+      ) : feedback.at("register") || issuedSecret?.at === "register" ? (
+        // The register outcome stays where the form was.
+        <div className="space-y-3">
+          <FeedbackNotice feedback={feedback.at("register")} onDismiss={feedback.clear} />
+          {issuedSecret?.at === "register" ? (
+            <SecretBox
+              clientId={issuedSecret.clientId}
+              secret={issuedSecret.secret}
+              onDismiss={() => setIssuedSecret(null)}
+              onCopyFail={() => feedback.error("register", COPY_FAILED)}
             />
-          ) : (
-            <SkeletonText className="w-40" />
-          )}
+          ) : null}
+        </div>
+      ) : null}
 
-          {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
-          <FeedbackNotice feedback={feedback.at("list")} onDismiss={feedback.clear} />
+      {clients ? (
+        <SummaryLine
+          items={[
+            {
+              value: registered,
+              label: registered === 1 ? "client registered" : "clients registered",
+            },
+            ...(disabledCount > 0
+              ? [{ value: disabledCount, label: CLIENT_STATUS_LABEL.disabled.toLowerCase() }]
+              : []),
+          ]}
+        />
+      ) : null}
 
-          {!clients ? (
-            status === "loading" ? (
-              <ListSkeleton rows={4} lines={3} label="Loading registered apps" />
-            ) : null
-          ) : list.length > 0 ? (
-            <ListCard busy={refreshing}>
-              {list.map((client) => {
-                const at = `client:${client.clientId}`;
-                const open = openIds.has(client.clientId);
-                const panelId = `client-panel-${client.clientId}`;
-                const isService = client.applicationType === "service";
-                const showSnippet = snippetClientId === client.clientId;
-                const isNative = client.applicationType === "native";
-                const snippet = !showSnippet
-                  ? ""
-                  : isNative
-                    ? buildNativeSnippet(client, origin)
-                    : buildGenericOAuthSnippet(client.clientId, origin);
-                // Access and consent policy words, only when they differ from the default.
-                const tags = metaLine([
-                  client.staffOnly && CLIENT_ACCESS_LABEL.staff,
-                  client.skipConsent && !isService && FIRST_PARTY_LABEL,
-                  client.testSignIn && TEST_SIGN_IN_LABEL,
-                ]);
-                const summary = clientSummary(client);
-                const deleteBlocker = clientDeleteBlocker(client);
-                return (
-                  <li key={client.clientId}>
-                    <button
-                      type="button"
-                      aria-expanded={open}
-                      aria-controls={panelId}
-                      onClick={() => setOpen(client.clientId, !open)}
-                      className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
+      <FeedbackNotice feedback={feedback.at("list")} onDismiss={feedback.clear} />
+
+      {!clients ? null : list.length > 0 ? (
+        <ListCard busy={refreshing}>
+          {list.map((client) => {
+            const at = `client:${client.clientId}`;
+            const open = openIds.has(client.clientId);
+            const panelId = `client-panel-${client.clientId}`;
+            const isService = client.applicationType === "service";
+            const showSnippet = snippetClientId === client.clientId;
+            const isNative = client.applicationType === "native";
+            const snippet = !showSnippet
+              ? ""
+              : isNative
+                ? buildNativeSnippet(client, origin)
+                : buildGenericOAuthSnippet(client.clientId, origin);
+            // Access and consent policy words, only when they differ from the default.
+            const tags = metaLine([
+              client.staffOnly && CLIENT_ACCESS_LABEL.staff,
+              client.skipConsent && !isService && FIRST_PARTY_LABEL,
+              client.testSignIn && TEST_SIGN_IN_LABEL,
+            ]);
+            const summary = clientSummary(client);
+            const deleteBlocker = clientDeleteBlocker(client);
+            return (
+              <li key={client.clientId}>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={panelId}
+                  onClick={() => setOpen(client.clientId, !open)}
+                  className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p
+                      className={cn(
+                        "text-sm font-medium",
+                        client.disabled && "text-muted-foreground",
+                      )}
                     >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <p
-                          className={cn(
-                            "text-sm font-medium",
-                            client.disabled && "text-muted-foreground",
-                          )}
-                        >
-                          {client.name}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          <span className="font-mono break-all">{client.clientId}</span>
-                          {" · "}
-                          {CLIENT_TYPE_LABEL[client.applicationType]}
-                          {" · "}
-                          <span className={cn(client.disabled && "font-medium text-red-700")}>
-                            {CLIENT_STATUS_LABEL[client.disabled ? "disabled" : "active"]}
-                          </span>
-                          {tags ? ` · ${tags}` : null}
-                        </p>
-                        {summary ? (
-                          // Where it sends people (hosts / native redirect / service scopes):
-                          // one line, cut with an ellipsis on narrow screens, full text in the DOM.
-                          <p
-                            className="truncate font-mono text-xs text-muted-foreground"
-                            title={summary}
-                          >
-                            {summary}
-                          </p>
-                        ) : null}
-                      </div>
-                      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                        {open ? "Hide" : "Manage"}
-                        <ChevronRight
-                          className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")}
-                          aria-hidden="true"
-                        />
+                      {client.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-mono break-all">{client.clientId}</span>
+                      {" · "}
+                      {CLIENT_TYPE_LABEL[client.applicationType]}
+                      {" · "}
+                      <span className={cn(client.disabled && "font-medium text-red-700")}>
+                        {CLIENT_STATUS_LABEL[client.disabled ? "disabled" : "active"]}
                       </span>
-                    </button>
-
-                    {open ? (
-                      <div
-                        id={panelId}
-                        className="space-y-4 border-t border-border bg-muted/20 px-4 py-4"
+                      {tags ? ` · ${tags}` : null}
+                    </p>
+                    {summary ? (
+                      // Where it sends people (hosts / native redirect / service scopes):
+                      // one line, cut with an ellipsis on narrow screens, full text in the DOM.
+                      <p
+                        className="truncate font-mono text-xs text-muted-foreground"
+                        title={summary}
                       >
-                        <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-[8rem_minmax(0,1fr)]">
-                          {isService ? (
-                            <>
-                              <dt className="text-muted-foreground">Service scopes</dt>
-                              <dd className="font-mono break-all">
-                                {client.clientCredentialsScopes.join(" ") || "—"}
-                              </dd>
-                            </>
-                          ) : (
-                            <>
-                              <dt className="text-muted-foreground">Redirect URIs</dt>
-                              <dd className="font-mono break-all">
-                                {client.redirectUris.join(", ") || "—"}
-                              </dd>
-                              <dt className="mt-1 text-muted-foreground sm:mt-0">Logout URIs</dt>
-                              <dd className="font-mono break-all">
-                                {client.postLogoutRedirectUris.join(", ") || "—"}
-                              </dd>
-                              <dt className="mt-1 text-muted-foreground sm:mt-0">Scopes</dt>
-                              <dd className="font-mono break-all">
-                                {client.scopes.join(" ") || "—"}
-                              </dd>
-                              <dt className="mt-1 text-muted-foreground sm:mt-0">Consent</dt>
-                              <dd>{clientConsentText(client)}</dd>
-                              <dt className="mt-1 text-muted-foreground sm:mt-0">
-                                {TEST_SIGN_IN_LABEL}
-                              </dt>
-                              <dd>{clientTestSignInText(client)}</dd>
-                              <dt className="mt-1 text-muted-foreground sm:mt-0">Events URL</dt>
-                              <dd className="font-mono break-all">{client.eventsUri ?? "—"}</dd>
-                            </>
-                          )}
-                        </dl>
+                        {summary}
+                      </p>
+                    ) : null}
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                    {open ? "Hide" : "Manage"}
+                    <ChevronRight
+                      className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </button>
 
-                        {!isService && canWrite ? (
-                          <EventsUriField
-                            key={client.eventsUri ?? ""}
-                            client={client}
-                            onSaved={replaceClient}
+                {open ? (
+                  <div
+                    id={panelId}
+                    className="space-y-4 border-t border-border bg-muted/20 px-4 py-4"
+                  >
+                    <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-[8rem_minmax(0,1fr)]">
+                      {isService ? (
+                        <>
+                          <dt className="text-muted-foreground">Service scopes</dt>
+                          <dd className="font-mono break-all">
+                            {client.clientCredentialsScopes.join(" ") || "—"}
+                          </dd>
+                        </>
+                      ) : (
+                        <>
+                          <dt className="text-muted-foreground">Redirect URIs</dt>
+                          <dd className="font-mono break-all">
+                            {client.redirectUris.join(", ") || "—"}
+                          </dd>
+                          <dt className="mt-1 text-muted-foreground sm:mt-0">Logout URIs</dt>
+                          <dd className="font-mono break-all">
+                            {client.postLogoutRedirectUris.join(", ") || "—"}
+                          </dd>
+                          <dt className="mt-1 text-muted-foreground sm:mt-0">Scopes</dt>
+                          <dd className="font-mono break-all">{client.scopes.join(" ") || "—"}</dd>
+                          <dt className="mt-1 text-muted-foreground sm:mt-0">Consent</dt>
+                          <dd>{clientConsentText(client)}</dd>
+                          <dt className="mt-1 text-muted-foreground sm:mt-0">
+                            {TEST_SIGN_IN_LABEL}
+                          </dt>
+                          <dd>{clientTestSignInText(client)}</dd>
+                          <dt className="mt-1 text-muted-foreground sm:mt-0">Events URL</dt>
+                          <dd className="font-mono break-all">{client.eventsUri ?? "—"}</dd>
+                        </>
+                      )}
+                    </dl>
+
+                    {!isService && canWrite ? (
+                      <EventsUriField
+                        key={client.eventsUri ?? ""}
+                        client={client}
+                        onSaved={() => void reload()}
+                      />
+                    ) : null}
+
+                    <div className="flex flex-wrap items-start gap-2">
+                      {!isService ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-expanded={showSnippet}
+                          onClick={() => setSnippetClientId(showSnippet ? null : client.clientId)}
+                        >
+                          <Code className="h-3.5 w-3.5" aria-hidden="true" />
+                          {showSnippet ? "Hide snippet" : "Setup snippet"}
+                        </Button>
+                      ) : null}
+                      {!isService && canWrite ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busyId === `policy:${client.clientId}`}
+                          onClick={() => void toggleStaffOnly(client)}
+                        >
+                          {busyId === `policy:${client.clientId}`
+                            ? "Saving..."
+                            : client.staffOnly
+                              ? capabilityLabel("clients.open")
+                              : capabilityLabel("clients.staff-only")}
+                        </Button>
+                      ) : null}
+                      {!isService && canWrite ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busyId === `consent:${client.clientId}`}
+                          onClick={() => void toggleConsent(client)}
+                        >
+                          {busyId === `consent:${client.clientId}`
+                            ? "Saving..."
+                            : client.skipConsent
+                              ? "Ask for consent"
+                              : "Skip consent"}
+                        </Button>
+                      ) : null}
+                      {!isService && canWrite ? (
+                        client.testSignIn ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busyId === `test:${client.clientId}`}
+                            onClick={() => void setTestSignIn(client, false)}
+                          >
+                            {busyId === `test:${client.clientId}`
+                              ? "Saving..."
+                              : `Turn ${TEST_SIGN_IN_LABEL.toLowerCase()} off`}
+                          </Button>
+                        ) : (
+                          <ConfirmAction
+                            label={`Turn ${TEST_SIGN_IN_LABEL.toLowerCase()} on`}
+                            question={`Let test identities sign in to ${client.name}?`}
+                            effect={TEST_SIGN_IN_EFFECT}
+                            confirmLabel="Turn on"
+                            busyLabel="Saving..."
+                            onConfirm={() => setTestSignIn(client, true)}
                           />
-                        ) : null}
-
-                        <div className="flex flex-wrap items-start gap-2">
-                          {!isService ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              aria-expanded={showSnippet}
-                              onClick={() =>
-                                setSnippetClientId(showSnippet ? null : client.clientId)
-                              }
-                            >
-                              <Code className="h-3.5 w-3.5" aria-hidden="true" />
-                              {showSnippet ? "Hide snippet" : "Setup snippet"}
-                            </Button>
-                          ) : null}
-                          {!isService && canWrite ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={busyId === `policy:${client.clientId}`}
-                              onClick={() => void toggleStaffOnly(client)}
-                            >
-                              {busyId === `policy:${client.clientId}`
-                                ? "Saving..."
-                                : client.staffOnly
-                                  ? capabilityLabel("clients.open")
-                                  : capabilityLabel("clients.staff-only")}
-                            </Button>
-                          ) : null}
-                          {!isService && canWrite ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={busyId === `consent:${client.clientId}`}
-                              onClick={() => void toggleConsent(client)}
-                            >
-                              {busyId === `consent:${client.clientId}`
-                                ? "Saving..."
-                                : client.skipConsent
-                                  ? "Ask for consent"
-                                  : "Skip consent"}
-                            </Button>
-                          ) : null}
-                          {!isService && canWrite ? (
-                            client.testSignIn ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={busyId === `test:${client.clientId}`}
-                                onClick={() => void setTestSignIn(client, false)}
-                              >
-                                {busyId === `test:${client.clientId}`
-                                  ? "Saving..."
-                                  : `Turn ${TEST_SIGN_IN_LABEL.toLowerCase()} off`}
-                              </Button>
-                            ) : (
-                              <ConfirmAction
-                                label={`Turn ${TEST_SIGN_IN_LABEL.toLowerCase()} on`}
-                                question={`Let test identities sign in to ${client.name}?`}
-                                effect={TEST_SIGN_IN_EFFECT}
-                                confirmLabel="Turn on"
-                                busyLabel="Saving..."
-                                onConfirm={() => setTestSignIn(client, true)}
-                              />
-                            )
-                          ) : null}
-                          {client.applicationType !== "native" && canWrite ? (
+                        )
+                      ) : null}
+                      {client.applicationType !== "native" && canWrite ? (
+                        <ConfirmAction
+                          icon={KeyRound}
+                          label={capabilityLabel("clients.rotate")}
+                          question={`Rotate the secret for ${client.name}?`}
+                          effect="The current secret stops working right away; the app needs the new one."
+                          confirmLabel="Rotate"
+                          busyLabel="Rotating..."
+                          onConfirm={() => rotateSecret(client)}
+                        />
+                      ) : null}
+                      {!canWrite ? null : client.disabled ? (
+                        // Disabled: Enable (undo) and Delete (cleanup) side by side; Delete's
+                        // typed confirm takes its own line below them.
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="sm:ml-auto"
+                            disabled={busyId === `status:${client.clientId}`}
+                            onClick={() => void setDisabled(client, false)}
+                          >
+                            {busyId === `status:${client.clientId}`
+                              ? "Saving..."
+                              : capabilityLabel("clients.enable")}
+                          </Button>
+                          {!canDelete ? null : deleteBlocker === null ? (
                             <ConfirmAction
-                              icon={KeyRound}
-                              label={capabilityLabel("clients.rotate")}
-                              question={`Rotate the secret for ${client.name}?`}
-                              effect="The current secret stops working right away; the app needs the new one."
-                              confirmLabel="Rotate"
-                              busyLabel="Rotating..."
-                              onConfirm={() => rotateSecret(client)}
+                              icon={Trash2}
+                              label={capabilityLabel("clients.delete")}
+                              question={`${capabilityLabel("clients.delete")} ${client.name}?`}
+                              effect={withCode(CLIENT_DELETE_EFFECT)}
+                              confirmText={client.clientId}
+                              busyLabel="Deleting..."
+                              onConfirm={() => removeClient(client)}
                             />
-                          ) : null}
-                          {!canWrite ? null : client.disabled ? (
-                            // Disabled: Enable (undo) and Delete (cleanup) side by side; Delete's
-                            // typed confirm takes its own line below them.
-                            <>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="sm:ml-auto"
-                                disabled={busyId === `status:${client.clientId}`}
-                                onClick={() => void setDisabled(client, false)}
-                              >
-                                {busyId === `status:${client.clientId}`
-                                  ? "Saving..."
-                                  : capabilityLabel("clients.enable")}
-                              </Button>
-                              {!canDelete ? null : deleteBlocker === null ? (
-                                <ConfirmAction
-                                  icon={Trash2}
-                                  label={capabilityLabel("clients.delete")}
-                                  question={`${capabilityLabel("clients.delete")} ${client.name}?`}
-                                  effect={withCode(CLIENT_DELETE_EFFECT)}
-                                  confirmText={client.clientId}
-                                  busyLabel="Deleting..."
-                                  onConfirm={() => removeClient(client)}
-                                />
-                              ) : (
-                                <p className="basis-full text-xs text-muted-foreground sm:text-right">
-                                  {withCode(deleteBlocker)}
-                                </p>
-                              )}
-                            </>
                           ) : (
-                            <div className="sm:ml-auto">
-                              <ConfirmAction
-                                align="end"
-                                icon={Ban}
-                                label={capabilityLabel("clients.disable")}
-                                question={`${capabilityLabel("clients.disable")} ${client.name}?`}
-                                effect="Nobody can sign in to it until it is enabled again. Once it is disabled you can delete it."
-                                busyLabel="Saving..."
-                                onConfirm={() => setDisabled(client, true)}
-                              />
-                            </div>
+                            <p className="basis-full text-xs text-muted-foreground sm:text-right">
+                              {withCode(deleteBlocker)}
+                            </p>
                           )}
-                        </div>
-
-                        <FeedbackNotice feedback={feedback.at(at)} onDismiss={feedback.clear} />
-
-                        {issuedSecret?.at === "row" && issuedSecret.clientId === client.clientId ? (
-                          <SecretBox
-                            clientId={issuedSecret.clientId}
-                            secret={issuedSecret.secret}
-                            onDismiss={() => setIssuedSecret(null)}
-                            onCopyFail={() => feedback.error(at, COPY_FAILED)}
+                        </>
+                      ) : (
+                        <div className="sm:ml-auto">
+                          <ConfirmAction
+                            align="end"
+                            icon={Ban}
+                            label={capabilityLabel("clients.disable")}
+                            question={`${capabilityLabel("clients.disable")} ${client.name}?`}
+                            effect="Nobody can sign in to it until it is enabled again. Once it is disabled you can delete it."
+                            busyLabel="Saving..."
+                            onConfirm={() => setDisabled(client, true)}
                           />
-                        ) : null}
+                        </div>
+                      )}
+                    </div>
 
-                        {showSnippet ? (
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs text-muted-foreground">
-                                {isNative
-                                  ? `What ${client.name} does to sign in (plans/native-apps.md)`
-                                  : `Paste into src/auth.ts in ${client.name}`}
-                              </span>
-                              <CopyTextButton
-                                text={snippet}
-                                label="Copy snippet"
-                                onFail={() => feedback.error(at, COPY_FAILED)}
-                              />
-                            </div>
-                            <pre className="overflow-x-auto rounded-md border border-border bg-background p-3 font-mono text-xs leading-relaxed">
-                              <code>{snippet}</code>
-                            </pre>
-                          </div>
-                        ) : null}
+                    <FeedbackNotice feedback={feedback.at(at)} onDismiss={feedback.clear} />
+
+                    {issuedSecret?.at === "row" && issuedSecret.clientId === client.clientId ? (
+                      <SecretBox
+                        clientId={issuedSecret.clientId}
+                        secret={issuedSecret.secret}
+                        onDismiss={() => setIssuedSecret(null)}
+                        onCopyFail={() => feedback.error(at, COPY_FAILED)}
+                      />
+                    ) : null}
+
+                    {showSnippet ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs text-muted-foreground">
+                            {isNative
+                              ? `What ${client.name} does to sign in (plans/native-apps.md)`
+                              : `Paste into src/auth.ts in ${client.name}`}
+                          </span>
+                          <CopyTextButton
+                            text={snippet}
+                            label="Copy snippet"
+                            onFail={() => feedback.error(at, COPY_FAILED)}
+                          />
+                        </div>
+                        <pre className="overflow-x-auto rounded-md border border-border bg-background p-3 font-mono text-xs leading-relaxed">
+                          <code>{snippet}</code>
+                        </pre>
                       </div>
                     ) : null}
-                  </li>
-                );
-              })}
-            </ListCard>
-          ) : (
-            <EmptyState>
-              No OAuth clients yet. Use {capabilityLabel("clients.register")} to add the first app.
-            </EmptyState>
-          )}
-        </>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ListCard>
+      ) : (
+        <EmptyState>
+          No OAuth clients yet. Use {capabilityLabel("clients.register")} to add the first app.
+        </EmptyState>
       )}
+      <Pager
+        label="Client pages"
+        backHref={clientsPageHref(pages.back)}
+        nextHref={clientsPageHref(pages.next)}
+      />
     </AdminLayout>
   );
 }

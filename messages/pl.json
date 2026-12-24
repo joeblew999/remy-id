@@ -13,6 +13,8 @@
   "code_invalid": "Kod jest nieprawidłowy lub wygasł. Sprawdź najnowszy e-mail i spróbuj ponownie.",
   "code_resend_failed": "Nie udało się ponownie wysłać kodu.",
   "code_resent": "Wysłaliśmy nowy 6-cyfrowy kod.",
+  "code_send_bounced": "Nie można dostarczyć wiadomości na ten adres. Sprawdź adres lub zaloguj się w inny sposób.",
+  "code_send_delayed": "Wysyłanie kodu trwa dłużej niż zwykle. Powinien dotrzeć w ciągu kilku minut.",
   "code_send_failed": "Nie udało się wysłać kodu logowania. Spróbuj ponownie.",
   "code_sent_to": "Kod wysłany na {email}. Wygaśnie za 10 minut.",
   "code_too_many_attempts": "Za dużo błędnych prób dla tego kodu. Wyślij nowy kod i spróbuj ponownie.",

@@ -13,6 +13,8 @@
   "code_invalid": "验证码无效或已过期。请查看最新的邮件后重试。",
   "code_resend_failed": "无法重新发送验证码。",
   "code_resent": "新的 6 位验证码已发送。",
+  "code_send_bounced": "无法向此地址投递邮件。请检查地址，或使用其他方式登录。",
+  "code_send_delayed": "验证码发送比平时慢，应会在几分钟内送达。",
   "code_send_failed": "无法发送登录验证码，请重试。",
   "code_sent_to": "验证码已发送至 {email}，10 分钟后失效。",
   "code_too_many_attempts": "此验证码输错次数过多。请发送新的验证码后重试。",

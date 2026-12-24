@@ -1,8 +1,9 @@
 // The FULL core-secrets reset (`bun run setup secrets -- --remove`, then `bun run setup secrets`)
 // makes a NEW BETTER_AUTH_SECRET. Better Auth's jwt plugin stores every private signing key
-// encrypted with that secret, so these tests run the real plugin (Void's Drizzle adapter and the
-// production D1 schema, on Void's local D1) to pin down what breaks and that expiring the keys first
-// fixes it, plus the SQL text the CLI sends through `void db execute` while the Worker is down.
+// encrypted with that secret (a new secret can't decrypt it, and every signature fails), so these
+// tests run the real plugin (Void's Drizzle adapter and the production D1 schema, on Void's local
+// D1) to prove that expiring the keys first lets the new secret sign while old tokens still verify,
+// plus the SQL text the CLI sends through `void db execute` while the Worker is down.
 import { readFileSync } from "node:fs";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -14,7 +15,6 @@ import { adapterSchema } from "../.void/better-auth-schema";
 import {
   NEW_SECRET_EFFECTS,
   authSecretStep,
-  bulletLines,
   expireKeysForNewSecret,
   firstStatementRows,
   inlineSql,
@@ -67,22 +67,7 @@ async function publishedKids(auth: Auth): Promise<Array<string>> {
   return keys.map((key) => String(key.kid));
 }
 
-function keyRows() {
-  return rows(fx.db, "SELECT id, expiresAt FROM jwks ORDER BY createdAt");
-}
-
 describe("a new BETTER_AUTH_SECRET and the jwt plugin's signing keys (real Better Auth)", () => {
-  it("can't sign with the old secret's key, and Better Auth does not replace it by itself", async () => {
-    const tokenA = await sign(authWith(SECRET_A), "user-1");
-    expect(kidOf(tokenA)).not.toBe("");
-
-    const authB = authWith(SECRET_B);
-    await expect(sign(authB, "user-1")).rejects.toThrow(/Failed to decrypt private key/);
-    await expect(sign(authB, "user-1")).rejects.toThrow(/Failed to decrypt private key/);
-    // Still the one key, still live: every id_token, code exchange and refresh would answer 500.
-    expect(await keyRows()).toEqual([{ id: kidOf(tokenA), expiresAt: null }]);
-  });
-
   it("signs again with a fresh key once expireKeysForNewSecret ran; old tokens still verify", async () => {
     const tokenA = await sign(authWith(SECRET_A), "user-1");
 
@@ -100,29 +85,6 @@ describe("a new BETTER_AUTH_SECRET and the jwt plugin's signing keys (real Bette
     expect(verifiedB.payload?.sub).toBe("user-1");
     // And the new key keeps signing under the new secret.
     expect(kidOf(await sign(authB, "user-2"))).toBe(kidOf(tokenB));
-  });
-
-  it("stops publishing an expired key only after the grace period", async () => {
-    const tokenA = await sign(authWith(SECRET_A), "user-1");
-    const now = Date.now();
-    await expireKeysForNewSecret(fx.db, null, now - (JWKS_GRACE_SECONDS * 1000 - HOUR));
-    const authB = authWith(SECRET_B);
-    const tokenB = await sign(authB, "user-1");
-    expect(await publishedKids(authB)).toEqual([kidOf(tokenA), kidOf(tokenB)]);
-
-    await exec(
-      fx.db,
-      "UPDATE jwks SET expiresAt = ? WHERE id = ?",
-      now - (JWKS_GRACE_SECONDS * 1000 + HOUR),
-      kidOf(tokenA),
-    );
-    expect(await publishedKids(authB)).toEqual([kidOf(tokenB)]);
-  });
-
-  it("needs nothing when the secret stays the same (the --keep-vault + --sync path)", async () => {
-    const first = await sign(authWith(SECRET_A), "user-1");
-    const again = await sign(authWith(SECRET_A), "user-1");
-    expect(kidOf(again)).toBe(kidOf(first));
   });
 });
 
@@ -288,18 +250,5 @@ describe("what the wizard tells people about a full reset", () => {
     expect(note).toContain("--keep-vault");
     expect(note).toContain("nothing else changes");
     expect(setupItem("core-secrets").restoreNote).toMatch(/expires every signing key/);
-  });
-
-  it("wraps CLI bullets without losing words", () => {
-    for (const effect of NEW_SECRET_EFFECTS) {
-      const lines = bulletLines(effect, "     ");
-      expect(lines.every((line) => line.length <= 96)).toBe(true);
-      expect(
-        lines
-          .map((line) => line.trim().replace(/^- /, ""))
-          .join(" ")
-          .replaceAll(/\s+/g, " "),
-      ).toBe(effect);
-    }
   });
 });

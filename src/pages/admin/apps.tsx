@@ -9,17 +9,14 @@ import { Plus, SearchCheck, Trash2 } from "lucide-react";
 import type { FormEvent } from "react";
 import { useState } from "react";
 import {
-  AccessProblem,
   EmptyState,
   ListCard,
-  ListSkeleton,
   RefreshButton,
-  SkeletonText,
   SummaryLine,
   fieldClass,
-  formatWhen,
   metaLine,
-  useAdminData,
+  usePageRefresh,
+  useWhen,
 } from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
 import { ConfirmAction } from "../../components/ConfirmAction";
@@ -33,8 +30,8 @@ import { adminArea, capabilityLabel } from "../../lib/admin-catalog";
 import { rpc } from "../../lib/rpc-client";
 import { rpcErrorMessage } from "../../lib/rpc-errors";
 import { cn } from "../../lib/utils";
-import { useViewer } from "../../lib/use-viewer";
 import { can } from "../../lib/viewer";
+import type { Props } from "./apps.server";
 
 const AREA = adminArea("apps");
 
@@ -54,6 +51,8 @@ interface Outcome {
   title: string;
   steps: Array<SetupStep>;
   tauriConf: string | null;
+  /** The app's resource: its API checks it as the access token's `aud`. */
+  resource: string | null;
   webClientSecret: string | null;
 }
 
@@ -101,6 +100,7 @@ function AddAppForm({
         title: `${result.app.name} ${result.outcome === "created" ? "added" : "updated"}`,
         steps: result.steps,
         tauriConf: result.config.tauriConf,
+        resource: result.config.resource,
         webClientSecret: result.webClientSecret,
       });
     } catch (error_) {
@@ -233,6 +233,15 @@ function OutcomeCard({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () =
           <CopyField label="Client secret" value={outcome.webClientSecret} />
         </div>
       ) : null}
+      {outcome.resource ? (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted-foreground">
+            The app&apos;s API checks access tokens against Remy ID&apos;s JWKS with this as{" "}
+            <code className="font-mono">aud</code> (clients/README.md):
+          </p>
+          <CopyField label="Resource" value={outcome.resource} />
+        </div>
+      ) : null}
       {outcome.tauriConf ? (
         <div className="space-y-1.5">
           <p className="text-xs text-muted-foreground">
@@ -254,16 +263,13 @@ function OutcomeCard({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () =
   );
 }
 
-export default function AdminAppsPage() {
+export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) {
   const feedback = useFeedback();
-  const viewer = useViewer();
+  const formatWhen = useWhen();
   const [adding, setAdding] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [checks, setChecks] = useState<Record<string, AppCheck>>({});
-  const { status, data, loadError, refreshing, refresh, reload } = useAdminData<AppList>(
-    () => rpc.apps.list({}).then((result) => result.apps),
-    "Could not load apps.",
-  );
+  const { refreshing, refresh, reload } = usePageRefresh();
 
   async function check(appId: string) {
     try {
@@ -283,6 +289,7 @@ export default function AdminAppsPage() {
         title: `${result.name} removed${grants.deleted ? ` · Apple: ${grants.revoked} revoked${grants.failed ? `, ${grants.failed} retried for 24h` : ""}` : ""}`,
         steps: result.steps,
         tauriConf: null,
+        resource: null,
         webClientSecret: null,
       });
       await reload();
@@ -293,7 +300,6 @@ export default function AdminAppsPage() {
 
   const apps = data ?? [];
   const withProblems = apps.filter((app) => app.problems.length > 0).length;
-  const showPage = status === "loading" || status === "ready";
 
   return (
     <AdminLayout
@@ -301,140 +307,120 @@ export default function AdminAppsPage() {
       title={AREA.title}
       description={AREA.description}
       actions={
-        showPage ? (
-          <>
-            {can(viewer, "apps:write") && !adding ? (
-              <Button size="sm" onClick={() => setAdding(true)}>
-                <Plus className="h-4 w-4" />
-                {capabilityLabel("apps.add")}
-              </Button>
-            ) : null}
-            <RefreshButton
-              onRefresh={refresh}
-              refreshing={refreshing}
-              disabled={status === "loading"}
-            />
-          </>
-        ) : undefined
+        <>
+          {can(viewer, "apps:write") && !adding ? (
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <Plus className="h-4 w-4" />
+              {capabilityLabel("apps.add")}
+            </Button>
+          ) : null}
+          <RefreshButton onRefresh={refresh} refreshing={refreshing} />
+        </>
       }
     >
-      {status === "signed_out" || status === "forbidden" ? (
-        <AccessProblem status={status} />
-      ) : (
-        <>
-          {adding ? (
-            <AddAppForm
-              onCancel={() => setAdding(false)}
-              onAdded={(added) => {
-                setAdding(false);
-                setOutcome(added);
-                void reload();
-              }}
-            />
-          ) : null}
-          {outcome ? <OutcomeCard outcome={outcome} onDismiss={() => setOutcome(null)} /> : null}
+      {adding ? (
+        <AddAppForm
+          onCancel={() => setAdding(false)}
+          onAdded={(added) => {
+            setAdding(false);
+            setOutcome(added);
+            void reload();
+          }}
+        />
+      ) : null}
+      {outcome ? <OutcomeCard outcome={outcome} onDismiss={() => setOutcome(null)} /> : null}
 
-          {data ? (
-            <SummaryLine
-              items={[
-                { value: apps.length, label: apps.length === 1 ? "app" : "apps" },
-                { value: withProblems, label: "need a look" },
-              ]}
-            />
-          ) : (
-            <SkeletonText className="w-40" />
-          )}
-          {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
+      {data ? (
+        <SummaryLine
+          items={[
+            { value: apps.length, label: apps.length === 1 ? "app" : "apps" },
+            { value: withProblems, label: "need a look" },
+          ]}
+        />
+      ) : null}
+      {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
 
-          {!data ? (
-            status === "loading" ? (
-              <ListSkeleton rows={2} label="Loading apps" />
-            ) : null
-          ) : apps.length > 0 ? (
-            <ListCard busy={refreshing}>
-              {apps.map((app) => {
-                const at = `app:${app.id}`;
-                const enabled = app.clients.filter(
-                  (c) => c.state !== "disabled" && c.state !== "missing",
-                );
-                const result = checks[app.id];
-                return (
-                  <li key={app.id} className="space-y-2 px-4 py-3">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-x-4">
-                      <div className="min-w-0 flex-1 space-y-0.5 sm:min-w-96">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-sm font-medium">{app.name}</span>
-                          <span className="font-mono text-xs text-muted-foreground">{app.id}</span>
-                          {app.problems.length > 0 ? (
-                            <Badge variant="secondary" className="text-amber-700">
-                              Needs a look
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <p className="text-xs text-muted-foreground">{platformsLine(app)}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {metaLine([
-                            ...app.clients.map((c) => `${c.clientId}: ${c.state}`),
-                            `Added ${formatWhen(app.createdAt)}`,
-                          ])}
-                        </p>
-                        {app.problems.map((problem) => (
-                          <p key={problem} className="text-xs text-amber-700">
-                            {problem}
-                          </p>
-                        ))}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button variant="outline" size="sm" onClick={() => void check(app.id)}>
-                          <SearchCheck className="h-4 w-4" />
-                          {capabilityLabel("apps.check")}
-                        </Button>
-                        {can(viewer, "apps:remove") ? (
-                          <ConfirmAction
-                            align="end"
-                            icon={Trash2}
-                            label={capabilityLabel("apps.remove")}
-                            disabled={enabled.length > 0}
-                            question={`Remove ${app.name}?`}
-                            effect="Deletes its clients (everyone is signed out of it), its phone identities and the Apple tokens people got through it (revoked at Apple). The console steps to undo come next."
-                            confirmText={app.id}
-                            confirmLabel={capabilityLabel("apps.remove")}
-                            busyLabel="Removing..."
-                            onConfirm={() => remove(app)}
-                          />
-                        ) : null}
-                      </div>
+      {!data ? null : apps.length > 0 ? (
+        <ListCard busy={refreshing}>
+          {apps.map((app) => {
+            const at = `app:${app.id}`;
+            const enabled = app.clients.filter(
+              (c) => c.state !== "disabled" && c.state !== "missing",
+            );
+            const result = checks[app.id];
+            return (
+              <li key={app.id} className="space-y-2 px-4 py-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-x-4">
+                  <div className="min-w-0 flex-1 space-y-0.5 sm:min-w-96">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-sm font-medium">{app.name}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{app.id}</span>
+                      {app.problems.length > 0 ? (
+                        <Badge variant="secondary" className="text-amber-700">
+                          Needs a look
+                        </Badge>
+                      ) : null}
                     </div>
-                    {enabled.length > 0 && can(viewer, "apps:remove") ? (
-                      <p className="text-xs text-muted-foreground">
-                        {`To remove it, disable ${enabled.map((c) => c.clientId).join(" and ")} on OAuth clients first.`}
+                    <p className="text-xs text-muted-foreground">{platformsLine(app)}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {metaLine([
+                        ...app.clients.map((c) => `${c.clientId}: ${c.state}`),
+                        `Added ${formatWhen(app.createdAt)}`,
+                      ])}
+                    </p>
+                    {app.problems.map((problem) => (
+                      <p key={problem} className="text-xs text-amber-700">
+                        {problem}
                       </p>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={() => void check(app.id)}>
+                      <SearchCheck className="h-4 w-4" />
+                      {capabilityLabel("apps.check")}
+                    </Button>
+                    {can(viewer, "apps:remove") ? (
+                      <ConfirmAction
+                        align="end"
+                        icon={Trash2}
+                        label={capabilityLabel("apps.remove")}
+                        disabled={enabled.length > 0}
+                        question={`Remove ${app.name}?`}
+                        effect="Deletes its clients (everyone is signed out of it), its phone identities and the Apple tokens people got through it (revoked at Apple). The console steps to undo come next."
+                        confirmText={app.id}
+                        confirmLabel={capabilityLabel("apps.remove")}
+                        busyLabel="Removing..."
+                        onConfirm={() => remove(app)}
+                      />
                     ) : null}
-                    {result ? (
-                      <ul className="space-y-0.5">
-                        {result.checks.map((c) => (
-                          <li key={`${c.subject}:${c.message}`} className="text-xs">
-                            <span className={cn("font-medium", CHECK_TEXT[c.status])}>
-                              {c.status}
-                            </span>{" "}
-                            <span className="font-mono">{c.subject}</span>
-                            {`: ${c.message}`}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                    <FeedbackNotice feedback={feedback.at(at)} onDismiss={feedback.clear} />
-                  </li>
-                );
-              })}
-            </ListCard>
-          ) : (
-            <EmptyState>
-              No apps yet. Add one (a placeholder id is fine) to let its phone and desktop builds
-              sign in with the system sheet and, on iPhone, native Sign in with Apple.
-            </EmptyState>
-          )}
-        </>
+                  </div>
+                </div>
+                {enabled.length > 0 && can(viewer, "apps:remove") ? (
+                  <p className="text-xs text-muted-foreground">
+                    {`To remove it, disable ${enabled.map((c) => c.clientId).join(" and ")} on OAuth clients first.`}
+                  </p>
+                ) : null}
+                {result ? (
+                  <ul className="space-y-0.5">
+                    {result.checks.map((c) => (
+                      <li key={`${c.subject}:${c.message}`} className="text-xs">
+                        <span className={cn("font-medium", CHECK_TEXT[c.status])}>{c.status}</span>{" "}
+                        <span className="font-mono">{c.subject}</span>
+                        {`: ${c.message}`}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <FeedbackNotice feedback={feedback.at(at)} onDismiss={feedback.clear} />
+              </li>
+            );
+          })}
+        </ListCard>
+      ) : (
+        <EmptyState>
+          No apps yet. Add one (a placeholder id is fine) to let its phone and desktop builds sign
+          in with the system sheet and, on iPhone, native Sign in with Apple.
+        </EmptyState>
       )}
     </AdminLayout>
   );

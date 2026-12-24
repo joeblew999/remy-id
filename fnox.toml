@@ -2,6 +2,7 @@
 # remy-id's secrets live in NodeWarden; only their names are here.
 #   provider "shared"  = folder "Shared"
 #   provider "project" = folder "Projects/remy-id"
+#   profile "staging"  = folder "Projects/remy-id-staging" for "project" (fnox -P staging)
 # Add or change a value: mise run vault:set NAME   (in the nodewarden repo)
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,9 @@ folder = "Projects/remy-id"
 [secrets]
 CLOUDFLARE_API_TOKEN = { provider = "shared", value = "CLOUDFLARE_API_TOKEN" }
 CLOUDFLARE_ACCOUNT_ID = { provider = "shared", value = "CLOUDFLARE_ACCOUNT_ID" }
+# Optional read-only token for `bun run logs` (Account · Observability · Read; plans/observability.md).
+# Until the owner adds it, the script uses CLOUDFLARE_API_TOKEN.
+CLOUDFLARE_OBSERVABILITY_TOKEN = { provider = "shared", value = "CLOUDFLARE_OBSERVABILITY_TOKEN", if_missing = "ignore" }
 
 # Better Auth signing secret (32+ random bytes) and admin allowlist (managed by bun run setup:secrets).
 BETTER_AUTH_SECRET = { provider = "project", value = "BETTER_AUTH_SECRET", if_missing = "warn" }
@@ -41,3 +45,22 @@ APPLE_PRIVATE_KEY = { provider = "project", value = "APPLE_PRIVATE_KEY", if_miss
 # The MCP connector client (bun run setup mcp); Claude Code reads MCP_CLIENT_SECRET from the environment.
 MCP_CLIENT_ID = { provider = "project", value = "MCP_CLIENT_ID", if_missing = "warn" }
 MCP_CLIENT_SECRET = { provider = "project", value = "MCP_CLIENT_SECRET", if_missing = "warn" }
+
+# Which Remy ID a command builds and deploys (void.config.ts, src/lib/deploy-targets.ts). Not a
+# secret: the profile sets it, so production's secrets only ever travel with production.
+REMY_ID_TARGET = { default = "production" }
+
+# ── Staging: fnox -P staging (AGENTS.md "Staging: deploy there first") ─────────
+# A second Remy ID with secrets of its own: the same names, read from its own folder, so staging
+# never gets a production value (fnox falls back to an item whose name contains the one asked for,
+# but only inside the folder). The shared Cloudflare token stays the same: one account.
+# Add a value: mise run vault:set NAME --folder Projects/remy-id-staging
+[profiles.staging.providers.project]
+type = "bitwarden"
+profile = "NodeWarden"
+folder = "Projects/remy-id-staging"
+
+[profiles.staging.secrets]
+REMY_ID_TARGET = { default = "staging" }
+# Test sign-in on (src/lib/test-sign-in.ts): staging is where apps' sign-in tests run.
+TEST_SIGN_IN = { default = "on" }

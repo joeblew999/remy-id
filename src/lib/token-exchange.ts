@@ -9,7 +9,9 @@
 // Request (form): grant_type, client_id (the app's public native client), subject_token (Apple:
 // the native authorization code; Google: the ID token), subject_token_type, nonce (the raw value;
 // the provider got its SHA-256), optional scope, name (Apple gives it only the first time) and
-// requested_token_type (access_token only). audience, resource and actor_token are refused.
+// requested_token_type (access_token only), and resource: only the app's own (`api://<app id>`,
+// src/lib/app-resource.ts), which makes the access token a JWT for the app's API, as
+// authorization_code does. audience, another resource and actor_token are refused.
 // Every refusal is a 400 with an OAuth error code; refusals after the client is known are audited.
 //
 // On Void's `db` (plans/typed-data.md): single use (`token_exchange_redemption`) and the linked
@@ -35,6 +37,7 @@ import {
   readAppleSettings,
 } from "./apple-protocol";
 import type { AppleSettings } from "./apple-protocol";
+import { appResource } from "./app-resource";
 import {
   TOKEN_EXCHANGE_GRANT,
   appForNativeClient,
@@ -364,8 +367,15 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
       if (body.sent.has("actor_token") || body.sent.has("actor_token_type")) {
         throw new Refusal("invalid_request", "actor_token is not supported.");
       }
-      if (body.sent.has("audience") || body.sent.has("resource")) {
-        throw new Refusal("invalid_target", "audience and resource are not supported.");
+      if (body.sent.has("audience")) {
+        throw new Refusal("invalid_target", "audience is not supported: send resource.");
+      }
+      const resource = field(body, "resource");
+      if (body.sent.has("resource") && resource !== appResource(app.id)) {
+        throw new Refusal(
+          "invalid_target",
+          `The only resource this app may ask for is its own, ${appResource(app.id)}.`,
+        );
       }
       const requested = field(body, "requested_token_type");
       if (requested && requested !== ACCESS_TOKEN_TYPE) {
@@ -521,6 +531,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
         user,
         sessionId: session.id,
         authTime: new Date(now()),
+        ...(resource ? { resources: [resource] } : null),
         tokenResponse: {
           issued_token_type: ACCESS_TOKEN_TYPE,
           ...(result.isRegister ? { [IDENTITY_CREATED_FIELD]: true } : null),

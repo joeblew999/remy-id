@@ -3,7 +3,7 @@
 // follows their imports and fails when one reaches `void/db` or a raw D1 query. Table definitions
 // are not database code: `@schema` (Remy ID's tables) and `@auth-schema` (Better Auth's, generated
 // by Void) only describe tables, and the contract imports both to derive its outputs with
-// `createSelectSchema` (void/drizzle-zod).
+// `createSelectSchema` (void/drizzle-zod). It also reads the browser build: no page chunk carries zod.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
@@ -52,7 +52,9 @@ function databaseCodeReachedFrom(dirs: ReadonlyArray<string>): Array<string> {
     for (const match of source.matchAll(IMPORT)) {
       const spec = match[1] ?? match[2] ?? "";
       const next = spec.startsWith(".") ? resolveLocal(file, spec) : null;
-      if (next && !seen.has(next)) {
+      // A page's `.server.ts` (its loader) is server code: Void never ships it to the browser, and
+      // the page takes only its Props type from it. It may reach the router (src/app/page-rpc.ts).
+      if (next && !next.endsWith(".server.ts") && !seen.has(next)) {
         seen.add(next);
         via.set(next, file);
         queue.push(next);
@@ -137,5 +139,59 @@ describe("what pages take from the contract", () => {
         ),
       );
     expect(valueImports).toEqual([]);
+  });
+});
+
+/** The browser build's manifest (written by `vp build`, which `bun run test` runs first). */
+const CLIENT_BUILD = ".cloudflare/output/v1/workers/default/assets";
+/** What zod leaves in a minified chunk: its `_zod` internals and its error's name. */
+const ZOD_IN_CHUNK = /\b_zod\b|\bZodError\b/;
+
+type ManifestChunk = { file: string; imports?: Array<string>; dynamicImports?: Array<string> };
+
+function isManifestChunk(value: unknown): value is ManifestChunk {
+  return typeof value === "object" && value !== null && "file" in value;
+}
+
+/** Every chunk a page or component loads, now or lazily, with the source that reached it first. */
+function pageChunks(): Map<string, string> {
+  const raw: unknown = JSON.parse(
+    readFileSync(join(ROOT, CLIENT_BUILD, ".vite/manifest.json"), "utf8"),
+  );
+  const manifest = new Map(
+    Object.entries(typeof raw === "object" && raw !== null ? raw : {}).filter(
+      (entry): entry is [string, ManifestChunk] => isManifestChunk(entry[1]),
+    ),
+  );
+  const queue = [...manifest.keys()].filter((key) => /^src\/(?:pages|components)\//.test(key));
+  const reachedFrom = new Map(queue.map((key) => [key, key]));
+  const chunks = new Map<string, string>();
+  while (queue.length > 0) {
+    const key = queue.pop() ?? "";
+    const chunk = manifest.get(key);
+    if (!chunk) {
+      continue;
+    }
+    chunks.set(chunk.file, reachedFrom.get(key) ?? key);
+    for (const next of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])]) {
+      if (!reachedFrom.has(next)) {
+        reachedFrom.set(next, reachedFrom.get(key) ?? key);
+        queue.push(next);
+      }
+    }
+  }
+  return chunks;
+}
+
+describe("what pages ship to the browser", () => {
+  it("no zod in a page or component chunk: pages take types from the contract, and src/lib/place.ts reads cf by hand", () => {
+    const chunks = pageChunks();
+    expect(chunks.size).toBeGreaterThan(0);
+    const withZod = [...chunks].flatMap(([file, page]) =>
+      ZOD_IN_CHUNK.test(readFileSync(join(ROOT, CLIENT_BUILD, file), "utf8"))
+        ? [`${file} (${page})`]
+        : [],
+    );
+    expect(withZod).toEqual([]);
   });
 });

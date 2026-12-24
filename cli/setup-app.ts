@@ -48,8 +48,10 @@ function printConfig(config: {
   redirectUri: string | null;
   loopbackRedirectUri: string | null;
   nativeApple: boolean;
+  resource: string;
   tauriConf: string;
 }) {
+  say(`\nThe app's resource (its API checks this as the access token's aud): ${config.resource}`);
   if (!config.clientId) {
     return;
   }

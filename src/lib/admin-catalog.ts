@@ -56,7 +56,7 @@ export const ADMIN_AREAS = [
     title: "Signing keys",
     page: "/admin/keys",
     description:
-      "Inspect JWKS key status, retire old keys with a 25-hour grace period, and prune expired entries.",
+      "Inspect JWKS key status. Keys rotate on their own (the next one is published two days before it signs); retire a key with a 25-hour grace period, revoke a compromised one at once, and prune expired entries.",
   },
 ] as const;
 
@@ -77,7 +77,8 @@ export function adminArea(id: AdminAreaId) {
  *   Its scope, whether it only reads and its MCP tool come from the contract
  *   (capabilityAccess() in src/lib/capability-access.ts).
  * - `cli`: the exact command a human types; `args` documents positional args/flags.
- * - `rest`: legacy REST route kept for other Remy apps (null when there is none).
+ * - `rest`: the legacy REST route other Remy apps' setup scripts call (src/lib/rest-face-spec.ts):
+ *   only clients.register has one, `POST /api/clients`; null everywhere else.
  */
 export const ADMIN_CAPABILITIES = [
   {
@@ -113,8 +114,8 @@ export const ADMIN_CAPABILITIES = [
     label: "List clients",
     rpc: "clients.list",
     cli: "bun run admin clients list",
-    args: "[--details]",
-    rest: "GET /api/clients",
+    args: "[--client-id <id>] [--limit <n>] [--cursor <c>] [--all] [--details]",
+    rest: null,
   },
   {
     id: "clients.register",
@@ -132,7 +133,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "clients.update",
     cli: "bun run admin clients update",
     args: '<clientId> [--name <name>] [--redirect <uri>]... [--logout-redirect <uri>]... [--scope <scope>]... [--skip-consent true|false] [--test-sign-in true|false] [--events-uri <url>|""]',
-    rest: "PATCH /api/clients",
+    rest: null,
   },
   {
     id: "clients.disable",
@@ -141,7 +142,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "clients.update",
     cli: "bun run admin clients disable",
     args: "<clientId>",
-    rest: "PATCH /api/clients",
+    rest: null,
   },
   {
     id: "clients.enable",
@@ -150,7 +151,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "clients.update",
     cli: "bun run admin clients enable",
     args: "<clientId>",
-    rest: "PATCH /api/clients",
+    rest: null,
   },
   {
     id: "clients.staff-only",
@@ -159,7 +160,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "clients.update",
     cli: "bun run admin clients staff-only",
     args: "<clientId>",
-    rest: "PATCH /api/clients",
+    rest: null,
   },
   {
     id: "clients.open",
@@ -168,7 +169,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "clients.update",
     cli: "bun run admin clients open",
     args: "<clientId>",
-    rest: "PATCH /api/clients",
+    rest: null,
   },
   {
     id: "clients.rotate",
@@ -177,7 +178,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "clients.update",
     cli: "bun run admin clients rotate",
     args: "<clientId>",
-    rest: "PATCH /api/clients",
+    rest: null,
   },
   {
     // D12: disabled clients only; also the MCP write tool clients_delete (destructive).
@@ -195,8 +196,8 @@ export const ADMIN_CAPABILITIES = [
     label: "List users",
     rpc: "users.list",
     cli: "bun run admin users list",
-    args: "[--search <text>] [--limit <n>]",
-    rest: "GET /api/users",
+    args: "[--search <email or its start|userId>] [--limit <n>] [--cursor <c>] [--all]",
+    rest: null,
   },
   {
     id: "users.revoke-sessions",
@@ -205,7 +206,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "users.revokeSessions",
     cli: "bun run admin users revoke-sessions",
     args: "<userId>",
-    rest: "POST /api/users",
+    rest: null,
   },
   {
     // plans/identity-lifecycle.md: no sign-in anywhere, apps told; never ADMIN_EMAILS.
@@ -251,8 +252,8 @@ export const ADMIN_CAPABILITIES = [
     label: "List events",
     rpc: "audit.list",
     cli: "bun run admin audit list",
-    args: "[--category auth|admin] [--outcome success|failure] [--search <text>] [--limit <n>]",
-    rest: "GET /api/audit",
+    args: "[--category auth|admin] [--outcome success|failure] [--search <actor|target|action start>] [--limit <n>] [--cursor <c>] [--all]",
+    rest: null,
   },
   {
     id: "audit.prune",
@@ -261,7 +262,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "audit.prune",
     cli: "bun run admin audit prune",
     args: "[--days <n>]",
-    rest: "POST /api/audit",
+    rest: null,
   },
   {
     // Notices to apps about people (src/lib/security-events.ts): pending, delivered, failed.
@@ -270,7 +271,17 @@ export const ADMIN_CAPABILITIES = [
     label: "Notices to apps",
     rpc: "audit.notices",
     cli: "bun run admin audit notices",
-    args: "[--status pending|delivered|failed|superseded] [--limit <n>]",
+    args: "[--status pending|delivered|failed|superseded] [--limit <n>] [--cursor <c>] [--all]",
+    rest: null,
+  },
+  {
+    // The health job's checks (src/lib/health-spec.ts): what emails staff when it trips.
+    id: "audit.health",
+    area: "audit",
+    label: "Health checks",
+    rpc: "audit.health",
+    cli: "bun run admin audit health",
+    args: "",
     rest: null,
   },
   {
@@ -280,7 +291,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "keys.list",
     cli: "bun run admin keys list",
     args: "",
-    rest: "GET /api/keys",
+    rest: null,
   },
   {
     id: "keys.retire",
@@ -289,7 +300,7 @@ export const ADMIN_CAPABILITIES = [
     rpc: "keys.retire",
     cli: "bun run admin keys retire",
     args: "<keyId>",
-    rest: "POST /api/keys",
+    rest: null,
   },
   {
     id: "keys.prune",
@@ -298,7 +309,17 @@ export const ADMIN_CAPABILITIES = [
     rpc: "keys.prune",
     cli: "bun run admin keys prune",
     args: "",
-    rest: "POST /api/keys",
+    rest: null,
+  },
+  {
+    // A compromised key: out of JWKS at once; revoking the signer starts a new key (src/lib/keys.ts).
+    id: "keys.revoke",
+    area: "keys",
+    label: "Revoke now",
+    rpc: "keys.revoke",
+    cli: "bun run admin keys revoke",
+    args: "<keyId> --yes",
+    rest: null,
   },
   {
     id: "apps.list",
@@ -406,7 +427,7 @@ export const SELF_CAPABILITIES = [
     rpc: "account.me",
     cli: "bun run admin whoami",
     args: "",
-    rest: "GET /api/me",
+    rest: null,
   },
   {
     id: "account.profile.update",
@@ -433,7 +454,7 @@ export const SELF_CAPABILITIES = [
     rpc: "account.apps",
     cli: null,
     args: "",
-    rest: "GET /api/apps",
+    rest: null,
   },
   {
     id: "account.grants.list",
@@ -442,7 +463,7 @@ export const SELF_CAPABILITIES = [
     rpc: "account.grants.list",
     cli: null,
     args: "",
-    rest: "GET /api/grants",
+    rest: null,
   },
   {
     id: "account.grants.revoke",
@@ -451,7 +472,7 @@ export const SELF_CAPABILITIES = [
     rpc: "account.grants.revoke",
     cli: null,
     args: "",
-    rest: "DELETE /api/grants",
+    rest: null,
   },
   {
     id: "account.sessions.list",
@@ -533,7 +554,7 @@ export const SELF_CAPABILITIES = [
     rpc: "public.config",
     cli: "bun run smoke",
     args: "",
-    rest: "GET /api/config",
+    rest: null,
   },
 ] as const satisfies ReadonlyArray<{
   id: string;
@@ -702,13 +723,19 @@ export function clientDeleteBlocker(client: {
 /** Default user scopes for web/native clients (REST, oRPC, Web form and register:client). */
 export const DEFAULT_USER_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 
-export const KEY_STATUSES = ["active", "retiring", "expired"] as const;
+/** A key's phase (src/lib/key-schedule.ts): next = published, starts signing later. */
+export const KEY_STATUSES = ["next", "active", "retiring", "expired"] as const;
 export type KeyStatus = (typeof KEY_STATUSES)[number];
 export const KEY_STATUS_LABEL: Record<KeyStatus, string> = {
+  next: "Next",
   active: "Active",
   retiring: "Retiring",
   expired: "Expired",
 };
+
+/** What "Revoke now" does (Web confirmation, CLI output). */
+export const KEY_REVOKE_EFFECT =
+  "Deletes the key at once: it leaves JWKS, and every token it signed stops verifying in every Remy app, so people may have to sign in again. Revoking the key that signs starts a new key now. Can't be undone.";
 
 /** Grace period applied when an admin retires a signing key. */
 export const KEY_RETIRE_GRACE_HOURS = 25;
@@ -716,7 +743,7 @@ export const KEY_RETIRE_GRACE_HOURS = 25;
 /** Badge for the key new tokens are signed with (SigningKey.signing; plans/alignment.md D4). */
 export const KEY_SIGNING_LABEL = "Signing";
 export const KEY_SIGNING_HINT =
-  "This key keeps signing new tokens until it expires; Remy ID then mints a new signing key automatically.";
+  "This key keeps signing new tokens until it expires; the hourly key job publishes its successor ahead of time, which takes over at that moment.";
 
 /** What "Disable" does to a user (Web confirmation, CLI output; plans/identity-lifecycle.md). */
 export const USER_DISABLE_EFFECT =
@@ -823,10 +850,6 @@ export const AUDIT_RETENTION_DAYS = 90;
 export const AUDIT_RETENTION_MIN_DAYS = 1;
 export const AUDIT_RETENTION_MAX_DAYS = 3650;
 
-/** Default and max page size for list views (users, audit). */
-export const LIST_DEFAULT_LIMIT = 100;
-export const LIST_MAX_LIMIT = 250;
-
 /** A user whose email is in ADMIN_EMAILS is labelled "Staff" everywhere. */
 export const USER_ROLES = ["staff", "user"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
@@ -860,6 +883,10 @@ export const AUDIT_ACTIONS = {
   grantRevoked: "grant.revoked",
   keysRetired: "keys.retired",
   keysPruned: "keys.pruned",
+  keysPublished: "keys.published",
+  keysRevoked: "keys.revoked",
+  /** The health job emailed staff (src/lib/health.ts). */
+  healthAlert: "health.alert",
   auditPruned: "audit.pruned",
   emailOtpDisabled: "setup.email_otp_disabled",
   emailOtpEnabled: "setup.email_otp_enabled",

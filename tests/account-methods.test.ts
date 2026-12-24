@@ -379,16 +379,6 @@ describe("connecting a sign-in method", () => {
     ]);
     expect(await audits(t, "account.method_connected")).toEqual([]);
   });
-
-  it("sign-in is unchanged: another email still makes a new Remy ID, never a link", async () => {
-    const t = await world();
-    await signedIn(t, PERSON);
-    const { landed } = await signInWithProvider(t, "google", { sub: GOOGLE_SUB, email: GMAIL });
-    expect(landed.pathname).toBe("/account");
-    expect(await links(t, await userIdOf(t, PERSON))).toEqual([]);
-    expect(await links(t, await userIdOf(t, GMAIL))).toEqual(["google"]);
-    expect(await audits(t, "account.method_connected")).toEqual([]);
-  });
 });
 
 describe("disconnecting a sign-in method", () => {

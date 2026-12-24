@@ -778,3 +778,55 @@ async fn idp_hint_names_the_provider_on_the_authorize_url() {
         .unwrap();
     assert_eq!(query(plain.url(), "idp_hint"), None);
 }
+
+#[tokio::test]
+async fn the_resource_goes_on_the_authorize_url_the_code_exchange_and_every_refresh() {
+    let idp = Idp::start().await;
+    let config = Config::new(&idp.server.uri(), CLIENT_ID)
+        .unwrap()
+        .with_resource("api://example");
+    let store = Arc::new(MemoryStore::new());
+    let client = Client::new(config, store.clone()).unwrap();
+    let request = client
+        .authorization_request(REDIRECT, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        query(request.url(), "resource").as_deref(),
+        Some("api://example")
+    );
+    idp.mount_code_exchange(&request, "user-1", "refresh-1", 3600)
+        .await;
+    idp.mount_userinfo("user-1").await;
+    client
+        .complete_authorization(&request, &idp.callback(&request, "code-1"))
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/api/auth/oauth2/token"))
+        .and(body_string_contains("grant_type=refresh_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(idp.tokens(
+            "access-2",
+            Some("refresh-2"),
+            Some(idp.id_token(&idp.claims("user-1", None))),
+            3600,
+        )))
+        .mount(&idp.server)
+        .await;
+    client.access_token(true).await.unwrap();
+    let forms = idp.token_requests().await;
+    assert_eq!(forms.len(), 2);
+    for form in &forms {
+        assert_eq!(field(form, "resource"), Some("api://example"));
+    }
+}
+
+#[tokio::test]
+async fn without_a_resource_none_is_sent() {
+    let idp = Idp::start().await;
+    let store = Arc::new(MemoryStore::new());
+    idp.signed_in(store, "refresh-1", 3600).await;
+    for form in idp.token_requests().await {
+        assert_eq!(field(&form, "resource"), None);
+    }
+}

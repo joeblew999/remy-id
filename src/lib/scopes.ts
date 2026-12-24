@@ -149,6 +149,9 @@ export const SCOPES = {
   },
   "keys:write": { kind: "write", holder: "admin", bearer: "never", consent: null },
   "keys:prune": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
+  // Revoke a compromised signing key at once (every token it signed stops verifying): a person's
+  // decision in the Web admin or the CLI, never on an MCP token.
+  "keys:revoke": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
 } as const satisfies Record<string, ScopeInfo>;
 
 type ScopeTable = typeof SCOPES;

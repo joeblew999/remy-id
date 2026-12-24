@@ -440,7 +440,7 @@ async function main() {
       "native client created without a secret",
       created.clientId,
     );
-    const listed = (await admin.clients.list({})).clients.find((c) => c.clientId === clientId);
+    const listed = (await admin.clients.list({ clientId })).items[0];
     check(
       listed?.applicationType === "native" && listed.launchUrl === null,
       "listed as native, with no launch URL",

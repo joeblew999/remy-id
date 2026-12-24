@@ -13,6 +13,8 @@
   "code_invalid": "Der Code ist ungültig oder abgelaufen. Prüfe die neueste E-Mail und versuche es erneut.",
   "code_resend_failed": "Der Code konnte nicht erneut gesendet werden.",
   "code_resent": "Ein neuer 6-stelliger Code wurde gesendet.",
+  "code_send_bounced": "E-Mails an diese Adresse können nicht zugestellt werden. Prüfe die Adresse oder melde dich anders an.",
+  "code_send_delayed": "Das Senden deines Codes dauert länger als sonst. Er sollte in wenigen Minuten ankommen.",
   "code_send_failed": "Der Anmeldecode konnte nicht gesendet werden. Bitte versuche es erneut.",
   "code_sent_to": "Code an {email} gesendet. Er läuft in 10 Minuten ab.",
   "code_too_many_attempts": "Zu viele falsche Versuche mit diesem Code. Fordere einen neuen Code an und versuche es erneut.",

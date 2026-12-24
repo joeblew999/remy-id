@@ -30,7 +30,7 @@ import type { AnyColumn, SQL } from "void/db";
 import { AdminError, isAdminEmail } from "./admin";
 import { AUDIT_ACTIONS, userMergeBlockerText } from "./admin-catalog";
 import { moveRelayState } from "./apple-relay";
-import { logAudit } from "./audit";
+import { recordAudit } from "./audit";
 import {
   findUser,
   isUserDisabled,
@@ -197,7 +197,7 @@ export async function mergeUsers(
   const removed = await purgeIdentity(merge);
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
-  await logAudit({
+  await recordAudit(deps.audit, {
     action: AUDIT_ACTIONS.userMerged,
     actorEmail: input.actorEmail,
     target: keep.email,

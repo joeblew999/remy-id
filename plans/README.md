@@ -13,14 +13,16 @@ How plans work (rule in AGENTS.md; `tests/plans.test.ts` fails when this index a
 
 ## Active
 
-| Plan                                                 | State    | What's left / waits on                                                                                                                                   |
-| ---------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [scopes.md](scopes.md)                               | parked   | Scopes on the oRPC contract, one access check, account procedures, REST face, MCP by scope. Step 12 (delete legacy REST) from 2027-01-06.                |
-| [apps-on-remy-id.md](apps-on-remy-id.md)             | building | Shared client, `idp_hint`, "add app" and token exchange built; left: each app's real ids, phone runs. Social next, then Remotion.                        |
-| [remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) | building | Remy ID side: gaps 1–6, N1 deployed; N2 (dormant), N3 deployed. Audit: not ready — Remy Sport moves only when every gate is ticked and you say.          |
-| [mobile-sign-in.md](mobile-sign-in.md)               | building | Phones: sheet + native Apple on iPhone; token exchange, "add app", Apple revoke retry, account linking built (fakes); left: day 7, phone runs, Sport     |
-| [void-follow-ups.md](void-follow-ups.md)             | agreed   | What's left after the move to Void's way: enforce the CSP, audit at the door, two Void issues to file.                                                   |
-| [typed-data.md](typed-data.md)                       | done     | The data layer the way Void wants it: `void/db`, derived outputs, `createTestEnv()`/`createTestApp()`, read replicas and bookmarks; deployed 2026-12-24. |
+| Plan                                                 | State    | What's left / waits on                                                                                                                                                    |
+| ---------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [apps-on-remy-id.md](apps-on-remy-id.md)             | building | Shared client, `idp_hint`, "add app" and token exchange built; left: each app's real ids, phone runs. Social next, then Remotion.                                         |
+| [remy-sport-on-remy-id.md](remy-sport-on-remy-id.md) | building | Remy ID side: gaps 1–6, N1 deployed; N2 (dormant), N3 deployed. Audit: not ready — Remy Sport moves only when every gate is ticked and you say.                           |
+| [mobile-sign-in.md](mobile-sign-in.md)               | building | Phones: sheet + native Apple on iPhone; token exchange, "add app", Apple revoke retry, account linking built (fakes); left: day 7, phone runs, Sport                      |
+| [void-follow-ups.md](void-follow-ups.md)             | agreed   | What's left after the move to Void's way: enforce the CSP, two Void issues to file, the audit door's follow-ups, drop `rateLimit`.                                        |
+| [observability.md](observability.md)                 | building | Log lines at the doors (`src/lib/log.ts`), invocation logs off, traces at 1%, `bun run logs`. Left: deploy, the owner's read-only token, a week's ingestion check.        |
+| [metrics-and-keys.md](metrics-and-keys.md)           | building | Analytics Engine metrics, the health job that emails staff, key rotation and `keys.revoke` built. Left: deploy, the admin-page UI, a read-only Analytics token.           |
+| [fate-gui.md](fate-gui.md)                           | parked   | fate for the GUI: decided against for now (loaders instead); prototype kept on the `fate-prototype` branch. Look again when pages share records or staff want live lists. |
+| [typed-data.md](typed-data.md)                       | done     | The data layer the way Void wants it: `void/db`, derived outputs, `createTestEnv()`/`createTestApp()`, read replicas and bookmarks; deployed 2026-12-24.                  |
 
 ## Done
 
@@ -30,6 +32,7 @@ How plans work (rule in AGENTS.md; `tests/plans.test.ts` fails when this index a
 | [identity-lifecycle.md](identity-lifecycle.md) | done  | Disable/enable/delete identities and tell the apps (RFC 8417 notices, retries); deployed 2026-12-23.                                    |
 | [languages.md](languages.md)                   | done  | 27 languages on every page people see, and the `locale` claim; deployed 2026-12-23.                                                     |
 | [native-apps.md](native-apps.md)               | done  | Native (public PKCE) sign-in, proven with Tauri; native clients ask for consent; the `http://localhost` web-redirect rule (2026-12-23). |
+| [scopes.md](scopes.md)                         | done  | Scopes on the oRPC contract, one access check, account procedures, MCP by scope; legacy REST cut to `POST /api/clients` (2026-12-24).   |
 
 The first rollout (scaffold, Better Auth, D1 migration, screens, deploy, first client) is finished; the order in
 which the other Remy apps connect is in [apps-on-remy-id.md](apps-on-remy-id.md).

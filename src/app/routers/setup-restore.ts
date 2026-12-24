@@ -20,7 +20,7 @@ export const setupRestore = os.setup.restore.handler(({ context, input }) =>
         command: item.command,
       };
     }
-    const changed = await setEmailOtpEnabled(true, admin.email, admin.meta);
+    const changed = await setEmailOtpEnabled(true, admin.email, admin.meta, context.audit);
     return {
       id: input.id,
       outcome: changed ? ("restored" as const) : ("already" as const),

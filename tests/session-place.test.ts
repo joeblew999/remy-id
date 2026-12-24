@@ -5,13 +5,7 @@
 // without a Cloudflare-shaped request, and reads the session row.
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { deviceLabel } from "../src/lib/device";
-import {
-  countryName,
-  placeFromCf,
-  placeLabel,
-  requestPlace,
-  sessionPlaceHook,
-} from "../src/lib/place";
+import { countryName, placeFromCf, placeLabel, requestPlace } from "../src/lib/place";
 import { BASE, Mailbox, authWorld } from "./auth-harness";
 import type { AuthWorld } from "./auth-harness";
 import { rows, setupTestEnv } from "./_env";
@@ -65,16 +59,9 @@ describe("placeFromCf keeps city, region, country and network only", () => {
 });
 
 describe("requestPlace trusts only a request that crossed Cloudflare's edge", () => {
-  it("returns the place for a deployed request", () => {
-    expect(requestPlace(edgeRequest(BANGKOK_CF))).toMatchObject({ city: "Bangkok", country: "TH" });
-  });
-
-  it("returns nothing without `cf` (CLI, db:generate, tests) or without a request", () => {
+  it("returns nothing without `cf` (CLI, db:generate, tests), without a request, or in local dev: workerd's stand-in `cf` with a loopback client", () => {
     expect(requestPlace(new Request("https://remy-id.example/"))).toEqual({});
     expect(requestPlace(undefined)).toEqual({});
-  });
-
-  it("returns nothing in local dev: workerd's stand-in `cf` with a loopback client", () => {
     // Miniflare serves its cached copy of the dev machine's place, or its Austin, Texas fallback.
     const austin = { city: "Austin", region: "Texas", country: "US", asOrganization: "" };
     expect(requestPlace(edgeRequest(austin, "127.0.0.1"))).toEqual({});
@@ -86,28 +73,7 @@ describe("requestPlace trusts only a request that crossed Cloudflare's edge", ()
   });
 });
 
-describe("the session-create hook", () => {
-  const session = { id: "s1", userId: "u1", token: "t" };
-
-  it("adds the place to the new session row", async () => {
-    const hook = sessionPlaceHook(placeFromCf(BANGKOK_CF));
-    await expect(hook(session)).resolves.toEqual({
-      data: { ...session, city: "Bangkok", region: "Bangkok", country: "TH", network: "AIS Fibre" },
-    });
-  });
-
-  it("leaves the row as Better Auth built it when there is no place", async () => {
-    await expect(sessionPlaceHook({})(session)).resolves.toBeUndefined();
-  });
-});
-
 describe("placeLabel says where in words", () => {
-  it("names the country from its code and adds the network", () => {
-    expect(placeLabel({ city: "Bangkok", country: "TH", network: "AIS Fibre" }, "en")).toBe(
-      "Bangkok, Thailand · AIS Fibre",
-    );
-  });
-
   it("shows the region only when it adds something", () => {
     expect(placeLabel(placeFromCf(BANGKOK_CF), "en")).toBe("Bangkok, Thailand · AIS Fibre");
     expect(

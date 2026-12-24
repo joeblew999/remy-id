@@ -1,7 +1,7 @@
 // Core secrets (BETTER_AUTH_SECRET + ADMIN_EMAILS): their teardown, and the live checks around it.
 //   bun run setup secrets -- --remove [--yes] [--keep-vault]   (also: bun run setup:secrets -- --remove)
 // Without BETTER_AUTH_SECRET the deployed Worker fails closed: Void refuses to build the auth
-// instance, so EVERY request (pages, /api/config, /api/rpc, /health) answers HTTP 500 until the
+// instance, so EVERY request (pages, /api/rpc, /health) answers HTTP 500 until the
 // secret is back. Nobody can sign in, and this CLI's signed oRPC door is down too, so removal and
 // restore only use Worker secrets, NodeWarden, D1 through `void db execute` and public HTTP probes.
 // Never prints secret values.

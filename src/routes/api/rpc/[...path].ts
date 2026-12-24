@@ -2,12 +2,11 @@
 // Callers (src/app/callers.ts): the browser (session cookie), `bun run admin` after `login`
 // (session cookie), any CLI command run through fnox (requests signed with BETTER_AUTH_SECRET, see
 // src/lib/admin-signature.ts, acting as the first ADMIN_EMAILS entry), and anonymous callers (the
-// public procedures). What each may call is the procedure's access rule (src/app/rpc.ts).
+// public procedures). What each may call is the procedure's access rule (src/app/rpc.ts). Page
+// loaders call the same router in-process with the same context (src/app/page-rpc.ts).
 import { RPCHandler } from "@orpc/server/fetch";
 import { defineHandler } from "void";
-import { getAuth } from "void/auth";
-import { accountAuthPort } from "../../../app/account-auth";
-import { rpcCaller } from "../../../app/callers";
+import { rpcCaller, rpcContext } from "../../../app/callers";
 import { router } from "../../../app/router";
 
 const handler = new RPCHandler(router);
@@ -19,21 +18,9 @@ const serve = defineHandler(async (c) => {
   }
   // Cookies Better Auth sets during a procedure (account.methods.connect's OAuth state) reach the
   // browser through Void, which forwards what `getAuth(c).api.*` sets (tests/http.test.ts).
-  const auth = getAuth(c);
   const { matched, response } = await handler.handle(caller.request, {
     prefix: "/api/rpc",
-    // `request`: the Origin check for session writes and the audit's request meta. `auth`: signs
-    // the notices identity changes send apps. `account`: a session's account linking.
-    context: {
-      credential: caller.credential,
-      env: c.env,
-      request: caller.request,
-      auth,
-      account:
-        caller.credential.kind === "session"
-          ? accountAuthPort(auth, caller.request.headers)
-          : undefined,
-    },
+    context: rpcContext(c, caller),
   });
   if (!matched) {
     return c.notFound();

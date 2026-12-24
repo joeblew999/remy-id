@@ -13,6 +13,8 @@
   "code_invalid": "Codice non valido o scaduto. Controlla l'ultima email e riprova.",
   "code_resend_failed": "Impossibile inviare di nuovo il codice.",
   "code_resent": "Ti abbiamo inviato un nuovo codice a 6 cifre.",
+  "code_send_bounced": "Non è possibile recapitare email a questo indirizzo. Controlla l'indirizzo o accedi in un altro modo.",
+  "code_send_delayed": "L'invio del codice sta richiedendo più tempo del solito. Dovrebbe arrivare entro pochi minuti.",
   "code_send_failed": "Impossibile inviare il codice di accesso. Riprova.",
   "code_sent_to": "Codice inviato a {email}. Scade tra 10 minuti.",
   "code_too_many_attempts": "Troppi tentativi errati con questo codice. Richiedine uno nuovo e riprova.",

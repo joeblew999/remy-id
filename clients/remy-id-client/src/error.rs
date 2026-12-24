@@ -1,7 +1,7 @@
 //! Typed errors. [`Error::code`] is the stable name the Tauri plugin sends to the page and the
 //! TypeScript package exposes as `RemyIdErrorCode`; change one, change both.
 
-use crate::jwt::IdTokenError;
+use crate::jwt::TokenError;
 
 /// Everything that can go wrong while signing in, refreshing or signing out.
 #[derive(Debug, thiserror::Error)]
@@ -49,7 +49,13 @@ pub enum Error {
 
     /// The id_token failed a check (signature, issuer, audience, expiry, nonce).
     #[error("id_token: {0}")]
-    IdToken(#[from] IdTokenError),
+    IdToken(#[from] TokenError),
+
+    /// An access token an app's API was handed failed a check ([`crate::AccessTokenVerifier`]):
+    /// not a Remy ID access token for this app, expired, or signed by a key the JWKS no longer
+    /// has. Answer 401.
+    #[error("access token: {0}")]
+    AccessToken(TokenError),
 
     /// The userinfo endpoint failed or answered for another subject.
     #[error("userinfo: {0}")]
@@ -90,6 +96,7 @@ impl Error {
             Error::Authorization { .. } => "authorization",
             Error::Token { .. } => "token",
             Error::IdToken(_) => "id_token",
+            Error::AccessToken(_) => "access_token",
             Error::UserInfo(_) => "userinfo",
             Error::SignedOut { .. } => "signed_out",
             Error::Storage(_) => "storage",

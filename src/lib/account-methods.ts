@@ -27,8 +27,8 @@ import type { RemyIdEnv } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { APPLE_PROVIDER_ID, isApplePrivateRelayEmail } from "./apple";
 import { forgetRelayLink, relayForwardingOff } from "./apple-relay";
-import { logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { logAudit, recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
 import {
   FRESH_SIGN_IN_HOURS,
   findUser,
@@ -423,6 +423,8 @@ export interface DisconnectResult {
 export interface MethodDeps {
   env: RemyIdEnv | undefined;
   meta: RequestMeta;
+  /** The procedure's audit note (src/app/rpc.ts recordAudit). */
+  audit?: AuditNote;
   /** The request's URL: a local Remy ID may stand in fake providers (src/lib/dev-providers.ts). */
   requestUrl?: string | null;
   now?: number;
@@ -480,7 +482,7 @@ export async function disconnectMethod(
     await forgetRelayLink(link.accountId);
   }
   const label = labelOf(link);
-  await logAudit({
+  await recordAudit(deps.audit, {
     action: AUDIT_ACTIONS.methodDisconnected,
     actorEmail: user.email,
     target: link.provider,
@@ -521,7 +523,7 @@ export async function useMethodAddress(
   const blocked = await addressBlocker(fresh, deps.env, user, link);
   if (blocked === "taken" && link.address) {
     const other = await addressOwner(fresh, link.address, user.id);
-    await logAudit({
+    await recordAudit(deps.audit, {
       action: AUDIT_ACTIONS.linkConflict,
       actorEmail: user.email,
       target: link.provider,
@@ -553,7 +555,7 @@ export async function useMethodAddress(
   }
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
-  await logAudit({
+  await recordAudit(deps.audit, {
     action: AUDIT_ACTIONS.emailChanged,
     actorEmail: address,
     target: user.email,

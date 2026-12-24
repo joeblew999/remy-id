@@ -5,17 +5,21 @@
 import { ORPCError } from "@orpc/server";
 import { waitUntil } from "void";
 import { logger } from "void/log";
-import type { RequestMeta } from "../lib/audit";
+import type { AuditNote, RequestMeta } from "../lib/audit";
 import { remyIdEnv } from "../lib/env";
 import type { LifecycleDeps } from "../lib/identity-lifecycle";
 import { setSignerFromAuth } from "../lib/security-events";
 import type { RpcContext } from "./rpc";
 
-export function lifecycleDeps(context: RpcContext, scope: { meta: RequestMeta }): LifecycleDeps {
+export function lifecycleDeps(
+  context: RpcContext & { audit?: AuditNote },
+  scope: { meta: RequestMeta },
+): LifecycleDeps {
   const { auth } = context;
   return {
     env: remyIdEnv(context.env),
     meta: scope.meta,
+    audit: context.audit,
     requestUrl: context.request?.url ?? null,
     signer: () => {
       if (!auth) {

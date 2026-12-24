@@ -10,22 +10,17 @@ import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import { isAdminError } from "../src/lib/admin";
 import { listLauncherApps } from "../src/lib/apps";
-import { classifyAuditEvent, listAudit } from "../src/lib/audit";
+import { classifyAuditEvent, eventStatus, listAudit } from "../src/lib/audit";
 import {
   CLIENT_DELETE_EFFECT,
   MCP_CONNECTOR_CLIENT_ID,
   clientDeleteBlocker,
   clientSummary,
 } from "../src/lib/admin-catalog";
-import {
-  deleteClient,
-  deleteDisabledClient,
-  listClients,
-  registerClient,
-} from "../src/lib/clients";
+import { deleteClient, listClients, registerClient } from "../src/lib/clients";
 import { listKeys, pruneKeys, retireKey, serializeKeys } from "../src/lib/keys";
+import { PAGE_DEFAULT_LIMIT } from "../src/lib/paging";
 import { setClientStaffOnly } from "../src/lib/policy";
-import { removeCommand } from "../src/lib/setup-checklist";
 import { REMY_ID_MCP_CLIENT_ID } from "../src/lib/setup-spec";
 import { listUsers, revokeUserSessions } from "../src/lib/users";
 import { asSession } from "./_callers";
@@ -109,8 +104,7 @@ function ids(apps: Array<{ clientId: string }>): Array<string> {
 }
 
 async function clientById(clientId: string) {
-  const { clients } = await listClients();
-  const client = clients.find((c) => c.clientId === clientId);
+  const client = (await listClients({ clientId })).items[0];
   if (!client) {
     throw new Error(`no client ${clientId}`);
   }
@@ -226,31 +220,27 @@ describe("D2: re-registering an existing client keeps its policy unless sent exp
 });
 
 describe("D4: signing key labels are true", () => {
-  it("labels a retiring newest key Retiring (and still Signing)", () => {
+  it("labels a retiring newest key Retiring (and still Signing), and never marks an expired key as signing", () => {
     const now = 1_000_000;
-    const keys = serializeKeys(
+    const retiring = serializeKeys(
       [
         { id: "old", alg: "EdDSA", crv: null, createdAt: 1, expiresAt: null },
         { id: "new", alg: "EdDSA", crv: null, createdAt: 2, expiresAt: now + 10 },
       ],
       now,
     );
-    expect(keys.map((k) => [k.id, k.status, k.signing])).toEqual([
+    expect(retiring.map((k) => [k.id, k.status, k.signing])).toEqual([
       ["new", "retiring", true],
       ["old", "active", false],
     ]);
-  });
-
-  it("never marks an expired key as signing", () => {
-    const now = 1_000_000;
-    const keys = serializeKeys(
+    const expired = serializeKeys(
       [
         { id: "a", alg: null, crv: null, createdAt: 1, expiresAt: null },
         { id: "b", alg: null, crv: null, createdAt: 2, expiresAt: now - 1 },
       ],
       now,
     );
-    expect(keys.map((k) => [k.id, k.status, k.signing])).toEqual([
+    expect(expired.map((k) => [k.id, k.status, k.signing])).toEqual([
       ["b", "expired", false],
       ["a", "active", true],
     ]);
@@ -315,7 +305,7 @@ describe("D5: revoke sessions also revokes the user's app tokens", () => {
     );
 
     const before = await listUsers({ ADMIN_EMAILS: ADMIN }, { search: "one@" });
-    expect(before.users[0]).toMatchObject({ id: "u1", activeSessions: 2, appTokens: 2 });
+    expect(before.items[0]).toMatchObject({ id: "u1", activeSessions: 2, appTokens: 2 });
 
     const result = await revokeUserSessions("u1", ADMIN, META);
     expect(result).toEqual({
@@ -330,7 +320,7 @@ describe("D5: revoke sessions also revokes the user's app tokens", () => {
     expect(await Promise.all(tables.map((table) => userRows(table, "u2")))).toEqual([1, 1, 1]);
     expect(await userRows("oauthConsent", "u1")).toBe(1);
 
-    const { events } = await listAudit({ search: "one@example.test" });
+    const { items: events } = await listAudit({ search: "one@example.test" });
     expect(events[0]).toMatchObject({ action: "user.sessions_revoked", actorEmail: ADMIN });
     expect(events[0].detail).toBe(
       "Revoked 2 sessions, 1 access token and 1 refresh token for one@example.test",
@@ -362,13 +352,13 @@ describe("D6: the app launcher hides staff-only apps from non-staff", () => {
   });
 });
 
-describe("D7: summaries and search are exact beyond the old 250/500-row windows", () => {
+describe("D7: summaries and search cover the whole table, not just the page shown", () => {
   it("counts every user and staff member, and searches the whole table", async () => {
     const base = Date.now() - 10_000;
-    // The oldest user is staff, far outside the newest-500 window the old code looked at.
+    // One page past PAGE_DEFAULT_LIMIT; the oldest user is staff, outside the first page.
     await insertMany(
       INSERT_USER,
-      Array.from({ length: 620 }, (_, i) => {
+      Array.from({ length: 60 }, (_, i) => {
         const email = i === 0 ? ADMIN : `user${i}@example.test`;
         return [`u${i}`, `Name u${i}`, email, base + i, base + i];
       }),
@@ -377,91 +367,105 @@ describe("D7: summaries and search are exact beyond the old 250/500-row windows"
     await insertSession("s-expired", "u1", Date.now() - HOUR);
 
     const env = { ADMIN_EMAILS: `${ADMIN}, nobody@example.test` };
-    const all = await listUsers(env, { limit: 250 });
-    expect(all.summary).toEqual({ totalUsers: 620, adminUsers: 1, activeSessions: 1 });
-    expect(all.matched).toBe(620);
-    expect(all.users).toHaveLength(250);
-    expect(all.users[0].id).toBe("u619");
+    const all = await listUsers(env, {});
+    expect(all.summary).toEqual({ totalUsers: 60, adminUsers: 1, activeSessions: 1 });
+    expect(all.matched).toBe(60);
+    expect(all.items).toHaveLength(PAGE_DEFAULT_LIMIT);
+    expect(all.items[0].id).toBe("u59");
+    expect(all.nextCursor).toEqual(expect.any(String));
 
+    // The search is the start of an address (any case) or an exact id.
     const found = await listUsers(env, { search: "ADMIN@remy" });
     expect(found.matched).toBe(1);
-    expect(found.users[0]).toMatchObject({ id: "u0", isAdmin: true, activeSessions: 1 });
+    expect(found.items[0]).toMatchObject({ id: "u0", isAdmin: true, activeSessions: 1 });
 
-    const some = await listUsers(env, { search: "user6", limit: 5 });
-    // user6, user60-69, user600-619 → 1 + 10 + 20
-    expect(some.matched).toBe(31);
-    expect(some.users).toHaveLength(5);
+    const some = await listUsers(env, { search: "user5", limit: 5 });
+    // user5, user50-59 → 1 + 10
+    expect(some.matched).toBe(11);
+    expect(some.items).toHaveLength(5);
   });
 
   it("summarises every audit event of the last 24h and filters the whole log", async () => {
     const now = Date.now();
     const actions = ["auth.otp_sent", "auth.otp_failed", "client.updated", "auth.access_denied"];
     await insertMany(
-      "INSERT INTO audit_log (id, action, actorEmail, target, createdAt) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO audit_log (id, action, actorEmail, target, createdAt, status) VALUES (?, ?, ?, ?, ?, ?)",
       [
-        ...Array.from({ length: 700 }, (_, i) => [
+        ...Array.from({ length: 70 }, (_, i) => [
           `e${i}`,
           actions[i % actions.length],
           `a${i}@example.test`,
           null,
           now - i * 1000,
+          eventStatus(actions[i % actions.length]),
         ]),
         // Old events count for filters/search but not for the 24h summary.
-        ["old-1", "client.created", "old@example.test", "needle", now - 48 * HOUR],
+        ["old-1", "client.created", "old@example.test", "needle", now - 48 * HOUR, "success"],
       ],
     );
 
-    const data = await listAudit({ limit: 250 });
+    // 70 in the last 24h, one page past PAGE_DEFAULT_LIMIT: by action 18, 18, 17, 17.
+    const data = await listAudit({});
     expect(data.summary24h).toEqual({
-      total: 700,
-      succeeded: 350,
-      failed: 350,
-      auth: 525,
-      admin: 175,
+      total: 70,
+      succeeded: 35,
+      failed: 35,
+      auth: 53,
+      admin: 17,
     });
-    expect(data.matched).toBe(701);
-    expect(data.events).toHaveLength(250);
+    expect(data.matched).toBe(71);
+    expect(data.items).toHaveLength(PAGE_DEFAULT_LIMIT);
 
-    expect((await listAudit({ category: "admin" })).matched).toBe(176);
-    expect((await listAudit({ outcome: "failure" })).matched).toBe(350);
-    expect((await listAudit({ category: "auth", outcome: "success" })).matched).toBe(175);
+    expect((await listAudit({ category: "admin" })).matched).toBe(18);
+    expect((await listAudit({ outcome: "failure" })).matched).toBe(35);
+    expect((await listAudit({ category: "auth", outcome: "success" })).matched).toBe(18);
+    // The search is an exact actor or target (any case) or the start of an action.
     const needle = await listAudit({ search: "NEEDLE" });
     expect(needle.matched).toBe(1);
-    expect(needle.events[0].id).toBe("old-1");
+    expect(needle.items[0].id).toBe("old-1");
   });
 
-  it("classifies in SQL exactly like classifyAuditEvent", async () => {
-    const actions = [
-      "auth.otp_sent",
-      "auth.signin_failed",
-      "AUTH.upper",
-      "client.error_seen",
-      "grant.revoked",
-      "user.Failed_upper",
-      "keys.blocked",
-      "auth_without_dot",
-    ];
+  it("classifies in SQL exactly like classifyAuditEvent (category by action, outcome by status)", async () => {
+    const audited = [
+      { action: "auth.otp_sent", status: "success" },
+      { action: "auth.signin_failed", status: "failed" },
+      { action: "AUTH.upper", status: "success" },
+      { action: "client.error_seen", status: "failed" },
+      { action: "grant.revoked", status: "success" },
+      { action: "clients.update", status: "pending" },
+      { action: "keys.retire", status: "failed" },
+      { action: "auth_without_dot", status: "success" },
+    ] as const;
     await insertMany(
-      "INSERT INTO audit_log (id, action, createdAt) VALUES (?, ?, ?)",
-      actions.map((action, i) => [`c${i}`, action, Date.now() - i]),
+      "INSERT INTO audit_log (id, action, createdAt, status) VALUES (?, ?, ?, ?)",
+      audited.map((row, i) => [`c${i}`, row.action, Date.now() - i, row.status]),
     );
     for (const category of ["auth", "admin"] as const) {
       for (const outcome of ["success", "failure"] as const) {
-        const expected = actions.filter((a) => {
-          const c = classifyAuditEvent(a);
-          return c.category === category && c.outcome === outcome;
+        const expected = audited.flatMap((row) => {
+          const c = classifyAuditEvent(row);
+          return c.category === category && c.outcome === outcome ? [row.action] : [];
         });
-        const { events } = await listAudit({ category, outcome });
+        const { items: events } = await listAudit({ category, outcome });
         expect(events.map((e) => e.action).sort(), `${category}/${outcome}`).toEqual(
           expected.sort(),
         );
       }
     }
   });
+
+  it("writes logAudit's events closed, failure words as failed", () => {
+    expect(eventStatus("auth.otp_failed")).toBe("failed");
+    expect(eventStatus("auth.access_denied")).toBe("failed");
+    expect(eventStatus("auth.sign_in_blocked")).toBe("failed");
+    expect(eventStatus("client.created")).toBe("success");
+  });
 });
 
 describe("D12: clients.delete over oRPC (Web, CLI and MCP clients_delete call this)", () => {
   it("refuses active (BAD_REQUEST), unknown (NOT_FOUND) and the MCP client; deletes a disabled one", async () => {
+    // The catalog's name for the connector's client is setup's.
+    expect(MCP_CONNECTOR_CLIENT_ID).toBe(REMY_ID_MCP_CLIENT_ID);
     await insertUser("u1", "one@example.test");
     await insertUser("u2", "two@example.test");
     await clientWithGrants("app");
@@ -493,7 +497,12 @@ describe("D12: clients.delete over oRPC (Web, CLI and MCP clients_delete call th
       consents: 1,
     });
     expect(await clientRows("app")).toEqual(NONE_LEFT);
-    expect((await listClients()).clients.map((c) => c.clientId)).toEqual([REMY_ID_MCP_CLIENT_ID]);
+    expect((await listClients()).items.map((c) => c.clientId)).toEqual([REMY_ID_MCP_CLIENT_ID]);
+    expect(
+      await row(fx.db, "SELECT detail FROM audit_log WHERE action = 'client.deleted'"),
+    ).toEqual({
+      detail: "Deleted web client App app: 2 access tokens, 2 refresh tokens and 1 consent removed",
+    });
   });
 });
 
@@ -565,14 +574,6 @@ describe("D12: bun run admin clients delete", () => {
     expect(String(active.error)).toContain("bun run setup mcp -- --remove");
     expect(String(active.error)).not.toContain("clients disable");
     expect(String((await runCliDelete("nope", ["yes"])).error)).toContain("Client not found: nope");
-  });
-});
-
-describe("oRPC procedures surface the new errors with the right codes", () => {
-  it("keys.retire on an unknown key is NOT_FOUND", async () => {
-    await expect(
-      call(router.keys.retire, { keyId: "missing" }, { context: asSession(ADMIN, fx.env) }),
-    ).rejects.toMatchObject({ code: "NOT_FOUND", message: "Signing key not found: missing" });
   });
 });
 
@@ -689,56 +690,13 @@ describe("D12: Delete removes a disabled client and everything hanging off it", 
     expect((await clientRows("kept")).oauthClient).toBe(1);
     expect(await deleteClient("gone", ADMIN, META, "again")).toBeNull();
 
-    const { events } = await listAudit({ search: "test detail" });
+    const { items: events } = await listAudit({ search: "gone" });
     expect(events[0]).toMatchObject({
       action: "client.deleted",
       actorEmail: ADMIN,
       target: "gone",
       detail: "test detail",
     });
-  });
-
-  it("refuses an active client with the shared message, then deletes it once disabled", async () => {
-    await clientWithGrants("app");
-    const active = await adminError(deleteDisabledClient("app", ADMIN, META));
-    expect(active).toMatchObject({
-      adminStatus: 400,
-      message: "Disable app first — Disable is the reversible off switch; Delete is the cleanup.",
-    });
-    expect((await clientRows("app")).oauthClient).toBe(1);
-
-    await exec(fx.db, "UPDATE oauthClient SET disabled = 1 WHERE clientId = 'app'");
-    const result = await deleteDisabledClient("app", ADMIN, META);
-    expect(result).toEqual({
-      ok: true,
-      clientId: "app",
-      name: "App app",
-      accessTokens: 2,
-      refreshTokens: 2,
-      consents: 1,
-    });
-    expect(await clientRows("app")).toEqual(NONE_LEFT);
-    const { events } = await listAudit({ search: "Deleted web client" });
-    expect(events[0].detail).toBe(
-      "Deleted web client App app: 2 access tokens, 2 refresh tokens and 1 consent removed",
-    );
-    expect(await adminError(deleteDisabledClient("app", ADMIN, META))).toMatchObject({
-      adminStatus: 404,
-      message: "Client not found: app",
-    });
-  });
-
-  it("refuses the MCP connector's client, even disabled, and points to setup", async () => {
-    expect(MCP_CONNECTOR_CLIENT_ID).toBe(REMY_ID_MCP_CLIENT_ID);
-    await clientWithGrants(REMY_ID_MCP_CLIENT_ID);
-    await exec(fx.db, "UPDATE oauthClient SET disabled = 1");
-    const error = await adminError(deleteDisabledClient(REMY_ID_MCP_CLIENT_ID, ADMIN, META));
-    expect(error).toMatchObject({ adminStatus: 400 });
-    expect(String(error)).toContain(removeCommand("mcp") ?? "missing");
-    expect(clientDeleteBlocker({ clientId: REMY_ID_MCP_CLIENT_ID, disabled: true })).toContain(
-      "bun run setup mcp -- --remove",
-    );
-    expect((await clientRows(REMY_ID_MCP_CLIENT_ID)).oauthClient).toBe(1);
   });
 
   it("setup.remove mcp still deletes the MCP client with its rows (same deleteClient)", async () => {
@@ -751,18 +709,16 @@ describe("D12: Delete removes a disabled client and everything hanging off it", 
       command: "bun run setup mcp -- --remove",
     });
     expect(await clientRows(REMY_ID_MCP_CLIENT_ID)).toEqual(NONE_LEFT);
-    const { events } = await listAudit({ search: REMY_ID_MCP_CLIENT_ID });
+    // One row for the call, at the door: the item it was asked to remove, the event it made.
+    const { items: events } = await listAudit({ search: "mcp" });
+    expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       action: "client.deleted",
+      target: "mcp",
+      procedure: "setup.remove",
+      status: "success",
       detail: "Removed the MCP connector client (setup remove)",
     });
     expect((await call(router.setup.remove, { id: "mcp" }, { context })).outcome).toBe("absent");
-  });
-
-  it("says what Delete does in one shared sentence", () => {
-    expect(CLIENT_DELETE_EFFECT).toContain("tokens and consents");
-    expect(CLIENT_DELETE_EFFECT).toContain("signed out");
-    expect(CLIENT_DELETE_EFFECT).toContain("can't be undone");
-    expect(CLIENT_DELETE_EFFECT).toContain("new client secret");
   });
 });

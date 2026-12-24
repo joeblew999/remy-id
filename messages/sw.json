@@ -13,6 +13,8 @@
   "code_invalid": "Msimbo si sahihi au muda wake umeisha. Angalia barua pepe ya hivi karibuni kisha ujaribu tena.",
   "code_resend_failed": "Imeshindikana kutuma msimbo tena.",
   "code_resent": "Msimbo mpya wa tarakimu 6 umetumwa.",
+  "code_send_bounced": "Barua pepe haiwezi kufikishwa kwa anwani hii. Kagua anwani, au ingia kwa njia nyingine.",
+  "code_send_delayed": "Kutuma msimbo wako kunachukua muda mrefu kuliko kawaida. Unapaswa kufika ndani ya dakika chache.",
   "code_send_failed": "Imeshindikana kutuma msimbo wa kuingia. Tafadhali jaribu tena.",
   "code_sent_to": "Msimbo umetumwa kwa {email}. Utaisha baada ya dakika 10.",
   "code_too_many_attempts": "Majaribio mengi mno yasiyo sahihi kwa msimbo huu. Tuma msimbo mpya kisha ujaribu tena.",

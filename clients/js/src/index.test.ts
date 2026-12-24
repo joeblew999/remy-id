@@ -105,6 +105,7 @@ describe("createRemyId", () => {
   it("knows every code the Rust client sends", () => {
     // remy-id-client/src/error.rs `Error::code`: keep the two lists the same.
     const rust: Array<string> = [
+      "access_token",
       "authorization",
       "browser",
       "cancelled",

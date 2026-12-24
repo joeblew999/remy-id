@@ -375,6 +375,9 @@ impl Client {
             if let Some(provider) = options.idp_hint {
                 query.append_pair("idp_hint", provider.as_str());
             }
+            if let Some(resource) = &self.config.resource {
+                query.append_pair("resource", resource);
+            }
         }
         Ok(AuthorizationRequest {
             url,
@@ -427,13 +430,13 @@ impl Client {
             });
         };
         let tokens = self
-            .token_request(&[
+            .token_request(&self.with_resource(vec![
                 ("grant_type", "authorization_code"),
                 ("code", code),
                 ("redirect_uri", &request.redirect_uri),
                 ("client_id", &self.config.client_id),
                 ("code_verifier", &request.code_verifier),
-            ])
+            ]))
             .await?;
         self.accept_sign_in(tokens, Some(&request.nonce)).await
     }
@@ -489,7 +492,7 @@ impl Client {
         if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
             form.push(("name", name));
         }
-        let tokens = self.token_request(&form).await?;
+        let tokens = self.token_request(&self.with_resource(form)).await?;
         let is_new = tokens.remy_identity_created == Some(true);
         // Remy ID's id_token from this grant is checked like any other (issuer, audience = this
         // client, expiry, signature); the nonce was the provider token's, checked by Remy ID.
@@ -613,11 +616,11 @@ impl Client {
             return Err(Error::signed_out("nobody is signed in"));
         };
         let result = self
-            .token_request(&[
+            .token_request(&self.with_resource(vec![
                 ("grant_type", "refresh_token"),
                 ("refresh_token", &stored.refresh_token),
                 ("client_id", &self.config.client_id),
-            ])
+            ]))
             .await;
         let tokens = match result {
             Ok(tokens) => tokens,
@@ -788,6 +791,15 @@ impl Client {
         );
         *self.jwks.write().await = Some(jwks.clone());
         Ok(jwks)
+    }
+
+    /// `form` plus the app's `resource`, when configured: every token request names it, so a
+    /// session from before it was configured gets JWT access tokens from its next refresh.
+    fn with_resource<'a>(&'a self, mut form: Vec<(&'a str, &'a str)>) -> Vec<(&'a str, &'a str)> {
+        if let Some(resource) = &self.config.resource {
+            form.push(("resource", resource));
+        }
+        form
     }
 
     async fn token_request(&self, form: &[(&str, &str)]) -> Result<TokenResponse> {

@@ -7,6 +7,7 @@ import { readAppleSettings } from "../../lib/apple-protocol";
 import type { AppleFetch, AppleSettings } from "../../lib/apple-protocol";
 import { addApp, checkApp, listApps, removeApp, updateApp } from "../../lib/app-registry";
 import type { AppWriteContext } from "../../lib/app-registry";
+import type { AuditNote } from "../../lib/audit";
 import { devProviderFetch, devProviders } from "../../lib/dev-providers";
 import { remyIdEnv } from "../../lib/env";
 import { REMY_ID_HOME_URL } from "../../lib/setup-spec";
@@ -28,7 +29,7 @@ async function providersFor(context: RpcContext): Promise<Providers> {
 }
 
 function writeContext(
-  context: RpcContext,
+  context: RpcContext & { audit: AuditNote },
   admin: AdminScope,
   providers: Providers,
 ): AppWriteContext {
@@ -37,6 +38,7 @@ function writeContext(
     env: remyIdEnv(context.env),
     actorEmail: admin.email,
     meta: admin.meta,
+    audit: context.audit,
     origin: url && URL.canParse(url) ? new URL(url).origin : REMY_ID_HOME_URL,
     redirects: { local: isLocalRemyId(url) },
     appleSettings: providers.appleSettings,

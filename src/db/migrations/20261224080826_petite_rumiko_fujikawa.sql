@@ -1,0 +1,1 @@
+CREATE INDEX `audit_log_status_createdAt_idx` ON `audit_log` (`status`,`createdAt`);

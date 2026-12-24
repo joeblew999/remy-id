@@ -13,6 +13,8 @@
   "code_invalid": "Ongeldige of verlopen code. Controleer de nieuwste e-mail en probeer het opnieuw.",
   "code_resend_failed": "Kon de code niet opnieuw versturen.",
   "code_resent": "Er is een nieuwe code van 6 cijfers verstuurd.",
+  "code_send_bounced": "E-mail naar dit adres kan niet worden bezorgd. Controleer het adres of log op een andere manier in.",
+  "code_send_delayed": "Het versturen van je code duurt langer dan normaal. Hij komt naar verwachting binnen een paar minuten aan.",
   "code_send_failed": "Kon geen inlogcode versturen. Probeer het opnieuw.",
   "code_sent_to": "Code verstuurd naar {email}. Hij vervalt over 10 minuten.",
   "code_too_many_attempts": "Te vaak een verkeerde code ingevuld. Vraag een nieuwe code aan en probeer het opnieuw.",

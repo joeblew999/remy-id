@@ -112,6 +112,13 @@ impl Builder {
         self
     }
 
+    /// The app's resource, `api://<app id>` (overrides `plugins.remy-id.resource`): access tokens
+    /// become JWTs the app's API checks locally.
+    pub fn resource(mut self, resource: impl Into<String>) -> Self {
+        self.overrides.resource = Some(resource.into());
+        self
+    }
+
     /// iPhone/iPad: Apple's own Sign in with Apple sheet instead of Remy ID's page
     /// (overrides `plugins.remy-id.nativeApple`).
     pub fn native_apple(mut self, on: bool) -> Self {

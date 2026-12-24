@@ -293,7 +293,10 @@ in-memory SQLite database built from the D1 migrations.
   and `FAILURE_MARKERS` and used by both `classifyAuditEvent` and the SQL, case-sensitive in both. A
   test checks that they agree. Both lists also return `matched` (additive): the page says "100 of 625
   users shown" or "100 of 538 events shown" instead of silently stopping. Page size is still
-  1–250.
+  1–250. Since 2026-12-24, for a million users, the lists page by cursor (1–200 a page,
+  `src/contract/paging.ts`), counts stop at 10,000 ("10,000+"), and search goes through an index
+  (an email or its start, or an id; an exact actor or target, or the start of an action) instead
+  of `instr()`.
 - **D10 Smoke after deploy.** `bun run deploy` now ends with `&& bun run smoke`, so a deploy that comes up
   broken fails the command. The anonymous `rpc.clients.list` → UNAUTHORIZED and `tools/list` assertions
   are not added: `cli/check-live.ts` belongs to another session.

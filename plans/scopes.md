@@ -1,7 +1,8 @@
 # Scopes on the oRPC contract, with the unity rule
 
-Status: **parked** — step 12 (delete legacy REST entries) after 14 days without legacy_rest hits, earliest
-2027-01-06. Steps 0–11 built and deployed 2026-12-23 (see _What landed_); production MCP client re-synced with the 7
+Status: **done** — every step built. Steps 0–11 deployed 2026-12-23; step 12 (delete the 14 deprecated legacy REST
+entries, keep `POST /api/clients`) done 2026-12-24 by the owner's decision, ahead of 2027-01-06 (see _What landed_).
+Leftovers moved to [void-follow-ups.md](void-follow-ups.md) item 9; production MCP client re-synced with the 7
 default scopes (`bun run setup mcp`); any existing connector reconnects once. Default MCP grant keeps `setup:remove` (recommended; owner may change it).
 
 ## Hard rules
@@ -9,7 +10,7 @@ default scopes (`bun run setup mcp`); any existing connector reconnects once. De
 1. **Unity**: every capability is one contract procedure with one access rule and one catalog row. Pages and the
    CLI use `src/lib/rpc-client.ts`; MCP tools are generated from the contract.
 2. **Only protocol endpoints sit outside**: Better Auth under `/api/auth/*` (OAuth/OIDC, sign-in, sign-out, OTP,
-   jwks), `/.well-known/*`, `/health`, the `/api/rpc` and `/api/mcp` transports, and legacy REST paths served by the
+   jwks), `/.well-known/*`, `/health`, the `/api/rpc` and `/api/mcp` transports, and `POST /api/clients` served by the
    **REST face** (a table that calls the router) — never hand-written handlers.
 3. **Default deny**: a procedure without an access rule is refused at runtime and fails a test.
 4. The staff-only **login** gate (`src/lib/staff-gate.ts`) stays separate from scopes.
@@ -154,7 +155,7 @@ New procedures get a scope here the same way (the identity lifecycle ones above 
   fully on `rpc.account.*` (`authClient` only for `signOut`); close duplicates in `auth.ts` `disabledPaths`:
   `/update-user`, `/list-sessions`, `/revoke-session`, `/revoke-sessions`, `/revoke-other-sessions` (keep
   `/get-session`). CLI: `whoami` → `rpc.account.me()`; `cli/live-config.ts` `readLiveConfig(origin)` (rpc
-  `public.config`, fallback to `GET /api/config` on NOT_FOUND until step 12) for check-live, setup-google,
+  `public.config`; its `GET /api/config` fallback went in step 12) for check-live, setup-google,
   setup-apple, turnstile; `register-client` → `adminRpc().clients.register(...)` (same flags/output); `cli/setup.ts`
   `fetchLiveStatus` → typed client.
 
@@ -180,7 +181,9 @@ New procedures get a scope here the same way (the identity lifecycle ones above 
 10. Page gating from `viewer.scopes` (hides buttons only; the server decides).
 11. Docs: AGENTS.md (vocabulary, face rule, _Adding a procedure_), README; alignment.md is closed, its D9 and D10 are
     recorded below.
-12. After 14 days without `legacy_rest` hits (earliest 2027-01-06), delete the legacy face entries except
+12. ✅ Done 2026-12-24 (owner's decision, ahead of 2027-01-06: the last 7 days of production logs showed only Remy
+    ID's own callers, the smoke test's `GET /api/me` and `cli/live-config.ts`'s `GET /api/config` fallback; no
+    users). The plan was: after 14 days without `legacy_rest` hits, delete the legacy face entries except
     `POST /api/clients`. How to check: Workers logs for the `remy-id: legacy_rest` line (`door`, `rpc`, `caller`,
     `status`); any hit names the caller to move first. Then: remove the rows from `src/lib/rest-face-spec.ts`
     (keep `POST /api/clients`), their `export const { … } = restFace(…)` route files under `src/routes/api/`, the
@@ -196,15 +199,15 @@ New procedures get a scope here the same way (the identity lifecycle ones above 
   routes matching `REST_FACE`; no ``/["'`]\/api\/(?!auth\/|rpc(?:\/|["'`]))/`` literal in `src/pages|src/components`;
   `authClient.<x>(` only `signIn.social`, `signIn.emailOtp`, `emailOtp.sendVerificationOtp`, `signOut`,
   `oauth2.consent`; no `/api/(me|config|apps|grants|users|audit|keys|clients)\b` in `cli/**` except `cli/_lib.ts`
-  (NodeWarden) and `cli/live-config.ts` (until step 12); every `REST_FACE.rpc` is a procedure; every procedure has a
+  (NodeWarden); `REST_FACE` is `POST /api/clients` alone; every `REST_FACE.rpc` is a procedure; every procedure has a
   rule and a catalog row.
 - `tests/access.test.ts`: every procedure × every caller kind; CSRF only for session callers on non-read; a
   rule-less test procedure is denied; `authorize` once per procedure.
 - Account (sqlite + fake port), REST face goldens (incl. real `${ts}.${body}` signatures, error reasons, HMAC can't
-  reach anything but register, Deprecation headers), MCP (`tools/list` follows scopes, derived hints, no
-  account/public tools, discovery `scopes_supported`, 401 `scope=`), CLI `readLiveConfig` fallback, smoke after
-  deploy (anonymous `public.config`; anonymous `account.sessions.list` → UNAUTHORIZED; `/api/auth/update-user` → 404;
-  `GET /api/me` still answers until step 12).
+  reach anything but register, no-store; other methods 405), MCP (`tools/list` follows scopes, derived hints, no
+  account/public tools, discovery `scopes_supported`, 401 `scope=`), CLI `readLiveConfig` (rpc only), smoke after
+  deploy (anonymous `public.config`; anonymous `account.sessions.list` → UNAUTHORIZED; `/api/auth/update-user` → 404).
+  `tests/http.test.ts`: `GET /api/me` → 404 on the built Worker, `POST /api/clients` still served.
 
 ## What landed (2026-12-23)
 
@@ -229,12 +232,18 @@ New procedures get a scope here the same way (the identity lifecycle ones above 
 - **From alignment.md.** D9 (`account.*` procedures, `/account` and `/admin/setup` off REST): done in steps 4–5.
   D10 (smoke after deploy): `bun run smoke` now checks anonymous `clients.list` and `account.sessions.list` →
   UNAUTHORIZED, `/api/auth/update-user` → 404, Google ID-token sign-in → 404 `ID_TOKEN_NOT_SUPPORTED` (when
-  Google is on), the live MCP tools = the contract's, the MCP 401 names `scope=`, and `GET /api/me` still answers
-  (deprecated) until step 12.
-- **Unity allow-lists:** page REST calls, non-protocol `authClient` calls and hand-written routes are empty; the CLI
-  list holds only the smoke test's deliberate `GET /api/me` probe (removed in step 12).
-- **Left for later:** phase 2 below; an optional Cloudflare rate rule on `/api/rpc/account/*` (U5); moving the
-  other tests' sqlite harnesses onto `tests/_d1.ts`.
+  Google is on), the live MCP tools = the contract's, and the MCP 401 names `scope=` (its `GET /api/me`
+  check went with step 12).
+- **Unity allow-lists:** page REST calls, non-protocol `authClient` calls and hand-written routes are empty; so is the CLI
+  list since step 12.
+- **Step 12 (2026-12-24).** `src/lib/rest-face-spec.ts` holds only `POST /api/clients`; the route files `users`,
+  `audit`, `keys`, `apps`, `grants`, `me`, `config` are gone and `clients.ts` exports only `POST`;
+  `src/app/rest-face.ts` lost the deprecation headers and the `legacy_rest` log line; the catalog's `rest` is null
+  except `clients.register`; `cli/live-config.ts` asks `public.config` only and the smoke test no longer probes
+  `GET /api/me`; the goldens keep the 17 `POST /api/clients` scenarios.
+- **Leftovers, closed:** the tests' sqlite harnesses are gone (every test is on Void's `createTestEnv()`,
+  [typed-data.md](typed-data.md)); phase 2, the optional rate rule on `/api/rpc/account/*` (U5) and the known gap
+  below moved to [void-follow-ups.md](void-follow-ups.md) item 9.
 
 ## Risks (with the decision)
 

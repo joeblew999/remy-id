@@ -128,7 +128,7 @@ export function isSameOrigin(req: Request): boolean {
   }
 }
 
-/** Who is calling, for `account.me` and the legacy GET /api/me. */
+/** Who is calling, for `account.me`. */
 export interface Me {
   /** A browser session. The signed CLI and MCP tokens have no session: false, with their scopes. */
   signedIn: boolean;

@@ -1,24 +1,23 @@
+import { useRouter } from "@void/react";
 import { CircleCheck, CircleX, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { routeUrl } from "void/routes";
 import {
-  AccessProblem,
   EmptyState,
   ListCard,
-  ListSkeleton,
   RefreshButton,
   SearchForm,
   Segmented,
-  SkeletonText,
   SummaryLine,
-  formatWhen,
   metaLine,
   plural,
-  useAdminData,
+  usePageRefresh,
+  useWhen,
 } from "../../components/AdminKit";
 import { AdminLayout } from "../../components/AdminLayout";
 import { ConfirmAction } from "../../components/ConfirmAction";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Notice";
-import type { AuditEventItem, AuditSummary } from "../../contract/admin";
+import { Pager } from "../../components/Pager";
 import type { NoticeList } from "../../contract/identity";
 import {
   AUDIT_CATEGORIES,
@@ -27,11 +26,12 @@ import {
   AUDIT_OUTCOMES,
   AUDIT_OUTCOME_LABEL,
   AUDIT_RETENTION_DAYS,
-  LIST_DEFAULT_LIMIT,
   adminArea,
   capabilityLabel,
 } from "../../lib/admin-catalog";
 import type { AuditCategoryWord, AuditOutcomeWord } from "../../lib/admin-catalog";
+import { COUNT_CAP, countText, pagerQueries } from "../../lib/paging";
+import type { PageQuery } from "../../lib/paging";
 import { rpc } from "../../lib/rpc-client";
 import {
   DELIVERY_RETRY_HOURS,
@@ -41,8 +41,8 @@ import {
 } from "../../lib/security-event-types";
 import { rpcErrorMessage } from "../../lib/rpc-errors";
 import { cn } from "../../lib/utils";
-import { useViewer } from "../../lib/use-viewer";
 import { can } from "../../lib/viewer";
+import type { Props } from "./audit.server";
 
 type CategoryFilter = "all" | AuditCategoryWord;
 type OutcomeFilter = "all" | AuditOutcomeWord;
@@ -61,12 +61,6 @@ const OUTCOME_OPTIONS: ReadonlyArray<{ value: OutcomeFilter; label: string }> = 
 function isoTime(ms: number): string | undefined {
   const date = new Date(ms);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
-interface AuditData {
-  events: Array<AuditEventItem>;
-  matched: number;
-  summary: AuditSummary;
 }
 
 /** Success stays a muted tick; a failure gets a red cross and its word, so failures stand out. */
@@ -88,18 +82,16 @@ function OutcomeMark({ outcome }: { outcome: AuditOutcomeWord }) {
  * Notices to apps (account disabled, enabled, deleted; plans/identity-lifecycle.md): counts by
  * status, and the ones not delivered yet or given up on. Delivered ones are only counted.
  */
-function NoticesToApps() {
-  const { data, loadError } = useAdminData<NoticeList>(
-    () => rpc.audit.notices({ limit: 50 }),
-    "Could not load notices to apps.",
-  );
+function NoticesToApps({ data, loadError }: { data: NoticeList | null; loadError: string | null }) {
+  const formatWhen = useWhen();
   if (loadError) {
     return <InlineNotice tone="error">{loadError}</InlineNotice>;
   }
   if (!data) {
     return null;
   }
-  const open = data.deliveries.filter((n) => n.status === "pending" || n.status === "failed");
+  // The newest page of notices (audit.notices pages; the rest stay in the CLI and MCP).
+  const open = data.items.filter((n) => n.status === "pending" || n.status === "failed");
   const total = DELIVERY_STATUSES.reduce((sum, s) => sum + data.summary[s], 0);
   return (
     <section className="space-y-2" aria-label={capabilityLabel("audit.notices")}>
@@ -170,30 +162,44 @@ function NoticesToApps() {
   );
 }
 
-export default function AdminAuditPage() {
-  const [category, setCategory] = useState<CategoryFilter>("all");
-  const [outcome, setOutcome] = useState<OutcomeFilter>("all");
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+export default function AdminAuditPage({
+  viewer,
+  filters,
+  paging,
+  audit: data,
+  loadError,
+  notices,
+  noticesError,
+}: Props) {
+  const router = useRouter();
+  const { category, outcome, search: searchQuery } = filters;
+  const [searchInput, setSearchInput] = useState(searchQuery);
   const feedback = useFeedback();
-  const viewer = useViewer();
-  const { status, data, loadError, refreshing, refresh, reload } = useAdminData<AuditData>(
-    () =>
-      rpc.audit
-        .list({
-          limit: LIST_DEFAULT_LIMIT,
-          category: category === "all" ? undefined : category,
-          outcome: outcome === "all" ? undefined : outcome,
-          search: searchQuery || undefined,
-        })
-        .then((result) => ({
-          events: result.events,
-          matched: result.matched,
-          summary: result.summary24h,
-        })),
-    "Could not load audit log.",
-    `${category}|${outcome}|${searchQuery}`,
-  );
+  const formatWhen = useWhen();
+  const { refreshing, refresh, reload } = usePageRefresh();
+
+  /** The filters are the page's query: the loader reads them. */
+  function applyFilters(next: {
+    category?: CategoryFilter;
+    outcome?: OutcomeFilter;
+    search?: string;
+  }) {
+    const wanted = { category, outcome, search: searchQuery, ...next };
+    void router.visit(
+      {
+        pathname: "/admin/audit",
+        query: {
+          category: wanted.category === "all" ? undefined : wanted.category,
+          outcome: wanted.outcome === "all" ? undefined : wanted.outcome,
+          q: wanted.search || undefined,
+        },
+      },
+      { preserveScroll: true },
+    );
+  }
+  const setCategory = (value: CategoryFilter) => applyFilters({ category: value });
+  const setOutcome = (value: OutcomeFilter) => applyFilters({ outcome: value });
+  const setSearchQuery = (value: string) => applyFilters({ search: value });
 
   async function pruneOld() {
     try {
@@ -209,158 +215,158 @@ export default function AdminAuditPage() {
   }
 
   const events = data?.events ?? [];
-  const showPage = status === "loading" || status === "ready";
+  // Back and Next keep the filters (src/lib/paging.ts).
+  const pages = pagerQueries(paging, data?.nextCursor ?? null);
+  const pageHref = (page: PageQuery | null) =>
+    page &&
+    routeUrl("/admin/audit", {
+      query: {
+        category: category === "all" ? undefined : category,
+        outcome: outcome === "all" ? undefined : outcome,
+        q: searchQuery || undefined,
+        ...page,
+      },
+    });
 
   return (
     <AdminLayout
       current={AREA.page}
       title={AREA.title}
       description={AREA.description}
-      actions={
-        showPage ? (
-          <RefreshButton
-            onRefresh={refresh}
-            refreshing={refreshing}
-            disabled={status === "loading"}
-          />
-        ) : undefined
-      }
+      actions={<RefreshButton onRefresh={refresh} refreshing={refreshing} />}
     >
-      {status === "signed_out" || status === "forbidden" ? (
-        <AccessProblem status={status} />
-      ) : (
-        <>
-          <div className="space-y-3">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              {data ? (
-                <SummaryLine
-                  lead="Last 24 hours:"
-                  items={[
-                    {
-                      value: data.summary.total,
-                      label: data.summary.total === 1 ? "event" : "events",
-                    },
-                    {
-                      value: data.summary.succeeded,
-                      label: AUDIT_OUTCOME_LABEL.success.toLowerCase(),
-                    },
-                    {
-                      value: data.summary.failed,
-                      label: AUDIT_OUTCOME_LABEL.failure.toLowerCase(),
-                    },
-                    { value: data.summary.admin, label: AUDIT_CATEGORY_LABEL.admin.toLowerCase() },
-                  ]}
-                />
-              ) : (
-                <SkeletonText className="w-80 max-w-full" />
-              )}
-              {can(viewer, "audit:prune") ? (
-                <ConfirmAction
-                  align="end"
-                  icon={Trash2}
-                  label={`${capabilityLabel("audit.prune")} >${AUDIT_RETENTION_DAYS}d`}
-                  question={`Delete audit events older than ${AUDIT_RETENTION_DAYS} days?`}
-                  effect="This can't be undone."
-                  confirmLabel={capabilityLabel("audit.prune")}
-                  busyLabel="Pruning..."
-                  disabled={!data}
-                  onConfirm={pruneOld}
-                />
-              ) : null}
-            </div>
-            <FeedbackNotice feedback={feedback.at("prune")} onDismiss={feedback.clear} />
-          </div>
-
-          <NoticesToApps />
-
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap gap-2">
-              <Segmented
-                label="Category"
-                value={category}
-                options={CATEGORY_OPTIONS}
-                onChange={setCategory}
-              />
-              <Segmented
-                label="Outcome"
-                value={outcome}
-                options={OUTCOME_OPTIONS}
-                onChange={setOutcome}
-              />
-            </div>
-            <SearchForm
-              label="Search audit events"
-              placeholder="Search actor, target, IP..."
-              value={searchInput}
-              onChange={setSearchInput}
-              onSubmit={() => setSearchQuery(searchInput.trim())}
-              onClear={() => {
-                setSearchInput("");
-                setSearchQuery("");
-              }}
-              active={searchQuery !== ""}
+      <div className="space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {data ? (
+            <SummaryLine
+              lead={
+                data.summary.total >= COUNT_CAP
+                  ? `Newest ${COUNT_CAP.toLocaleString("en-US")} of the last 24 hours:`
+                  : "Last 24 hours:"
+              }
+              items={[
+                {
+                  value: data.summary.total,
+                  label: data.summary.total === 1 ? "event" : "events",
+                },
+                {
+                  value: data.summary.succeeded,
+                  label: AUDIT_OUTCOME_LABEL.success.toLowerCase(),
+                },
+                {
+                  value: data.summary.failed,
+                  label: AUDIT_OUTCOME_LABEL.failure.toLowerCase(),
+                },
+                { value: data.summary.admin, label: AUDIT_CATEGORY_LABEL.admin.toLowerCase() },
+              ]}
             />
-          </div>
+          ) : null}
+          {can(viewer, "audit:prune") ? (
+            <ConfirmAction
+              align="end"
+              icon={Trash2}
+              label={`${capabilityLabel("audit.prune")} >${AUDIT_RETENTION_DAYS}d`}
+              question={`Delete audit events older than ${AUDIT_RETENTION_DAYS} days?`}
+              effect="This can't be undone."
+              confirmLabel={capabilityLabel("audit.prune")}
+              busyLabel="Pruning..."
+              disabled={!data}
+              onConfirm={pruneOld}
+            />
+          ) : null}
+        </div>
+        <FeedbackNotice feedback={feedback.at("prune")} onDismiss={feedback.clear} />
+      </div>
 
-          {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
+      <NoticesToApps data={notices} loadError={noticesError} />
 
-          {!data ? (
-            status === "loading" ? (
-              <ListSkeleton rows={8} label="Loading audit events" />
-            ) : null
-          ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                {events.length < data.matched
-                  ? `${events.length} of ${data.matched} events shown`
-                  : `${plural(events.length, "event")} shown`}
-              </p>
-              {events.length > 0 ? (
-                <ListCard busy={refreshing}>
-                  {events.map((ev) => (
-                    <li key={ev.id} className="flex gap-3 px-4 py-3">
-                      <OutcomeMark outcome={ev.outcome} />
-                      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-baseline gap-x-2">
-                            <span className="font-mono text-xs font-medium text-foreground">
-                              {ev.action}
-                            </span>
-                            {ev.outcome === "failure" ? (
-                              <span className="text-xs font-medium text-red-700" aria-hidden="true">
-                                {AUDIT_OUTCOME_LABEL.failure}
-                              </span>
-                            ) : null}
-                            {ev.target ? (
-                              <span className="font-mono text-xs break-all text-muted-foreground">
-                                {ev.target}
-                              </span>
-                            ) : null}
-                          </div>
-                          <p className="text-xs break-words text-muted-foreground">
-                            {metaLine([
-                              ev.actorEmail ?? AUDIT_NO_ACTOR_LABEL,
-                              ev.detail,
-                              [ev.ip, ev.country].filter(Boolean).join(" · "),
-                            ])}
-                          </p>
-                        </div>
-                        <time
-                          dateTime={isoTime(ev.createdAt)}
-                          className="shrink-0 text-xs whitespace-nowrap text-muted-foreground"
-                        >
-                          {formatWhen(ev.createdAt)}
-                        </time>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap gap-2">
+          <Segmented
+            label="Category"
+            value={category}
+            options={CATEGORY_OPTIONS}
+            onChange={setCategory}
+          />
+          <Segmented
+            label="Outcome"
+            value={outcome}
+            options={OUTCOME_OPTIONS}
+            onChange={setOutcome}
+          />
+        </div>
+        <SearchForm
+          label="Search audit events by exact actor or target, or the start of an action"
+          placeholder="Exact actor or target, or action start (auth.)..."
+          value={searchInput}
+          onChange={setSearchInput}
+          onSubmit={() => setSearchQuery(searchInput.trim())}
+          onClear={() => {
+            setSearchInput("");
+            setSearchQuery("");
+          }}
+          active={searchQuery !== ""}
+        />
+      </div>
+
+      {loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null}
+
+      {!data ? null : (
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            {events.length < data.matched
+              ? `${events.length} of ${countText(data.matched)} events shown`
+              : `${plural(events.length, "event")} shown`}
+          </p>
+          {events.length > 0 ? (
+            <ListCard busy={refreshing}>
+              {events.map((ev) => (
+                <li key={ev.id} className="flex gap-3 px-4 py-3">
+                  <OutcomeMark outcome={ev.outcome} />
+                  <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="font-mono text-xs font-medium text-foreground">
+                          {ev.action}
+                        </span>
+                        {ev.outcome === "failure" ? (
+                          <span className="text-xs font-medium text-red-700" aria-hidden="true">
+                            {AUDIT_OUTCOME_LABEL.failure}
+                          </span>
+                        ) : null}
+                        {ev.target ? (
+                          <span className="font-mono text-xs break-all text-muted-foreground">
+                            {ev.target}
+                          </span>
+                        ) : null}
                       </div>
-                    </li>
-                  ))}
-                </ListCard>
-              ) : (
-                <EmptyState>No audit events match the current filters.</EmptyState>
-              )}
-            </div>
+                      <p className="text-xs break-words text-muted-foreground">
+                        {metaLine([
+                          ev.actorEmail ?? AUDIT_NO_ACTOR_LABEL,
+                          ev.detail,
+                          [ev.ip, ev.country].filter(Boolean).join(" · "),
+                        ])}
+                      </p>
+                    </div>
+                    <time
+                      dateTime={isoTime(ev.createdAt)}
+                      className="shrink-0 text-xs whitespace-nowrap text-muted-foreground"
+                    >
+                      {formatWhen(ev.createdAt)}
+                    </time>
+                  </div>
+                </li>
+              ))}
+            </ListCard>
+          ) : (
+            <EmptyState>No audit events match the current filters.</EmptyState>
           )}
-        </>
+          <Pager
+            label="Audit pages"
+            backHref={pageHref(pages.back)}
+            nextHref={pageHref(pages.next)}
+          />
+        </div>
       )}
     </AdminLayout>
   );

@@ -1,3 +1,4 @@
+import { useRouter } from "@void/react";
 import { ArrowUpRight, Link as LinkIcon, Trash2, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -8,14 +9,7 @@ import { LanguagePicker } from "../components/LanguagePicker";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
 import { Card } from "../components/ui/card";
 import { DISPLAY_NAME_MAX } from "../lib/sign-in-method-types";
-import type {
-  AccountSession,
-  Grant,
-  LauncherAppItem,
-  MeUser,
-  SignInMethodItem,
-  SignInMethodList,
-} from "../contract/account";
+import type { AccountSession, SignInMethodItem, SignInMethodList } from "../contract/account";
 import type { UserDeleteResult } from "../contract/identity";
 import { authClient } from "../lib/auth-client";
 import { deviceParts } from "../lib/device";
@@ -30,9 +24,11 @@ import {
   serverOr,
 } from "../lib/i18n";
 import type { Locale } from "../lib/locale";
+import { useHydrated, usePageTime } from "../lib/page-time";
+import type { TimeValue } from "../lib/page-time";
 import { placeLabel } from "../lib/place";
 import { rpc } from "../lib/rpc-client";
-import { rpcAccessProblem, rpcErrorMessage } from "../lib/rpc-errors";
+import { rpcErrorMessage } from "../lib/rpc-errors";
 import {
   LINK_CONFLICT_CODE,
   METHODS_ANCHOR,
@@ -40,8 +36,8 @@ import {
   isMaskedEmail,
 } from "../lib/sign-in-method-types";
 import type { ConnectableProvider } from "../lib/sign-in-method-types";
-import { useViewer } from "../lib/use-viewer";
-import { can, loadViewer } from "../lib/viewer";
+import { can } from "../lib/viewer";
+import type { Props } from "./account.server";
 
 /** An oRPC failure in words: the server's own on an English page, the page's language otherwise. */
 function failure(error: unknown, translated: string): string {
@@ -60,6 +56,11 @@ function deviceText(userAgent: string | null): string {
 /** Where a session started, with the country in the page's language; null when unknown. */
 function placeText(session: AccountSession): string | null {
   return placeLabel(session.place, intlLocale(pageLocale()), m.tor_network());
+}
+
+/** "5 minutes ago" for a time in ms (formatSince), the date for anything else. */
+function sinceText(value: TimeValue): string {
+  return typeof value === "number" ? formatSince(value) : formatDateTime(value);
 }
 
 /** The account's language, saved through oRPC (the `locale` claim apps get). */
@@ -190,94 +191,66 @@ function Row({ children, action }: { children: ReactNode; action?: ReactNode }) 
   );
 }
 
-export default function AccountPage() {
-  const [user, setUser] = useState<MeUser | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [apps, setApps] = useState<Array<LauncherAppItem>>([]);
-  const [grants, setGrants] = useState<Array<Grant>>([]);
-  const [sessions, setSessions] = useState<Array<AccountSession>>([]);
-  const [nameDraft, setNameDraft] = useState("");
+export default function AccountPage({
+  viewer,
+  apps,
+  grants,
+  sessions,
+  methods,
+  loadError: loadProblem,
+}: Props) {
+  const router = useRouter();
+  const user = viewer.user;
+  const isAdmin = viewer.isAdmin;
+  const [nameDraft, setNameDraft] = useState(user?.name ?? "");
   const [savingName, setSavingName] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [deleted, setDeleted] = useState<UserDeleteResult | null>(null);
-  const [methods, setMethods] = useState<SignInMethodList | null>(null);
   const [connecting, setConnecting] = useState<ConnectableProvider | null>(null);
-  const [showHint, setShowHint] = useState(false);
-  // Load failures show under the header; each action's outcome shows in its own section.
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [hintClosed, setHintClosed] = useState(false);
   const feedback = useFeedback();
   // Changes show only for a viewer who may make them (every session may); the server decides.
-  const canWrite = can(useViewer(), "account:write");
+  const canWrite = can(viewer, "account:write");
+  // Times as the server rendered them until the page is live, then local (src/lib/page-time.ts).
+  const dateTime = usePageTime(formatDateTime);
+  const since = usePageTime(sinceText);
+  // Load failures show under the header; each action's outcome shows in its own section.
+  const loadError = loadProblem === "partial" ? m.account_partial_load_failed() : null;
 
+  // The "used Remy before?" hint, once per person: remembered in this browser's localStorage, so it
+  // is read once the page is live (the server and the first render leave it out).
+  const hydrated = useHydrated();
+  const showHint =
+    hydrated &&
+    !hintClosed &&
+    Boolean(user && methods?.newIdentity && methods.connectable.length > 0) &&
+    !hintDismissed(user?.id ?? "");
+
+  // Once, in the browser: what a provider round trip came back with (?connected=… / ?link=…), and
+  // back at /account#methods, that section.
   useEffect(() => {
-    let active = true;
-    async function loadAll() {
-      try {
-        // account.me says who is looking (signed out is the signed-out page, not an error); the
-        // lists answer for the signed-in session only, so they are asked only then. One list
-        // failing still shows the rest.
-        const me = await loadViewer();
-        if (!active || !me.user || !can(me, "account:read")) {
-          return;
-        }
-        const [appsRes, grantsRes, sessionsRes, methodsRes] = await Promise.all([
-          rpc.account.apps({}).catch(() => null),
-          rpc.account.grants.list({}).catch(() => null),
-          rpc.account.sessions.list({}).catch(() => null),
-          rpc.account.methods.list({}).catch(() => null),
-        ]);
-        if (!active) {
-          return;
-        }
-        setUser(me.user);
-        setNameDraft(me.user.name ?? "");
-        setIsAdmin(me.isAdmin);
-        setApps(appsRes?.apps ?? []);
-        setGrants(grantsRes?.grants ?? []);
-        setSessions(sessionsRes?.sessions ?? []);
-        setMethods(methodsRes);
-        setShowHint(
-          Boolean(
-            methodsRes?.newIdentity &&
-            methodsRes.connectable.length > 0 &&
-            !hintDismissed(me.user.id),
-          ),
-        );
-        const outcome = linkOutcome();
-        if (outcome) {
-          feedback.show("methods", outcome.tone, outcome.text);
-        }
-        if (!appsRes || !grantsRes || !sessionsRes || !methodsRes) {
-          setLoadError(m.account_partial_load_failed());
-        }
-      } catch (error_) {
-        if (active && rpcAccessProblem(error_) !== "signed_out") {
-          setLoadError(m.account_load_failed());
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
+    if (!user) {
+      return;
     }
-    void loadAll();
-    return () => {
-      active = false;
-    };
+    const outcome = linkOutcome();
+    if (outcome) {
+      feedback.show("methods", outcome.tone, outcome.text);
+    }
+    if (window.location.hash === `#${METHODS_ANCHOR}`) {
+      document.getElementById(METHODS_ANCHOR)?.scrollIntoView();
+    }
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, on load (feedback is per render)
   }, []);
 
-  // Back from a provider (/account#methods): the section exists only once the page has loaded.
-  useEffect(() => {
-    if (!loading && window.location.hash === `#${METHODS_ANCHOR}`) {
-      document.getElementById(METHODS_ANCHOR)?.scrollIntoView();
-    }
-  }, [loading]);
+  /** The page's data again from its loader (Void's router.refresh), after a change. */
+  async function reload(): Promise<void> {
+    router.flushAll();
+    await router.refresh();
+  }
 
   async function reloadMethods() {
-    setMethods(await rpc.account.methods.list({}).catch(() => null));
+    await reload();
   }
 
   async function connectMethod(provider: ConnectableProvider) {
@@ -311,7 +284,6 @@ export default function AccountPage() {
     feedback.clear();
     try {
       const done = await rpc.account.email.use({ methodId: method.id });
-      setUser((prev) => (prev ? { ...prev, email: done.email, emailVerified: true } : prev));
       await reloadMethods();
       feedback.success("methods", m.methods_address_used({ email: done.email }));
     } catch (error_) {
@@ -331,8 +303,8 @@ export default function AccountPage() {
     feedback.clear();
     try {
       const saved = await rpc.account.profile.update({ name: trimmed });
-      setUser((prev) => (prev ? { ...prev, name: saved.name } : prev));
       setNameDraft(saved.name);
+      await reload();
       feedback.success("profile", m.name_saved());
     } catch (error_) {
       feedback.error("profile", failure(error_, m.name_save_failed()));
@@ -346,7 +318,7 @@ export default function AccountPage() {
     feedback.clear();
     try {
       await rpc.account.grants.revoke({ clientId });
-      setGrants((prev) => prev.filter((g) => g.clientId !== clientId));
+      await reload();
       feedback.success("grants", m.access_revoked({ name }));
     } catch (error_) {
       feedback.error("grants", failure(error_, m.revoke_failed()));
@@ -360,7 +332,7 @@ export default function AccountPage() {
     feedback.clear();
     try {
       await rpc.account.sessions.revoke({ sessionId: id });
-      setSessions((prev) => prev.filter((s) => s.id !== id));
+      await reload();
       feedback.success("sessions", m.session_revoked());
     } catch (error_) {
       feedback.error("sessions", failure(error_, m.session_revoke_failed()));
@@ -374,7 +346,7 @@ export default function AccountPage() {
     feedback.clear();
     try {
       await rpc.account.sessions.revokeOthers({});
-      setSessions((prev) => prev.filter((s) => s.current));
+      await reload();
       feedback.success("sessions", m.signed_out_others());
     } catch (error_) {
       feedback.error("sessions", failure(error_, m.sign_out_others_failed()));
@@ -399,22 +371,6 @@ export default function AccountPage() {
   }
 
   const banners = loadError ? <InlineNotice tone="error">{loadError}</InlineNotice> : null;
-
-  if (loading) {
-    // Same shape as the signed-in header, so nothing jumps when the details arrive.
-    return (
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-10" aria-busy="true">
-        <div className="flex items-center gap-4">
-          <div className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-muted" />
-          <div className="flex-1 space-y-2">
-            <div className="h-5 w-48 max-w-full animate-pulse rounded bg-muted" />
-            <div className="h-4 w-32 max-w-full animate-pulse rounded bg-muted" />
-          </div>
-          <span className="sr-only">{m.loading_account()}</span>
-        </div>
-      </div>
-    );
-  }
 
   if (deleted) {
     // The session went with the identity: nothing else on this page applies any more.
@@ -534,7 +490,7 @@ export default function AccountPage() {
               tone="info"
               onDismiss={() => {
                 dismissHint(user.id);
-                setShowHint(false);
+                setHintClosed(true);
               }}
             >
               {m.methods_new_hint()}
@@ -580,7 +536,7 @@ export default function AccountPage() {
                   <p className="text-xs break-words text-muted-foreground">
                     {metaLine([
                       method.address ? method.address : null,
-                      m.methods_connected_on({ when: formatDateTime(method.linkedAt) }),
+                      m.methods_connected_on({ when: dateTime(method.linkedAt) }),
                     ])}
                   </p>
                   {!method.canDisconnect ? (
@@ -694,7 +650,7 @@ export default function AccountPage() {
                       {metaLine([
                         g.clientId !== g.name && g.clientId,
                         g.scopes.join(", ") || "openid",
-                        g.updatedAt ? formatDateTime(g.updatedAt) : null,
+                        g.updatedAt ? dateTime(g.updatedAt) : null,
                       ])}
                     </p>
                   </Row>
@@ -763,10 +719,10 @@ export default function AccountPage() {
                   ) : null}
                   <p className="text-xs text-muted-foreground">
                     {metaLine([
-                      m.session_signed_in({ when: formatDateTime(s.createdAt) }),
+                      m.session_signed_in({ when: dateTime(s.createdAt) }),
                       s.current
                         ? m.session_active_now()
-                        : m.session_last_active({ when: formatSince(s.updatedAt) }),
+                        : m.session_last_active({ when: since(s.updatedAt) }),
                     ])}
                   </p>
                 </Row>

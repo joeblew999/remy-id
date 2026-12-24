@@ -87,6 +87,7 @@ export const REMY_ID_ERROR_CODES = [
   "authorization",
   "token",
   "id_token",
+  "access_token",
   "userinfo",
   "signed_out",
   "storage",

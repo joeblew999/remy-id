@@ -6,8 +6,11 @@
 // for that link's (account.methods.disconnect). An Apple outage must neither block either nor
 // lose the revoke, so a token Apple did not revoke is queued here, encrypted with
 // BETTER_AUTH_SECRET, BEFORE the purge deletes the `account` and `apple_grant` rows it came from.
-// The 5-minute cron (src/crons/security-events.ts) sends due rows with the notices' backoff
-// (RETRY_DELAYS_MS) and gives up after DELIVERY_RETRY_HOURS. A row is deleted when Apple accepts
+// Each row gets its own message on the `provider-revocations` Void queue
+// (src/queues/provider-revocations.ts), retried on its own clock with the notices' backoff
+// (RETRY_DELAYS_MS) until DELIVERY_RETRY_HOURS. The 5-minute cron (src/crons/security-events.ts)
+// re-sends a message a row lost, and without a queue (createTestEnv) sends due rows itself, as
+// before the queue. The row is the dead-letter record. A row is deleted when Apple accepts
 // the revoke (audited) or when Remy ID gives up (audited as a failure: the person can still
 // remove Remy under Apple Account → Sign in with Apple, TN3194's fallback). Staff see the rows in
 // `audit notices` (Web /admin/audit, CLI, MCP `audit_notices`); never the token.
@@ -20,12 +23,21 @@
 // UPDATE … RETURNING, so it always runs on the primary.
 import { providerRevocation } from "@schema";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
-import { asc, db, eq, inArray, lte } from "void/db";
+import type { QueueBatch } from "void";
+import { and, asc, db, eq, inArray, lte } from "void/db";
+import { logger } from "void/log";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { appleClientSecret, readAppleSettings, revokeAppleToken } from "./apple";
 import type { AppleFetch, AppleSettings, AppleTokenTypeHint } from "./apple";
 import { logAudit } from "./audit";
-import { DELIVERY_LEASE_MS, nextAttemptAt } from "./security-events";
+import { SEND_BATCH_MAX, delaySecondsUntil, queueProducer } from "./queue-producer";
+import {
+  CLAIM_TOLERANCE_MS,
+  DELIVERY_LEASE_MS,
+  SWEEP_BATCH,
+  SWEEP_GRACE_MS,
+  nextAttemptAt,
+} from "./security-events";
 import { DELIVERY_RETRY_HOURS } from "./security-event-types";
 import { readStringProp } from "./setup-spec";
 
@@ -35,7 +47,7 @@ export const PROVIDER_REVOCATION_ACTIONS = {
   failed: AUDIT_ACTIONS.providerRevokeFailed,
 } as const;
 
-/** Most rows one cron run sends. */
+/** Most rows one cron run sends without the queue. */
 export const PROVIDER_REVOCATION_BATCH = 25;
 
 /** Providers whose revokes can be queued (labels for audit details and staff views). */
@@ -64,8 +76,9 @@ function authSecret(env: unknown): string {
 }
 
 /**
- * Keeps a token the provider did not revoke for the cron's retries (first retry after
- * RETRY_DELAYS_MS[0]). Called by the delete path before the purge.
+ * Keeps a token the provider did not revoke for retries (first retry after RETRY_DELAYS_MS[0]) and
+ * hands it to the `provider-revocations` queue with that delay. Called by the delete path before the
+ * purge. The row is written first: if the queue refuses, the cron finds the row (sweep).
  */
 export async function queueProviderRevocation(
   env: unknown,
@@ -73,8 +86,10 @@ export async function queueProviderRevocation(
   now = Date.now(),
 ): Promise<void> {
   const token = await symmetricEncrypt({ key: authSecret(env), data: input.token });
+  const id = crypto.randomUUID();
+  const due = nextAttemptAt(now, 1, now) ?? now;
   await db.insert(providerRevocation).values({
-    id: crypto.randomUUID(),
+    id,
     provider: input.provider,
     clientId: input.clientId,
     token,
@@ -85,8 +100,9 @@ export async function queueProviderRevocation(
     lastError: clip(input.error),
     createdAt: now,
     lastAttemptAt: now,
-    nextAttemptAt: nextAttemptAt(now, 1, now) ?? now,
+    nextAttemptAt: due,
   });
+  await enqueueRevocations([id], delaySecondsUntil(due, now));
 }
 
 type RevocationRow = Pick<
@@ -129,17 +145,38 @@ function claimDue(now: number, limit: number): Promise<Array<RevocationRow>> {
     .update(providerRevocation)
     .set({ nextAttemptAt: now + DELIVERY_LEASE_MS })
     .where(inArray(providerRevocation.id, oldestDue))
-    .returning({
-      id: providerRevocation.id,
-      provider: providerRevocation.provider,
-      clientId: providerRevocation.clientId,
-      token: providerRevocation.token,
-      tokenTypeHint: providerRevocation.tokenTypeHint,
-      userId: providerRevocation.userId,
-      email: providerRevocation.email,
-      attempts: providerRevocation.attempts,
-      createdAt: providerRevocation.createdAt,
-    });
+    .returning(CLAIMED_FIELDS);
+}
+
+/** What a sender reads of a claimed row. */
+const CLAIMED_FIELDS = {
+  id: providerRevocation.id,
+  provider: providerRevocation.provider,
+  clientId: providerRevocation.clientId,
+  token: providerRevocation.token,
+  tokenTypeHint: providerRevocation.tokenTypeHint,
+  userId: providerRevocation.userId,
+  email: providerRevocation.email,
+  attempts: providerRevocation.attempts,
+  createdAt: providerRevocation.createdAt,
+};
+
+/**
+ * Claims one row for its queue message when it is due (CLAIM_TOLERANCE_MS early at most). Null when
+ * it is gone (revoked or given up) or not due (another sender's lease, or a duplicate message).
+ */
+async function claimOne(id: string, now: number): Promise<RevocationRow | null> {
+  const [row] = await db
+    .update(providerRevocation)
+    .set({ nextAttemptAt: now + DELIVERY_LEASE_MS })
+    .where(
+      and(
+        eq(providerRevocation.id, id),
+        lte(providerRevocation.nextAttemptAt, now + CLAIM_TOLERANCE_MS),
+      ),
+    )
+    .returning(CLAIMED_FIELDS);
+  return row ?? null;
 }
 
 async function sendOnce(
@@ -187,41 +224,166 @@ export async function retryProviderRevocations(
   const claimed = await claimDue(now, options.limit ?? PROVIDER_REVOCATION_BATCH);
   for (const row of claimed) {
     run.attempted++;
-    const error = await sendOnce(row, env, options, now);
-    const attempts = row.attempts + 1;
-    const label = PROVIDER_LABEL[row.provider] ?? row.provider;
-    const who = row.email ?? row.userId;
-    if (error === null) {
-      run.revoked++;
-      await db.delete(providerRevocation).where(eq(providerRevocation.id, row.id));
-      await logAudit({
-        action: PROVIDER_REVOCATION_ACTIONS.revoked,
-        actorEmail: null,
-        target: row.clientId,
-        detail: `${label} revoked ${row.clientId} for ${who} (id ${row.userId}) after ${attempts} attempts`,
-      });
-      continue;
-    }
-    const next = nextAttemptAt(row.createdAt, attempts, now);
-    if (next !== null) {
-      run.retrying++;
-      await db
-        .update(providerRevocation)
-        .set({ attempts, lastError: error, lastAttemptAt: now, nextAttemptAt: next })
-        .where(eq(providerRevocation.id, row.id));
-      continue;
-    }
-    run.failed++;
-    await db.delete(providerRevocation).where(eq(providerRevocation.id, row.id));
-    await logAudit({
-      action: PROVIDER_REVOCATION_ACTIONS.failed,
-      actorEmail: null,
-      target: row.clientId,
-      // Audit details hold 240 characters: the hint first, the error last.
-      detail: `Gave up asking ${label} to revoke ${row.clientId} for ${who} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h (they can remove Remy in Apple Account → Sign in with Apple): ${error}`,
-    });
+    const outcome = await attemptRevocation(row, env, options, now);
+    run[outcome.status]++;
   }
   return run;
+}
+
+type RevocationOutcome =
+  | { status: "revoked" }
+  | { status: "retrying"; nextAttemptAt: number }
+  | { status: "failed" };
+
+/**
+ * One revoke of a claimed row: deleted and audited when the provider accepts; retried at the next
+ * backoff step; or deleted and audited as failed once DELIVERY_RETRY_HOURS have passed since the
+ * deletion. Shared by retryProviderRevocations and the queue consumer.
+ */
+async function attemptRevocation(
+  row: RevocationRow,
+  env: unknown,
+  options: RetryRevocationsOptions,
+  now: number,
+): Promise<RevocationOutcome> {
+  const error = await sendOnce(row, env, options, now);
+  const attempts = row.attempts + 1;
+  const label = PROVIDER_LABEL[row.provider] ?? row.provider;
+  const who = row.email ?? row.userId;
+  if (error === null) {
+    await db.delete(providerRevocation).where(eq(providerRevocation.id, row.id));
+    await logAudit({
+      action: PROVIDER_REVOCATION_ACTIONS.revoked,
+      actorEmail: null,
+      target: row.clientId,
+      detail: `${label} revoked ${row.clientId} for ${who} (id ${row.userId}) after ${attempts} attempts`,
+    });
+    return { status: "revoked" };
+  }
+  const next = nextAttemptAt(row.createdAt, attempts, now);
+  if (next !== null) {
+    await db
+      .update(providerRevocation)
+      .set({ attempts, lastError: error, lastAttemptAt: now, nextAttemptAt: next })
+      .where(eq(providerRevocation.id, row.id));
+    return { status: "retrying", nextAttemptAt: next };
+  }
+  await db.delete(providerRevocation).where(eq(providerRevocation.id, row.id));
+  await logAudit({
+    action: PROVIDER_REVOCATION_ACTIONS.failed,
+    actorEmail: null,
+    target: row.clientId,
+    // Audit details hold 240 characters: the hint first, the error last.
+    detail: `Gave up asking ${label} to revoke ${row.clientId} for ${who} after ${attempts} attempts in ${DELIVERY_RETRY_HOURS}h (they can remove Remy in Apple Account → Sign in with Apple): ${error}`,
+  });
+  return { status: "failed" };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The `provider-revocations` queue (src/queues/provider-revocations.ts)
+// ---------------------------------------------------------------------------------------------
+
+/** One message per queued revoke: the row's id. The encrypted token stays in D1. */
+export interface RevocationMessage {
+  id: string;
+}
+
+/** A message whose handling threw is retried after the lease it may have taken has expired. */
+const AFTER_LEASE_SECONDS = DELIVERY_LEASE_MS / 1000 + 30;
+
+/** Sends one message per row; false when there is no queue or it refused (the cron covers it). */
+async function enqueueRevocations(
+  ids: ReadonlyArray<string>,
+  delaySeconds: number,
+): Promise<boolean> {
+  const queue = queueProducer("provider-revocations");
+  if (!queue) {
+    return false;
+  }
+  try {
+    for (let start = 0; start < ids.length; start += SEND_BATCH_MAX) {
+      await queue.sendBatch(
+        ids.slice(start, start + SEND_BATCH_MAX).map((id) => ({ body: { id }, delaySeconds })),
+      );
+    }
+    return true;
+  } catch (error) {
+    logger.warn("remy-id: the provider-revocations queue refused; the cron retries", { error });
+    return false;
+  }
+}
+
+/**
+ * The `provider-revocations` queue consumer: each message is one row, claimed and sent on its own
+ * (attemptRevocation); a failed revoke retries that message after the next backoff step. A message
+ * with nothing to send (revoked, given up, or not due) is acknowledged.
+ */
+export async function retryRevocationMessages(
+  batch: QueueBatch<RevocationMessage>,
+  env: unknown,
+  options: RetryRevocationsOptions = {},
+): Promise<RevocationRun> {
+  const run: RevocationRun = { attempted: 0, revoked: 0, retrying: 0, failed: 0 };
+  for (const message of batch.messages) {
+    const now = options.now ?? Date.now();
+    try {
+      const row = await claimOne(message.body.id, now);
+      if (!row) {
+        message.ack();
+        continue;
+      }
+      run.attempted++;
+      const outcome = await attemptRevocation(row, env, options, now);
+      run[outcome.status]++;
+      if (outcome.status === "retrying") {
+        message.retry({ delaySeconds: delaySecondsUntil(outcome.nextAttemptAt, now) });
+      } else {
+        message.ack();
+      }
+    } catch (error) {
+      logger.error("remy-id: a provider revoke failed to record; retrying its message", { error });
+      message.retry({ delaySeconds: AFTER_LEASE_SECONDS });
+    }
+  }
+  return run;
+}
+
+export interface RevocationSweep {
+  /** Lost rows handed back to the queue. */
+  requeued: number;
+  /** Without a queue: what retryProviderRevocations sent instead. */
+  direct: RevocationRun | null;
+}
+
+/**
+ * The cron's part: a row SWEEP_GRACE_MS past due lost its message, so it is made due again and gets
+ * a new one. Without a queue, sends every due row directly, as before the queue.
+ */
+export async function sweepProviderRevocations(
+  env: unknown,
+  options: RetryRevocationsOptions = {},
+): Promise<RevocationSweep> {
+  if (!queueProducer("provider-revocations")) {
+    return { requeued: 0, direct: await retryProviderRevocations(env, options) };
+  }
+  const now = options.now ?? Date.now();
+  const lost = lte(providerRevocation.nextAttemptAt, now - SWEEP_GRACE_MS);
+  const oldestLost = db
+    .select({ id: providerRevocation.id })
+    .from(providerRevocation)
+    .where(lost)
+    .orderBy(asc(providerRevocation.nextAttemptAt))
+    .limit(SWEEP_BATCH);
+  const rearmed = await db
+    .update(providerRevocation)
+    .set({ nextAttemptAt: now })
+    .where(and(lost, inArray(providerRevocation.id, oldestLost)))
+    .returning({ id: providerRevocation.id });
+  const ids = rearmed.map((row) => row.id);
+  if (ids.length > 0 && !(await enqueueRevocations(ids, 0))) {
+    return { requeued: 0, direct: await retryProviderRevocations(env, { ...options, now }) };
+  }
+  return { requeued: ids.length, direct: null };
 }
 
 /** What staff see of a queued revoke: its row without the token, and the provider's label. */

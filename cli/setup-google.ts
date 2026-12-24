@@ -5,7 +5,7 @@
 //   syncs them straight to the Worker (pass `--sync` to force overwrite, `--wizard` to re-run steps).
 // - Otherwise walks step-by-step through Google Cloud Console, opening each page and copying
 //   every value to the macOS clipboard (Cmd+V) one at a time, then saves both secrets to NodeWarden
-//   (Projects/remy-id), syncs them to the Worker via `void secret put`, and verifies live /api/config.
+//   (Projects/remy-id), syncs them to the Worker via `void secret put`, and verifies live public.config.
 import { existsSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";

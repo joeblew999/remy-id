@@ -1,7 +1,7 @@
-// Signed-in user's connected-app grants, shared by REST (src/routes/api/grants.ts) and oRPC
-// (`account.grants.*`), on Void's `db` (plans/typed-data.md). Consents and tokens are Better Auth's
-// tables (@auth-schema). Better Auth writes them on its own session, and a grant just revoked must
-// not show as still there, so the list reads the D1 primary first (src/lib/primary-db.ts).
+// Signed-in user's connected-app grants for oRPC (`account.grants.*`), on Void's `db`
+// (plans/typed-data.md). Consents and tokens are Better Auth's tables (@auth-schema). Better Auth
+// writes them on its own session, and a grant just revoked must not show as still there, so the list
+// reads the D1 primary first (src/lib/primary-db.ts).
 import {
   oauthAccessTokenTable,
   oauthClientTable,
@@ -11,8 +11,8 @@ import {
 import { and, db, desc, eq } from "void/db";
 import { safeParseStringArray } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
-import { logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
 import { primaryDb } from "./primary-db";
 
 export interface GrantItem {
@@ -52,6 +52,7 @@ export async function revokeGrant(
   userEmail: string | null,
   clientId: string,
   meta?: RequestMeta,
+  note?: AuditNote,
 ): Promise<{ ok: true; clientId: string }> {
   // One batch: the tokens and the consent go together or not at all.
   await db.batch([
@@ -73,7 +74,7 @@ export async function revokeGrant(
       .where(and(eq(oauthConsentTable.userId, userId), eq(oauthConsentTable.clientId, clientId))),
   ]);
 
-  await logAudit({
+  await recordAudit(note, {
     action: AUDIT_ACTIONS.grantRevoked,
     actorEmail: userEmail,
     target: clientId,

@@ -35,12 +35,14 @@ import { logger } from "void/log";
 import { AdminError, isAdminEmail, readAdminEmails } from "./admin";
 import { AUDIT_ACTIONS, userDeleteBlockerText, userDisableBlockerText } from "./admin-catalog";
 import type { RemyIdEnv } from "./admin";
-import { extractRequestMeta, logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { extractRequestMeta, logAudit, recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
+import { cappedCount } from "./keyset";
 import { primaryDb } from "./primary-db";
 import {
   appsThatKnow,
   deliverSecurityEvents,
+  enqueueNotices,
   inJsonList,
   noticeSummary,
   prepareNotices,
@@ -59,6 +61,7 @@ import {
   STAFF_ONLY_DENIED_ACTION,
   accessDeniedUrl,
   grantOwner,
+  grantOwnerEmail,
   isRegisteredRedirectUri,
   stringField,
   wantsJson,
@@ -133,12 +136,12 @@ export async function disabledUsers(
   );
 }
 
-/** How many identities are disabled (users.list summary). */
+/** How many identities are disabled (users.list summary), stopping at COUNT_CAP (src/lib/keyset.ts). */
 export async function countDisabledUsers(): Promise<number> {
-  const [row] = await db
-    .select({ n: count() })
-    .from(disabledUser)
-    .where(inArray(disabledUser.userId, db.select({ id: userTable.id }).from(userTable)));
+  const [row] = await cappedCount(
+    disabledUser,
+    inArray(disabledUser.userId, db.select({ id: userTable.id }).from(userTable)),
+  );
   return Number(row?.n ?? 0);
 }
 
@@ -164,6 +167,8 @@ export interface LifecycleDeps {
   defer: (work: Promise<unknown>) => void;
   fetch?: FetchLike;
   meta: RequestMeta;
+  /** The procedure's audit note (src/app/rpc.ts); without one (Apple's notices) each change is its own row. */
+  audit?: AuditNote;
   now?: number;
   /** Sign-in providers to revoke on delete (default: PROVIDER_REVOKERS; tests pass their own). */
   providerRevokers?: ReadonlyArray<ProviderRevoker>;
@@ -227,7 +232,8 @@ export async function planNotices(
 /** Stores the signed notices and hands their first delivery attempt to `defer`. */
 export async function sendNotices(deps: LifecycleDeps, prepared: PreparedNotices): Promise<void> {
   const ids = await queueNotices(prepared, deps.now);
-  if (ids.length > 0) {
+  // One `notices` queue message per app and notice; without a queue, the first attempt right away.
+  if (ids.length > 0 && !(await enqueueNotices(ids))) {
     deps.defer(deliverSecurityEvents({ ids, fetch: deps.fetch, now: deps.now }));
   }
 }
@@ -268,10 +274,10 @@ export async function disableUser(
   await db
     .insert(disabledUser)
     .values({ userId: user.id, disabledAt, disabledBy: input.actorEmail, reason });
-  const revoked = await revokeUserSessions(user.id, input.actorEmail, deps.meta);
+  const revoked = await revokeUserSessions(user.id, input.actorEmail, deps.meta, deps.audit);
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
-  await logAudit({
+  await recordAudit(deps.audit, {
     action: IDENTITY_AUDIT_ACTIONS.userDisabled,
     actorEmail: input.actorEmail,
     target: user.email,
@@ -309,7 +315,7 @@ export async function enableUser(
   await db.delete(disabledUser).where(eq(disabledUser.userId, user.id));
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
-  await logAudit({
+  await recordAudit(deps.audit, {
     action: IDENTITY_AUDIT_ACTIONS.userEnabled,
     actorEmail: input.actorEmail,
     target: user.email,
@@ -429,7 +435,7 @@ async function deleteIdentity(
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
   const why = reason?.trim();
-  await logAudit({
+  await recordAudit(deps.audit, {
     action: IDENTITY_AUDIT_ACTIONS.userDeleted,
     actorEmail,
     target: user.email,
@@ -502,7 +508,8 @@ async function otherStaffAccounts(env: RemyIdEnv | undefined, userId: string): P
   const [row] = await primaryDb()
     .select({ n: count() })
     .from(userTable)
-    .where(and(ne(userTable.id, userId), inJsonList(sql`lower(${userTable.email})`, admins)));
+    // Addresses are stored lower-case, like readAdminEmails' list: user_email_unique answers it.
+    .where(and(ne(userTable.id, userId), inJsonList(userTable.email, admins)));
   return Number(row?.n ?? 0);
 }
 
@@ -649,8 +656,7 @@ async function tokenGate(ctx: GenericEndpointContext, deps: IdentityGateDeps): P
   if (!owner) {
     return;
   }
-  const user = await ctx.context.internalAdapter.findUserById(owner.userId);
-  const email = user?.email.toLowerCase() ?? null;
+  const email = await grantOwnerEmail(ctx, owner.userId);
   if (await blockedIdentity(deps, owner.userId, email)) {
     await auditDenied(
       ctx,

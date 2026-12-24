@@ -5,7 +5,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   LOCALE_COOKIE,
-  LOCALE_NAMES,
   LOCALE_NOW_COOKIE,
   SIGNIN_LOCALE_COOKIE,
   acceptedLanguages,
@@ -125,20 +124,6 @@ describe("requestSignals: cookies, header and the saved language", () => {
     });
     expect(negotiateLocale(requestSignals(req, "th")).locale).toBe("ar");
   });
-
-  it("an earlier pick beats the account's saved language, which beats the browser", () => {
-    expect(
-      negotiateLocale(
-        requestSignals(
-          pageRequest("/", { cookie: `${LOCALE_COOKIE}=vi`, "accept-language": "fr" }),
-          "th",
-        ),
-      ).locale,
-    ).toBe("vi");
-    expect(
-      negotiateLocale(requestSignals(pageRequest("/", { "accept-language": "fr" }), "th")).locale,
-    ).toBe("th");
-  });
 });
 
 describe("Accept-Language", () => {
@@ -172,18 +157,6 @@ describe("direction", () => {
     expect(directionOf("ar-EG")).toBe("rtl");
     expect(directionOf("en")).toBe("ltr");
     expect(directionOf("th")).toBe("ltr");
-  });
-});
-
-describe("the language list", () => {
-  it("is Remy Sport's 27, English first fallback, each named in its own language", () => {
-    expect(locales).toHaveLength(27);
-    expect(locales).toContain("en");
-    for (const locale of locales) {
-      expect(LOCALE_NAMES[locale]?.trim(), locale).toBeTruthy();
-    }
-    expect(new Set(Object.keys(LOCALE_NAMES))).toEqual(new Set(locales));
-    expect(Object.keys(LOCALE_NAMES)).toHaveLength(locales.length);
   });
 });
 

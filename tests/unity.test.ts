@@ -70,7 +70,7 @@ function findings(
 const TS = /\.tsx?$/;
 
 // ---------------------------------------------------------------------------------------------
-// Route files: protocol endpoints only (plus, from plans/scopes.md step 7, one-line REST face routes)
+// Route files: protocol endpoints only (plus the one-line REST face route, POST /api/clients)
 // ---------------------------------------------------------------------------------------------
 
 /** Endpoints that are protocol, not capabilities: they stay outside the contract. */
@@ -86,7 +86,7 @@ const PROTOCOL_ROUTES = [
 /** RATCHET: hand-written legacy REST routes (none left: the REST face serves them all). */
 const HAND_WRITTEN_ROUTES: Array<string> = [];
 
-/** A REST face route is one line: `export const { GET, POST } = restFace("/api/clients");`. */
+/** A REST face route is one line: `export const { POST } = restFace("/api/clients");`. */
 const FACE_ROUTE = /^export const \{[\w\s,]+\} = restFace\("\/api\/[\w-]+"\);$/;
 
 function sorted(items: ReadonlyArray<string>): Array<string> {
@@ -113,6 +113,10 @@ describe("route files", () => {
       (file) => !PROTOCOL_ROUTES.includes(file) && !isFaceRoute(file),
     );
     expect(handWritten, RATCHET).toEqual(HAND_WRITTEN_ROUTES);
+  });
+
+  it("leave POST /api/clients as the REST face's only entry (step 12 removed the rest; nothing new goes there)", () => {
+    expect(REST_FACE.map(restDoor)).toEqual(["POST /api/clients"]);
   });
 
   it("serve exactly the REST_FACE entries: one file per path, exporting its methods", () => {
@@ -208,15 +212,10 @@ describe("pages and components", () => {
 // ---------------------------------------------------------------------------------------------
 
 /** cli/_lib.ts reads NodeWarden's own /api/config, not Remy ID's. */
-const CLI_FILES = filesUnder("cli", TS).filter(
-  (file) => file !== "cli/_lib.ts" && file !== "cli/live-config.ts",
-);
+const CLI_FILES = filesUnder("cli", TS).filter((file) => file !== "cli/_lib.ts");
 
-/**
- * RATCHET: CLI scripts that call a Remy ID legacy REST route or the raw rpc URL. Only the smoke
- * test, which proves the legacy face still answers (deprecated) until step 12 removes it.
- */
-const CLI_REST_CALLS = ["cli/check-live.ts → /api/me"];
+/** RATCHET: CLI scripts that call a Remy ID legacy REST route or the raw rpc URL (none left). */
+const CLI_REST_CALLS: Array<string> = [];
 
 describe("CLI", () => {
   it("calls no legacy REST route and no raw rpc URL (ratchet)", () => {

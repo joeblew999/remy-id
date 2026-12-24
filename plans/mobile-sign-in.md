@@ -460,8 +460,9 @@ ids are Remy-side names, independent of the bundle id and package.
   - Built: `src/lib/apple-notifications.ts` (a Better Auth plugin, 404 until Apple is set up). RS256 only, `aud` =
     the Services ID or a bundle id, `iat` at most 5 minutes ahead and 7 days old, and each `jti` once
     (`apple_notice` table in D1). Forged posts get 400 and a log line, not an audit entry.
-- **Private relay email:** register **`ubuntusoftware.net` and `cf-bounce.ubuntusoftware.net`** under "Sign in with
-  Apple for Email Communication".
+- **Private relay email:** register the sender's domain and its `cf-bounce.` name under "Sign in with Apple for Email
+  Communication": `ubuntusoftware.net` and `cf-bounce.ubuntusoftware.net` today, `remy-id.ubuntusoftware.net` and
+  `cf-bounce.remy-id.ubuntusoftware.net` once production's `sender` (`src/lib/deploy-targets.ts`) moves there.
   - Cloudflare Email Sending puts the return path on `cf-bounce.<domain>` and signs DKIM for the From domain.
   - Without both, sign-in codes to `@privaterelay.appleid.com` addresses bounce.
 - **Automation:**
@@ -490,8 +491,10 @@ ids are Remy-side names, independent of the bundle id and package.
   3. Each token Apple doesn't take goes into `provider_revocation` (encrypted with `BETTER_AUTH_SECRET`, with the
      person's email for the audit), still before the purge.
   4. Purge the identity (its `apple_grant` rows with it).
-  5. The 5-minute cron (`src/crons/security-events.ts` → `retryProviderRevocations` in
-     `src/lib/provider-revocations.ts`) retries with the notices' backoff (`RETRY_DELAYS_MS`) for 24 hours. Success
+  5. Each row gets its own message on the `provider-revocations` Void queue (`src/queues/provider-revocations.ts` →
+     `retryRevocationMessages` in `src/lib/provider-revocations.ts`), retried with the notices' backoff
+     (`RETRY_DELAYS_MS`) for 24 hours; the 5-minute cron (`src/crons/security-events.ts`) re-sends a message a row
+     lost, and without a queue retries the rows itself (`retryProviderRevocations`). Success
      deletes the row and audits `provider.revoked`; giving up deletes it and audits `provider.revoke_failed` (with
      TN3194's hint). Staff see pending rows (never the token) in `audit notices` on the Web, CLI and MCP.
   - The same as the design (queue first, send in `waitUntil`) for the person: an Apple outage never blocks a
@@ -743,7 +746,9 @@ and copies each value), and `/admin/setup` shows the same steps.
 7. `bun run doctor`: the Apple row reads **Ready** with "Apple accepts it" and "same key on the live Worker" (the
    thumbprints match). `bun run smoke` shows `appleEnabled: true`, and `/sign-in` shows Continue with Apple.
 8. **Email Communication** (Services → Sign in with Apple for Email Communication → Configure): add
-   `ubuntusoftware.net`, `cf-bounce.ubuntusoftware.net` and the address `remy-id@ubuntusoftware.net`; wait for the
+   the sender's domain, its `cf-bounce.` name and the address (production's `sender` in
+   `src/lib/deploy-targets.ts`: today `ubuntusoftware.net`, `cf-bounce.ubuntusoftware.net`,
+   `remy-id@ubuntusoftware.net`; after the move, the same on `remy-id.ubuntusoftware.net`); wait for the
    SPF/DKIM check to pass. Without it, sign-in codes to `@privaterelay.appleid.com` addresses bounce.
 
 **End to end with a test Apple Account (not the owner's own):**

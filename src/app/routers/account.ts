@@ -3,9 +3,8 @@
 // Access: account:read / account:write, which only a browser session holds (src/lib/access.ts),
 // so a signed admin CLI request, an MCP token and anonymous callers are refused (UNAUTHORIZED) and
 // a session's writes get the same-origin check as every other write — all by `os`. The caller is
-// `selfOf(context).caller`: the session's own user and session id, never input. Same lib functions
-// as the legacy REST routes (/api/me, /api/apps, /api/grants), so the staff-only launcher rule and
-// the grant audit are identical.
+// `selfOf(context).caller`: the session's own user and session id, never input. The staff-only
+// launcher rule and the grant audit live in the lib functions (src/lib/apps.ts, src/lib/grants.ts).
 import { ORPCError } from "@orpc/server";
 import { meOf } from "../../lib/access";
 import { isAdminEmail } from "../../lib/admin";
@@ -68,7 +67,7 @@ export const accountRouter = {
     }),
     revoke: os.account.grants.revoke.handler(({ context, input }) => {
       const { caller, meta } = selfOf(context);
-      return revokeGrant(caller.userId, caller.email, input.clientId, meta);
+      return revokeGrant(caller.userId, caller.email, input.clientId, meta, context.audit);
     }),
   },
   sessions: {
@@ -115,7 +114,12 @@ export const accountRouter = {
       const { caller, meta } = selfOf(context);
       return runAdminAsync(async () =>
         disconnectMethod(
-          { env: remyIdEnv(context.env), meta, requestUrl: context.request?.url ?? null },
+          {
+            env: remyIdEnv(context.env),
+            meta,
+            audit: context.audit,
+            requestUrl: context.request?.url ?? null,
+          },
           {
             userId: caller.userId,
             methodId: input.methodId,

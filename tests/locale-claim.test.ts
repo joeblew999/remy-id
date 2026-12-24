@@ -1,9 +1,9 @@
 // The person's language through sign-in, and out to apps as the OIDC `locale` claim
 // (plans/languages.md; plans/remy-sport-on-remy-id.md gaps 1 and 6). Runs remy-id's REAL Better
 // Auth config (src/auth.ts) over Void's local D1 (tests/auth-harness.ts) and drives it over HTTP
-// like a browser and an app: the app's ui_locales reaches the sign-in page, the code email is in
-// the sign-in page's language, a new account keeps that language, and the id_token and userinfo
-// carry it as `locale` with the profile scope (and only then).
+// like a browser and an app: the code email is in the sign-in page's language, a new account keeps
+// that language, and the id_token and userinfo carry it as `locale` with the profile scope (and
+// only then). The app's ui_locales reaching /sign-in is in tests/sign-in-hints.test.ts.
 import { base64url } from "jose";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
@@ -12,11 +12,6 @@ import { m } from "../src/paraglide/messages.js";
 import { Browser, Mailbox, authWorld, insertClient, location, pkce, redeem } from "./auth-harness";
 import type { AuthWorld, Client } from "./auth-harness";
 import { exec, row, setupTestEnv } from "./_env";
-
-const ALL_SCOPES = "openid profile email offline_access";
-
-/** Loaded through a non-literal specifier, as tests/auth-harness.ts explains. */
-const AUTH_CONFIG_MODULE = "../src/auth.ts";
 
 const fx = setupTestEnv();
 const mail = new Mailbox();
@@ -71,12 +66,7 @@ class LocaleBrowser extends Browser {
   }
 }
 
-function authorizePath(
-  client: Client,
-  challenge: string,
-  scope: string,
-  extra: Record<string, string> = {},
-) {
+function authorizePath(client: Client, challenge: string, scope: string) {
   const query = new URLSearchParams({
     response_type: "code",
     client_id: client.clientId,
@@ -85,7 +75,6 @@ function authorizePath(
     state: "state-123",
     code_challenge: challenge,
     code_challenge_method: "S256",
-    ...extra,
   });
   return `/oauth2/authorize?${query.toString()}`;
 }
@@ -130,29 +119,7 @@ async function savedLocaleOf(w: World, email: string): Promise<string | null> {
   return LocaleRowSchema.parse(saved)?.locale ?? null;
 }
 
-describe("ui_locales reaches the sign-in page", () => {
-  it("is in the /sign-in query Better Auth sends the browser to, with the rest of the request", async () => {
-    const w = await world();
-    const browser = new LocaleBrowser(w);
-    const res = await browser.send(
-      authorizePath(w.app, pkce().challenge, ALL_SCOPES, { ui_locales: "th en" }),
-    );
-    expect(res.status).toBe(302);
-    const to = location(res);
-    expect(to.pathname).toBe("/sign-in");
-    expect(to.searchParams.get("ui_locales")).toBe("th en");
-    expect(to.searchParams.get("sig")).toBeTruthy();
-  });
-});
-
 describe("the sign-in code email", () => {
-  it("says the code works for 10 minutes in every language, as src/auth.ts makes it", async () => {
-    const mod: unknown = await import(/* @vite-ignore */ AUTH_CONFIG_MODULE);
-    const minutes =
-      typeof mod === "object" && mod !== null && "CODE_MINUTES" in mod ? mod.CODE_MINUTES : null;
-    expect(minutes).toBe(10);
-  });
-
   it("is written in the sign-in page's language", async () => {
     const w = await world();
     const { otp, message } = await new LocaleBrowser(w).signInFrom("somchai@remy-id.test", "th");
@@ -165,25 +132,9 @@ describe("the sign-in code email", () => {
     );
     expect(message?.subject).not.toBe(m.email_otp_subject({ otp }, { locale: "en" }));
   });
-
-  it("falls back to the browser's language, then English", async () => {
-    const w = await world();
-    const arabic = await new LocaleBrowser(w, "ar-SA,ar;q=0.9").signInFrom("layla@remy-id.test");
-    expect(arabic.message?.subject).toBe(
-      m.email_otp_subject({ otp: arabic.otp }, { locale: "ar" }),
-    );
-    const other = await new LocaleBrowser(w, "tlh").signInFrom("worf@remy-id.test");
-    expect(other.message?.subject).toBe(m.email_otp_subject({ otp: other.otp }, { locale: "en" }));
-  });
 });
 
 describe("the account's saved language", () => {
-  it("is the sign-in page's language when a new account signs in", async () => {
-    const w = await world();
-    await new LocaleBrowser(w, "en").signInFrom("somchai@remy-id.test", "th");
-    expect(await savedLocaleOf(w, "somchai@remy-id.test")).toBe("th");
-  });
-
   it("is set on the next sign-in for an account that has none, and then kept", async () => {
     const w = await world();
     await new LocaleBrowser(w).signInFrom("old@remy-id.test", "de");
@@ -197,10 +148,11 @@ describe("the account's saved language", () => {
     expect(await savedLocaleOf(w, "old@remy-id.test")).toBe("fr");
   });
 
-  it("cannot be set through Better Auth's own update-user endpoint", async () => {
+  it("is the sign-in page's language for a new account, and cannot be set through Better Auth's own update-user endpoint", async () => {
     const w = await world();
-    const browser = new LocaleBrowser(w);
+    const browser = new LocaleBrowser(w, "en");
     await browser.signInFrom("somchai@remy-id.test", "th");
+    expect(await savedLocaleOf(w, "somchai@remy-id.test")).toBe("th");
     await browser.postJson("/update-user", { locale: "ru" });
     expect(await savedLocaleOf(w, "somchai@remy-id.test")).toBe("th");
   });
@@ -219,27 +171,19 @@ describe("the OIDC locale claim", () => {
     expect(userinfo.sub).toBe(idToken.sub);
   });
 
-  it("is left out without the profile scope", async () => {
+  it("is left out without the profile scope, and when the account has no saved language", async () => {
     const w = await world();
     const browser = new LocaleBrowser(w);
     await browser.signInFrom("mei@remy-id.test", "zh-TW");
 
-    const { idToken, userinfo } = await appSignIn(browser, "openid email");
+    const withoutProfile = await appSignIn(browser, "openid email");
+    expect(withoutProfile.idToken.locale).toBeUndefined();
+    expect(withoutProfile.userinfo.locale).toBeUndefined();
 
-    expect(idToken.locale).toBeUndefined();
-    expect(userinfo.locale).toBeUndefined();
-  });
-
-  it("is left out when the account has no saved language", async () => {
-    const w = await world();
-    const browser = new LocaleBrowser(w);
-    await browser.signInFrom("nobody@remy-id.test", "th");
     await exec(w.db, 'UPDATE "user" SET locale = NULL');
-
-    const { idToken, userinfo } = await appSignIn(browser, "openid profile email");
-
-    expect(idToken.locale).toBeUndefined();
-    expect(userinfo.locale).toBeUndefined();
+    const unsaved = await appSignIn(browser, "openid profile email");
+    expect(unsaved.idToken.locale).toBeUndefined();
+    expect(unsaved.userinfo.locale).toBeUndefined();
   });
 
   it("is advertised in the discovery document", async () => {

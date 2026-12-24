@@ -1,4 +1,15 @@
 import { defineConfig } from "void/config";
+import {
+  cloudflareTargetConfig,
+  deployTarget,
+  targetDataset,
+  targetRateLimits,
+} from "./src/lib/deploy-targets";
+
+// Production or staging (AGENTS.md "Staging: deploy there first"): the fnox profile sets
+// REMY_ID_TARGET, and src/lib/deploy-targets.ts names each target's Worker, domain, D1, KV,
+// rate-limit namespaces, Analytics Engine dataset and email sender.
+const target = deployTarget(process.env.REMY_ID_TARGET);
 
 export default defineConfig({
   sourceDir: "src",
@@ -29,13 +40,62 @@ export default defineConfig({
     bodyAttrs: { class: "root" },
   },
   worker: { compatibility_date: "2026-03-24" },
-  email: { from: "remy-id <remy-id@ubuntusoftware.net>" },
+  // The target's sender (src/lib/deploy-targets.ts `sender`; AGENTS.md "Email sender"). A new
+  // sending domain must read ready in `bun run email:status` before it deploys: until then
+  // `bun run deploy` (--require-email) uploads nothing and the live Worker keeps its sender.
+  email: { from: target.sender },
   // D1 read replicas (plans/typed-data.md): sessions and bookmarks in src/middleware/00.database.ts.
   database: { readReplication: true },
   cloudflare: {
-    observability: { enabled: true },
-    routes: [{ pattern: "remy-id.ubuntusoftware.net", custom_domain: true }],
+    // Workers Logs and traces (plans/observability.md; Void hands this to Cloudflare as it is).
+    // Logs: only Remy ID's own lines (src/lib/log.ts), every one kept (sampling would drop
+    // security events too). Invocation logs are off: one per request, each with the caller's IP,
+    // location, user agent and the URL's query (OAuth codes and states); request counts, errors
+    // and CPU are in Workers metrics and Analytics Engine (src/lib/metrics.ts). Traces: 1 request
+    // in 100, URLs without their query. Issues groups uncaught exceptions, failed invocations, 5xx
+    // answers and error lines (it needs neither invocation logs nor traces).
+    observability: {
+      enabled: true,
+      redact_query_string: true,
+      logs: { enabled: true, invocation_logs: false, head_sampling_rate: 1, persist: true },
+      traces: { enabled: true, head_sampling_rate: 0.01, persist: true },
+      issues: { enabled: true },
+    },
+    // Sign-in, token and staff-change counts (src/lib/metrics.ts; guide/analytics-engine.md):
+    // Cloudflare creates the dataset on the first write. Queries: plans/metrics-and-keys.md.
+    // Staging writes to remy_id_auth_staging (targetDataset).
+    analytics_engine_datasets: [
+      { binding: "AUTH_EVENTS", dataset: targetDataset(target, "remy_id_auth") },
+    ],
+    // The Worker's name, custom domain, D1 database and KV namespace, all set here so that
+    // void.lock.json, which holds whichever target ran last, can't fill one in from the other.
+    ...cloudflareTargetConfig(target),
     workers_dev: true,
     preview_urls: true,
+    // Rate limits on /api/auth/* (src/middleware/00.auth-rate-limit.ts), keyed by client id, email
+    // address, access token or IP. The same list, with the reasons, is AUTH_LIMITERS in
+    // src/lib/auth-rate-limits.ts (tests/auth-rate-limits.test.ts fails on drift). Staging counts in
+    // namespaces of its own (targetRateLimits).
+    ratelimits: targetRateLimits(target, [
+      { name: "AUTH_IP_LIMITER", namespace_id: "1001", simple: { limit: 1000, period: 60 } },
+      {
+        name: "AUTH_CODE_SEND_EMAIL_LIMITER",
+        namespace_id: "1002",
+        simple: { limit: 3, period: 60 },
+      },
+      {
+        name: "AUTH_CODE_SEND_IP_LIMITER",
+        namespace_id: "1003",
+        simple: { limit: 60, period: 60 },
+      },
+      {
+        name: "AUTH_CODE_CHECK_EMAIL_LIMITER",
+        namespace_id: "1004",
+        simple: { limit: 10, period: 60 },
+      },
+      { name: "OAUTH_CLIENT_LIMITER", namespace_id: "1005", simple: { limit: 10_000, period: 60 } },
+      { name: "OAUTH_BEARER_LIMITER", namespace_id: "1006", simple: { limit: 300, period: 60 } },
+      { name: "OAUTH_REGISTER_LIMITER", namespace_id: "1007", simple: { limit: 5, period: 60 } },
+    ]),
   },
 });

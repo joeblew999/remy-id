@@ -19,7 +19,7 @@ import {
   oauthRefreshTokenTable,
 } from "@auth-schema";
 import { clientPolicy } from "@schema";
-import { asc, db, desc, eq } from "void/db";
+import { and, db, eq } from "void/db";
 import { REGISTER_CLIENT_DEFAULTS } from "../contract/admin";
 import type {
   DeleteClientResult,
@@ -44,10 +44,11 @@ import {
   CLIENT_TYPE_LABEL,
   clientDeleteBlocker,
 } from "./admin-catalog";
-import { logAudit } from "./audit";
-import type { RequestMeta } from "./audit";
+import { recordAudit } from "./audit";
+import type { AuditNote, RequestMeta } from "./audit";
 import { TOKEN_EXCHANGE_GRANT } from "./grant-types";
 import {
+  forgetClientPolicy,
   getClientPolicyMap,
   getTestSignInClients,
   isClientStaffOnly,
@@ -55,6 +56,7 @@ import {
   setClientStaffOnly,
   setClientTestSignIn,
 } from "./policy";
+import { cappedCount, keyset, pageLimit } from "./keyset";
 import { primaryDb } from "./primary-db";
 
 /** The columns a client is shown and re-synced from (never its secret). */
@@ -207,21 +209,58 @@ function serializeClient(
   };
 }
 
-/** Every registered client, name order, with its staff-only policy. */
-export async function listClients(): Promise<{ clients: Array<OAuthClient> }> {
-  const [rows, policyMap, testSignIn] = await Promise.all([
+/** Client id order (index oauthClient_clientId_unique): a client's place never moves. */
+const CLIENT_ORDER = keyset<{ clientId: string }>("clients", [
+  { key: oauthClientTable.clientId, order: "asc", kind: "string", of: (client) => client.clientId },
+]);
+
+export interface ListClientsOptions {
+  cursor?: string | null;
+  limit?: number | null;
+  /** Just this client (an empty page when there is none). */
+  clientId?: string | null;
+}
+
+/**
+ * One page of registered clients in client id order (src/contract/paging.ts), each with its
+ * staff-only policy, plus how many are registered and disabled (capped at COUNT_CAP). Rows come
+ * from the primary (see the top of this file). A bad cursor throws AdminError 400.
+ */
+export async function listClients(opts: ListClientsOptions = {}): Promise<{
+  items: Array<OAuthClient>;
+  nextCursor: string | null;
+  summary: { registered: number; disabled: number };
+}> {
+  const limit = pageLimit(opts.limit);
+  const only = opts.clientId ? eq(oauthClientTable.clientId, opts.clientId) : undefined;
+  const after = CLIENT_ORDER.after(opts.cursor);
+  const [rows, [[registered], [disabled]], policyMap, testSignIn] = await Promise.all([
     primaryDb()
       .select(CLIENT_COLUMNS)
       .from(oauthClientTable)
-      .orderBy(asc(oauthClientTable.name), desc(oauthClientTable.createdAt)),
+      .where(and(only, after))
+      .orderBy(...CLIENT_ORDER.orderBy)
+      .limit(limit + 1),
+    db.batch([
+      cappedCount(oauthClientTable),
+      cappedCount(oauthClientTable, eq(oauthClientTable.disabled, true)),
+    ]),
     getClientPolicyMap(),
     getTestSignInClients(),
   ]);
+  const page = CLIENT_ORDER.page(rows, limit);
   return {
-    clients: rows.map((row) =>
+    items: page.items.map((row) =>
       serializeClient(row, policyMap.get(row.clientId) ?? false, testSignIn.has(row.clientId)),
     ),
+    nextCursor: page.nextCursor,
+    summary: { registered: Number(registered?.n ?? 0), disabled: Number(disabled?.n ?? 0) },
   };
+}
+
+/** One client as clients.list shows it, or null when there is none. */
+export async function findClient(clientId: string): Promise<OAuthClient | null> {
+  return (await listClients({ clientId })).items[0] ?? null;
 }
 
 interface ClientShape {
@@ -411,6 +450,7 @@ export async function registerClient(
   actorEmail: string | null,
   meta: RequestMeta,
   redirects: RedirectContext = PRODUCTION_REDIRECTS,
+  note?: AuditNote,
 ): Promise<RegisterClientResult> {
   const { name, rotate } = input;
   // A new random id cannot exist yet: validate before touching the database.
@@ -483,7 +523,7 @@ export async function registerClient(
     const storedScopes = safeParseStringArray(stored.row.scopes);
     const ended = await endTokensOnScopeChange(clientId, storedScopes, shape.scopes);
     const scopeNote = scopeChangeNote(storedScopes, shape.scopes, ended);
-    await logAudit({
+    await recordAudit(note, {
       action: rotate ? AUDIT_ACTIONS.clientSecretRotated : AUDIT_ACTIONS.clientUpdated,
       actorEmail,
       target: clientId,
@@ -518,7 +558,7 @@ export async function registerClient(
     await setClientTestSignIn(clientId, true);
   }
 
-  await logAudit({
+  await recordAudit(note, {
     action: AUDIT_ACTIONS.clientCreated,
     actorEmail,
     target: clientId,
@@ -535,6 +575,7 @@ export async function updateClient(
   actorEmail: string | null,
   meta: RequestMeta,
   redirects: RedirectContext = PRODUCTION_REDIRECTS,
+  note?: AuditNote,
 ): Promise<UpdateClientResult> {
   const {
     clientId,
@@ -627,7 +668,7 @@ export async function updateClient(
       .update(oauthClientTable)
       .set({ ...fieldValues, clientSecret: secretHash })
       .where(eq(oauthClientTable.clientId, clientId));
-    await logAudit({
+    await recordAudit(note, {
       action: AUDIT_ACTIONS.clientSecretRotated,
       actorEmail,
       target: clientId,
@@ -649,7 +690,7 @@ export async function updateClient(
       staffOnly !== undefined ? `set to ${nextStaffOnly ? "staff only" : "open to all"}` : null,
       testSignIn !== undefined ? `test sign-in ${nextTestSignIn ? "on" : "off"}` : null,
     ].filter((note) => note !== null);
-    await logAudit({
+    await recordAudit(note, {
       action:
         disabled !== undefined
           ? nextDisabled
@@ -702,6 +743,7 @@ export async function deleteClient(
   actorEmail: string | null,
   meta: RequestMeta,
   detail: string | ((rows: DeletedClientRows) => string),
+  note?: AuditNote,
 ): Promise<DeletedClientRows | null> {
   const existing = await primaryDb()
     .select({ clientId: oauthClientTable.clientId })
@@ -731,12 +773,13 @@ export async function deleteClient(
     db.delete(clientPolicy).where(eq(clientPolicy.clientId, clientId)),
     db.delete(oauthClientTable).where(eq(oauthClientTable.clientId, clientId)),
   ]);
+  forgetClientPolicy(clientId);
   const rows: DeletedClientRows = {
     accessTokens: accessTokens.length,
     refreshTokens: refreshTokens.length,
     consents: consents.length,
   };
-  await logAudit({
+  await recordAudit(note, {
     action: AUDIT_ACTIONS.clientDeleted,
     actorEmail,
     target: clientId,
@@ -760,6 +803,7 @@ export async function deleteDisabledClient(
   clientId: string,
   actorEmail: string | null,
   meta: RequestMeta,
+  note?: AuditNote,
 ): Promise<DeleteClientResult> {
   const protectedReason = clientDeleteBlocker({ clientId, disabled: true });
   if (protectedReason) {
@@ -781,6 +825,7 @@ export async function deleteDisabledClient(
     meta,
     (rows) =>
       `Deleted ${type} client ${name}: ${countOf(rows.accessTokens, "access token")}, ${countOf(rows.refreshTokens, "refresh token")} and ${countOf(rows.consents, "consent")} removed`,
+    note,
   );
   if (!removed) {
     throw new AdminError(404, `Client not found: ${clientId}`);

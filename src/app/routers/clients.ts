@@ -7,7 +7,13 @@ import type { OAuthClient, UpdateClientInput } from "../../contract/admin";
 import { isLocalRemyId } from "../../lib/admin";
 import type { RedirectContext } from "../../lib/admin";
 import { forgetAppClient } from "../../lib/app-registry";
-import { deleteDisabledClient, listClients, registerClient, updateClient } from "../../lib/clients";
+import {
+  deleteDisabledClient,
+  findClient,
+  listClients,
+  registerClient,
+  updateClient,
+} from "../../lib/clients";
 import {
   deleteClientEventRows,
   getClientEventsUri,
@@ -37,26 +43,40 @@ function onlyEventsUri(input: UpdateClientInput): boolean {
 }
 
 export const clientsRouter = {
-  list: os.clients.list.handler(async () => {
-    const [{ clients }, eventsUris] = await Promise.all([listClients(), getClientEventsUriMap()]);
-    return {
-      clients: clients.map((client) =>
-        withEventsUri(client, eventsUris.get(client.clientId) ?? null),
-      ),
-    };
-  }),
+  // One page (src/contract/paging.ts), or the one client asked for; a bad cursor is BAD_REQUEST.
+  list: os.clients.list.handler(({ input }) =>
+    runAdminAsync(async () => {
+      const [page, eventsUris] = await Promise.all([
+        listClients({ cursor: input.cursor, limit: input.limit, clientId: input.clientId }),
+        getClientEventsUriMap(),
+      ]);
+      return {
+        ...page,
+        items: page.items.map((client) =>
+          withEventsUri(client, eventsUris.get(client.clientId) ?? null),
+        ),
+      };
+    }),
+  ),
   register: os.clients.register.handler(({ context, input }) => {
     const admin = adminOf(context);
     return runAdminAsync(async () => {
       // A bad events URL is refused before anything is registered.
       const eventsUri =
         input.eventsUri === undefined ? undefined : parseEventsUriInput(input.eventsUri);
-      const result = await registerClient(input, admin.email, admin.meta, redirectsFor(context));
+      const result = await registerClient(
+        input,
+        admin.email,
+        admin.meta,
+        redirectsFor(context),
+        context.audit,
+      );
       if (eventsUri !== undefined) {
         await saveClientEventsUri(
           { clientId: result.clientId, name: input.name, eventsUri },
           admin.email,
           admin.meta,
+          context.audit,
         );
       }
       return result;
@@ -69,14 +89,20 @@ export const clientsRouter = {
         input.eventsUri === undefined ? undefined : parseEventsUriInput(input.eventsUri);
       let result;
       if (eventsUri !== undefined && onlyEventsUri(input)) {
-        const { clients } = await listClients();
-        const client = clients.find((candidate) => candidate.clientId === input.clientId);
+        const client = await findClient(input.clientId);
         if (!client) {
-          return updateClient(input, admin.email, admin.meta, redirectsFor(context)); // its 404
+          // Its 404.
+          return updateClient(input, admin.email, admin.meta, redirectsFor(context), context.audit);
         }
         result = { client, clientSecret: null };
       } else {
-        result = await updateClient(input, admin.email, admin.meta, redirectsFor(context));
+        result = await updateClient(
+          input,
+          admin.email,
+          admin.meta,
+          redirectsFor(context),
+          context.audit,
+        );
       }
       const stored =
         eventsUri === undefined
@@ -85,6 +111,7 @@ export const clientsRouter = {
               { clientId: input.clientId, name: result.client.name, eventsUri },
               admin.email,
               admin.meta,
+              context.audit,
             );
       return { ...result, client: withEventsUri(result.client, stored) };
     });
@@ -92,7 +119,12 @@ export const clientsRouter = {
   delete: os.clients.delete.handler(({ context, input }) => {
     const admin = adminOf(context);
     return runAdminAsync(async () => {
-      const result = await deleteDisabledClient(input.clientId, admin.email, admin.meta);
+      const result = await deleteDisabledClient(
+        input.clientId,
+        admin.email,
+        admin.meta,
+        context.audit,
+      );
       // Its events URL, which people used it, and its notices go with it; an app that used it
       // shows the client as missing (apps.add registers it again).
       await deleteClientEventRows(input.clientId);

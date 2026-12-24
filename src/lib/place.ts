@@ -15,7 +15,9 @@
 // whose `request.cf` is a stand-in (miniflare's cached copy of the dev machine's place, or its
 // built-in Austin, Texas fallback), and the client there is a loopback address. A row with no place
 // beats a row with an invented one.
-import { z } from "zod";
+//
+// No zod here: /account shows placeLabel() in the browser, and a schema library would ride along
+// into its bundle for four `request.cf` keys (tests/layers.test.ts holds pages to that).
 
 /** The place columns on the session table (Better Auth additionalFields in src/auth.ts). */
 export const PLACE_FIELDS = ["city", "region", "country", "network"] as const;
@@ -33,14 +35,6 @@ export type StoredPlace = Partial<Record<PlaceField, string | null | undefined>>
 
 /** Longest value kept per part; Cloudflare's names are far shorter, this only bounds a surprise. */
 const MAX_PART_LENGTH = 100;
-
-/** The `request.cf` keys read; each is checked as text below. Everything else on `cf` is ignored. */
-const CF_PLACE = z.object({
-  city: z.unknown().optional(),
-  region: z.unknown().optional(),
-  country: z.unknown().optional(),
-  asOrganization: z.unknown().optional(),
-});
 
 /** Same test Void uses for the client IP: a loopback address never crossed the edge. */
 const LOOPBACK_IP = /^(127\.|::1$|::ffff:127\.)/;
@@ -65,15 +59,15 @@ function textPart(value: unknown): string | undefined {
  * text is left out, and anything else on `cf` (latitude, longitude, postal code, ...) is ignored.
  */
 export function placeFromCf(cf: unknown): SessionPlace {
-  const parsed = CF_PLACE.safeParse(cf);
-  if (!parsed.success) {
+  if (typeof cf !== "object" || cf === null || Array.isArray(cf)) {
     return {};
   }
+  // The four `request.cf` keys read, each checked as text; `network` is Cloudflare's asOrganization.
   const parts: Record<PlaceField, string | undefined> = {
-    city: textPart(parsed.data.city),
-    region: textPart(parsed.data.region),
-    country: textPart(parsed.data.country),
-    network: textPart(parsed.data.asOrganization),
+    city: textPart("city" in cf ? cf.city : undefined),
+    region: textPart("region" in cf ? cf.region : undefined),
+    country: textPart("country" in cf ? cf.country : undefined),
+    network: textPart("asOrganization" in cf ? cf.asOrganization : undefined),
   };
   const place: SessionPlace = {};
   for (const field of PLACE_FIELDS) {

@@ -1,6 +1,7 @@
-// How the transports (/api/rpc, /api/mcp, the REST face) turn a request into a credential
-// (src/lib/access.ts). Worker-only: reads Void's per-request Better Auth session.
-import { getSession } from "void/auth";
+// How the transports (/api/rpc, /api/mcp, the REST face, page loaders) turn a request into a
+// credential (src/lib/access.ts). Worker-only: reads Void's per-request Better Auth session.
+import type { CloudContext } from "void";
+import { getAuth, getSession } from "void/auth";
 import { ANONYMOUS, firstAdminEmail } from "../lib/access";
 import type { Credential } from "../lib/access";
 import { hasAdminSignature, verifyAdminRequest } from "../lib/admin-signature";
@@ -8,6 +9,8 @@ import type { AdminSignatureCheck } from "../lib/admin-signature";
 import { remyIdEnv } from "../lib/env";
 import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { readStringProp } from "../lib/setup-spec";
+import { accountAuthPort } from "./account-auth";
+import type { RpcContext } from "./rpc";
 
 /** The request's Better Auth browser session, or anonymous. */
 export function sessionCredential(): Credential {
@@ -70,5 +73,27 @@ export async function rpcCaller(req: Request, env: unknown): Promise<CallerResul
     ok: true,
     credential: { kind: "signed-cli", email: firstAdminEmail(remyIdEnv(env)) },
     request,
+  };
+}
+
+/**
+ * The oRPC context for a caller, the same for /api/rpc and the page loaders (src/app/page-rpc.ts).
+ * `request`: the Origin check for session writes and the audit's request meta. `auth`: signs the
+ * notices identity changes send apps. `account`: a session's account linking.
+ */
+export function rpcContext(
+  c: CloudContext,
+  caller: { credential: Credential; request: Request },
+): RpcContext {
+  const auth = getAuth(c);
+  return {
+    credential: caller.credential,
+    env: c.env,
+    request: caller.request,
+    auth,
+    account:
+      caller.credential.kind === "session"
+        ? accountAuthPort(auth, caller.request.headers)
+        : undefined,
   };
 }

@@ -1,7 +1,7 @@
 // Live smoke test for remy-id (`bun run smoke`, after every deploy): /health, OIDC discovery, the
 // public config, pages, the typed oRPC client, the closed doors (provider ID-token sign-in,
-// Better Auth's own account endpoints, account procedures without a session), the legacy REST face
-// and the MCP lock. REMY_ID_URL points it at a local dev server.
+// Better Auth's own account endpoints, account procedures without a session) and the MCP lock.
+// REMY_ID_URL points it at a local dev server.
 import { z } from "zod";
 import { MCP_TOOL_NAMES } from "../src/lib/mcp-tools";
 import { createRpcClient } from "../src/lib/rpc-client";
@@ -50,12 +50,11 @@ if (!live.ok) {
   throw new Error(`public.config failed: ${live.problem}`);
 }
 const cfg = live.config;
-const via = live.via === "rpc" ? "public.config" : "public config (legacy route)";
-say(`OK ${via} turnstile: ${cfg.turnstileSiteKey ? "enabled" : "disabled"}`);
+say(`OK public.config turnstile: ${cfg.turnstileSiteKey ? "enabled" : "disabled"}`);
 // Older deploys don't report it; they always had email codes on.
-say(`OK ${via} email codes: ${cfg.emailOtpEnabled === false ? "turned off" : "enabled"}`);
-say(`OK ${via} google: ${cfg.googleEnabled ? "enabled" : "disabled"}`);
-say(`OK ${via} apple: ${cfg.appleEnabled ? "enabled" : "disabled"}`);
+say(`OK public.config email codes: ${cfg.emailOtpEnabled === false ? "turned off" : "enabled"}`);
+say(`OK public.config google: ${cfg.googleEnabled ? "enabled" : "disabled"}`);
+say(`OK public.config apple: ${cfg.appleEnabled ? "enabled" : "disabled"}`);
 
 /** `{ code }` of a JSON error body, or null. */
 async function errorCode(res: Response): Promise<string | null> {
@@ -184,15 +183,6 @@ if (liveTools !== expectedTools) {
   );
 }
 say(`OK MCP tools match the contract (${MCP_TOOL_NAMES.length})`);
-
-// The legacy REST face still answers, marked deprecated (step 12 of plans/scopes.md removes it).
-const meRes = await fetch(`${base}/api/me`);
-if (!meRes.ok || meRes.headers.get("deprecation") !== "true") {
-  throw new Error(
-    `GET /api/me must still answer, with Deprecation: true (got ${meRes.status}, ${meRes.headers.get("deprecation")})`,
-  );
-}
-say("OK legacy GET /api/me answers (Deprecation: true)");
 
 for (const item of status.readiness) {
   say(`   [${item.done ? "x" : " "}] (${item.tier}) ${item.label} — ${item.detail}`);

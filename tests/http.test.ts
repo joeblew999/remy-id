@@ -7,7 +7,8 @@
 // - src/middleware/02.page-gate.ts: /account needs a session, /admin/* needs staff.
 // - src/middleware/00.database.ts: /api/rpc carries the D1 bookmark in X-DB-Bookmark.
 // - Middleware `paths`: a hashed asset never meets the app's middleware.
-// - src/auth.ts: Better Auth's rate limits counted in D1 (`storage: "database"`).
+// - src/middleware/00.auth-rate-limit.ts: sign-in codes limited per address by Cloudflare's rate
+//   limiters (`cloudflare.ratelimits`), nothing counted in D1.
 // - Cookies set during an /api/rpc call reach the browser once (Void forwards cookies that
 //   `auth.api.*` calls set; /api/rpc also copies the OAuth state cookie by hand).
 //
@@ -113,9 +114,9 @@ async function signedCookieValue(value: string): Promise<string> {
 }
 
 /**
- * A person signed in on this Remy ID: a user and a session row in the Worker's D1, and the
- * `cookie` header their browser sends. `expiresAt` defaults to a fresh session, which Better Auth
- * leaves alone; one that expires within 6 days is due for its daily refresh.
+ * A person signed in on this Remy ID: a user (made once per email) and a new session row in the
+ * Worker's D1, and the `cookie` header their browser sends. `expiresAt` defaults to a fresh session,
+ * which Better Auth leaves alone; one that expires within 6 days is due for its daily refresh.
  */
 async function signedIn(email: string, expiresAt = Date.now() + SESSION_LENGTH): Promise<string> {
   const db = workerDb();
@@ -125,14 +126,14 @@ async function signedIn(email: string, expiresAt = Date.now() + SESSION_LENGTH):
   await db.batch([
     db
       .prepare(
-        "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
+        "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT (email) DO NOTHING",
       )
       .bind(userId, email.split("@")[0] ?? email, email, now, now),
     db
       .prepare(
-        "INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) VALUES (?, ?, (SELECT id FROM user WHERE email = ?), ?, ?, ?)",
       )
-      .bind(`session-${crypto.randomUUID()}`, token, userId, expiresAt, now, now),
+      .bind(`session-${crypto.randomUUID()}`, token, email, expiresAt, now, now),
   ]);
   return `${SESSION_COOKIE}=${await signedCookieValue(token)}`;
 }
@@ -289,10 +290,81 @@ describe("the page gate (src/middleware/02.page-gate.ts)", () => {
   });
 });
 
+describe("pages arrive filled in (loaders call the router in-process, src/app/page-rpc.ts)", () => {
+  it("/admin/users has a seeded user in its first HTML, with the join time as a UTC stamp", async () => {
+    const cookie = await signedIn(STAFF);
+    await signedIn("seeded-person@remy-id.test");
+    // A fixed join time, so the stamp the server renders (src/lib/page-time.ts) is known.
+    await workerDb()
+      .prepare("UPDATE user SET createdAt = ? WHERE email = ?")
+      .bind(Date.UTC(2026, 0, 2, 3, 4), "seeded-person@remy-id.test")
+      .run();
+    const page = await app.fetch(at("/admin/users"), { headers: { cookie }, redirect: "manual" });
+    expect(page.status, errorLogs()).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("seeded-person@remy-id.test");
+    expect(html).toContain("Joined 2026-01-02 03:04 UTC");
+  });
+
+  it("/admin/users?q= runs the search in the loader", async () => {
+    const cookie = await signedIn(STAFF);
+    await signedIn("findme-one@remy-id.test");
+    await signedIn("hidden-two@remy-id.test");
+    const page = await app.fetch(at("/admin/users?q=findme"), {
+      headers: { cookie },
+      redirect: "manual",
+    });
+    expect(page.status, errorLogs()).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("findme-one@remy-id.test");
+    expect(html).not.toContain("hidden-two@remy-id.test");
+  });
+
+  it("/account has the person's name and the header links in its first HTML", async () => {
+    const cookie = await signedIn("named-person@remy-id.test");
+    await workerDb()
+      .prepare("UPDATE user SET name = ? WHERE email = ?")
+      .bind("Ada Filled-In", "named-person@remy-id.test")
+      .run();
+    const page = await app.fetch(at("/account"), { headers: { cookie }, redirect: "manual" });
+    expect(page.status, errorLogs()).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Ada Filled-In");
+    expect(html).toContain("named-person@remy-id.test");
+    // The layout's header link from the loader's shared data, not a browser fetch.
+    expect(html).toMatch(/<a [^>]*href="\/account"/);
+  });
+
+  it("/sign-in has its ways in (public.config) and the app's name in its first HTML", async () => {
+    const page = await app.fetch(at("/sign-in?client_id=remy-sport"), { redirect: "manual" });
+    expect(page.status, errorLogs()).toBe(200);
+    const html = await page.text();
+    // Google is configured for this Worker (vars above).
+    expect(html).toContain("Continue with Google");
+    expect(html).toContain("Remy Sport");
+  });
+
+  it("/consent has the app, its scopes and who is signed in, in its first HTML", async () => {
+    const cookie = await signedIn("consenting@remy-id.test");
+    const page = await app.fetch(at("/consent?client_id=remy-unknown-app&scope=openid%20email"), {
+      headers: { cookie },
+      redirect: "manual",
+    });
+    expect(page.status, errorLogs()).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("remy-unknown-app");
+    expect(html).toContain("consenting@remy-id.test");
+  });
+});
+
 describe("the D1 bookmark (src/middleware/00.database.ts)", () => {
   it("/api/rpc answers with a bookmark, uncached, and starts from the one sent back", async () => {
-    const { client, exchanges } = rpcClient();
-    await client.public.config({});
+    // A read on the request's D1 session (the launcher reads the app registry through Void's db).
+    // public.config comes from KV, and account.me, sessions, grants and methods read the primary
+    // on their own session (src/lib/primary-db.ts): none of them moves the bookmark.
+    const cookie = await signedIn("bookmark-read@remy-id.test");
+    const { client, exchanges } = rpcClient({ cookie });
+    await client.account.apps({});
     const [first] = exchanges;
     expect(first?.sent.get(DB_BOOKMARK_HEADER) ?? null).toBeNull();
     const bookmark = first?.response.headers.get(DB_BOOKMARK_HEADER) ?? "";
@@ -300,7 +372,7 @@ describe("the D1 bookmark (src/middleware/00.database.ts)", () => {
     expect(first?.response.headers.get("cache-control")).toBe("private, no-store");
 
     // The client sends back the bookmark it kept; the Worker starts the D1 session from it.
-    await client.public.config({});
+    await client.account.apps({});
     const second = exchanges[1];
     expect(second?.sent.get(DB_BOOKMARK_HEADER)).toBe(bookmark);
     expect(second?.response.status, errorLogs()).toBe(200);
@@ -363,26 +435,40 @@ function sendCode(ip: string, email = "limited@remy-id.test"): Promise<Response>
   });
 }
 
-describe("shared rate limits (src/auth.ts rateLimit, storage: database)", () => {
-  it("the sixth sign-in code from one IP within a minute gets 429, counted in D1", async () => {
-    const limited = "198.51.100.7";
-    const statuses: Array<number> = [];
-    for (let i = 0; i < 6; i++) {
-      statuses.push((await sendCode(limited)).status);
+describe("rate limits (src/middleware/00.auth-rate-limit.ts, Cloudflare's limiters)", () => {
+  it("the fourth sign-in code to one address within a minute gets 429, whatever IP asks, and D1 counts nothing", async () => {
+    // The local limiter starts a new count when the clock minute changes: if it changed during the
+    // sends, try again with a fresh address.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const minute = Math.floor(Date.now() / 60_000);
+      const email = `limited-${attempt}-${minute}@remy-id.test`;
+      const responses: Array<Response> = [];
+      for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"]) {
+        responses.push(await sendCode(ip, email));
+      }
+      if (Math.floor(Date.now() / 60_000) !== minute) {
+        continue;
+      }
+      // src/lib/auth-rate-limits.ts AUTH_LIMITERS.codeSendEmail: 3 a minute per address.
+      expect(
+        responses.map((r) => r.status),
+        errorLogs(),
+      ).toEqual([200, 200, 200, 429]);
+      const refused = responses[3];
+      expect(refused?.headers.get("Retry-After")).toBe("60");
+      expect(await refused?.json()).toEqual({
+        message: "Too many requests. Please try again later.",
+      });
+      // Another address from the same IP has its own count.
+      expect((await sendCode("198.51.100.4", `other-${minute}@remy-id.test`)).status).toBe(200);
+      // Better Auth's limiter is off: its table (kept until the next deploy drops it) stays empty.
+      const counted = await workerDb()
+        .prepare("SELECT count(*) AS n FROM rateLimit")
+        .first<{ n: number }>();
+      expect(counted?.n).toBe(0);
+      return;
     }
-    // src/auth.ts customRules: 5 a minute for this path.
-    expect(statuses, errorLogs()).toEqual([200, 200, 200, 200, 200, 429]);
-    // Another IP has its own count.
-    expect((await sendCode("198.51.100.8")).status).toBe(200);
-
-    const counted = await workerDb()
-      .prepare("SELECT key, count FROM rateLimit WHERE key LIKE ? ORDER BY key")
-      .bind("%|/email-otp/send-verification-otp")
-      .all<{ key: string; count: number }>();
-    expect(counted.results).toEqual([
-      { key: `${limited}|/email-otp/send-verification-otp`, count: 5 },
-      { key: "198.51.100.8|/email-otp/send-verification-otp", count: 1 },
-    ]);
+    throw new Error("the clock minute changed during every attempt");
   });
 });
 
@@ -408,6 +494,22 @@ describe("cookies set during /api/rpc", () => {
     expect(new URL(url).hostname).toBe("accounts.google.com");
     const names = setCookieNames(only(exchanges).response);
     expect(names, errorLogs()).toEqual(["__Secure-better-auth.state"]);
+  });
+});
+
+describe("the REST face (src/lib/rest-face-spec.ts; plans/scopes.md step 12)", () => {
+  it("a removed legacy path answers 404, and POST /api/clients is still served", async () => {
+    const me = await app.fetch(at("/api/me"), { redirect: "manual" });
+    expect(me.status, errorLogs()).toBe(404);
+    // The one path other apps' setup scripts call: without a credential, "sign in" comes first.
+    const register = await app.fetch(at("/api/clients"), {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN },
+      body: JSON.stringify({ clientId: "http-test-app", name: "HTTP Test" }),
+      redirect: "manual",
+    });
+    expect(register.status, errorLogs()).toBe(401);
+    expect(await register.json()).toEqual({ error: "Sign in required" });
   });
 });
 

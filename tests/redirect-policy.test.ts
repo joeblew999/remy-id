@@ -113,7 +113,7 @@ function contextFor(origin: string) {
 }
 
 describe("clients.register follows the Remy ID it runs on (CLI, Web, MCP, REST)", () => {
-  it("refuses an http://localhost web redirect on production, with the reason", async () => {
+  it("refuses an http://localhost web redirect on production with the reason, accepts it on a local Remy ID, and clients.update applies the same rule", async () => {
     await expect(
       call(
         router.clients.register,
@@ -124,9 +124,7 @@ describe("clients.register follows the Remy ID it runs on (CLI, Web, MCP, REST)"
       code: "BAD_REQUEST",
       message: expect.stringContaining("only on a local Remy ID"),
     });
-  });
 
-  it("accepts it on a local Remy ID, and clients.update applies the same rule", async () => {
     const created = await call(
       router.clients.register,
       { name: "Remy Sport (dev)", clientId: "remy-sport-dev", redirectUris: [DEV_REDIRECT] },

@@ -524,8 +524,7 @@ export async function setupMcp(args: ReadonlyArray<string> = []) {
   const vaultHasSecret = Boolean(process.env.MCP_CLIENT_SECRET?.trim());
   say(`\nMCP connector client ${REMY_ID_MCP_CLIENT_ID} on ${remyIdOrigin()}: ${state}`);
 
-  const { clients } = await rpc.clients.list({});
-  const existing = clients.find((client) => client.clientId === REMY_ID_MCP_CLIENT_ID);
+  const existing = (await rpc.clients.list({ clientId: REMY_ID_MCP_CLIENT_ID })).items[0];
   const wanted = connectorScopes(existing?.scopes ?? [], {
     grant: flagValues(args, "--grant"),
     revoke: flagValues(args, "--revoke"),

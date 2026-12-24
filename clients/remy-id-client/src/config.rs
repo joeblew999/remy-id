@@ -24,6 +24,10 @@ pub struct Config {
     pub client_id: String,
     /// Scopes to ask for. Must include `openid`.
     pub scopes: Vec<String>,
+    /// The app's resource (RFC 8707), `api://<app id>` (`bun run setup app` prints it). Sent with
+    /// every sign-in and refresh, so the access tokens are JWTs the app's API checks locally
+    /// ([`crate::AccessTokenVerifier`]). `None`: opaque access tokens, as before.
+    pub resource: Option<String>,
     /// Refresh the access token when it has less than this left.
     pub refresh_margin: Duration,
     /// Clock skew allowed when checking `exp`, `iat` and `nbf`.
@@ -42,6 +46,7 @@ impl Config {
             issuer,
             client_id: client_id.trim().to_string(),
             scopes: DEFAULT_SCOPES.iter().map(|s| s.to_string()).collect(),
+            resource: None,
             refresh_margin: Duration::from_secs(60),
             leeway: Duration::from_secs(60),
             http_timeout: Duration::from_secs(30),
@@ -56,7 +61,14 @@ impl Config {
         self
     }
 
-    /// Checks the settings: an https issuer (http only on loopback), a client id, `openid`.
+    /// Sets the app's resource (see [`Config::resource`]).
+    pub fn with_resource(mut self, resource: impl Into<String>) -> Self {
+        self.resource = Some(resource.into().trim().to_string());
+        self
+    }
+
+    /// Checks the settings: an https issuer (http only on loopback), a client id, `openid`, and a
+    /// resource that is an absolute URI without a fragment.
     pub fn validate(&self) -> Result<()> {
         check_secure(&self.issuer, "issuer")?;
         if self.issuer.query().is_some() || self.issuer.fragment().is_some() {
@@ -67,6 +79,9 @@ impl Config {
         }
         if !self.scopes.iter().any(|s| s == "openid") {
             return Err(Error::Config("scopes must include openid".into()));
+        }
+        if let Some(resource) = &self.resource {
+            check_resource(resource)?;
         }
         Ok(())
     }
@@ -79,6 +94,16 @@ impl Config {
     /// True when only an origin was configured (no path).
     pub(crate) fn issuer_is_origin(&self) -> bool {
         self.issuer.path() == "/" || self.issuer.path().is_empty()
+    }
+}
+
+/// A resource indicator (RFC 8707 §2): an absolute URI with no fragment.
+pub(crate) fn check_resource(resource: &str) -> Result<()> {
+    match Url::parse(resource) {
+        Ok(_) if !resource.contains('#') => Ok(()),
+        _ => Err(Error::Config(format!(
+            "resource {resource:?} must be an absolute URI without a fragment, e.g. api://<app id>"
+        ))),
     }
 }
 
@@ -237,5 +262,23 @@ mod tests {
             .unwrap()
             .with_scopes(["email"]);
         assert!(no_openid.validate().is_err());
+    }
+
+    #[test]
+    fn a_resource_is_an_absolute_uri_without_a_fragment() {
+        let config = Config::new("https://remy-id.ubuntusoftware.net", "app").unwrap();
+        assert!(
+            config
+                .clone()
+                .with_resource("api://remy-sport")
+                .validate()
+                .is_ok()
+        );
+        for bad in ["remy-sport", "", "api://remy-sport#x"] {
+            assert!(
+                config.clone().with_resource(bad).validate().is_err(),
+                "{bad}"
+            );
+        }
     }
 }

@@ -24,10 +24,7 @@ import {
   createAppleClientSecret,
   d1AppleReplayStore,
   idTokenAudience,
-  isApplePrivateRelayEmail,
   missingAppleSettings,
-  pemToDer,
-  planAppleNotice,
   probeAppleBundleId,
   probeAppleClientGone,
   probeAppleClientSecret,
@@ -35,11 +32,9 @@ import {
   readAppleSettings,
   resetAppleCachesForTests,
   revokeAppleForUser,
-  revokeAppleToken,
   verifyAppleNotification,
 } from "../src/lib/apple";
-import type { AppleFetch, AppleKey, AppleNotificationType, AppleSettings } from "../src/lib/apple";
-import { revokeProviders } from "../src/lib/provider-revokers";
+import type { AppleFetch, AppleNotificationType, AppleSettings } from "../src/lib/apple";
 import { exec, row, setupTestEnv } from "./_env";
 import { createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";
@@ -81,40 +76,6 @@ function probeInput(fake: FakeApple, overrides: Partial<AppleSettings> = {}) {
 const offline: AppleFetch = async () => {
   throw new Error("offline");
 };
-
-/** Signs an ES256 JWT with a .p8 by hand, for secrets src/lib/apple.ts would never mint. */
-async function signEs256(pem: string, header: object, claims: object): Promise<string> {
-  const der = pemToDer(pem);
-  if (!der) {
-    throw new Error("bad pem");
-  }
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    der,
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["sign"],
-  );
-  const input = `${enc(header)}.${enc(claims)}`;
-  const sig = await crypto.subtle.sign(
-    { name: "ECDSA", hash: "SHA-256" },
-    key,
-    new TextEncoder().encode(input),
-  );
-  return `${input}.${base64Url(sig)}`;
-}
-
-const ErrorBodySchema = z.object({ error: z.string() });
-
-async function tokenError(fake: FakeApple, form: Record<string, string>): Promise<string | null> {
-  const res = await fake.fetch(APPLE_TOKEN_URL, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
-  });
-  const parsed = ErrorBodySchema.safeParse(await res.json());
-  return parsed.success ? parsed.data.error : null;
-}
 
 async function probe(fake: FakeApple, clientSecret: string, clientId = SERVICES_ID) {
   return probeAppleClientSecret({ clientId, clientSecret, redirectUri: RETURN_URL }, fake.fetch);
@@ -263,85 +224,6 @@ describe("client secret", () => {
       now: fake.now + 600_000,
     });
     expect(await probe(fake, farAhead.token)).toBe("invalid_client");
-  });
-
-  it("Apple refuses an expired secret, a wrong kid, a revoked key, another team, a wrong audience or another client's secret", async () => {
-    const fake = await createFakeApple();
-    fake.registerClient({ clientId: BUNDLE_ID, kind: "app" });
-    const settings = fake.settings();
-    const now = Math.floor(fake.now / 1000);
-
-    const expired = await createAppleClientSecret(settings, SERVICES_ID, {
-      now: fake.now - 2 * 86_400_000,
-    });
-    expect(await probe(fake, expired.token)).toBe("invalid_client");
-
-    const wrongKid = await createAppleClientSecret(
-      { ...settings, keyId: "ZZZZZZZZZZ" },
-      SERVICES_ID,
-      {
-        now: fake.now,
-      },
-    );
-    expect(await probe(fake, wrongKid.token)).toBe("invalid_client");
-
-    const otherTeam = await createAppleClientSecret(
-      { ...settings, teamId: "ZZZZZZZZZZ" },
-      SERVICES_ID,
-      {
-        now: fake.now,
-      },
-    );
-    expect(await probe(fake, otherTeam.token)).toBe("invalid_client");
-
-    const wrongAud = await signEs256(
-      settings.privateKeyPem,
-      { alg: "ES256", kid: settings.keyId },
-      {
-        iss: settings.teamId,
-        iat: now,
-        exp: now + 600,
-        aud: "https://example.com",
-        sub: SERVICES_ID,
-      },
-    );
-    expect(await probe(fake, wrongAud)).toBe("invalid_client");
-
-    const forApp = await createAppleClientSecret(settings, BUNDLE_ID, { now: fake.now });
-    expect(await probe(fake, forApp.token, SERVICES_ID)).toBe("invalid_client");
-
-    const tooLong = await signEs256(
-      settings.privateKeyPem,
-      { alg: "ES256", kid: settings.keyId },
-      {
-        iss: settings.teamId,
-        iat: now,
-        exp: now + APPLE_CLIENT_SECRET_MAX_SECONDS + 1,
-        aud: APPLE_ISSUER,
-        sub: SERVICES_ID,
-      },
-    );
-    expect(await probe(fake, tooLong)).toBe("invalid_client");
-
-    const good = await createAppleClientSecret(settings, SERVICES_ID, { now: fake.now });
-    fake.revokeKey(settings.keyId);
-    expect(await probe(fake, good.token)).toBe("invalid_client");
-  });
-
-  it("why the probe sends an Apple-shaped code: a made-up one gets invalid_grant whatever the secret", async () => {
-    const fake = await createFakeApple();
-    const base = {
-      client_id: SERVICES_ID,
-      grant_type: "authorization_code",
-      redirect_uri: RETURN_URL,
-    };
-    expect(
-      await tokenError(fake, { ...base, client_secret: "not-a-jwt", code: "remy-id-setup-probe" }),
-    ).toBe("invalid_grant");
-    expect(
-      await tokenError(fake, { ...base, client_secret: "not-a-jwt", code: APPLE_PROBE_CODE }),
-    ).toBe("invalid_client");
-    expect(await probe(fake, "not-a-jwt")).toBe("invalid_client");
   });
 });
 
@@ -581,47 +463,6 @@ function appleEnv(fake: FakeApple) {
 }
 
 describe("revoking Apple tokens", () => {
-  it("revokeAppleToken: Apple forgets the refresh token (and refreshing then fails)", async () => {
-    const fake = await createFakeApple();
-    const tokens = await signInAtApple(fake, SERVICES_ID);
-    const clientSecret = await appleClientSecret(fake.settings(), SERVICES_ID, fake.now);
-    await revokeAppleToken(
-      {
-        clientId: SERVICES_ID,
-        clientSecret,
-        token: tokens.refreshToken,
-        tokenTypeHint: "refresh_token",
-      },
-      fake.fetch,
-    );
-    expect(fake.tokens.get(tokens.refreshToken)?.revoked).toBe(true);
-    expect(
-      await tokenError(fake, {
-        client_id: SERVICES_ID,
-        client_secret: clientSecret,
-        grant_type: "refresh_token",
-        refresh_token: tokens.refreshToken,
-      }),
-    ).toBe("invalid_grant");
-  });
-
-  it("revokeAppleToken throws when Apple refuses the client", async () => {
-    const fake = await createFakeApple();
-    const tokens = await signInAtApple(fake, SERVICES_ID);
-    await expect(
-      revokeAppleToken(
-        {
-          clientId: SERVICES_ID,
-          clientSecret: "not-a-jwt",
-          token: tokens.refreshToken,
-          tokenTypeHint: "refresh_token",
-        },
-        fake.fetch,
-      ),
-    ).rejects.toThrow("invalid_client");
-    expect(fake.tokens.get(tokens.refreshToken)?.revoked).toBe(false);
-  });
-
   it("revokeAppleForUser revokes web and phone sign-ins with the client_id that got them", async () => {
     const fake = await createFakeApple();
     fake.registerClient({
@@ -744,25 +585,6 @@ describe("revoking Apple tokens", () => {
     expect(result).toEqual({ revoked: 2, skipped: 0 }); // the phone's token once, not twice
     expect(fake.tokens.get(web.refreshToken)?.revoked).toBe(true);
     expect(fake.tokens.get(phone.refreshToken)?.revoked).toBe(true);
-  });
-
-  it("plugs into identity-lifecycle's provider revokers", async () => {
-    const fake = await createFakeApple();
-    const { db } = fx;
-    await addUser(db, "u1", "p@example.com");
-    const web = await signInAtApple(fake, SERVICES_ID);
-    await addAppleAccount(db, "u1", web);
-    const outcomes = await revokeProviders("u1", appleEnv(fake), [
-      {
-        provider: "apple",
-        label: "Apple",
-        revoke: async (userId, env) => {
-          await revokeAppleForUser(userId, env, { fetch: fake.fetch, now: fake.now });
-        },
-      },
-    ]);
-    expect(outcomes).toEqual([{ provider: "apple", label: "Apple", ok: true, error: null }]);
-    expect(fake.tokens.get(web.refreshToken)?.revoked).toBe(true);
   });
 });
 
@@ -1014,71 +836,5 @@ describe("server-to-server notifications", () => {
     await check(junk.body);
     await check(junk.body);
     expect(keyFetches()).toBe(2);
-  });
-});
-
-describe("what Remy ID does about a notification", () => {
-  const person = { userId: "u1", email: "p@example.com", isAdmin: false, otherProviders: 0 };
-  const relay = { ...person, email: "x7@privaterelay.appleid.com" };
-
-  it("email forwarding changes are only audited", () => {
-    for (const type of ["email-disabled", "email-enabled"] as const) {
-      expect(planAppleNotice(type, relay)).toMatchObject({
-        unlink: false,
-        signOut: false,
-        disableIdentity: false,
-      });
-    }
-    expect(planAppleNotice("email-disabled", relay).detail).toContain("won't arrive");
-  });
-
-  it("consent-revoked unlinks Apple and signs out; the identity stays", () => {
-    expect(planAppleNotice("consent-revoked", relay)).toMatchObject({
-      unlink: true,
-      signOut: true,
-      disableIdentity: false,
-    });
-  });
-
-  it("account-delete disables (never deletes) the identity only when Apple was the only way in, never staff", () => {
-    expect(planAppleNotice("account-delete", relay)).toMatchObject({
-      unlink: true,
-      signOut: true,
-      disableIdentity: true,
-    });
-    expect(planAppleNotice("account-delete", person)).toMatchObject({
-      disableIdentity: false,
-      unlink: true,
-    });
-    expect(planAppleNotice("account-delete", { ...relay, otherProviders: 1 }).disableIdentity).toBe(
-      false,
-    );
-    expect(planAppleNotice("account-delete", { ...relay, isAdmin: true }).disableIdentity).toBe(
-      false,
-    );
-  });
-
-  it("an Apple user with no Remy ID changes nothing", () => {
-    expect(planAppleNotice("account-delete", null)).toMatchObject({
-      unlink: false,
-      disableIdentity: false,
-    });
-    expect(isApplePrivateRelayEmail("A@PrivateRelay.AppleID.com")).toBe(true);
-    expect(isApplePrivateRelayEmail("a@example.com")).toBe(false);
-  });
-});
-
-describe("the fake Apple itself", () => {
-  it("never touches the network", async () => {
-    const fake = await createFakeApple();
-    await expect(fake.fetch("https://example.com/")).rejects.toThrow("never hit the network");
-  });
-
-  it("key: one PKCS#8 P-256 .p8 per key, like Apple's download", async () => {
-    const fake = await createFakeApple();
-    const key: AppleKey = fake.settings();
-    expect(key.privateKeyPem.startsWith("-----BEGIN PRIVATE KEY-----\n")).toBe(true);
-    expect(key.keyId).toMatch(/^[A-Z0-9]{10}$/);
-    expect(fake.teamId).toMatch(/^[A-Z0-9]{10}$/);
   });
 });

@@ -37,8 +37,24 @@
 //! 5. The refresh token goes to the OS keychain ([`KeyringStore`]); the access token stays in
 //!    memory. Refresh is single-flight and writes the rotated refresh token before the new
 //!    access token is used; `invalid_grant` (expired, revoked, replayed) signs the person out.
-//! 6. Sign-out revokes the refresh token (which ends its access tokens) and deletes the item.
+//! 6. Sign-out revokes the refresh token and deletes the item. An opaque access token ends with
+//!    it; a JWT one (below) stays valid at the app's API until it expires.
+//!
+//! With the app's resource configured ([`Config::with_resource`], `api://<app id>`), every
+//! sign-in and refresh asks for it, and the access tokens are JWTs (RFC 9068) the app's own API
+//! checks locally with [`AccessTokenVerifier`], with no call to Remy ID per request:
+//!
+//! ```no_run
+//! # async fn api(bearer: &str) -> remy_id_client::Result<()> {
+//! let verifier = remy_id_client::AccessTokenVerifier::new(
+//!     "https://remy-id.ubuntusoftware.net",
+//!     "api://remy-sport",
+//! )?;
+//! let claims = verifier.verify(bearer).await?; // Error::AccessToken → answer 401
+//! # let _ = claims.sub; Ok(()) }
+//! ```
 
+mod access;
 mod client;
 mod config;
 mod discovery;
@@ -47,6 +63,7 @@ pub mod jwt;
 mod pkce;
 mod store;
 
+pub use access::{AccessTokenVerifier, DEFAULT_JWKS_TTL, UNKNOWN_KEY_COOLDOWN};
 pub use client::{
     APPLE_CODE_TOKEN_TYPE, AuthorizationRequest, AuthorizeOptions, Client, ID_TOKEN_TOKEN_TYPE,
     Provider, ProviderCredential, ProviderNonce, SignOutOutcome, TOKEN_EXCHANGE_GRANT, User,
@@ -57,6 +74,7 @@ pub use config::{
 };
 pub use discovery::Discovery;
 pub use error::{Error, Result};
+pub use jwt::{AccessTokenClaims, TokenError};
 pub use pkce::{Pkce, random_urlsafe, s256_challenge};
 #[cfg(all(feature = "keyring", not(target_os = "android")))]
 pub use store::KeyringStore;

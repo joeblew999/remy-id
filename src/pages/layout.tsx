@@ -1,14 +1,13 @@
 import "./app.css";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useRouter, useShared } from "@void/react";
 import type { ReactNode } from "react";
 import { LanguagePicker } from "../components/LanguagePicker";
-import type { AccountMe } from "../contract/account";
 import { m } from "../lib/i18n";
 import type { Locale } from "../lib/locale";
+import type { PageShared } from "../lib/page-shared";
 import { rpc } from "../lib/rpc-client";
 import { cn } from "../lib/utils";
-import { loadViewer } from "../lib/viewer";
 
 export function BrandMark() {
   return (
@@ -18,51 +17,20 @@ export function BrandMark() {
   );
 }
 
-// "loading" renders no links (the bar keeps its height, so nothing jumps); "unknown" means
-// account.me failed, so fall back to showing every link rather than hiding any.
-type Viewer = "loading" | "unknown" | "signed-out" | "member" | "admin";
+// "unknown" (no viewer from the page's loader) falls back to showing every link rather than
+// hiding any.
+type Viewer = "unknown" | "signed-out" | "member" | "admin";
 
-async function loadMe(): Promise<AccountMe | null> {
-  return loadViewer().catch(() => null);
-}
-
+/** Who is looking, from the page's loader (shared data, src/lib/page-shared.ts): in the first HTML. */
 function useViewer(): Viewer {
-  const [viewer, setViewer] = useState<Viewer>("loading");
-  useEffect(() => {
-    let active = true;
-    loadMe()
-      .then((me) => {
-        if (!active) {
-          return;
-        }
-        if (!me) {
-          setViewer("unknown");
-        } else if (!me.signedIn) {
-          setViewer("signed-out");
-        } else {
-          setViewer(me.isAdmin ? "admin" : "member");
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setViewer("unknown");
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  return viewer;
-}
-
-const noopSubscribe = () => () => {};
-
-function usePathname(): string {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => window.location.pathname,
-    () => "",
-  );
+  const viewer = useShared<PageShared | undefined>()?.viewer;
+  if (!viewer) {
+    return "unknown";
+  }
+  if (!viewer.signedIn) {
+    return "signed-out";
+  }
+  return viewer.isAdmin ? "admin" : "member";
 }
 
 function NavLink({
@@ -95,20 +63,19 @@ async function saveAccountLocale(locale: Locale): Promise<void> {
 
 export default function Layout({ children }: { children: ReactNode }) {
   const viewer = useViewer();
-  const path = usePathname();
+  // The router's path: the same on the server and in the browser, and it follows client navigation.
+  const path = useRouter().path;
   const showSignIn = viewer === "signed-out" && path !== "/sign-in";
   const showAccount = viewer === "member" || viewer === "admin" || viewer === "unknown";
   const showAdmin = viewer === "admin" || viewer === "unknown";
   // Staff pages stay in English (plans/languages.md), so no picker there; /sign-in and /account
-  // have their own. Not before the path is known (server render), so it never flashes up there.
-  const showPicker =
-    path !== "" &&
-    !(
-      path === "/admin" ||
-      path.startsWith("/admin/") ||
-      path === "/sign-in" ||
-      path === "/account"
-    );
+  // have their own.
+  const showPicker = !(
+    path === "/admin" ||
+    path.startsWith("/admin/") ||
+    path === "/sign-in" ||
+    path === "/account"
+  );
   const signedIn = viewer === "member" || viewer === "admin";
 
   return (

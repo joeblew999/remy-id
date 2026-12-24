@@ -1,9 +1,31 @@
 // Lightweight per-client access policy stored outside Better Auth's oauthClient table: `clientPolicy`
 // in @schema (created by the migrations). The gates' reads (staff-only, test sign-in) go to the D1
 // primary (src/lib/primary-db.ts): a lagging replica must not let anyone through a gate just closed.
+// One read per request (src/lib/request-memo.ts): the staff-only and test sign-in gates run on the
+// same /oauth2/authorize and /oauth2/token request and share the row; every write forgets it.
 import { clientPolicy } from "@schema";
 import { db, eq } from "void/db";
 import { primaryDb } from "./primary-db";
+import { requestMemo } from "./request-memo";
+
+interface PolicyRow {
+  staffOnly: boolean;
+  testSignIn: boolean;
+}
+
+const policyRows = requestMemo<PolicyRow>();
+
+/** The client's policy row on the primary, read once per request. A failed read throws. */
+function readPolicyRow(clientId: string): Promise<PolicyRow> {
+  return policyRows.get(clientId, async () => {
+    const row = await primaryDb()
+      .select({ staffOnly: clientPolicy.staffOnly, testSignIn: clientPolicy.testSignIn })
+      .from(clientPolicy)
+      .where(eq(clientPolicy.clientId, clientId))
+      .get();
+    return { staffOnly: Boolean(row?.staffOnly), testSignIn: Boolean(row?.testSignIn) };
+  });
+}
 
 export async function getClientPolicyMap(): Promise<Map<string, boolean>> {
   const rows = await db
@@ -37,12 +59,7 @@ export async function readClientTestSignIn(clientId: string): Promise<boolean> {
     return false;
   }
   try {
-    const row = await primaryDb()
-      .select({ testSignIn: clientPolicy.testSignIn })
-      .from(clientPolicy)
-      .where(eq(clientPolicy.clientId, clientId))
-      .get();
-    return Boolean(row?.testSignIn);
+    return (await readPolicyRow(clientId)).testSignIn;
   } catch {
     return false;
   }
@@ -54,16 +71,12 @@ export async function setClientTestSignIn(clientId: string, testSignIn: boolean)
     .insert(clientPolicy)
     .values({ clientId, staffOnly: 0, ...changed })
     .onConflictDoUpdate({ target: clientPolicy.clientId, set: changed });
+  policyRows.forget(clientId);
 }
 
 /** Whether the client is staff-only. A failed read throws: access gates treat that as staff-only. */
 export async function readClientStaffOnly(clientId: string): Promise<boolean> {
-  const row = await primaryDb()
-    .select({ staffOnly: clientPolicy.staffOnly })
-    .from(clientPolicy)
-    .where(eq(clientPolicy.clientId, clientId))
-    .get();
-  return Boolean(row?.staffOnly);
+  return (await readPolicyRow(clientId)).staffOnly;
 }
 
 /** For display (admin pages, setup status): a failed read shows the client as open. */
@@ -84,4 +97,10 @@ export async function setClientStaffOnly(clientId: string, staffOnly: boolean): 
     .insert(clientPolicy)
     .values({ clientId, ...changed })
     .onConflictDoUpdate({ target: clientPolicy.clientId, set: changed });
+  policyRows.forget(clientId);
+}
+
+/** After deleting a client's policy row in the same request (clients.delete). */
+export function forgetClientPolicy(clientId: string): void {
+  policyRows.forget(clientId);
 }

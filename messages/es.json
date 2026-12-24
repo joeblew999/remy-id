@@ -13,6 +13,8 @@
   "code_invalid": "El código no es válido o ha caducado. Revisa el último correo e inténtalo de nuevo.",
   "code_resend_failed": "No se ha podido reenviar el código.",
   "code_resent": "Te hemos enviado un nuevo código de 6 dígitos.",
+  "code_send_bounced": "No se puede entregar correo a esta dirección. Revisa la dirección o inicia sesión de otra forma.",
+  "code_send_delayed": "El envío de tu código está tardando más de lo normal. Debería llegar en unos minutos.",
   "code_send_failed": "No se ha podido enviar el código de inicio de sesión. Inténtalo de nuevo.",
   "code_sent_to": "Código enviado a {email}. Caduca en 10 minutos.",
   "code_too_many_attempts": "Demasiados intentos fallidos con este código. Pide uno nuevo y vuelve a intentarlo.",

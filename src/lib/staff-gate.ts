@@ -10,6 +10,8 @@
 // hooks.before runs before the endpoint loads the session, so the gate resolves it itself. The
 // staff-only flag is read from the D1 primary (src/lib/policy.ts readClientStaffOnly): a lagging
 // replica must not let anyone through a client just made staff-only.
+// The three gates (identity, staff-only, test sign-in) run on the same request: the grant's owner and
+// that person's email are read once per request and shared (src/lib/request-memo.ts).
 import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
 import { z } from "zod";
@@ -17,6 +19,7 @@ import { isAdminEmail, safeParseStringArray } from "./admin";
 import type { RemyIdEnv } from "./admin";
 import { extractRequestMeta, logAudit } from "./audit";
 import { readClientStaffOnly } from "./policy";
+import { requestMemo } from "./request-memo";
 
 export const STAFF_ONLY_MESSAGE = "This application is restricted to Remy staff accounts.";
 /** Audit action for every refusal (an existing action name: audit history and filters keep matching). */
@@ -171,10 +174,45 @@ function codeOwner(text: string | undefined): { clientId: string; userId: string
     : null;
 }
 
-/** The client and user an authorization code or refresh token was issued to, if it exists. */
-export async function grantOwner(
+export interface GrantOwner {
+  clientId: string;
+  userId: string;
+  grant: string;
+}
+
+const grantOwners = requestMemo<GrantOwner | null>();
+const ownerEmails = requestMemo<string | null>();
+
+/**
+ * The client and user an authorization code or refresh token was issued to, if it exists. Read once
+ * per request: every gate on /oauth2/token asks for the same grant.
+ */
+export function grantOwner(ctx: GenericEndpointContext): Promise<GrantOwner | null> {
+  const grant = stringField(ctx.body, "grant_type") ?? "";
+  const secret =
+    grant === "refresh_token"
+      ? stringField(ctx.body, "refresh_token")
+      : grant === "authorization_code"
+        ? stringField(ctx.body, "code")
+        : null;
+  if (!secret) {
+    return Promise.resolve(null);
+  }
+  return grantOwners.get(`${grant}:${secret}`, () => readGrantOwner(ctx));
+}
+
+/** The grant owner's email, lower-cased (null when the user is gone), read once per request. */
+export function grantOwnerEmail(
   ctx: GenericEndpointContext,
-): Promise<{ clientId: string; userId: string; grant: string } | null> {
+  userId: string,
+): Promise<string | null> {
+  return ownerEmails.get(userId, async () => {
+    const user = await ctx.context.internalAdapter.findUserById(userId);
+    return user?.email.toLowerCase() ?? null;
+  });
+}
+
+async function readGrantOwner(ctx: GenericEndpointContext): Promise<GrantOwner | null> {
   const grant = stringField(ctx.body, "grant_type");
   if (grant === "refresh_token") {
     const token = stringField(ctx.body, "refresh_token");
@@ -208,8 +246,7 @@ async function tokenGate(ctx: GenericEndpointContext, deps: StaffGateDeps): Prom
   if (!owner || !(await isStaffOnly(owner.clientId))) {
     return;
   }
-  const user = await ctx.context.internalAdapter.findUserById(owner.userId);
-  const email = user?.email.toLowerCase() ?? null;
+  const email = await grantOwnerEmail(ctx, owner.userId);
   if (await isAdminEmail(email, deps.env)) {
     return;
   }

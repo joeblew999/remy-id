@@ -12,7 +12,7 @@ import {
 } from "../lib/setup-checklist";
 import { MCP_CLIENT_STATES } from "../lib/setup-spec";
 // Who may call each procedure (scopes in src/lib/scopes.ts) — see src/contract/access.ts.
-import { anonymous, requires } from "./access";
+import { anonymous, audits, requires } from "./access";
 // Admin capabilities (clients, users, audit, keys) — see src/contract/admin.ts.
 import { adminContract } from "./admin";
 // Self-service /account procedures (the caller's own data) — see src/contract/account.ts.
@@ -148,7 +148,7 @@ export const SetupRestoreResultSchema = z.object({
   command: z.string().nullable(),
 });
 
-/** Who is calling (`account.me`, legacy GET /api/me) — defined in src/contract/account.ts. */
+/** Who is calling (`account.me`) — defined in src/contract/account.ts. */
 export { MeResponseSchema, MeUserSchema } from "./account";
 export type { MeResponse, MeUser } from "./account";
 
@@ -181,6 +181,7 @@ export const contract = {
             "Undo one setup item so it can be set up again from a clean slate (admins only, audited). The MCP connector client is removed by the server itself. Items stored as Worker secrets and in NodeWarden (turnstile, google, apple) can only be removed from an admin's terminal: the result's `command` says what to run, or what to ask a person to run. For google and apple, `steps` also lists what to undo in the provider's console (delete the Google OAuth client; remove the Apple Services ID and revoke its key): an agent with a signed-in browser can do the browser steps, then the terminal command confirms with Google that the client is gone before removing the secrets. `email-otp` is turned off by the server (setup_restore turns it back on; the web admin is unreachable meanwhile unless Google/Apple sign-in works for an admin). `core-secrets` only returns its terminal command: running it takes the whole Worker down (everyone signed out, MCP included) until `bun run setup secrets -- --sync`. Check setup_status first; removing `mcp` signs out connected MCP clients, this one included.",
         }),
       )
+      .meta(audits({ input: "id" }))
       .input(z.object({ id: SetupItemIdSchema }))
       .output(SetupRemoveResultSchema),
     restore: oc
@@ -192,6 +193,7 @@ export const contract = {
             "Undo setup_remove (admins only, audited). Items with restoreVia server are restored by the server itself: email-otp turns 6-digit email sign-in codes back on. Items that need secrets saved in NodeWarden (core-secrets, turnstile, google, apple, mcp) return `outcome: terminal` and the `command` to run in an admin's terminal (or to ask a person to run). Safe to call again: email-otp answers `already` when codes are already on.",
         }),
       )
+      .meta(audits({ input: "id" }))
       .input(z.object({ id: SetupItemIdSchema }))
       .output(SetupRestoreResultSchema),
   },

@@ -20,7 +20,9 @@ import { devSocialSignIn } from "./lib/dev-social";
 import type { RemyIdEnv } from "./lib/admin";
 import { extractRequestMeta, logAudit } from "./lib/audit";
 import { assertAuthSecret } from "./lib/auth-secret";
-import { JWKS_GRACE_SECONDS } from "./lib/key-spec";
+import { databaseIndexes } from "./lib/db-indexes-plugin";
+import { SIGNING_JWKS, signingKeyring } from "./lib/jwt-keyring";
+import { countRefusal, grantKindOf, oauthClientOf, reasonOf, recordMetric } from "./lib/metrics";
 import { authRequestLocale } from "./lib/locale";
 import { requestPlace, sessionPlaceHook } from "./lib/place";
 import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
@@ -43,6 +45,8 @@ import { m } from "./paraglide/messages.js";
 
 /** How long a sign-in code works. Every translation of the code email says 10 minutes. */
 export const CODE_MINUTES = 10;
+/** How long a just-rotated refresh token still gets the same answer (oauthProvider below). */
+export const REFRESH_REUSE_SECONDS = 30;
 
 async function staffClaimsFor(
   email: string | null | undefined,
@@ -205,8 +209,12 @@ export default defineAuth(({ defaults, env, origin }) => {
     // a client only gets the ones it is registered for. Discovery advertises the OIDC ones only:
     // /api/mcp's own metadata says which Remy ID scopes the connector can ask for.
     scopes: [...OIDC_SCOPES, ...BEARER_SCOPES],
-    // /api/mcp is the one protected resource: a connector that sends `resource` gets a token for
-    // it (with only these scopes). Seeded on start ("merge": config wins on these fields).
+    // Protected resources: a client that sends `resource` gets a JWT access token (RFC 9068) with it
+    // as `aud`, signed with the jwt plugin's key, and no access-token row. Without `resource` the
+    // token stays opaque. /api/mcp's is seeded here, on start ("merge": config wins on these
+    // fields), 1 hour like opaque tokens. Each Remy app's (`api://<app>`, 15 minutes, OIDC scopes
+    // only) is a row apps.add writes (src/lib/app-resource.ts); per-client checks stay off for
+    // /api/mcp's, and src/lib/app-resource-gate.ts applies them to the apps'.
     resources: [
       {
         identifier: REMY_ID_MCP_URL,
@@ -222,12 +230,14 @@ export default defineAuth(({ defaults, env, origin }) => {
     // says yes. The same rule registration applies (src/lib/admin.ts validateRedirectUri); the MCP
     // callbacks are kept to remy-id-mcp by the authorize hook below.
     allowInsecureRedirectUri: (url) => webHttpRedirectAllowed(url.href, { local }),
-    rateLimit: {
-      token: { window: 60, max: 20 },
-      authorize: { window: 60, max: 30 },
-      revoke: { window: 60, max: 30 },
-      register: { window: 60, max: 5 },
-    },
+    // No per-IP limits here (Better Auth's limiter is off, see `rateLimit` below): token,
+    // introspection and revocation are limited per client id, userinfo per access token
+    // (src/lib/auth-rate-limits.ts).
+    // A phone on a flaky network may send the same refresh twice (the first answer lost): for 30 s
+    // after rotation the old refresh token gets the same answer again (same scopes, resources and
+    // DPoP key), new tokens are not minted. Any other reuse still ends the whole token family.
+    // Costs one more write per refresh (the encrypted answer, kept on the rotated row).
+    refreshTokenReuseInterval: REFRESH_REUSE_SECONDS,
     // `staff`, plus the standard `locale` claim (the person's language, BCP 47) with the profile
     // scope: in the id_token and at userinfo (plans/languages.md).
     customIdTokenClaims: async ({ user, scopes }) => ({
@@ -340,18 +350,13 @@ export default defineAuth(({ defaults, env, origin }) => {
         },
       },
     },
-    rateLimit: {
-      enabled: true,
-      // One count across every Worker instance, not one per instance (Void's guide/auth.md
-      // "Sign-in rate limits"); the table comes from `bun run db:generate`.
-      storage: "database",
-      window: 60,
-      max: 30,
-      customRules: {
-        "/email-otp/send-verification-otp": { window: 60, max: 5 },
-        "/sign-in/email-otp": { window: 60, max: 10 },
-      },
-    },
+    // Off: Cloudflare's rate limiters count /api/auth/* before Better Auth runs, keyed by client id,
+    // email address, access token or IP (src/middleware/00.auth-rate-limit.ts). Better Auth's own
+    // limiter counted per IP, and in D1 it read and wrote a row on every request.
+    // `storage: "database"` only keeps the now unused rateLimit table in the generated schema: the
+    // running Worker still reads it while a deploy's migrations apply (expand/contract, AGENTS.md).
+    // The deploy after this one drops it (plans/void-follow-ups.md).
+    rateLimit: { enabled: false, storage: "database" },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         const meta = extractRequestMeta(ctx.headers ?? null);
@@ -365,16 +370,20 @@ export default defineAuth(({ defaults, env, origin }) => {
         // learned who the person is, so they are told later; src/lib/identity-lifecycle.ts).
         // Staff-only OAuth clients: no code (/oauth2/authorize, which sign-in resume, consent and
         // continue all re-enter) and no tokens (/oauth2/token) for anyone outside ADMIN_EMAILS.
+        // An app's resource (`api://<app>`, its JWT access tokens' `aud`) only for its own clients.
         if (ctx.path === "/oauth2/authorize" || ctx.path === "/oauth2/token") {
           if (ctx.path === "/oauth2/authorize") {
             await refuseForeignMcpCallback(ctx, local);
           }
           const gateDeps = { env };
           const { enforceIdentityGate } = await import("./lib/identity-lifecycle");
+          const { enforceAppResources } = await import("./lib/app-resource-gate");
+          // Each refusal is also counted (src/lib/metrics.ts), by gate.
           return (
-            (await enforceIdentityGate(ctx, gateDeps)) ??
-            (await enforceStaffOnlyClients(ctx, gateDeps)) ??
-            enforceTestSignIn(ctx, { ...gateDeps, local })
+            (await countRefusal("disabled", ctx, () => enforceIdentityGate(ctx, gateDeps))) ??
+            (await countRefusal("app_resource", ctx, () => enforceAppResources(ctx))) ??
+            (await countRefusal("staff_only", ctx, () => enforceStaffOnlyClients(ctx, gateDeps))) ??
+            countRefusal("test_sign_in", ctx, () => enforceTestSignIn(ctx, { ...gateDeps, local }))
           );
         }
 
@@ -389,6 +398,10 @@ export default defineAuth(({ defaults, env, origin }) => {
               meta,
             });
           }
+          recordMetric(
+            { event: "refused", kind: "codes_off", outcome: "refused", reason: "EMAIL_OTP_OFF" },
+            ctx.headers ?? null,
+          );
           // In the sign-in page's language; `code` lets the page tell the reason apart.
           const locale = authRequestLocale(ctx.headers);
           throw new APIError("FORBIDDEN", {
@@ -407,6 +420,15 @@ export default defineAuth(({ defaults, env, origin }) => {
         }
         const token = ctx.headers?.get("x-turnstile-token")?.trim() ?? "";
         if (!token) {
+          recordMetric(
+            {
+              event: "refused",
+              kind: "turnstile",
+              outcome: "refused",
+              reason: "TURNSTILE_REQUIRED",
+            },
+            ctx.headers ?? null,
+          );
           throw new APIError("BAD_REQUEST", {
             message: m.turnstile_required({}, { locale: authRequestLocale(ctx.headers) }),
             code: "TURNSTILE_REQUIRED",
@@ -420,6 +442,10 @@ export default defineAuth(({ defaults, env, origin }) => {
             detail: "Blocked OTP request with invalid Turnstile token",
             meta,
           });
+          recordMetric(
+            { event: "refused", kind: "turnstile", outcome: "refused", reason: "TURNSTILE_FAILED" },
+            ctx.headers ?? null,
+          );
           throw new APIError("FORBIDDEN", {
             message: m.turnstile_failed({}, { locale: authRequestLocale(ctx.headers) }),
             code: "TURNSTILE_FAILED",
@@ -428,30 +454,79 @@ export default defineAuth(({ defaults, env, origin }) => {
       }),
       after: createAuthMiddleware(async (ctx) => {
         const meta = extractRequestMeta(ctx.headers ?? null);
+        if (ctx.path === "/oauth2/token") {
+          // Counted only (tokens are not audited): by grant type and app (src/lib/metrics.ts).
+          const failed = failedResult(ctx.context.returned);
+          recordMetric(
+            {
+              event: "token",
+              kind: grantKindOf(ctx.body),
+              outcome: failed ? "failure" : "success",
+              reason: failed ? reasonOf(ctx.context.returned) : null,
+              client: oauthClientOf(ctx),
+            },
+            ctx.headers ?? null,
+          );
+          return;
+        }
         if (ctx.path === "/email-otp/send-verification-otp") {
           const email = requestEmail(ctx.body)?.toLowerCase() ?? null;
           const failed = failedResult(ctx.context.returned);
+          // What sendVerificationOTP's send really did (src/lib/sign-in-code-email.ts): audited as
+          // it happened, and a lasting failure is the page's error (Better Auth swallows a throw
+          // from sendVerificationOTP, so the after hook is where the person can be told).
+          const codes = await import("./lib/sign-in-code-email");
+          const outcome =
+            codes.takeCodeSend() ??
+            (usesTestCode(email) ? { kind: "test-identity" as const } : null);
           waitUntil(
             logAudit({
-              action: failed ? "auth.otp_send_failed" : "auth.otp_sent",
+              ...codes.codeSendAudit(outcome, failed),
               actorEmail: email,
               target: "email-otp",
-              detail: failed
-                ? "Failed to send sign-in code"
-                : usesTestCode(email)
-                  ? "Test identity: no email sent, signs in with the published test code"
-                  : "Sent 6-digit sign-in code",
               meta,
             }),
           );
+          const refusal = failed
+            ? null
+            : codes.codeSendError(outcome, authRequestLocale(ctx.headers));
+          recordMetric(
+            {
+              event: "code_send",
+              kind: usesTestCode(email) ? "test" : "email",
+              outcome: failed || refusal ? "failure" : "success",
+              reason: refusal?.code ?? (failed ? reasonOf(ctx.context.returned) : outcome?.kind),
+            },
+            ctx.headers ?? null,
+          );
+          if (refusal) {
+            throw new APIError(refusal.status, { message: refusal.message, code: refusal.code });
+          }
+          if (!failed && outcome?.kind === "retrying") {
+            // The code is on the sign-in-codes queue: the page moves on and says it may be slow.
+            return ctx.json({ success: true, delayed: true });
+          }
           return;
         }
         if (ctx.path === "/sign-in/email-otp") {
           if (isAccountDisabledRefusal(ctx.context.returned)) {
+            recordMetric(
+              { event: "refused", kind: "disabled", outcome: "refused", reason: "sign_in" },
+              ctx.headers ?? null,
+            );
             return; // audited as auth.sign_in_blocked (a valid code, a disabled Remy ID)
           }
           const email = requestEmail(ctx.body)?.toLowerCase() ?? null;
           const failed = failedResult(ctx.context.returned);
+          recordMetric(
+            {
+              event: "sign_in",
+              kind: usesTestCode(email) ? "test-code" : "email-otp",
+              outcome: failed ? "failure" : "success",
+              reason: failed ? reasonOf(ctx.context.returned) : null,
+            },
+            ctx.headers ?? null,
+          );
           waitUntil(
             logAudit({
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
@@ -503,6 +578,10 @@ export default defineAuth(({ defaults, env, origin }) => {
             return;
           }
           if (isAccountDisabledRefusal(returned, redirectLocation)) {
+            recordMetric(
+              { event: "refused", kind: "disabled", outcome: "refused", reason: "sign_in" },
+              ctx.headers ?? null,
+            );
             return; // audited as auth.sign_in_blocked
           }
           const redirectHasError = redirectLocation.includes("error=");
@@ -513,6 +592,15 @@ export default defineAuth(({ defaults, env, origin }) => {
             redirectHasError ||
             (isResponse(returned) && returned.status >= 400) ||
             !newSessionEmail;
+          recordMetric(
+            {
+              event: "sign_in",
+              kind: provider,
+              outcome: failed ? "failure" : "success",
+              reason: failed ? (redirectError(redirectLocation) ?? reasonOf(returned)) : null,
+            },
+            ctx.headers ?? null,
+          );
           waitUntil(
             logAudit({
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
@@ -569,23 +657,18 @@ export default defineAuth(({ defaults, env, origin }) => {
           if (type !== "sign-in" || usesTestCode(email)) {
             return;
           }
-          // In the language of the screen the code was asked for (plans/languages.md).
-          const locale = authRequestLocale(ctx?.headers);
-          // Dynamic import: Void also reads src/auth.ts in Node for db:generate, where void/email fails to load.
-          const { sendEmail } = await import("void/email");
-          waitUntil(
-            sendEmail({
-              to: email,
-              subject: m.email_otp_subject({ otp }, { locale }),
-              text: m.email_otp_body(
-                { otp, purpose: m.email_otp_purpose_sign_in({}, { locale }) },
-                { locale },
-              ),
-            }).then((r) => {
-              if (!r.ok) {
-                // oxlint-disable-next-line no-console
-                console.error("remy-id: sign-in code email failed", JSON.stringify(r));
-              }
+          // Dynamic import: Void also reads src/auth.ts in Node for db:generate, where void/email
+          // fails to load, and the module reads @auth-schema (generated from this file).
+          const codes = await import("./lib/sign-in-code-email");
+          // Awaited, in the language of the screen the code was asked for (plans/languages.md):
+          // sent, queued for retries, or refused; hooks.after audits it and tells the page.
+          codes.rememberCodeSend(
+            await codes.sendSignInCode({
+              email,
+              otp,
+              locale: authRequestLocale(ctx?.headers),
+              secret: readStringProp(env, "BETTER_AUTH_SECRET"),
+              meta: extractRequestMeta(ctx?.headers ?? null),
             }),
           );
         },
@@ -596,7 +679,11 @@ export default defineAuth(({ defaults, env, origin }) => {
         // Private keys stay encrypted with BETTER_AUTH_SECRET (the default). An expired key's public
         // half stays in /jwks this long, so tokens it signed still verify in other apps: retiring a
         // key, or expireKeysForNewSecret after a full core-secrets reset, breaks no one mid-session.
-        jwks: { gracePeriod: JWKS_GRACE_SECONDS },
+        jwks: SIGNING_JWKS,
+        // Better Auth's own key choice, plus a start time: a key the key job published ahead
+        // (src/crons/signing-keys.ts) is in /jwks but signs only from its `createdAt`
+        // (src/lib/jwt-keyring.ts, src/lib/key-schedule.ts).
+        adapter: signingKeyring,
       }),
       provider,
       // Server-only token check for /api/mcp (src/lib/bearer-plugin.ts).
@@ -617,6 +704,8 @@ export default defineAuth(({ defaults, env, origin }) => {
       // Local dev with `bun run fake:providers`: Google and Apple web sign-in against the fakes
       // (src/lib/dev-social.ts). Never on a deployed Remy ID.
       ...(local ? [devSocialSignIn({ requestUrl: origin })] : []),
+      // Indexes on Better Auth's tables for a million users (src/lib/db-indexes-plugin.ts).
+      databaseIndexes(),
     ],
   };
 });

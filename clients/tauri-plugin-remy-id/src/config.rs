@@ -34,7 +34,8 @@ pub enum Via {
 /// "plugins": {
 ///   "remy-id": {
 ///     "issuer": "https://remy-id.ubuntusoftware.net",
-///     "clientId": "<your app's native client id>"
+///     "clientId": "<your app's native client id>",
+///     "resource": "api://<your app id>"
 ///   }
 /// }
 /// ```
@@ -53,6 +54,9 @@ pub struct Config {
     pub via: Option<Via>,
     /// Scopes. Default: `openid profile email offline_access`.
     pub scopes: Option<Vec<String>>,
+    /// The app's resource, `api://<app id>` (`bun run setup app` prints it): access tokens are then
+    /// JWTs the app's API checks locally against Remy ID's JWKS. Default: none (opaque tokens).
+    pub resource: Option<String>,
     /// Keychain service of the stored session. Default: the bundle identifier.
     pub keychain_service: Option<String>,
     /// How long a sign-in waits for the redirect, in seconds. Default: 600.
@@ -76,6 +80,7 @@ impl Config {
                 .or(self.loopback_redirect_uri),
             via: overrides.via.or(self.via),
             scopes: overrides.scopes.or(self.scopes),
+            resource: overrides.resource.or(self.resource),
             keychain_service: overrides.keychain_service.or(self.keychain_service),
             sign_in_timeout_secs: overrides.sign_in_timeout_secs.or(self.sign_in_timeout_secs),
             native_apple: overrides.native_apple.or(self.native_apple),
@@ -94,8 +99,11 @@ impl Config {
         let mut client = remy_id_client::Config::new(&issuer, &client_id)?;
         if let Some(scopes) = self.scopes {
             client = client.with_scopes(scopes);
-            client.validate()?;
         }
+        if let Some(resource) = self.resource {
+            client = client.with_resource(resource);
+        }
+        client.validate()?;
 
         let redirect_uri = self
             .redirect_uri
@@ -176,6 +184,18 @@ mod tests {
         assert_eq!(s.sign_in_timeout, Duration::from_secs(600));
         assert!(!s.native_apple);
         assert!(s.client.scopes.iter().any(|x| x == "offline_access"));
+        assert_eq!(s.client.resource, None);
+    }
+
+    #[test]
+    fn the_resource_goes_to_the_client() {
+        let mut v = serde_json::json!({ "issuer": "http://localhost:5174", "clientId": "a" });
+        v["resource"] = serde_json::json!("api://example");
+        let s = serde_json::from_value::<Config>(v)
+            .unwrap()
+            .resolve("net.example.app")
+            .unwrap();
+        assert_eq!(s.client.resource.as_deref(), Some("api://example"));
     }
 
     #[test]
@@ -222,6 +242,7 @@ mod tests {
             serde_json::json!({ "issuer": "http://remy-id.example.net" })
         ));
         assert!(bad(serde_json::json!({ "unknownField": true })));
+        assert!(bad(serde_json::json!({ "resource": "example" })));
         // a single-label bundle identifier cannot be a scheme
         assert!(base().resolve("app").is_err());
     }

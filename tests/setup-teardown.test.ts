@@ -1,16 +1,15 @@
 // Teardown + setup for every checklist item (CLI ↔ Web ↔ MCP), focused on the two that used to be
 // "not removable": email codes (a D1 switch the Worker flips itself) and core secrets (Worker
 // secrets only a terminal can change; without BETTER_AUTH_SECRET the Worker must fail closed).
-import { McpServer } from "@modelcontextprotocol/server";
 import { oc } from "@orpc/contract";
-import { McpRegistrar, mcp } from "@orpc/mcp";
+import { mcp } from "@orpc/mcp";
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { router } from "../src/app/router";
 import { accessMeta, requires } from "../src/contract/access";
 import { assertAuthSecret } from "../src/lib/auth-secret";
-import { MCP_WRITE_TOOL_RULES, isExposedMcpTool } from "../src/lib/mcp-tools";
+import { isExposedMcpTool } from "../src/lib/mcp-tools";
 import { EMAIL_OTP_DETAIL, removeCommand, setupItem } from "../src/lib/setup-checklist";
 import {
   EMAIL_OTP_SETTING_KEY,
@@ -120,12 +119,7 @@ const tool = (meta: ReturnType<typeof requires>) => oc.meta(meta).input(z.object
 
 describe("MCP write tools", () => {
   it("are the tools whose scope a token may carry, with hints from the scope's kind", () => {
-    expect(MCP_WRITE_TOOL_RULES).toEqual({
-      apps_remove: { destructive: true },
-      clients_delete: { destructive: true },
-      setup_remove: { destructive: true },
-      setup_restore: { destructive: false },
-    });
+    // Which write tools there are: tests/admin-alignment.test.ts; on /api/mcp: tests/mcp-scopes.test.ts.
     expect(isExposedMcpTool(tool(requires("setup:remove", text("setup_remove"))))).toBe(true);
     expect(isExposedMcpTool(tool(requires("setup:write", text("setup_restore"))))).toBe(true);
     // Hints that disagree with the scope's kind, or a scope that never rides on a token, stay hidden.
@@ -204,9 +198,13 @@ describe("setup.remove / setup.restore (Web, MCP and the signed CLI share these)
       detail: EMAIL_OTP_DETAIL.on,
       command: null,
     });
+    // One audit row per call (the door, src/app/rpc.ts): the exact event when something changed,
+    // the procedure itself when there was nothing to do.
     expect((await auditRows()).map((e) => e.action)).toEqual([
       "setup.email_otp_disabled",
+      "setup.remove",
       "setup.email_otp_enabled",
+      "setup.restore",
     ]);
   });
 
@@ -226,18 +224,5 @@ describe("setup.remove / setup.restore (Web, MCP and the signed CLI share these)
       const restored = await call(router.setup.restore, { id }, { context });
       expect(restored, id).toMatchObject({ outcome: "terminal", command: setupItem(id).command });
     }
-  });
-
-  it("publishes setup_restore over MCP as a non-destructive write", async () => {
-    const registered = await new McpRegistrar(router, {
-      filter: (procedure) => isExposedMcpTool(procedure),
-    }).register(new McpServer({ name: "test", version: "0" }), {
-      context: asSession(ADMIN, { ADMIN_EMAILS: ADMIN }),
-    });
-    expect(registered.tools.setup_restore?.annotations).toMatchObject({
-      readOnlyHint: false,
-      destructiveHint: false,
-    });
-    expect(registered.tools.setup_remove?.annotations).toMatchObject({ destructiveHint: true });
   });
 });

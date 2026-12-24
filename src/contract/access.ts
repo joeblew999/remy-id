@@ -12,6 +12,27 @@ import { mcp } from "@orpc/mcp";
 import { SCOPES, annotationsFor } from "../lib/scopes";
 import type { BearerScope, NonBearerScope, Scope, ScopeKind } from "../lib/scopes";
 
+/**
+ * What a write or destructive procedure's audit row names as its target (plans/void-follow-ups.md
+ * item 2), declared next to its access rule: `.meta(requires("clients:write"), audits({ input: "clientId" }))`.
+ * The audit door (src/app/rpc.ts) reads only this field, never the rest of the input, and
+ * tests/audit-door.test.ts fails on a write procedure without one.
+ */
+export type AuditTarget =
+  /** The id in this input field; when the input leaves it out, the output's field of that name. */
+  | { input: string }
+  /** Always this name: the procedure changes one fixed thing (a table, a switch). */
+  | { fixed: string }
+  /** The caller's own user id (account procedures that name nothing else). */
+  | { self: true };
+
+const AUDIT_META = "remy/audit";
+
+export const [audits, getAuditTarget] = defineMeta<typeof AUDIT_META, AuditTarget>(
+  AUDIT_META,
+  (incoming) => incoming,
+);
+
 export type AccessRule =
   /** Anyone may call it; a caller holding `fullView` gets the fuller answer. */
   | { kind: "anonymous"; fullView?: Scope }

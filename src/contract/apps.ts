@@ -9,7 +9,7 @@ import { oc } from "@orpc/contract";
 import { app } from "@schema";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
-import { requires } from "./access";
+import { audits, requires } from "./access";
 import { SetupStepSchema } from "./steps";
 
 /** The app's Remy-side key: lowercase, also the default client id stem ("remy-sport"). */
@@ -125,6 +125,11 @@ export const AppSchema = createSelectSchema(app)
     googleAudiences: z.array(z.string()),
     /** Derived: the Google `azp` values (which app asked) the grant accepts. */
     googleAuthorizedParties: z.array(z.string()),
+    /**
+     * Derived: the app's resource (`api://<id>`), which its apps send as `resource` and its API
+     * checks as the access token's `aud` (src/lib/app-resource.ts).
+     */
+    resource: z.string(),
     /** The Remy ID side of each client. */
     clients: z.array(AppClientStateSchema),
     /** What is wrong on the Remy ID side (empty when nothing). */
@@ -143,6 +148,11 @@ export const AppConfigSchema = z.object({
   nativeApple: z.boolean(),
   /** Remy ID's Google web client, which native Google would pass as serverClientId (null: off). */
   googleServerClientId: z.string().nullable(),
+  /**
+   * The app's resource: its apps ask for it (`resource`, in tauriConf too), so their access tokens
+   * are JWTs with this `aud`, which the app's API checks locally against Remy ID's JWKS.
+   */
+  resource: z.string(),
   /** The `plugins` block for tauri.conf.json, as JSON text. */
   tauriConf: z.string(),
 });
@@ -222,8 +232,14 @@ export const appsContract = {
     )
     .input(AppRefInputSchema)
     .output(AppCheckSchema),
-  add: oc.meta(requires("apps:write")).input(AddAppInputSchema).output(AddAppResultSchema),
-  update: oc.meta(requires("apps:write")).input(UpdateAppInputSchema).output(UpdateAppResultSchema),
+  add: oc
+    .meta(requires("apps:write"), audits({ input: "id" }))
+    .input(AddAppInputSchema)
+    .output(AddAppResultSchema),
+  update: oc
+    .meta(requires("apps:write"), audits({ input: "id" }))
+    .input(UpdateAppInputSchema)
+    .output(UpdateAppResultSchema),
   remove: oc
     .meta(
       requires("apps:remove", {
@@ -233,6 +249,7 @@ export const appsContract = {
           "Remove one app (admins only, audited) whose Remy ID clients a person has ALREADY DISABLED (Web /admin/clients → Disable, or `bun run admin clients disable <clientId>`); an app with an active client is refused, and this tool cannot disable one. Deletes its clients with their tokens and consents (everyone signed in to the app through Remy ID is signed out), its registry rows and its token-exchange records, and revokes at Apple the Sign in with Apple tokens people got through it. Returns the console steps left (untick Sign in with Apple on its App ID; delete its Google clients, if any). Can't be undone: adding the app again creates new clients.",
       }),
     )
+    .meta(audits({ input: "id" }))
     .input(AppRefInputSchema)
     .output(RemoveAppResultSchema),
 };

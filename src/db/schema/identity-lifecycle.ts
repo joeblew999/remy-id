@@ -39,6 +39,8 @@ export const userClientLink = sqliteTable(
     userId: text("userId").notNull(),
     clientId: text("clientId").notNull(),
     firstSeenAt: integer("firstSeenAt").notNull(),
+    /** Set when the row is first recorded and not refreshed after (src/lib/security-events.ts
+     * recordClientUse); only a merge reads it, keeping the later of two. */
     lastSeenAt: integer("lastSeenAt").notNull(),
   },
   (t) => [
@@ -76,5 +78,9 @@ export const securityEventDelivery = sqliteTable(
   (t) => [
     index("security_event_delivery_due_idx").on(t.status, t.nextAttemptAt),
     index("security_event_delivery_subject_idx").on(t.clientId, t.subject),
+    // audit.notices pages newest first (createdAt, then rowid, which every index carries), with
+    // or without its status filter (src/lib/security-events.ts listDeliveries).
+    index("security_event_delivery_createdAt_idx").on(t.createdAt),
+    index("security_event_delivery_status_createdAt_idx").on(t.status, t.createdAt),
   ],
 );

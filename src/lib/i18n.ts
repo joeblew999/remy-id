@@ -159,6 +159,12 @@ export function authErrorText(error: AuthClientError, fallback: string): string 
     case "TURNSTILE_FAILED":
     case "EMAIL_OTP_OFF":
       return error.message || fallback;
+    // The sign-in code email was refused (src/lib/sign-in-code-email.ts): a suppressed address,
+    // or a failure retrying would not fix.
+    case "EMAIL_UNDELIVERABLE":
+      return m.code_send_bounced();
+    case "EMAIL_SEND_FAILED":
+      return m.code_send_failed();
     default:
       if (error.status === 429) {
         return m.too_many_requests();

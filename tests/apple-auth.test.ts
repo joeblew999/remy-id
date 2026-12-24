@@ -47,7 +47,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-async function appleWorld(options: { apple?: boolean } = {}) {
+async function appleWorld(options: { apple?: boolean; privateKeyPem?: string } = {}) {
   const fake = await createFakeApple({ servicesId: SERVICES_ID, returnUrls: [CALLBACK] });
   fake.registerClient({ clientId: BUNDLE_ID, kind: "app" });
   globalThis.fetch = Object.assign(fake.asGlobalFetch(), { preconnect: realFetch.preconnect });
@@ -61,7 +61,7 @@ async function appleWorld(options: { apple?: boolean } = {}) {
           APPLE_CLIENT_ID: s.servicesId,
           APPLE_TEAM_ID: s.teamId,
           APPLE_KEY_ID: s.keyId,
-          APPLE_PRIVATE_KEY: s.privateKeyPem,
+          APPLE_PRIVATE_KEY: options.privateKeyPem ?? s.privateKeyPem,
         },
   );
   // The bundle ID Apple may name as `aud` comes from the "add app" registry.
@@ -148,6 +148,33 @@ describe("Sign in with Apple through src/auth.ts", () => {
     );
     expect(account?.accountId).toBe(APPLE_SUB);
     expect(t.fake.tokens.get(String(account?.refreshToken))?.kind).toBe("refresh_token");
+  });
+
+  it("refuses an Apple id_token posted to /sign-in/social (disableIdTokenSignIn): phones use token exchange", async () => {
+    const t = await appleWorld();
+    const idToken = await t.fake.idToken({ aud: SERVICES_ID, sub: APPLE_SUB, email: RELAY });
+    const res = await t.browser.postJson("/sign-in/social", {
+      provider: "apple",
+      idToken: { token: idToken },
+    });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await userIdOf(t, RELAY)).toBe("");
+  });
+
+  it("a key that can't sign switches Apple off instead of breaking every auth request", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const t = await appleWorld({ privateKeyPem: "bm90IGEga2V5" });
+      const start = await t.browser.postJson("/sign-in/social", {
+        provider: "apple",
+        callbackURL: "/account",
+        disableRedirect: true,
+      });
+      expect(start.status).toBe(404);
+      expect((await t.browser.send("/ok")).status).toBe(200);
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   it("a day later the same instance still sends Apple a live client secret (Void reuses instances)", async () => {

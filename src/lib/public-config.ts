@@ -1,19 +1,20 @@
-// The public runtime config the auth screens need (oRPC `public.config`, also served at the legacy
-// GET /api/config). Its shape is in the contract (src/contract/public.ts).
+// The public runtime config the auth screens need (oRPC `public.config`). Its shape is in the contract (src/contract/public.ts).
 import type { ServedPublicConfig } from "../contract/public";
 import { readAppleSettings } from "./apple-protocol";
+import { EMAIL_OTP_CACHE_KEY, cachedSetting } from "./public-cache";
 import { isEmailOtpEnabled } from "./settings";
 import { readStringProp } from "./setup-spec";
 
 /**
  * Optional Turnstile site key, whether 6-digit email codes are on (an admin can turn them off:
- * setup.remove "email-otp"), and which social sign-ins are configured. Never a secret value.
+ * setup.remove "email-otp"; read through KV, src/lib/public-cache.ts), and which social sign-ins are
+ * configured. Never a secret value.
  */
 export async function readPublicConfig(env: unknown): Promise<ServedPublicConfig> {
   const siteKey = readStringProp(env, "TURNSTILE_SITE_KEY");
   return {
     turnstileSiteKey: siteKey || null,
-    emailOtpEnabled: await isEmailOtpEnabled(),
+    emailOtpEnabled: await cachedSetting(EMAIL_OTP_CACHE_KEY, isEmailOtpEnabled),
     googleEnabled: Boolean(
       readStringProp(env, "GOOGLE_CLIENT_ID") && readStringProp(env, "GOOGLE_CLIENT_SECRET"),
     ),

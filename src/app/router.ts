@@ -29,7 +29,7 @@ import { appsRouter } from "./routers/apps";
 import { publicRouter } from "./routers/public";
 import { setupRemove } from "./routers/setup-remove";
 import { setupRestore } from "./routers/setup-restore";
-import { assemble, os } from "./rpc";
+import { assemble, nameProcedures, os } from "./rpc";
 import { isEmailOtpEnabled } from "../lib/settings";
 import { MCP_TOOL_NAMES } from "../lib/mcp-tools";
 import { MCP_CLIENT_DETAIL, mcpClientState } from "../lib/setup-mcp";
@@ -190,116 +190,120 @@ async function appsSummary(env: unknown, requestUrl: string | undefined) {
   }
 }
 
-export const router = assemble({
-  ...adminRouter,
-  apps: appsRouter,
-  account: accountRouter,
-  public: publicRouter,
-  setup: {
-    status: os.setup.status.handler(async ({ context }) => {
-      const turnstileSiteKey = readEnvValue(context.env, "TURNSTILE_SITE_KEY");
-      const googleId = readEnvValue(context.env, "GOOGLE_CLIENT_ID");
-      const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");
-      const appleFacts = await appleSetupFacts(context.env, await registryAppleBundleIds());
-      // emailOtpEnabled: an admin can switch email codes off (setup.remove) and on (setup.restore).
-      // The full (staff) view: setup:read (staff sessions, the signed CLI, MCP tokens with it).
-      const staff = context.access.scopes.has("setup:read");
-      const [mcpClient, emailOtpEnabled] = await Promise.all([
-        mcpClientState(),
-        isEmailOtpEnabled(),
-      ]);
-      const turnstileEnabled = turnstileSiteKey.length > 0;
-      const adminEmail = staff ? credentialEmail(context.credential) : null;
-      // Same contact email the CLI wizard copies: the first ADMIN_EMAILS entry (staff only).
-      const firstAdmin = readEnvValue(context.env, "ADMIN_EMAILS").split(",")[0]?.trim();
-      const contactEmail = staff ? firstAdmin || adminEmail : null;
-      // Ask Google whether sign-in can actually work: client ID + redirect URI, and the client
-      // secret (staff only, so the public endpoint can't be used to make the Worker call Google).
-      // Shared with `bun run doctor` and the wizard.
-      const googleProbe =
-        staff && googleId && googleSecret
-          ? await probeGoogleSetup(googleId, googleSecret, providerRedirectUris("google")[0])
-          : null;
-      const google = buildGoogleProvider(
-        googleId,
-        googleSecret.length > 0,
-        contactEmail,
-        googleProbe,
-        staff ? googleId : null,
-      );
-      // Apple: Services ID + return URL (authorize page), a client secret minted from the key, and
-      // each app's bundle ID. Staff only, like Google's.
-      const appleHealth = await appleSetupHealth(appleFacts, {
-        redirectUri: providerRedirectUris("apple")[0],
-        probe: staff,
-      });
-      const apple = buildAppleProvider(
-        appleFacts,
-        appleHealth,
-        staff ? (appleFacts.settings?.servicesId ?? null) : null,
-      );
+export const router = nameProcedures(
+  assemble({
+    ...adminRouter,
+    apps: appsRouter,
+    account: accountRouter,
+    public: publicRouter,
+    setup: {
+      status: os.setup.status.handler(async ({ context }) => {
+        const turnstileSiteKey = readEnvValue(context.env, "TURNSTILE_SITE_KEY");
+        const googleId = readEnvValue(context.env, "GOOGLE_CLIENT_ID");
+        const googleSecret = readEnvValue(context.env, "GOOGLE_CLIENT_SECRET");
+        const appleFacts = await appleSetupFacts(context.env, await registryAppleBundleIds());
+        // emailOtpEnabled: an admin can switch email codes off (setup.remove) and on (setup.restore).
+        // The full (staff) view: setup:read (staff sessions, the signed CLI, MCP tokens with it).
+        const staff = context.access.scopes.has("setup:read");
+        const [mcpClient, emailOtpEnabled] = await Promise.all([
+          mcpClientState(),
+          isEmailOtpEnabled(),
+        ]);
+        const turnstileEnabled = turnstileSiteKey.length > 0;
+        const adminEmail = staff ? credentialEmail(context.credential) : null;
+        // Same contact email the CLI wizard copies: the first ADMIN_EMAILS entry (staff only).
+        const firstAdmin = readEnvValue(context.env, "ADMIN_EMAILS").split(",")[0]?.trim();
+        const contactEmail = staff ? firstAdmin || adminEmail : null;
+        // Ask Google whether sign-in can actually work: client ID + redirect URI, and the client
+        // secret (staff only, so the public endpoint can't be used to make the Worker call Google).
+        // Shared with `bun run doctor` and the wizard.
+        const googleProbe =
+          staff && googleId && googleSecret
+            ? await probeGoogleSetup(googleId, googleSecret, providerRedirectUris("google")[0])
+            : null;
+        const google = buildGoogleProvider(
+          googleId,
+          googleSecret.length > 0,
+          contactEmail,
+          googleProbe,
+          staff ? googleId : null,
+        );
+        // Apple: Services ID + return URL (authorize page), a client secret minted from the key, and
+        // each app's bundle ID. Staff only, like Google's.
+        const appleHealth = await appleSetupHealth(appleFacts, {
+          redirectUri: providerRedirectUris("apple")[0],
+          probe: staff,
+        });
+        const apple = buildAppleProvider(
+          appleFacts,
+          appleHealth,
+          staff ? (appleFacts.settings?.servicesId ?? null) : null,
+        );
 
-      const coreKeys = ["BETTER_AUTH_SECRET", "ADMIN_EMAILS"] as const;
-      const core = pairStatus(coreKeys, [
-        readEnvValue(context.env, coreKeys[0]).length > 0,
-        readEnvValue(context.env, coreKeys[1]).length > 0,
-      ]);
+        const coreKeys = ["BETTER_AUTH_SECRET", "ADMIN_EMAILS"] as const;
+        const core = pairStatus(coreKeys, [
+          readEnvValue(context.env, coreKeys[0]).length > 0,
+          readEnvValue(context.env, coreKeys[1]).length > 0,
+        ]);
 
-      // Same rows, order, labels and commands as `bun run doctor` (src/lib/setup-checklist.ts).
-      // The Worker cannot see NodeWarden, so drift between the two only shows in the CLI.
-      const readiness: Array<SetupCheck> = orderChecks([
-        setupCheck(
-          "email-otp",
-          emailOtpEnabled ? "ok" : "missing",
-          EMAIL_OTP_DETAIL[emailOtpEnabled ? "on" : "off"],
-        ),
-        setupCheck(
-          "core-secrets",
-          core.status,
-          core.status === "ok" ? "Set on Worker" : `Missing on Worker: ${core.missing.join(", ")}`,
-        ),
-        setupCheck(
-          "turnstile",
-          turnstileEnabled ? "ok" : "missing",
-          turnstileEnabled ? "Set on Worker · enabled on /sign-in" : "Not configured yet",
-        ),
-        providerCheck(google),
-        providerCheck(apple),
-        // The canonical MCP client (not just any staff-only client): open/disabled are warnings.
-        setupCheck(
-          "mcp",
-          mcpClient === "ok" ? "ok" : mcpClient === "missing" ? "missing" : "warn",
-          MCP_CLIENT_DETAIL[mcpClient],
-          mcpClient === "missing" ? undefined : "bun run admin clients list",
-        ),
-      ]);
+        // Same rows, order, labels and commands as `bun run doctor` (src/lib/setup-checklist.ts).
+        // The Worker cannot see NodeWarden, so drift between the two only shows in the CLI.
+        const readiness: Array<SetupCheck> = orderChecks([
+          setupCheck(
+            "email-otp",
+            emailOtpEnabled ? "ok" : "missing",
+            EMAIL_OTP_DETAIL[emailOtpEnabled ? "on" : "off"],
+          ),
+          setupCheck(
+            "core-secrets",
+            core.status,
+            core.status === "ok"
+              ? "Set on Worker"
+              : `Missing on Worker: ${core.missing.join(", ")}`,
+          ),
+          setupCheck(
+            "turnstile",
+            turnstileEnabled ? "ok" : "missing",
+            turnstileEnabled ? "Set on Worker · enabled on /sign-in" : "Not configured yet",
+          ),
+          providerCheck(google),
+          providerCheck(apple),
+          // The canonical MCP client (not just any staff-only client): open/disabled are warnings.
+          setupCheck(
+            "mcp",
+            mcpClient === "ok" ? "ok" : mcpClient === "missing" ? "missing" : "warn",
+            MCP_CLIENT_DETAIL[mcpClient],
+            mcpClient === "missing" ? undefined : "bun run admin clients list",
+          ),
+        ]);
 
-      return {
-        issuer: REMY_ID_ISSUER,
-        origins: ORIGINS,
-        vaultFolder: REMY_ID_VAULT_FOLDER,
-        emailOtpEnabled,
-        turnstileEnabled,
-        adminEmail,
-        readiness,
-        progress: setupProgress(readiness),
-        nextAction: pickNextAction(readiness),
-        mcp: {
-          url: REMY_ID_MCP_URL,
-          metadataUrl: REMY_ID_MCP_METADATA_URL,
-          authMode: "oauth2_admin",
-          tools: [...MCP_TOOL_NAMES],
-          clientRegistered: mcpClient !== "missing",
-          clientId: REMY_ID_MCP_CLIENT_ID,
-          clientState: mcpClient,
-          redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
-          claudeCodeCommand: REMY_ID_MCP_CLAUDE_CODE_COMMAND,
-        },
-        providers: [google, apple],
-        apps: staff ? await appsSummary(context.env, context.request?.url) : null,
-      };
-    }),
-    remove: setupRemove,
-    restore: setupRestore,
-  },
-});
+        return {
+          issuer: REMY_ID_ISSUER,
+          origins: ORIGINS,
+          vaultFolder: REMY_ID_VAULT_FOLDER,
+          emailOtpEnabled,
+          turnstileEnabled,
+          adminEmail,
+          readiness,
+          progress: setupProgress(readiness),
+          nextAction: pickNextAction(readiness),
+          mcp: {
+            url: REMY_ID_MCP_URL,
+            metadataUrl: REMY_ID_MCP_METADATA_URL,
+            authMode: "oauth2_admin",
+            tools: [...MCP_TOOL_NAMES],
+            clientRegistered: mcpClient !== "missing",
+            clientId: REMY_ID_MCP_CLIENT_ID,
+            clientState: mcpClient,
+            redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
+            claudeCodeCommand: REMY_ID_MCP_CLAUDE_CODE_COMMAND,
+          },
+          providers: [google, apple],
+          apps: staff ? await appsSummary(context.env, context.request?.url) : null,
+        };
+      }),
+      remove: setupRemove,
+      restore: setupRestore,
+    },
+  }),
+);

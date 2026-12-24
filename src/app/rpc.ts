@@ -10,17 +10,27 @@
 // site → FORBIDDEN "Invalid origin"; scope missing → UNAUTHORIZED (no caller, or a self scope
 // without a browser session) / FORBIDDEN (not staff, or the token lacks the scope); otherwise
 // continue with `admin` (admin scopes) or `self` (account scopes), read with adminOf / selfOf.
+//
+// Then the audit door (plans/void-follow-ups.md item 2, after Void's executeAuditedMutation): a
+// procedure whose scope is write or destructive writes a `pending` audit row (actor, procedure
+// path, its declared target, request meta) BEFORE its handler runs, and a failed insert stops the
+// change; then it closes the row `success`, or `failed` with the oRPC code. A refused caller writes
+// nothing (authorize runs first). Handlers hand `context.audit` to domain code (recordAudit), so
+// each call is one row with the exact event and its words.
 import { ORPCError, implement } from "@orpc/server";
 import { contract } from "../contract";
-import { getAccessRule } from "../contract/access";
-import type { AccessRule } from "../contract/access";
+import { getAccessRule, getAuditTarget } from "../contract/access";
+import type { AccessRule, AuditTarget } from "../contract/access";
 import { credentialEmail, effectiveScopes, isSameOrigin, tokenScopes } from "../lib/access";
 import type { Credential } from "../lib/access";
 import { ADMIN_MESSAGES, isAdminError } from "../lib/admin";
 import type { AdminErrorStatus } from "../lib/admin";
-import { extractRequestMeta } from "../lib/audit";
+import { auditNote, closeAudit, extractRequestMeta, openAudit } from "../lib/audit";
 import type { RequestMeta } from "../lib/audit";
 import { remyIdEnv } from "../lib/env";
+import { logEvent } from "../lib/log";
+import type { LogOutcome } from "../lib/log";
+import { recordMetric } from "../lib/metrics";
 import { SCOPES } from "../lib/scopes";
 import type { AuthWithContext } from "../lib/security-events";
 import type { Scope } from "../lib/scopes";
@@ -193,12 +203,177 @@ export const authorize = base.middleware(async ({ context, procedure, next }) =>
   return next({ context: { access } });
 });
 
-/** Build every procedure on this: `os.<area>.<name>.handler(...)`. */
-export const os = base.use(authorize);
+/** The id a procedure's audit target declaration names, read from that one input field only. */
+function fieldOf(value: unknown, field: string): string | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const found: unknown = Object.entries(value).find(([key]) => key === field)?.[1];
+  return typeof found === "string" && found.trim() ? found.trim() : null;
+}
+
+function intendedTarget(target: AuditTarget, input: unknown, access: Access): string | null {
+  if ("fixed" in target) {
+    return target.fixed;
+  }
+  if ("self" in target) {
+    return access.self?.caller.userId ?? null;
+  }
+  return fieldOf(input, target.input);
+}
+
+/** Who the row names as the actor, and the request's meta: whoever authorize let in. */
+function auditActor(access: Access): { email: string | null; meta: RequestMeta } {
+  if (access.admin) {
+    return access.admin;
+  }
+  if (access.self) {
+    return { email: access.self.caller.email, meta: access.self.meta };
+  }
+  return { email: null, meta: extractRequestMeta(null) };
+}
+
+/** Whether `procedure` changes something: its access rule is a write or destructive scope. */
+export function isAuditedRule(rule: AccessRule | undefined): boolean {
+  return rule?.kind === "scope" && SCOPES[rule.scope].kind !== "read";
+}
+
+/** What the caller was told: the ORPCError's code and words, or an internal error (no words). */
+function failureOf(error: unknown): { code: string; error: string | null } {
+  if (error instanceof ORPCError) {
+    const code: unknown = error.code;
+    return {
+      code: typeof code === "string" ? code : "INTERNAL_SERVER_ERROR",
+      error: error.message || null,
+    };
+  }
+  return { code: "INTERNAL_SERVER_ERROR", error: null };
+}
+
+/** A change's log outcome: an internal error is a bug or an outage, any other code the caller's. */
+function changeOutcome(status: "success" | "failed", code: string | null | undefined): LogOutcome {
+  if (status === "success") {
+    return "ok";
+  }
+  return code === "INTERNAL_SERVER_ERROR" ? "error" : "failed";
+}
+
+/** Each procedure's path in the root router ("clients.update"), recorded by nameProcedures. */
+const procedurePaths = new WeakMap<object, string>();
+
+/**
+ * Records every procedure's path for the audit door (router.ts wraps the root router in it):
+ * `call(procedure)` passes no path, the transports do; both name the row the same.
+ */
+export function nameProcedures<T extends object>(router: T): T {
+  const walk = (node: unknown, path: ReadonlyArray<string>): void => {
+    if (typeof node !== "object" || node === null) {
+      return;
+    }
+    if ("~orpc" in node) {
+      procedurePaths.set(node, path.join("."));
+      return;
+    }
+    for (const [key, child] of Object.entries(node)) {
+      walk(child, [...path, key]);
+    }
+  };
+  walk(router, []);
+  return router;
+}
+
+/** The audit door: runs after authorize, so its context has the caller's access. */
+export const auditDoor = implement(contract)
+  .$context<RpcContext & { access: Access }>()
+  .middleware(async ({ context, procedure, path, next }, input) => {
+    const audit = auditNote();
+    if (!isAuditedRule(getAccessRule(procedure))) {
+      return next({ context: { audit } });
+    }
+    const target = getAuditTarget(procedure);
+    if (!target) {
+      // Default deny, like a missing access rule: tests/audit-door.test.ts fails on it first.
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "This procedure has no audit target",
+      });
+    }
+    const name = procedurePaths.get(procedure) ?? path.join(".");
+    const actor = auditActor(context.access);
+    const intended = intendedTarget(target, input, context.access);
+    const started = Date.now();
+    let id: string;
+    try {
+      id = await openAudit({
+        procedure: name,
+        actorEmail: actor.email,
+        target: intended,
+        meta: actor.meta,
+      });
+    } catch (error) {
+      // Fail closed: a change the audit log can't record is not made.
+      logEvent("rpc.change", {
+        outcome: "error",
+        procedure: name,
+        code: "audit_open_failed",
+        error,
+      });
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "The audit log could not record this change, so it was not made.",
+        cause: error,
+      });
+    }
+    /** Closing never changes the call's outcome: a row left pending is the sign to look. */
+    const close = async (outcome: Omit<Parameters<typeof closeAudit>[1], "procedure" | "note">) => {
+      // Counted too (src/lib/metrics.ts): which staff changes, and how they ended. No actor.
+      recordMetric(
+        {
+          event: "admin_change",
+          kind: name,
+          outcome: outcome.status === "success" ? "success" : "failure",
+          reason: outcome.code ?? null,
+        },
+        context.request ?? null,
+      );
+      try {
+        await closeAudit(id, { procedure: name, note: audit, ...outcome });
+      } catch (error) {
+        // The row stays pending.
+        logEvent("rpc.change", {
+          outcome: "error",
+          procedure: name,
+          code: "audit_close_failed",
+          auditId: id,
+          error,
+        });
+      }
+      // And one log line per change (src/lib/log.ts): the procedure, how it ended, its time and
+      // row. No actor or target: the row has them, for staff.
+      logEvent("rpc.change", {
+        outcome: changeOutcome(outcome.status, outcome.code),
+        procedure: name,
+        code: outcome.code ?? null,
+        durationMs: Date.now() - started,
+        auditId: id,
+      });
+    };
+    try {
+      const result = await next({ context: { audit } });
+      const learnt =
+        intended === null && "input" in target ? fieldOf(result.output, target.input) : null;
+      await close({ status: "success", ...(learnt ? { target: learnt } : null) });
+      return result;
+    } catch (error) {
+      await close({ status: "failed", ...failureOf(error) });
+      throw error;
+    }
+  });
+
+/** Build every procedure on this: `os.<area>.<name>.handler(...)`. Runs authorize, then the audit door. */
+export const os = base.use(authorize).use(auditDoor);
 
 /**
  * Turns the routers into the root router (attaches the contract, adds no middleware). Never
- * `os.router()`: it would run authorize a second time on every procedure.
+ * `os.router()`: it would run authorize and the audit door a second time on every procedure.
  */
 export const assemble = base.router;
 

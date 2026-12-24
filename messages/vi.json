@@ -13,6 +13,8 @@
   "code_invalid": "Mã không hợp lệ hoặc đã hết hạn. Hãy xem email mới nhất rồi thử lại.",
   "code_resend_failed": "Không thể gửi lại mã.",
   "code_resent": "Đã gửi mã 6 chữ số mới.",
+  "code_send_bounced": "Không thể gửi email đến địa chỉ này. Hãy kiểm tra lại địa chỉ hoặc đăng nhập bằng cách khác.",
+  "code_send_delayed": "Việc gửi mã đang lâu hơn bình thường. Mã sẽ đến trong vài phút.",
   "code_send_failed": "Không thể gửi mã đăng nhập. Vui lòng thử lại.",
   "code_sent_to": "Đã gửi mã tới {email}. Mã hết hạn sau 10 phút.",
   "code_too_many_attempts": "Nhập sai mã này quá nhiều lần. Hãy gửi mã mới rồi thử lại.",

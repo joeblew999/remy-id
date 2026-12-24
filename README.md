@@ -13,6 +13,7 @@ Minimal shared **OpenID Connect / OAuth 2.1 identity provider** for Remy apps, b
 | OIDC Issuer  | `https://remy-id.ubuntusoftware.net/api/auth` |
 | MCP          | `https://remy-id.ubuntusoftware.net/api/mcp`  |
 | Email sender | `remy-id@ubuntusoftware.net`                  |
+| Staging      | `https://remy-id-staging.ubuntusoftware.net`  |
 
 ## One Architecture: the oRPC Contract
 
@@ -22,29 +23,38 @@ listed in `src/lib/admin-catalog.ts`. The Web pages (`/admin/*`, `/account`), th
 same procedure, so they can't drift; `tests/admin-alignment.test.ts` and `tests/unity.test.ts` fail if they do. Each
 procedure has one access rule, a scope from `src/lib/scopes.ts` or anyone: a browser session holds `account:*`, staff
 and the signed CLI hold the admin scopes, and an MCP token holds the scopes it was granted. Only protocol endpoints live
-outside it: OAuth/OIDC and sign-in under `/api/auth`, `/.well-known/*`, `/health`. Old REST paths (`/api/clients`,
-`/api/me`, …) still answer from the contract, marked `Deprecation: true`. See [`AGENTS.md`](AGENTS.md) (_Adding a
+outside it: OAuth/OIDC and sign-in under `/api/auth`, `/.well-known/*`, `/health`. One old REST path,
+`POST /api/clients` (other apps' setup scripts call it), still answers from the contract; the others are gone. See [`AGENTS.md`](AGENTS.md) (_Adding a
 procedure_).
 
 ## Commands
 
-| Command                            | What it does                                                                                                           |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `mise install && bun install`      | Install toolchain and dependencies (`void prepare`)                                                                    |
-| `bun run dev`                      | Local dev server (`fnox exec -- vp dev`); email codes in the Void inbox                                                |
-| `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after      |
-| `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                    |
-| `bun run deploy`                   | `check` → migrations → deploy to Cloudflare → `smoke`                                                                  |
-| `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down    |
-| `bun run doctor`                   | Setup checklist: NodeWarden vs Worker, live probes (Google, Turnstile, MCP), next action                               |
-| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `email-otp` (`-- --wizard`, `-- --sync`)            |
-| `bun run setup <item> -- --remove` | Remove that item completely (Worker, NodeWarden, provider side); `--keep-vault`, `--keep-provider`, `--yes`            |
-| `bun run setup:selftest`           | Remove and set up again every ready item, with a results table (`-- --production`, `--include-core-secrets`, `--json`) |
-| `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit`, `keys` (run through fnox to sign requests on production)     |
-| `bun run register:client`          | Register or re-sync an OAuth client for a downstream Remy app                                                          |
-| `bun run setup app <action>`       | A Remy app: `add`, `check`, `update`, `remove`, `list` (its clients, bundle ids, the token-exchange grant)             |
-| `bun run prove:exchange`           | Local proof of the token exchange (fake Apple via `bun run fake:providers`): sign-in, refusals, removal                |
-| `bun run email:status`             | Check Cloudflare Email Sending status                                                                                  |
+| Command                            | What it does                                                                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mise install && bun install`      | Install toolchain and dependencies (`void prepare`)                                                                                                                 |
+| `bun run dev`                      | Local dev server (`fnox exec -- vp dev`); email codes in the Void inbox                                                                                             |
+| `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after                                                   |
+| `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                 |
+| `bun run deploy`                   | `check` → migrations → deploy to Cloudflare → `smoke`                                                                                                               |
+| `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                 |
+| `bun run deploy:staging`           | `check` → deploy to the staging Remy ID → `smoke:staging`; prove a change here before `bun run deploy`                                                              |
+| `bun run smoke:staging`            | `smoke` against staging (`https://remy-id-staging.ubuntusoftware.net`)                                                                                              |
+| `bun run staging <void args>`      | Any `void` command on staging, with staging's secrets: `secret list`, `project logs`, `db execute --remote …`                                                       |
+| `bun run staging:secrets`          | Staging's `BETTER_AUTH_SECRET`, `ADMIN_EMAILS` and `TEST_SIGN_IN` onto its Worker (`-- --remove` takes them off)                                                    |
+| `bun run doctor`                   | Setup checklist: NodeWarden vs Worker, live probes (Google, Turnstile, MCP), next action                                                                            |
+| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `email-otp` (`-- --wizard`, `-- --sync`)                                                         |
+| `bun run setup <item> -- --remove` | Remove that item completely (Worker, NodeWarden, provider side); `--keep-vault`, `--keep-provider`, `--yes`                                                         |
+| `bun run setup:selftest`           | Remove and set up again every ready item, with a results table (`-- --production`, `--include-core-secrets`, `--json`)                                              |
+| `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit` (incl. `audit health`), `keys` (incl. `keys revoke <id> --yes`); lists take `--limit`, `--cursor`, `--all` |
+| `bun run register:client`          | Register or re-sync an OAuth client for a downstream Remy app                                                                                                       |
+| `bun run setup app <action>`       | A Remy app: `add`, `check`, `update`, `remove`, `list` (its clients, bundle ids, the token-exchange grant)                                                          |
+| `bun run prove:exchange`           | Local proof of the token exchange (fake Apple via `bun run fake:providers`): sign-in, refusals, removal                                                             |
+| `bun run email:status`             | Check Cloudflare Email Sending status                                                                                                                               |
+| `bun run email:setup`              | Onboard the sender's domain for Cloudflare Email Sending (shows the DNS changes and asks first)                                                                     |
+| `bun run logs`                     | Remy ID's own log lines from Cloudflare (`--since 6h`, `--event 'auth.*'`, `--outcome`, `--worker remy-id-staging`)                                                 |
+| `bun run logs:tail`                | Live tail of the production Worker (`void project logs`)                                                                                                            |
+| `bun run client:check`             | The shared app-side client (`clients/`): Rust fmt, clippy, tests, and the TypeScript tests                                                                          |
+| `bun run scale:seed` / `measure`   | Fill a local D1 with 1M users and time the hot queries (`scale:indexes`, `scale:clean` removes it)                                                                  |
 
 ## Setup
 
@@ -63,6 +73,59 @@ The connector sees only the tools its token's scopes unlock. Its redirect URIs i
 **Google:** `bun run setup google -- --wizard` guides the Google Cloud console (dedicated `remy-id` project, Web
 application client, origins and redirect URIs for both addresses above), imports the downloaded client JSON (then moves
 it to the Trash), and checks with Google that the redirect URI and the client secret are accepted.
+
+## Staging
+
+A second Remy ID to prove changes on before production: Worker `remy-id-staging`, its own D1, KV, rate-limit
+namespaces, Analytics Engine dataset, sending subdomain and secrets (NodeWarden `Projects/remy-id-staging`), test
+sign-in on. `fnox -P staging` picks it (AGENTS.md, _Staging: deploy there first_). One-time setup, in order:
+
+```sh
+# 1. Its secrets in NodeWarden (vault:set makes the folder; nothing is printed).
+VAULT_VALUE="$(openssl rand -base64 32)" mise run vault:set BETTER_AUTH_SECRET --folder Projects/remy-id-staging
+mise run vault:set ADMIN_EMAILS --folder Projects/remy-id-staging   # asks: staff emails, comma-separated
+# 2. Its sending subdomain, remy-id-staging.ubuntusoftware.net (asks before changing DNS).
+bun run staging email setup --platform cloudflare
+bun run staging email status --platform cloudflare                   # again until sending is ready
+# 3. First deploy: creates the Worker, D1 remy-id-staging-db (all migrations), KV remy-id-staging-kv, the domain.
+bun run staging deploy --platform cloudflare --require-email
+# 4. Before anyone signs in: NodeWarden's BETTER_AUTH_SECRET replaces the one the first deploy made.
+bun run staging:secrets
+# 5. From now on, every change:
+bun run deploy:staging
+```
+
+Then sign in at `https://remy-id-staging.ubuntusoftware.net/sign-in` with an `ADMIN_EMAILS` address. Google, Apple,
+Turnstile and MCP stay off there until their values are in `Projects/remy-id-staging` and on its Worker. To take it
+down: `bun run staging:secrets -- --remove`, delete the Worker `remy-id-staging`, D1 `remy-id-staging-db` and KV
+`remy-id-staging-kv` in the Cloudflare dashboard, and `mise run vault:remove <NAME> --folder Projects/remy-id-staging`
+for each item.
+
+## For Remy Apps
+
+What other apps use, and where its code is, is in [`AGENTS.md`](AGENTS.md) (_What other apps use_): sign-in (OpenID
+Connect), app registration (`POST /api/clients`, `bun run setup app`), token checking and notices to apps. Apps sign in
+through the shared client in [`clients/`](clients/README.md). An app's API checks access tokens itself: a client that
+asks for `resource=api://<app id>` gets a 15-minute JWT access token (`typ: at+jwt`, EdDSA, keys at `/api/auth/jwks`),
+which `AccessTokenVerifier` (Rust) or `createAccessTokenVerifier` (`tauri-plugin-remy-id-api/verify`) checks without
+calling Remy ID. Without `resource` the access token stays opaque. Refresh tokens stay opaque and revocable.
+
+## Built for a Million Users
+
+- **Database:** D1 with read replicas; pages and security reads (disabled users, staff, grants, revocations) read the
+  primary, `/api/rpc` carries the D1 bookmark. Every hot query uses an index; tables change only by expand/contract
+  (`tests/migrations.test.ts`). Lists page by key (`cursor`, up to 200 a page) on the Web, the CLI and MCP alike.
+- **Rate limits:** Cloudflare rate-limit bindings per IP, per email address and per OAuth client
+  (`src/lib/auth-rate-limits.ts`); each sign-in code also allows only 3 tries.
+- **Queues:** sign-in code retries (`sign-in-codes`), notices to apps (`notices`), Apple revokes
+  (`provider-revocations`), each retried on its own (`src/queues/`).
+- **Jobs** (`src/crons/`): `cleanup` (03:17 UTC: expired sessions, tokens and codes; audit rows after 30 days),
+  `security-events` (every 5 min: re-sends lost notices), `health` (every 5 min: emails staff when sign-ins, code
+  emails or notices go wrong, at most once an hour per check; `bun run admin audit health`), `signing-keys` (hourly:
+  rotates the signing key every 90 days, publishing the next one 48 hours ahead).
+- **Watching it:** counts go to Analytics Engine (`remy_id_auth`), one log line per change or sign-in event with no
+  email, name, IP or token in it (`bun run logs`); Cloudflare's per-request logs are off. See
+  [`plans/metrics-and-keys.md`](plans/metrics-and-keys.md) and [`plans/observability.md`](plans/observability.md).
 
 ## Upgrading Void and Vite+
 
@@ -86,5 +149,6 @@ instance once per origin, so `src/auth.ts` may not read the request). Upgrade on
 - [`plans/`](plans/README.md) — Plans, each with its state (active and done), indexed in `plans/README.md`.
 - `src/contract/` — The oRPC contract; `src/app/` — its implementation; `src/lib/` — shared domain logic.
 - `src/auth.ts` — Better Auth server config (`emailOTP`, `jwt`, `oauthProvider`, social providers, hooks).
-- `cli/` — The CLI (`bun run setup`, `admin`, `doctor`, `smoke`).
+- `cli/` — The CLI (`bun run setup`, `admin`, `doctor`, `smoke`, `logs`).
+- `src/crons/`, `src/queues/` — Background jobs and queue consumers; `src/db/schema/`, `src/db/migrations/` — Remy ID's tables.
 - [`clients/`](clients/README.md) — The shared app-side client every Remy app imports (Rust core, Tauri plugin, TypeScript bindings, example app); `bun run client:check`.

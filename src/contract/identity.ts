@@ -6,6 +6,7 @@ import { providerRevocation, securityEventDelivery } from "@schema";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
 import { DELIVERY_STATUSES, SECURITY_EVENT_TYPES } from "../lib/security-event-types";
+import { CappedCountSchema, PageInputSchema, pageOf } from "./paging";
 
 const AppRefSchema = z.object({ clientId: z.string(), name: z.string() });
 
@@ -93,9 +94,9 @@ export const AccountDeleteInputSchema = z.object({
 export const DeliveryStatusSchema = z.enum(DELIVERY_STATUSES);
 export const SecurityEventTypeSchema = z.enum(SECURITY_EVENT_TYPES);
 
-export const NoticeListInputSchema = z.object({
+/** `audit.notices` input: a page of notices (src/contract/paging.ts), of one status or all. */
+export const NoticeListInputSchema = PageInputSchema.extend({
   status: DeliveryStatusSchema.optional(),
-  limit: z.number().int().min(1).max(250).optional(),
 });
 
 /**
@@ -142,16 +143,20 @@ export const ProviderRevocationSchema = createSelectSchema(providerRevocation)
   })
   .extend({ providerLabel: z.string() });
 
-export const NoticeListSchema = z.object({
-  deliveries: z.array(NoticeSchema),
-  /** Provider revokes still being retried after a deletion (empty almost always). */
+/** A page of notices, newest first, plus counts by status (capped, COUNT_CAP). */
+export const NoticeListSchema = pageOf(NoticeSchema).extend({
+  /**
+   * The oldest provider revokes still being retried after a deletion (at most 50; empty almost
+   * always): not paged, they are gone within the 24-hour retry window.
+   */
   revocations: z.array(ProviderRevocationSchema).default([]),
-  matched: z.number(),
+  /** Notices matching the status filter (all notices without one). */
+  matched: CappedCountSchema,
   summary: z.object({
-    pending: z.number(),
-    delivered: z.number(),
-    failed: z.number(),
-    superseded: z.number(),
+    pending: CappedCountSchema,
+    delivered: CappedCountSchema,
+    failed: CappedCountSchema,
+    superseded: CappedCountSchema,
   }),
 });
 

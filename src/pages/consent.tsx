@@ -1,10 +1,10 @@
 import { Check } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "../components/ui/button";
 import { authClient } from "../lib/auth-client";
 import { consentText } from "../lib/consent-text";
 import { around, m, serverOr } from "../lib/i18n";
-import { loadViewer } from "../lib/viewer";
+import type { Props } from "./consent.server";
 
 const KNOWN_APPS: Record<string, string> = {
   "remy-workforce": "Remy Workforce",
@@ -14,41 +14,6 @@ const KNOWN_APPS: Record<string, string> = {
 };
 
 const DEFAULT_SCOPES = ["openid", "profile", "email"];
-
-/** Public, non-secret client fields from Better Auth's GET /oauth2/public-client. */
-interface PublicClient {
-  client_name?: string;
-  client_uri?: string;
-  tos_uri?: string;
-  policy_uri?: string;
-}
-
-const noopSubscribe = () => () => {};
-
-function useQueryParam(name: string): string | null {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => new URLSearchParams(window.location.search).get(name)?.trim() || null,
-    () => null,
-  );
-}
-
-async function loadPublicClient(clientId: string): Promise<PublicClient | null> {
-  const res = await fetch(
-    `/api/auth/oauth2/public-client?client_id=${encodeURIComponent(clientId)}`,
-    { headers: { accept: "application/json" } },
-  );
-  if (!res.ok) {
-    return null;
-  }
-  const client: PublicClient = await res.json();
-  return client;
-}
-
-async function loadSignedInEmail(): Promise<string | null> {
-  const me = await loadViewer();
-  return me.user?.email ?? null;
-}
 
 /** Only http(s) URLs from client metadata are shown; anything else is dropped. */
 function safeUrl(uri: string | undefined): URL | null {
@@ -63,48 +28,17 @@ function safeUrl(uri: string | undefined): URL | null {
   }
 }
 
-export default function ConsentPage() {
+export default function ConsentPage({ clientId, scope: rawScope, client, accountEmail }: Props) {
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [client, setClient] = useState<PublicClient | null>(null);
-  const [accountEmail, setAccountEmail] = useState<string | null>(null);
-  const clientId = useQueryParam("client_id");
-  const rawScope = useQueryParam("scope");
 
   const scopes = useMemo(() => {
-    const parsed = (rawScope ?? "")
+    const parsed = rawScope
       .split(/\s+/)
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
     return parsed.length > 0 ? parsed : DEFAULT_SCOPES;
   }, [rawScope]);
-
-  useEffect(() => {
-    let active = true;
-    if (clientId) {
-      void loadPublicClient(clientId)
-        .then((found) => {
-          if (active) {
-            setClient(found);
-          }
-        })
-        .catch(() => {
-          // Fall back to the client_id below.
-        });
-    }
-    void loadSignedInEmail()
-      .then((email) => {
-        if (active) {
-          setAccountEmail(email);
-        }
-      })
-      .catch(() => {
-        // The account line is informational only.
-      });
-    return () => {
-      active = false;
-    };
-  }, [clientId]);
 
   const appName =
     client?.client_name?.trim() || (clientId ? (KNOWN_APPS[clientId] ?? clientId) : null);

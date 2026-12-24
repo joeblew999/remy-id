@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { D1Row } from "../cli/d1";
 import { resetAppleCachesForTests } from "../src/lib/apple";
 import { addApp, removeApp } from "../src/lib/app-registry";
+import { appResource } from "../src/lib/app-resource";
 import { registerClient, updateClient } from "../src/lib/clients";
 import { deleteUserByAdmin, disableUser } from "../src/lib/identity-lifecycle";
 import { listProviderRevocations, retryProviderRevocations } from "../src/lib/provider-revocations";
@@ -240,15 +241,17 @@ const appleRefreshTokens = (t: World) =>
   [...t.apple.tokens.entries()].filter(([, token]) => token.kind === "refresh_token");
 
 describe("token exchange: Sign in with Apple in the app", () => {
-  it("is advertised in discovery (the shared client checks before using the native sheet)", async () => {
+  it("is advertised in discovery; trades the code for Remy ID tokens, keeps Apple's refresh token, refreshes and signs out", async () => {
     const t = await world();
-    const res = await t.w.handle(new Request(`${BASE}/api/auth/.well-known/openid-configuration`));
-    const meta = z.object({ grant_types_supported: z.array(z.string()) }).parse(await res.json());
+    // The shared client checks discovery before using the native sheet.
+    const discovery = await t.w.handle(
+      new Request(`${BASE}/api/auth/.well-known/openid-configuration`),
+    );
+    const meta = z
+      .object({ grant_types_supported: z.array(z.string()) })
+      .parse(await discovery.json());
     expect(meta.grant_types_supported).toContain(TOKEN_EXCHANGE_GRANT);
-  });
 
-  it("trades the code for Remy ID tokens, keeps Apple's refresh token, refreshes and signs out", async () => {
-    const t = await world();
     const res = await appleExchange(t, { name: "Somchai" });
     expect(res.status).toBe(200);
     const tokens = TokensSchema.parse(await res.json());
@@ -415,11 +418,42 @@ describe("token exchange: Sign in with Apple in the app", () => {
     expect(await refusal(asIdToken)).toMatchObject({ error: "invalid_request" });
   });
 
-  it("refuses audience, resource, actor_token and other requested token types", async () => {
+  it("with the app's own resource, gives a JWT access token for it, and refreshes keep it", async () => {
     const t = await world();
+    const nonce = rawNonce();
+    const res = await exchange(t, {
+      subject_token: appleCode(t, nonce),
+      subject_token_type: APPLE_CODE_TOKEN_TYPE,
+      nonce,
+      resource: appResource(APP_ID),
+    });
+    expect(res.status).toBe(200);
+    const tokens = TokensSchema.parse(await res.json());
+    expect(claimsOf(tokens.access_token)).toMatchObject({
+      aud: [appResource(APP_ID), `${BASE}/api/auth/oauth2/userinfo`],
+      client_id: CLIENT_ID,
+      scope: SCOPE,
+    });
+    const refreshed = await post(t, "/oauth2/token", {
+      grant_type: "refresh_token",
+      client_id: CLIENT_ID,
+      refresh_token: tokens.refresh_token,
+    });
+    const next = TokensSchema.parse(await refreshed.json());
+    expect(claimsOf(next.access_token).aud).toContain(appResource(APP_ID));
+    expect(await rows(t, "SELECT id FROM oauthAccessToken")).toEqual([]);
+  });
+
+  it("refuses audience, another resource, actor_token and other requested token types", async () => {
+    const t = await world();
+    await addApp(
+      { env: t.w.env, actorEmail: ADMIN, meta: META, origin: BASE, redirects: { local: true } },
+      { id: "second", name: "Second", native: { desktop: { loopback: true } } },
+    );
     for (const [extra, error] of [
       [{ audience: "https://other.example" }, "invalid_target"],
       [{ resource: "https://other.example" }, "invalid_target"],
+      [{ resource: appResource("second") }, "invalid_target"],
       [{ actor_token: "x", actor_token_type: ID_TOKEN_TOKEN_TYPE }, "invalid_request"],
       [{ requested_token_type: ID_TOKEN_TOKEN_TYPE }, "invalid_request"],
       [{ subject_token_type: "urn:example:unknown" }, "invalid_request"],

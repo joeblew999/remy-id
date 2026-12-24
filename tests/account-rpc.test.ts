@@ -1,17 +1,13 @@
 // Self-service `account.*` procedures (src/contract/account.ts) behind /account: each answers for
-// the caller's own session only, refuses a caller without one, checks the Origin of writes like
-// every other router, and is never an MCP tool. Sessions are read and revoked over remy-id's
-// production D1 schema on Void's local D1, so "own sessions only" is checked against real rows.
+// the caller's own session only. Sessions are read and revoked over remy-id's production D1 schema
+// on Void's local D1, so "own sessions only" is checked against real rows. Who may call them, the
+// Origin check and MCP exposure are tests/access.test.ts and tests/unity.test.ts.
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
 import type { AccountCaller } from "../src/app/rpc";
-import { ACCOUNT_CONTRACT_KEY } from "../src/contract/account";
-import { contractProcedures, isExposedMcpTool } from "../src/lib/mcp-tools";
 import { asAnonymous, asCaller, asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
-
-const ORIGIN = "http://localhost";
 
 type CallableProcedure = Parameters<typeof call>[0];
 
@@ -43,39 +39,6 @@ function procedure(path: string): CallableProcedure {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- walked from the typed router
   return found as CallableProcedure;
 }
-
-const ACCOUNT_PATHS = contractProcedures()
-  .filter((p) => p.path.split(".")[0] === ACCOUNT_CONTRACT_KEY)
-  .map((p) => p.path);
-
-/** Valid input per account procedure, so the guard (not validation) is what gets exercised. */
-const SAMPLE_INPUT: Record<string, Record<string, string>> = {
-  "account.me": {},
-  "account.profile.update": { name: "Somchai" },
-  "account.setLocale": { locale: "th" },
-  "account.apps": {},
-  "account.grants.list": {},
-  "account.grants.revoke": { clientId: "x" },
-  "account.sessions.list": {},
-  "account.sessions.revoke": { sessionId: "s" },
-  "account.sessions.revokeOthers": {},
-  "account.delete": { confirm: "me@remy-id.test" },
-  "account.methods.list": {},
-  "account.methods.connect": { provider: "google" },
-  "account.methods.disconnect": { methodId: "m" },
-  "account.email.use": { methodId: "m" },
-};
-const WRITES = new Set([
-  "account.profile.update",
-  "account.setLocale",
-  "account.grants.revoke",
-  "account.sessions.revoke",
-  "account.sessions.revokeOthers",
-  "account.delete",
-  "account.methods.connect",
-  "account.methods.disconnect",
-  "account.email.use",
-]);
 
 const ME: AccountCaller = {
   userId: "u-me",
@@ -196,56 +159,6 @@ async function world() {
     );
   return { context, ids, names, savedLocales };
 }
-
-describe("account procedures are self-service", () => {
-  it("has a sample input for every account procedure", () => {
-    expect(Object.keys(SAMPLE_INPUT).sort()).toEqual([...ACCOUNT_PATHS].sort());
-  });
-
-  it("are never MCP tools", () => {
-    for (const p of contractProcedures().filter((c) => ACCOUNT_PATHS.includes(c.path))) {
-      expect(isExposedMcpTool(p.procedure), p.path).toBe(false);
-    }
-  });
-
-  it("refuse a caller with no session (UNAUTHORIZED) before touching the database", async () => {
-    // account.me answers anyone (who are you?); every other procedure needs a session.
-    for (const path of ACCOUNT_PATHS.filter((p) => p !== "account.me")) {
-      await expect(
-        call(procedure(path), SAMPLE_INPUT[path], {
-          context: asAnonymous(),
-        }),
-        path,
-      ).rejects.toMatchObject({ code: "UNAUTHORIZED", message: "Sign in required" });
-      // The admin CLI's signed requests act as an admin but have no session: still refused.
-      await expect(
-        call(procedure(path), SAMPLE_INPUT[path], {
-          context: asSignedCli({ ADMIN_EMAILS: "admin@remy-id.test" }),
-        }),
-        path,
-      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    }
-  });
-
-  it("refuse writes from a foreign Origin", async () => {
-    const { context } = await world();
-    for (const path of ACCOUNT_PATHS) {
-      const request = new Request(`${ORIGIN}/api/rpc/${path.replaceAll(".", "/")}`, {
-        method: "POST",
-        headers: { origin: "https://evil.example" },
-      });
-      const result = call(procedure(path), SAMPLE_INPUT[path], { context: context(ME, request) });
-      if (WRITES.has(path)) {
-        await expect(result, path).rejects.toMatchObject({
-          code: "FORBIDDEN",
-          message: "Invalid origin",
-        });
-      } else {
-        await expect(result, path).resolves.toBeDefined();
-      }
-    }
-  });
-});
 
 describe("account.profile.update changes the caller's own name only", () => {
   it("saves the trimmed name on my row, never anyone else's", async () => {

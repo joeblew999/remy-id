@@ -307,7 +307,7 @@ with no dual run, unless E6 restores the old real people.
 
 ## Order
 
-1. Finish scopes on the contract. ← done: steps 0–11 deployed 2026-12-23; step 12 (legacy REST cleanup) waits until 2027-01-06
+1. Finish scopes on the contract. ← done: steps 0–11 deployed 2026-12-23; step 12 (legacy REST cleanup) done 2026-12-24
 2. Gaps 1–6 in Remy ID. ← agreed. N1–N3 ← proposed by the readiness audit; built 2026-12-23
 3. Remy Sport signs in through Remy ID ("Cut-over and rollback": dev → staging → production, old path kept as
    fallback), existing users linked by Remy ID user id (`sub` in Remy Sport's `account`; the first link from the

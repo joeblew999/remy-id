@@ -29,6 +29,10 @@ export default defineConfig({
   routing: {
     typedRoutes: true,
     alwaysUseHttps: true,
+    // No ISR: every page carries the CSP nonce, so Void renders each one per request anyway (it says
+    // so at deploy for the /docs pages), and an ISR cache would be one more KV namespace per target
+    // that nothing reads and the Setup CLI would have to make and remove.
+    isr: false,
     // Sign-in and consent pages carry codes, client ids and states in their URLs: never send them to
     // another site, never sniff, always HTTPS.
   },

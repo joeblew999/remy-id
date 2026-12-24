@@ -121,6 +121,15 @@ export function findKvNamespaces(api: CfApi, target: DeployTarget) {
   );
 }
 
+/** Void's ISR cache namespace for the target, left by a deploy with ISR on (it is off now). */
+export function findIsrCaches(api: CfApi, target: DeployTarget) {
+  return findNamed(api, accountPath(api, "/storage/kv/namespaces"), {}, (ns) =>
+    str(ns, "title") === target.isrCacheTitle
+      ? { id: str(ns, "id"), name: target.isrCacheTitle }
+      : null,
+  );
+}
+
 /** The target's queues (exact names), with the Workers that consume each. */
 export function findQueues(api: CfApi, target: DeployTarget) {
   return findNamed(api, accountPath(api, "/queues"), {}, (queue) => {
@@ -551,6 +560,13 @@ export async function removeDeployment(
   ) {
     delete ids.kv;
   }
+  await removeStore(
+    "KV namespace",
+    target.isrCacheTitle,
+    undefined,
+    await findIsrCaches(api, target),
+    (id) => `/storage/kv/namespaces/${encodeURIComponent(id)}`,
+  );
   if (options.keepData) {
     report({
       what: `D1 database ${target.database.name}`,
@@ -669,6 +685,7 @@ export async function cloudflareLeftovers(
   const listed = [
     ["domain", await findDomains(api, target)],
     ["KV namespace", await findKvNamespaces(api, target)],
+    ["KV namespace", await findIsrCaches(api, target)],
     ["queue", await findQueues(api, target)],
     ["Turnstile widget", await findWidgets(api, target)],
     ...(options.keepData ? [] : [["D1 database", await findDatabases(api, target)] as const]),

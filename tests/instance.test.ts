@@ -68,6 +68,7 @@ describe("our instance: every derived name is the live one (a fork puts its own 
       workersDev: "remy-id.gedw99.workers.dev",
       database: { name: "remy-id-db" },
       kvTitle: "remy-id-kv",
+      isrCacheTitle: "remy-id-isr-cache",
       queues: ["remy-id-notices", "remy-id-provider-revocations", "remy-id-sign-in-codes"],
       rateLimitNamespaceOffset: 0,
       dataset: "remy_id_auth",
@@ -89,6 +90,7 @@ describe("our instance: every derived name is the live one (a fork puts its own 
       workersDev: "remy-id-staging.gedw99.workers.dev",
       database: { name: "remy-id-staging-db" },
       kvTitle: "remy-id-staging-kv",
+      isrCacheTitle: "remy-id-staging-isr-cache",
       queues: [
         "remy-id-staging-notices",
         "remy-id-staging-provider-revocations",
@@ -155,6 +157,7 @@ describe("another instance derives every name from its own settings", () => {
       workersDev: "acme-id.acme.workers.dev",
       database: { name: "acme-id-db" },
       kvTitle: "acme-id-kv",
+      isrCacheTitle: "acme-id-isr-cache",
       queues: ["acme-id-notices", "acme-id-provider-revocations", "acme-id-sign-in-codes"],
       rateLimitNamespaceOffset: 0,
       dataset: "acme_id_auth",

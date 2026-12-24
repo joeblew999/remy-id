@@ -74,6 +74,9 @@ function stagingWorld(): World {
     kv: [
       { id: "prod-kv", title: PRODUCTION.kvTitle },
       { id: "stg-kv", title: STAGING.kvTitle },
+      // Void's ISR cache, left by deploys before ISR was turned off.
+      { id: "prod-isr", title: PRODUCTION.isrCacheTitle },
+      { id: "stg-isr", title: STAGING.isrCacheTitle },
     ],
     queues: [...PRODUCTION.queues, ...STAGING.queues].map((name, i) => ({
       id: `q${i}`,
@@ -408,7 +411,7 @@ describe("the first deploy's remove (removeDeployment)", () => {
     expect([...world.workers.keys()]).toEqual([PRODUCTION.worker]);
     expect(world.domains.map((d) => d.hostname)).toEqual([PRODUCTION.host]);
     expect(world.d1.map((db) => db.name)).toEqual([PRODUCTION.database.name]);
-    expect(world.kv.map((ns) => ns.title)).toEqual([PRODUCTION.kvTitle]);
+    expect(world.kv.map((ns) => ns.title)).toEqual([PRODUCTION.kvTitle, PRODUCTION.isrCacheTitle]);
     expect(world.queues.map((q) => q.name)).toEqual([...PRODUCTION.queues]);
     expect(world.secrets.get(PRODUCTION.worker)?.size).toBe(1);
   });

@@ -87,6 +87,11 @@ export interface DeployTarget {
   readonly database: { readonly name: string };
   /** Its KV namespace's title (Void's `<worker>-kv`). */
   readonly kvTitle: string;
+  /**
+   * Void's ISR cache namespace (`<worker>-isr-cache`), made only when ISR is on. It is off
+   * (`routing.isr` in void.config.ts), but remove-all deletes one left by an earlier deploy.
+   */
+  readonly isrCacheTitle: string;
   /** Its queues' names on Cloudflare (Void's `<worker>-<queue>`). */
   readonly queues: ReadonlyArray<string>;
   /**
@@ -137,6 +142,7 @@ export function deriveTarget(name: DeployTargetName, instance: Instance = INSTAN
       : null,
     database: { name: `${worker}-db` },
     kvTitle: `${worker}-kv`,
+    isrCacheTitle: `${worker}-isr-cache`,
     queues: REMY_ID_QUEUES.map((queue) => `${worker}-${queue}`),
     rateLimitNamespaceOffset: position * RATE_LIMIT_NAMESPACE_STEP,
     dataset: `${instance.service.replaceAll("-", "_")}_auth${isDefault ? "" : `_${name.replaceAll("-", "_")}`}`,

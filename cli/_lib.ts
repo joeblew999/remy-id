@@ -34,12 +34,15 @@ import { envStore, fnoxStore, sigilloStore } from "./secret-store";
 import type { RemoveResult, SecretStore } from "./secret-store";
 import { sigilloClient, sigilloToken, tokenHint } from "./sigillo";
 import type { SigilloClient } from "./sigillo";
+import { deleteWorkerSecret, putWorkerSecret } from "./cloudflare-deploy";
 import {
+  BUNDLE_ENV,
   checkoutProblem,
   checkoutRoot,
   cliCommand,
   interactive,
   unattendedProblem,
+  viaCloudflareApi,
 } from "./runtime";
 import {
   PromptCancelledError,
@@ -143,7 +146,9 @@ export function targetCmd(command: string): string {
  * target, cli/setup.ts): `bun run setup -- --target <name>`.
  */
 export function walkCmd(): string {
-  return cliCommand(`bun run setup -- --target ${cliTarget().name}`);
+  // Under `remy-id self-host` (its bundle chosen) the walk is self-host's.
+  const walk = process.env[BUNDLE_ENV]?.trim() ? "self-host" : "setup";
+  return cliCommand(`bun run ${walk} -- --target ${cliTarget().name}`);
 }
 
 /**
@@ -188,10 +193,11 @@ export function targetLabel(): string {
 
 /**
  * The target Worker's secret names, or why they can't be read (no Worker yet). From a checkout,
- * `void secret list`; outside one (the remy-id binary), Cloudflare's API with the target's token.
+ * `void secret list`; outside one (the remy-id binary) or under `remy-id self-host`, Cloudflare's
+ * API with the target's token.
  */
 export async function tryWorkerSecretNames(): Promise<{ names: string } | { error: string }> {
-  if (!checkoutRoot()) {
+  if (viaCloudflareApi()) {
     const api = cloudflareApi();
     if (!api) {
       return {
@@ -459,8 +465,33 @@ export function handOverAuthSecret(secret: string, show: boolean) {
   process.stdout.write(`     BETTER_AUTH_SECRET=${secret}\n`);
 }
 
-/** Deletes one Worker secret; false when it wasn't set. */
-export function deleteSecret(name: string): boolean {
+/** The Cloudflare API for a Worker step outside a checkout, or a stop naming what is missing. */
+function workerApi(what: string) {
+  const api = cloudflareApi();
+  if (!api) {
+    stop(`${what} needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (from the secrets store).`);
+  }
+  return api;
+}
+
+/**
+ * Deletes one Worker secret; false when it wasn't set. `void secret delete` from a checkout,
+ * Cloudflare's API outside one (cli/cloudflare-deploy.ts).
+ */
+export async function deleteSecret(name: string): Promise<boolean> {
+  if (viaCloudflareApi()) {
+    const gone = await deleteWorkerSecret(
+      workerApi(`Deleting ${name}`),
+      cliTarget().worker,
+      name,
+    ).catch((error: unknown) =>
+      stop(
+        `Deleting ${name} from the Worker failed: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
+    say(gone ? `ok   ${name} deleted from the Worker` : `--   ${name} was not on the Worker`);
+    return gone;
+  }
   const done = voidRun(["secret", "delete", name]);
   if (done.ok) {
     say(`ok   ${name} deleted from the Worker`);
@@ -522,7 +553,21 @@ export function adminRpc(origin = remyIdOrigin()) {
   return createRpcClient(origin, { signWith: secret, headers: accessHeaders(origin) });
 }
 
-export function putSecret(name: string, value: string) {
+/**
+ * Puts one secret on the target's Worker (never printed): `void secret put` from a checkout,
+ * Cloudflare's API outside one (cli/cloudflare-deploy.ts).
+ */
+export async function putSecret(name: string, value: string): Promise<void> {
+  if (viaCloudflareApi()) {
+    await putWorkerSecret(workerApi(`Putting ${name}`), cliTarget().worker, name, value).catch(
+      (error: unknown) =>
+        stop(
+          `Putting ${name} on the Worker failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    );
+    say(`ok   ${name} synced to the Worker`);
+    return;
+  }
   const put = voidRun(["secret", "put", name], { input: value });
   if (!put.ok) {
     stop(`void secret put ${name} failed:\n${put.err.trim()}${put.out.trim()}`);

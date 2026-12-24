@@ -11,7 +11,6 @@ import { DOCTOR_COMMAND, removeCommand, setupItem } from "./setup-checklist";
 import type { SetupItemId } from "./setup-checklist";
 import {
   REMY_ID_APP_NAME,
-  REMY_ID_PRIVACY_URL,
   authorizedDomains,
   parseGcpProjectNumber,
   providerDomains,
@@ -112,7 +111,7 @@ export function googleGuide(
         {
           label: "Privacy policy",
           value:
-            REMY_ID_PRIVACY_URL ??
+            site.privacyUrl ??
             "your privacy policy's address (set privacyUrl in remy-id.instance.json)",
         },
         ...authorizedDomains(site).map((value, i) => ({

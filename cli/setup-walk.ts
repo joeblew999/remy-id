@@ -10,10 +10,14 @@
 //                    env store the one value the person keeps, handOverAuthSecret) and
 //                    ADMIN_EMAILS (asked, or `--admin a@x,b@y`)
 //    3 email         the sending subdomain ready (`void email status`; else `void email setup`,
-//                    which asks before it changes DNS)
-//    4 deploy        the first deploy (cli/deploy.ts: ids by name, the gate, `void deploy`)
+//                    which asks before it changes DNS; outside a checkout, Cloudflare's API, asked
+//                    in a terminal or answered by `--onboard-email`)
+//    4 deploy        the first deploy (cli/deploy.ts: ids by name, the gate, `void deploy`; outside
+//                    a checkout or under `remy-id self-host`, the release bundle through
+//                    Cloudflare's API, cli/bundle-deploy.ts)
 //    5 core secrets  onto the Worker right after it (`bun run setup secrets`): Void's first deploy
-//                    makes a random BETTER_AUTH_SECRET, NodeWarden's replaces it
+//                    makes a random BETTER_AUTH_SECRET, NodeWarden's replaces it (a release
+//                    bundle's first upload carries the store's already)
 //    6 Turnstile     its own widget, automatic
 //    7 Google        optional (the console steps are walked)
 //    8 Apple         optional (needs the organisation's Apple Developer account)
@@ -23,7 +27,9 @@
 //   11 smoke         the live target answers as it should
 //
 // The optional steps are asked, unless `--with` / `--without` answered them (cli/setup-walk-plan.ts);
-// with no terminal an unanswered question stops the walk at once, naming the flag.
+// with no terminal an unanswered question stops the walk at once, naming the flag. `--until <step>`
+// stops after that step (WALK_STEP_IDS), e.g. to deploy and put the secrets before the domain
+// answers.
 //
 // Every step has an equally complete remove; `bun run setup -- --remove-all` runs them all,
 // newest first (cli/remove-all.ts). Each step that is its own script runs as its own process
@@ -47,11 +53,13 @@ import {
   walkCmd,
 } from "./_lib";
 import { cloudflareApi } from "./cloudflare-api";
+import type { CfApi } from "./cloudflare-api";
+import { emailSendingState, onboardEmailSending } from "./cloudflare-deploy";
 import { runDeploy } from "./deploy";
-import { findDatabases, findWorker } from "./environment";
-import { scriptCommand } from "./runtime";
+import { findDatabases, findEmailDns, findWorker } from "./environment";
+import { BUNDLE_ENV, scriptCommand, viaCloudflareApi } from "./runtime";
 import type { CliScript } from "./runtime";
-import { OPTIONAL_QUESTION, choiceFlags } from "./setup-walk-plan";
+import { OPTIONAL_QUESTION, choiceFlags, parseWalkChoices } from "./setup-walk-plan";
 import type { OptionalStep, WalkChoices } from "./setup-walk-plan";
 
 export interface WalkFlags {
@@ -63,6 +71,58 @@ export interface WalkFlags {
   deleteEmptyWorker?: boolean;
   /** `--show-secret`: a BETTER_AUTH_SECRET the walk makes is shown once, in a terminal. */
   showSecret?: boolean;
+  /** `--until <step>`: stop after this step (one of WALK_STEP_IDS). */
+  until?: WalkStepId;
+  /** `--onboard-email`: onboard the address for Email Sending without asking (it changes DNS). */
+  onboardEmail?: boolean;
+  /** `--from <version>`: the release an unrecorded database runs (a release bundle's deploy). */
+  from?: string | null;
+}
+
+/** The walk's steps, by the names `--until` takes. */
+export const WALK_STEP_IDS = [
+  "store",
+  "vault-secrets",
+  "email",
+  "deploy",
+  "worker-secrets",
+  "turnstile",
+  "google",
+  "apple",
+  "mcp",
+  "access",
+  "smoke",
+] as const;
+export type WalkStepId = (typeof WALK_STEP_IDS)[number];
+
+export function isWalkStepId(value: string): value is WalkStepId {
+  return (WALK_STEP_IDS as ReadonlyArray<string>).includes(value);
+}
+
+function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+
+/** The walk's flags, from `bun run setup -- --target <name> …` (and `remy-id self-host …`). */
+export function walkFlags(args: ReadonlyArray<string>): WalkFlags {
+  const choices = parseWalkChoices(flagValue(args, "--with"), flagValue(args, "--without"));
+  if ("error" in choices) {
+    stop(choices.error);
+  }
+  const until = flagValue(args, "--until");
+  if (until !== undefined && !isWalkStepId(until)) {
+    stop(`--until takes one of the walk's steps: ${WALK_STEP_IDS.join(", ")}.`);
+  }
+  return {
+    admin: flagValue(args, "--admin"),
+    choices,
+    deleteEmptyWorker: args.includes("--delete-empty-worker"),
+    showSecret: args.includes("--show-secret"),
+    onboardEmail: args.includes("--onboard-email"),
+    from: flagValue(args, "--from") ?? null,
+    ...(until ? { until } : null),
+  };
 }
 
 /** One of the CLI's own scripts, as its own process with the terminal attached; its exit code. */
@@ -114,11 +174,70 @@ function emailReady(): boolean {
 }
 
 /**
+ * Step 3 outside a checkout: Cloudflare's API, as `void email setup` does for a sending-only
+ * address. Onboarding changes DNS (SPF, DKIM, DMARC, a bounce MX under the address), so a person
+ * says yes first, or `--onboard-email` did.
+ */
+async function ensureEmailSendingViaApi(api: CfApi, onboard: boolean | undefined): Promise<void> {
+  const target = cliTarget();
+  let state = await emailSendingState(api, target.zone, target.host);
+  if (state.kind === "unknown") {
+    pause(`Cloudflare doesn't answer about Email Sending on ${target.host}: ${state.reason}.`);
+  }
+  if (state.kind === "ready") {
+    say(`ok   ${target.host} is ready for Email Sending`);
+    return;
+  }
+  if (state.kind === "absent") {
+    const left = await findEmailDns(api, state.zoneId, target);
+    if (left.items.length > 0) {
+      pause(
+        `${target.host} has email DNS records left from an earlier setup (${left.items.map((r) => r.name).join(", ")}): Cloudflare won't onboard it again until they are gone. Delete them in the zone ${target.zone}, or run ${targetCmd("bun run setup email -- --remove")}.`,
+      );
+    }
+    say(
+      `     ${target.host} is not onboarded for Email Sending. Onboarding adds DNS records under it in ${target.zone}: SPF, DKIM, DMARC and a bounce MX.`,
+    );
+    const yes =
+      onboard === true ||
+      (await readLine(`     Onboard ${target.host} now? [y/N]: `, false, "--onboard-email"))
+        .trim()
+        .toLowerCase() === "y";
+    if (!yes) {
+      pause(
+        `Email Sending is needed for sign-in codes. Onboard ${target.host}, then run it again.`,
+      );
+    }
+    await onboardEmailSending(api, state.zoneId, target.host);
+    say(`ok   onboarded ${target.host} for Email Sending`);
+    state = await emailSendingState(api, target.zone, target.host);
+  }
+  for (let attempt = 1; state.kind !== "ready" && attempt <= 10; attempt++) {
+    say(`...  waiting for Cloudflare to verify the DNS records (${attempt}/10, 30s)`);
+    await Bun.sleep(30_000);
+    state = await emailSendingState(api, target.zone, target.host);
+  }
+  if (state.kind !== "ready") {
+    pause(`${target.host} is not verified yet (DNS can take a while). Run it again later.`);
+  }
+  say("ok   ready");
+}
+
+/**
  * Step 3 (also `bun run setup email`): the target's address ready for Cloudflare Email Sending,
  * handing over to `void email setup` in a terminal and waiting for Cloudflare to verify it.
+ * Outside a checkout, through Cloudflare's API instead (`onboard`: `--onboard-email`).
  */
-export async function ensureEmailSending(): Promise<void> {
+export async function ensureEmailSending(onboard?: boolean): Promise<void> {
   const target = cliTarget();
+  if (viaCloudflareApi()) {
+    const api = cloudflareApi();
+    if (!api) {
+      pause("CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set.");
+    }
+    await ensureEmailSendingViaApi(api, onboard);
+    return;
+  }
   if (emailReady()) {
     say("ok   ready (void email status)");
   } else if (!process.stdin.isTTY) {
@@ -150,9 +269,22 @@ export async function ensureEmailSending(): Promise<void> {
 /** The walk; stops (with what to do) where a person must act, returns when the target is set up. */
 export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   const target = cliTarget();
-  // Until stage 5 of plans/product.md, steps 3 to 5 run Void from source: say so before anything.
-  requireCheckout("The walk (its email, deploy and secrets steps run Void from source)");
+  // From a checkout, steps 3 to 5 run Void from source: say so before anything. Outside one (or
+  // under `remy-id self-host`) they go through Cloudflare's API with the release bundle.
+  const viaApi = viaCloudflareApi();
+  if (!viaApi) {
+    requireCheckout("The walk (its email, deploy and secrets steps run Void from source)");
+  }
   say(`\n=== Remy ID from nothing: ${target.name} (https://${target.host}) ===`);
+  const stopsAfter = (step: WalkStepId): boolean => {
+    if (flags.until !== step) {
+      return false;
+    }
+    say(
+      `\nok   stopped after the ${step} step (--until ${step}). Run it again without --until to go on.`,
+    );
+    return true;
+  };
 
   heading(1, "secrets store");
   const api = cloudflareApi();
@@ -172,6 +304,9 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
       : `ok   ${cliVault().place} answers, with the shared Cloudflare token`,
   );
 
+  if (stopsAfter("store")) {
+    return;
+  }
   const worker = await findWorker(api, target);
   if (worker.kind === "unknown") {
     pause(`Cloudflare doesn't answer about the Worker ${target.worker}: ${worker.reason}`);
@@ -210,30 +345,50 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     say(`ok   stored ADMIN_EMAILS in ${cliVault().place}`);
   }
 
+  if (stopsAfter("vault-secrets")) {
+    return;
+  }
+
   heading(3, `email sending subdomain ${target.host}`);
-  await ensureEmailSending();
+  await ensureEmailSending(flags.onboardEmail);
+  if (stopsAfter("email")) {
+    return;
+  }
 
   heading(4, "first deploy");
   let justDeployed = false;
-  if (worker.kind === "deployed") {
+  // Under `remy-id self-host` a deployed Worker is updated to the bundle's release (only pending
+  // migrations, its secrets kept); otherwise `bun run deploy` ships changes.
+  const updating = worker.kind === "deployed" && Boolean(process.env[BUNDLE_ENV]?.trim());
+  if (worker.kind === "deployed" && !updating) {
     say(`ok   Worker ${target.worker} is deployed (${targetCmd("bun run deploy")} ships changes)`);
+  } else if (updating) {
+    if (!(await runDeploy({ gate: false, smoke: false, from: flags.from ?? null }))) {
+      pause(`The update of ${target.name} did not finish: see above.`);
+    }
   } else {
     if (
       !(await runDeploy({
         gate: true,
         smoke: false,
         deleteEmptyWorker: flags.deleteEmptyWorker === true,
+        from: flags.from ?? null,
       }))
     ) {
       pause(`The first deploy of ${target.name} did not finish: see above.`);
     }
     justDeployed = true;
   }
+  if (stopsAfter("deploy")) {
+    return;
+  }
 
   heading(5, "core secrets onto the Worker");
-  // Right after a first deploy the Worker holds Void's random BETTER_AUTH_SECRET: NodeWarden's
-  // replaces it (--sync), then the signing keys made meanwhile with Void's are expired.
-  const secretsArgs = justDeployed ? ["--sync"] : [];
+  // Right after Void's first deploy the Worker holds Void's random BETTER_AUTH_SECRET: NodeWarden's
+  // replaces it (--sync), then the signing keys made meanwhile with Void's are expired. A release
+  // bundle's first upload carried the store's own, so there is nothing to replace.
+  const replacesVoids = justDeployed && !viaApi;
+  const secretsArgs = replacesVoids ? ["--sync"] : [];
   if (
     runStep("setup-secrets", [
       ...secretsArgs,
@@ -243,13 +398,19 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   ) {
     pause("Core secrets are not on the Worker yet: see above.");
   }
-  if (justDeployed && runStep("setup-secrets", ["--expire-keys", "--yes"]) !== 0) {
+  if (replacesVoids && runStep("setup-secrets", ["--expire-keys", "--yes"]) !== 0) {
     say("warn could not expire the signing keys made before the sync: see above");
+  }
+  if (stopsAfter("worker-secrets")) {
+    return;
   }
 
   heading(6, "Turnstile");
   if (runStep("setup-turnstile") !== 0) {
     pause("Turnstile is not set up yet: see above.");
+  }
+  if (stopsAfter("turnstile")) {
+    return;
   }
 
   heading(7, "Google (optional)");
@@ -259,6 +420,9 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     }
   } else {
     say(`--   skipped: later, ${targetCmd("bun run setup google")}`);
+  }
+  if (stopsAfter("google")) {
+    return;
   }
 
   heading(8, "Apple (optional)");
@@ -271,10 +435,16 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
       `--   skipped: later, ${targetCmd("bun run setup apple")} (needs the organisation's Apple Developer account)`,
     );
   }
+  if (stopsAfter("apple")) {
+    return;
+  }
 
   heading(9, "MCP connector");
   if (runStep("setup", ["mcp"]) !== 0) {
     pause("The MCP client is not registered yet: see above.", targetCmd("bun run setup mcp"));
+  }
+  if (stopsAfter("mcp")) {
+    return;
   }
 
   heading(10, "Cloudflare Access (optional)");
@@ -286,6 +456,9 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     say(
       `--   skipped: later, ${targetCmd("bun run setup access")} (needs Zero Trust on the Cloudflare account)`,
     );
+  }
+  if (stopsAfter("access")) {
+    return;
   }
 
   heading(11, "smoke");

@@ -14,6 +14,7 @@
 //                  turns them back on (setup.restore, cli/setup-email-otp.ts);
 //   core-secrets → cli/core-secrets.ts (stronger confirmation; the Worker is down until restored);
 //   access       → cli/setup-access.ts (the Worker values first, then Cloudflare, then the vault).
+import { cfApiBase } from "./cloudflare-api";
 import { probeAppleClientGone, readAppleSettings } from "../src/lib/apple-protocol";
 import { BEARER_SCOPES, connectorScopes } from "../src/lib/scopes";
 import { removeCommand, setupItem } from "../src/lib/setup-checklist";
@@ -287,8 +288,6 @@ async function removeAppleConsole(): Promise<Array<GuideStep>> {
   return steps;
 }
 
-const CF_API = "https://api.cloudflare.com/client/v4";
-
 interface CfWidget {
   sitekey: string;
   name: string;
@@ -322,7 +321,7 @@ async function deleteTurnstileWidget(): Promise<boolean> {
     say(`warn CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing: ${manual}`);
     return false;
   }
-  const base = `${CF_API}/accounts/${encodeURIComponent(account)}/challenges/widgets`;
+  const base = `${cfApiBase()}/accounts/${encodeURIComponent(account)}/challenges/widgets`;
   const headers = { Authorization: `Bearer ${token}` };
   const listed = await fetch(`${base}?per_page=100`, { headers });
   const body: unknown = await listed.json();
@@ -496,7 +495,7 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
       say(`--   ${worker.gone}`);
     } else {
       for (const name of keys) {
-        deleteSecret(name);
+        await deleteSecret(name);
       }
     }
   }

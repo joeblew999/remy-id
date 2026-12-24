@@ -107,7 +107,7 @@ async function main() {
   if (authStep.kind === "keep") {
     say(`ok   BETTER_AUTH_SECRET already in ${cliVault().place} and on the Worker`);
   } else if (authStep.kind === "sync") {
-    putSecret("BETTER_AUTH_SECRET", existingAuth);
+    await putSecret("BETTER_AUTH_SECRET", existingAuth);
     changedCore = true;
   } else {
     if (!isDeployedTarget()) {
@@ -127,7 +127,7 @@ async function main() {
     handOverAuthSecret(secret, process.argv.includes(SHOW_SECRET_FLAG));
     // The signed CLI door (verifyLive) must sign with the new secret.
     process.env.BETTER_AUTH_SECRET = secret;
-    putSecret("BETTER_AUTH_SECRET", secret);
+    await putSecret("BETTER_AUTH_SECRET", secret);
     changedCore = true;
     // `bun run dev` signs with NodeWarden's secret through fnox, so local keys are dead too.
     await expireLocalKeys();
@@ -155,7 +155,7 @@ async function main() {
       process.env.ADMIN_EMAILS = newAdmins;
     }
     if (!hasAdminOnWorker || newAdmins || forceSync) {
-      putSecret("ADMIN_EMAILS", adminVal);
+      await putSecret("ADMIN_EMAILS", adminVal);
       changedCore = true;
     } else {
       say("ok   ADMIN_EMAILS already on the Worker");
@@ -172,7 +172,7 @@ async function main() {
   for (const name of profileWorkerValues()) {
     const value = process.env[name]?.trim() ?? "";
     if (!new RegExp(`\\b${name}\\b`).test(onWorker) || forceSync) {
-      putSecret(name, value);
+      await putSecret(name, value);
     } else {
       say(`ok   ${name} already on the Worker (from the fnox profile)`);
     }
@@ -193,7 +193,7 @@ async function main() {
         say(`ok   stored ${name} in ${cliVault().place}`);
       }
       if (!hasOnWorker || argVal || forceSync) {
-        putSecret(name, val);
+        await putSecret(name, val);
       } else {
         say(`ok   ${name} already on the Worker`);
       }

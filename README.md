@@ -16,8 +16,8 @@ roles, teams and permissions. Any OpenID Connect library works with it; no SDK i
 - **27 languages** on the sign-in pages and in emails, including Arabic, Persian and Urdu written right to left.
 - **For staff:** an admin area for apps, accounts, the audit log and signing keys, the same actions from a command
   line, and an MCP server so staff can look after it from an AI assistant.
-- **Setup that undoes itself:** one command sets a new Remy ID up from nothing on your Cloudflare account, and
-  everything it creates has an equally complete remove.
+- **Install, update and undo in one command each:** `remy-id self-host` sets a new Remy ID up from a release on
+  your Cloudflare account, the same command updates it, and everything it creates has an equally complete remove.
 
 ## Try it
 
@@ -46,19 +46,32 @@ registers it gets a registration credential from staff, never Remy ID's own secr
 
 ## Run your own
 
-Remy ID runs on your own Cloudflare account (Workers Paid plan) and domain. Read **Run your own Remy ID** at
-`/docs/run-your-own` ([source](src/pages/docs/run-your-own.md)) for what it needs today, what the setup command does
-and which steps need a person. No secrets vault is needed: the setup reads a Cloudflare API token from your
-environment and keeps what it makes in `.remy-id/<environment>.env`, readable by you only, beside your settings file
-(`remy-id.instance.json`; `remy-id init` writes one). A one-command install from a release is planned.
+Remy ID runs on your own Cloudflare account (Workers Paid plan) and domain, installed from a release with one
+command and updated with the same one. With the `remy-id` program ([below](#install-the-remy-id-command)) and a
+Cloudflare API token, in an empty folder:
+
+```sh
+remy-id init --domain example.com          # your settings: remy-id.instance.json
+export CLOUDFLARE_API_TOKEN=…
+remy-id self-host --target staging         # from nothing to fully set up; run it again to update
+```
+
+`self-host` downloads the release's prebuilt server, checks its checksum, and creates everything on your account:
+the database, cache, queues, the service on `remy-id-staging.example.com`, email sending, the secrets, the bot check
+and, when you choose them, Google, Apple and Cloudflare Access. An update runs only the new database changes and
+never replaces the server's secret. `remy-id backup` exports the database to a file, and `remy-id remove` takes a
+whole environment down again, backing it up first. No secrets vault is needed: what the setup makes is kept in
+`.remy-id/<environment>.env`, readable by you only. Read **Run your own Remy ID** at `/docs/run-your-own`
+([source](src/pages/docs/run-your-own.md)) for what it needs, which steps need a person, and how to restore.
 
 ## Install the remy-id command
 
-The operator commands (`setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`) come as one `remy-id` program for
-macOS, Linux and Windows, attached to each [GitHub release](https://github.com/joeblew999/remy-id/releases) from
-0.1.0, with no Bun or Node.js needed. Install it with `mise use github:joeblew999/remy-id`, or download the file for
-your system and check it against the release's `SHA256SUMS`. Run `remy-id --help` to start; what changed in each
-release, and how to upgrade, is in [CHANGELOG.md](CHANGELOG.md).
+The operator commands (`self-host`, `setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`, `backup`, `remove`) come
+as one `remy-id` program for macOS, Linux and Windows, attached to each
+[GitHub release](https://github.com/joeblew999/remy-id/releases) from 0.1.0 with the server bundle it installs, with
+no Bun or Node.js needed. Install it with `mise use github:joeblew999/remy-id`, or download the file for your system
+and check it against the release's `SHA256SUMS`. Run `remy-id --help` to start; what changed in each release, and how
+to upgrade, is in [CHANGELOG.md](CHANGELOG.md).
 
 ## For maintainers
 

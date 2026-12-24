@@ -13,7 +13,9 @@
 //   email sending             cli/environment.ts removeEmailSending
 //
 // Refuses a protected environment outright (remy-id.instance.json; ours: production), and asks for
-// the environment's address before anything else. Already-gone items are reported as gone, so it
+// the environment's address before anything else. Unless the data is kept (--keep-data) or
+// --no-backup says not to, the D1 database is exported to .remy-id/backups/ first (cli/backup.ts),
+// and a failed backup removes nothing. Already-gone items are reported as gone, so it
 // can be run again.
 // `bun run setup deploy -- --remove` and `bun run setup email -- --remove` run one of the two new
 // items alone.
@@ -52,6 +54,10 @@ import type { EnvironmentEffects, Leftover, StepReport } from "./environment";
 import { removeAll } from "./environment-plan";
 import type { RemovableStep } from "./environment-plan";
 import { FNOX_TOML } from "./fnox-file";
+import { backupDatabase, backupsDir } from "./backup";
+import { apiVoidCommands } from "./bundle-deploy";
+import { shownPath } from "./env-store";
+import { viaCloudflareApi } from "./runtime";
 import { removeItem } from "./setup-remove";
 import { fnoxProjectNames } from "./target-args";
 
@@ -68,7 +74,7 @@ function requireApi(): CfApi {
 function environmentEffects(api: CfApi): EnvironmentEffects {
   return {
     api,
-    runVoid: (args) => voidRun(args),
+    runVoid: viaCloudflareApi() ? apiVoidCommands(api, cliTarget()) : (args) => voidRun(args),
     say,
   };
 }
@@ -254,6 +260,27 @@ async function confirmedHost(target: DeployTarget): Promise<boolean> {
 export interface RemoveAllFlags {
   yes: boolean;
   keepData: boolean;
+  /** `--no-backup`: remove the data without exporting it first. */
+  noBackup?: boolean;
+}
+
+/** The D1 backup before a remove (cli/backup.ts), as remove-all's effect. */
+async function backupFirst(
+  api: CfApi,
+  target: DeployTarget,
+): Promise<{ ok: true; detail: string } | { ok: false; problem: string }> {
+  try {
+    const result = await backupDatabase(api, target, backupsDir());
+    return {
+      ok: true,
+      detail:
+        result.kind === "saved"
+          ? `${target.database.name} backed up to ${shownPath(result.path)}`
+          : `nothing to back up (${result.detail})`,
+    };
+  } catch (error) {
+    return { ok: false, problem: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** Runs remove-all on the runner's target; returns true when nothing (unexpected) is left. */
@@ -273,6 +300,7 @@ export async function runRemoveAll(flags: RemoveAllFlags): Promise<boolean> {
       removeItem: (id) => (api ? removeOne(id, target, api, flags.keepData) : Promise.resolve([])),
       leftovers: () =>
         api ? environmentLeftovers(api, target, flags.keepData) : Promise.resolve([]),
+      ...(api && !flags.noBackup ? { backup: () => backupFirst(api, target) } : null),
     },
     { ...flags, vault: cliVault() },
   );
@@ -298,6 +326,15 @@ export async function removeDeploymentItem(flags: RemoveAllFlags): Promise<boole
     stop("Cancelled: nothing removed.");
   }
   const api = requireApi();
+  if (!flags.keepData && !flags.noBackup) {
+    const backup = await backupFirst(api, target);
+    if (!backup.ok) {
+      stop(
+        `The backup failed (${backup.problem}): nothing removed. Run it again, or pass --no-backup to remove without one.`,
+      );
+    }
+    say(`ok   ${backup.detail}`);
+  }
   const result = await removeDeployment(
     target,
     recordedIds(target.name),

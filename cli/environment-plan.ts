@@ -68,6 +68,11 @@ export interface RemoveAllEffects {
   removeItem(id: RemovableStep): Promise<Array<StepReport>>;
   /** The nothing-left check: everything of the target still in Cloudflare, the vault or providers. */
   leftovers(): Promise<Array<Leftover>>;
+  /**
+   * Backs the D1 database up before its data is removed (cli/backup.ts); absent with
+   * `--no-backup`. A failed backup stops remove-all with nothing removed.
+   */
+  backup?(): Promise<{ ok: true; detail: string } | { ok: false; problem: string }>;
 }
 
 export interface RemoveAllResult {
@@ -112,6 +117,17 @@ export async function removeAll(
       effects.say(refused);
       return { ok: false, refused, ...none };
     }
+  }
+  // Its data first goes to a file, unless it is kept or the operator said not to.
+  if (!options.keepData && effects.backup) {
+    effects.say(`\n── backup ──`);
+    const backup = await effects.backup();
+    if (!backup.ok) {
+      const refused = `The backup failed (${backup.problem}): nothing removed. Run it again, or pass --no-backup to remove without one.`;
+      effects.say(refused);
+      return { ok: false, refused, ...none };
+    }
+    effects.say(`ok   ${backup.detail}`);
   }
   const ran: Array<RemovableStep> = [];
   const steps: Array<StepReport> = [];

@@ -209,7 +209,8 @@ export async function initMain(args: ReadonlyArray<string>): Promise<number> {
       "       export CLOUDFLARE_API_TOKEN=…",
       "     (and CLOUDFLARE_ACCOUNT_ID when the token can use more than one account)",
       `  2. ${BINARY_NAME} doctor --target ${trial}${named}`,
-      `  3. ${BINARY_NAME} setup --target ${trial}${named}`,
+      `  3. ${BINARY_NAME} self-host --target ${trial}${named}`,
+      "     (deploys this release to your account, from nothing; run it again later to update)",
       instance.secretsStore === "env"
         ? `Secrets the setup makes (BETTER_AUTH_SECRET, provider keys) go to ${ENV_STORE_DIR}/<environment>.env beside this file, readable by you only. Keep that folder out of git.`
         : `Secrets go to the ${instance.secretsStore} store.`,

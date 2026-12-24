@@ -1,10 +1,22 @@
 // A small Cloudflare API client for the pieces of a target Void has no command for (the Worker,
 // D1, KV, queues and the email sending subdomain on direct Cloudflare; Turnstile widgets), with the
 // Shared CLOUDFLARE_API_TOKEN the target runner hands over (fnox). Tests pass a fake `fetch`.
-// Secrets and the custom domain go through Void instead (`void secret delete`, `void domain delete`).
+// From a checkout, secrets and the custom domain go through Void (`void secret delete`, `void
+// domain delete`); outside one (the remy-id binary deploying a release bundle), everything Void
+// would do goes through here (cli/cloudflare-deploy.ts), JSON bodies and multipart uploads alike.
 import { z } from "zod";
 
 export const CF_API = "https://api.cloudflare.com/client/v4";
+/**
+ * Points every Cloudflare API call at another server: for tests and the fake Cloudflare
+ * (cli/fake-cloudflare.ts) only, never for a real deployment.
+ */
+export const CF_API_OVERRIDE_ENV = "REMY_ID_CLOUDFLARE_API";
+
+/** Cloudflare's API, or the fake one CF_API_OVERRIDE_ENV names (tests only). */
+export function cfApiBase(env: Record<string, string | undefined> = process.env): string {
+  return env[CF_API_OVERRIDE_ENV]?.trim().replace(/\/$/, "") || CF_API;
+}
 
 export type CfMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -17,13 +29,23 @@ export interface CfResult {
   readonly totalPages: number | null;
 }
 
+export interface CfRequestOptions {
+  readonly query?: Record<string, string | number>;
+  /** A JSON body. */
+  readonly body?: unknown;
+  /** A multipart body (a Worker upload, an assets bucket), sent as it is. */
+  readonly form?: FormData;
+  /** Extra headers (Cloudflare's API date header for a versioned endpoint). */
+  readonly headers?: Record<string, string>;
+  /** Another bearer token than CLOUDFLARE_API_TOKEN (an assets upload session's JWT). */
+  readonly bearer?: string;
+  /** How long to wait (default 30 s; uploads take longer). */
+  readonly timeoutMs?: number;
+}
+
 export interface CfApi {
   readonly account: string;
-  request(
-    method: CfMethod,
-    path: string,
-    options?: { query?: Record<string, string | number>; body?: unknown },
-  ): Promise<CfResult>;
+  request(method: CfMethod, path: string, options?: CfRequestOptions): Promise<CfResult>;
 }
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -49,21 +71,28 @@ export function cloudflareApi(
   if (!token || !account) {
     return null;
   }
+  const base = cfApiBase(env);
   return {
     account,
     async request(method, path, options) {
-      const url = new URL(`${CF_API}${path}`);
+      const url = new URL(`${base}${path}`);
       for (const [key, value] of Object.entries(options?.query ?? {})) {
         url.searchParams.set(key, String(value));
       }
+      const json = options?.body !== undefined && options.form === undefined;
       const res = await fetchImpl(url.toString(), {
         method,
         headers: {
-          Authorization: `Bearer ${token}`,
-          ...(options?.body === undefined ? null : { "content-type": "application/json" }),
+          Authorization: `Bearer ${options?.bearer ?? token}`,
+          ...(json ? { "content-type": "application/json" } : null),
+          ...options?.headers,
         },
-        ...(options?.body === undefined ? null : { body: JSON.stringify(options.body) }),
-        signal: AbortSignal.timeout(30_000),
+        ...(options?.form
+          ? { body: options.form }
+          : json
+            ? { body: JSON.stringify(options.body) }
+            : null),
+        signal: AbortSignal.timeout(options?.timeoutMs ?? 30_000),
       });
       const parsed = EnvelopeSchema.safeParse(await res.json().catch(() => null));
       const body = parsed.success ? parsed.data : {};
@@ -131,7 +160,7 @@ export async function tokenAccounts(
 ): Promise<{ accounts: Array<CfAccount> } | { error: string }> {
   let res: Response;
   try {
-    res = await fetchImpl(`${CF_API}/accounts?per_page=50`, {
+    res = await fetchImpl(`${cfApiBase()}/accounts?per_page=50`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(30_000),

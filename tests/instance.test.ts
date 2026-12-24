@@ -13,6 +13,8 @@ import { AUTH_LIMITERS } from "../src/lib/auth-rate-limits";
 import { DEPLOY_TARGETS, deriveTarget, targetRateLimits } from "../src/lib/deploy-targets";
 import { INSTANCE, parseInstance } from "../src/lib/instance";
 import { instanceStateFile } from "../src/lib/instance-state";
+import { WORKER_INSTANCE_VAR } from "../src/lib/deploy-targets";
+import { workerInstance } from "../src/lib/worker-site";
 import {
   REMY_ID_PRIVACY_URL,
   claudeCodeCommand,
@@ -307,6 +309,23 @@ describe("the settings file is checked", () => {
     expect(problem({ ...base, privacyUrl: "http://example.com/privacy" })).toContain("https");
     expect(problem({ ...base, senderName: "Acme <ID>" })).toContain("senderName");
     expect(problem({ ...base, extra: true })).toContain("extra");
+  });
+});
+
+describe("a Worker's instance (src/lib/worker-site.ts workerInstance)", () => {
+  it("is the compiled-in one without WORKER_INSTANCE_VAR, else the var's, checked", () => {
+    expect(workerInstance({})).toBe(INSTANCE);
+    const acme = JSON.stringify({
+      service: ACME.service,
+      domain: ACME.domain,
+      zone: ACME.zone,
+      environments: ACME.environments,
+    });
+    expect(workerInstance({ [WORKER_INSTANCE_VAR]: acme }).domain).toBe(ACME.domain);
+    expect(() => workerInstance({ [WORKER_INSTANCE_VAR]: "{not json" })).toThrow(/not JSON/);
+    expect(() => workerInstance({ [WORKER_INSTANCE_VAR]: '{"domain":1}' })).toThrow(
+      /REMY_ID_INSTANCE_JSON is not a valid Remy ID instance/,
+    );
   });
 });
 

@@ -61,6 +61,13 @@ export const SHARED_SECRETS: SecretsPlace = { project: "shared", environment: "p
  * for a request to a host it doesn't recognise as one of the instance's (deployTargetForUrl).
  */
 export const WORKER_TARGET_VAR = "REMY_ID_TARGET";
+/**
+ * The Worker var carrying its instance (remy-id.instance.json as JSON). A Worker deployed from a
+ * release bundle (`remy-id self-host`, cli/bundle.ts) has a placeholder instance compiled in and
+ * reads its operator's from this var (src/lib/worker-site.ts workerInstance); a Worker built from
+ * a checkout (`bun run deploy`) has its instance compiled in and no var.
+ */
+export const WORKER_INSTANCE_VAR = "REMY_ID_INSTANCE_JSON";
 
 export interface DeployTarget {
   readonly name: DeployTargetName;

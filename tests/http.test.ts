@@ -29,9 +29,15 @@ import { createTestApp } from "void/testing";
 import { z } from "zod";
 import type { TestApp } from "void/testing";
 import { DB_BOOKMARK_HEADER, memoryBookmarks } from "../src/lib/db-bookmark";
-import { DEPLOY_TARGETS, WORKER_TARGET_VAR, deployTarget } from "../src/lib/deploy-targets";
+import {
+  DEPLOY_TARGETS,
+  WORKER_INSTANCE_VAR,
+  WORKER_TARGET_VAR,
+  deployTarget,
+} from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { toBase64 } from "./_bytes";
+import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -604,6 +610,44 @@ describe("a host the instance doesn't name: the target the Worker was deployed a
           `https://${target.host}/api/mcp`,
         );
       }
+    } finally {
+      await worker.dispose();
+    }
+  });
+});
+
+describe("a Worker from a release bundle: its operator's instance from WORKER_INSTANCE_VAR", () => {
+  // `remy-id self-host` deploys a build whose compiled-in instance is a placeholder, and hands the
+  // Worker its operator's instance as a var (cli/bundle.ts). Every fact a request reads comes from
+  // that instance: here another operator's (tests/_instance.ts ACME), deployed as its staging.
+  const acme = {
+    service: "acme-id",
+    domain: "id.example.com",
+    zone: "example.com",
+    environments: [
+      { name: "production", protected: true },
+      { name: "staging", protected: false },
+    ],
+  };
+
+  it("answers as the operator's target, by host and by its WORKER_TARGET_VAR", async () => {
+    const worker = await createTestApp({
+      vars: {
+        BETTER_AUTH_SECRET: SECRET,
+        [WORKER_TARGET_VAR]: ACME_STAGING.name,
+        [WORKER_INSTANCE_VAR]: JSON.stringify(acme),
+      },
+    });
+    try {
+      expect(await mcpResource(worker, ORIGIN)).toBe(`https://${ACME_STAGING.host}/api/mcp`);
+      expect(await mcpResource(worker, `https://${ACME_PRODUCTION.host}`)).toBe(
+        `https://${ACME_PRODUCTION.host}/api/mcp`,
+      );
+      // Never the compiled-in instance's addresses.
+      const own = deployTarget(process.env.REMY_ID_TARGET);
+      expect(await mcpResource(worker, `https://${own.host}`)).toBe(
+        `https://${ACME_STAGING.host}/api/mcp`,
+      );
     } finally {
       await worker.dispose();
     }

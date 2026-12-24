@@ -5,10 +5,15 @@
 // Imported by the oRPC router (src/app/router.ts), auth config (src/auth.ts), the MCP door and
 // metadata route, and the CLI.
 import { z } from "zod";
-import { deployTargetForUrl, targetCommand, targetOrigins } from "./deploy-targets";
+import {
+  deployTargetForUrl,
+  instanceTargets,
+  targetCommand,
+  targetOrigins,
+} from "./deploy-targets";
 import type { DeployTarget } from "./deploy-targets";
 import { INSTANCE } from "./instance";
-import type { SecretsStoreKind } from "./instance";
+import type { Instance, SecretsStoreKind } from "./instance";
 
 export const REMY_ID_APP_NAME = "Remy ID";
 /** The privacy policy Google's consent screen links to: the instance's (remy-id.instance.json). */
@@ -113,10 +118,16 @@ export interface RemyIdSite {
   readonly secretsStore: SecretsStoreFacts;
   /** The name of what Remy ID creates at a provider for it: its Turnstile widget, its Google OAuth client. */
   readonly clientName: string;
+  /** The privacy policy Google's consent screen links to (the instance's privacyUrl), if any. */
+  readonly privacyUrl: string | null;
 }
 
-/** The facts of one target (the CLIs: cliSite() in cli/_lib.ts). */
-export function remyIdSite(target: DeployTarget): RemyIdSite {
+/**
+ * The facts of one target (the CLIs: cliSite() in cli/_lib.ts). `instance` is the one the target
+ * belongs to: the compiled-in one, or the Worker's own from its REMY_ID_INSTANCE_JSON var
+ * (src/lib/worker-site.ts workerInstance).
+ */
+export function remyIdSite(target: DeployTarget, instance: Instance = INSTANCE): RemyIdSite {
   const origins = targetOrigins(target);
   const origin = origins[0];
   const issuer = `${origin}/api/auth`;
@@ -129,20 +140,26 @@ export function remyIdSite(target: DeployTarget): RemyIdSite {
     appleNotificationsUrl: `${issuer}/apple/notifications`,
     mcpUrl,
     mcpMetadataUrl: `${origin}/.well-known/oauth-protected-resource`,
-    mcpClaudeCodeCommand: claudeCodeCommand(target),
+    mcpClaudeCodeCommand: claudeCodeCommand(target, instance.secretsStore),
     vaultFolder: target.vaultFolder,
-    secretsStore: secretsStoreFacts(target),
+    secretsStore: secretsStoreFacts(target, instance.secretsStore, instance.secretsOrigin),
     clientName: target.worker,
+    privacyUrl: instance.privacyUrl,
   };
 }
 
 /**
  * The facts of the target a request reached (the Worker: src/lib/worker-site.ts requestSite).
  * `configured` is the target the Worker was deployed as (its WORKER_TARGET_VAR); see
- * deployTargetForUrl.
+ * deployTargetForUrl. `instance` is the Worker's instance: compiled in, or from its own var.
  */
-export function siteForUrl(url: string | undefined, configured: string | undefined): RemyIdSite {
-  return remyIdSite(deployTargetForUrl(url, configured));
+export function siteForUrl(
+  url: string | undefined,
+  configured: string | undefined,
+  instance: Instance = INSTANCE,
+): RemyIdSite {
+  const targets = instance === INSTANCE ? undefined : instanceTargets(instance);
+  return remyIdSite(deployTargetForUrl(url, configured, targets), instance);
 }
 
 /** A `bun run` command for this site's target (`-- --target staging` on staging). */

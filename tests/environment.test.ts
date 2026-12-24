@@ -387,6 +387,64 @@ describe("remove-all (cli/environment-plan.ts)", () => {
   });
 });
 
+/** A remove-all whose items only note that they ran. */
+function noting(ran: Array<string>) {
+  return {
+    say: () => {},
+    ask: () => Promise.resolve(""),
+    removeItem: async (id: RemovableStep): Promise<Array<StepReport>> => {
+      ran.push(id);
+      return [];
+    },
+    leftovers: async () => [],
+  };
+}
+
+describe("remove-all backs the data up first (cli/backup.ts)", () => {
+  it("backs up before the first remove, and removes nothing when the backup fails", async () => {
+    const ran: Array<string> = [];
+    const saved = await removeAll(
+      STAGING,
+      {
+        ...noting(ran),
+        backup: async () => {
+          ran.push("backup");
+          return { ok: true, detail: "saved" };
+        },
+      },
+      { yes: true, keepData: false },
+    );
+    expect(saved.ok).toBe(true);
+    expect(ran).toEqual(["backup", ...ENVIRONMENT_REMOVE_ORDER]);
+
+    const none: Array<string> = [];
+    const failed = await removeAll(
+      STAGING,
+      { ...noting(none), backup: async () => ({ ok: false, problem: "HTTP 500" }) },
+      { yes: true, keepData: false },
+    );
+    expect(failed.ok).toBe(false);
+    expect(failed.refused).toContain("--no-backup");
+    expect(none).toEqual([]);
+  });
+
+  it("skips the backup when the data is kept", async () => {
+    const ran: Array<string> = [];
+    await removeAll(
+      STAGING,
+      {
+        ...noting(ran),
+        backup: async () => {
+          ran.push("backup");
+          return { ok: true, detail: "saved" };
+        },
+      },
+      { yes: true, keepData: true },
+    );
+    expect(ran).toEqual([...ENVIRONMENT_REMOVE_ORDER]);
+  });
+});
+
 describe("the first deploy's remove (removeDeployment)", () => {
   it("uses `void secret delete` and `void domain delete`, the API for the rest, and only staging's", async () => {
     const world = stagingWorld();

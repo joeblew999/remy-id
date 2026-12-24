@@ -1,9 +1,10 @@
 # A release, on a `vX.Y.Z` tag (the owner pushes it; nothing here tags): the gate, then the remy-id
-# binary for every OS and CPU (cli/build-cli.ts) with SHA256SUMS, and the tag's CHANGELOG.md section
-# as the notes, on a GitHub Release. The asset names (remy-id-darwin-arm64, remy-id-linux-x64,
-# remy-id-windows-x64.exe, …) are the ones `mise use github:joeblew999/remy-id` matches; mise checks
-# them against SHA256SUMS. On a public repository each binary also gets a build provenance
-# attestation, which mise verifies too.
+# binary for every OS and CPU (cli/build-cli.ts) and the Worker bundle `remy-id self-host` deploys
+# (cli/build-bundle.ts: remy-id-worker.json.gz and its .sha256), with SHA256SUMS, and the tag's
+# CHANGELOG.md section as the notes, on a GitHub Release. The asset names (remy-id-darwin-arm64,
+# remy-id-linux-x64, remy-id-windows-x64.exe, …) are the ones `mise use github:joeblew999/remy-id`
+# matches; mise checks them against SHA256SUMS. On a public repository each binary (and the bundle)
+# also gets a build provenance attestation, which mise verifies too.
 name: Release
 
 on:
@@ -39,6 +40,12 @@ jobs:
         run: bun cli/release-notes.ts "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
       - name: Build remy-id for every OS and CPU
         run: bun run build:cli
+        env:
+          REMY_ID_COMMIT: ${{ github.sha }}
+      - name: Build the Worker bundle (target-neutral; self-host deploys it)
+        run: |
+          bun run build:bundle -- --outdir build/cli
+          cat build/cli/remy-id-worker.json.gz.sha256 >> build/cli/SHA256SUMS
         env:
           REMY_ID_COMMIT: ${{ github.sha }}
       - name: Run the Linux binary without Bun, outside the checkout

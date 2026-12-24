@@ -93,7 +93,6 @@ import { accessCloudReport, findAccessPieces } from "./admin-access";
 import { answerHelpOrVersion, isWalk, walkGate } from "./remy-id-commands";
 import { interactive, scriptCommand } from "./runtime";
 import type { CliScript } from "./runtime";
-import { parseWalkChoices } from "./setup-walk-plan";
 import { TARGET_NAMED_ENV } from "./target-args";
 import { cloudflareApi } from "./cloudflare-api";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
@@ -102,7 +101,7 @@ import { runDeploy } from "./deploy";
 import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
 import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
-import { ensureEmailSending, runWalk } from "./setup-walk";
+import { ensureEmailSending, runWalk, walkFlags } from "./setup-walk";
 import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./turnstile";
 import { workerProblem, workerState } from "./worker-state";
 
@@ -657,12 +656,6 @@ function printMcpGuide() {
   say(`Auth mode:            OAuth 2.1 (ADMIN_EMAILS only)`);
 }
 
-/** `--name value` from the arguments. */
-function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
-  const index = args.indexOf(name);
-  return index >= 0 ? args[index + 1] : undefined;
-}
-
 /**
  * Bare `setup` with no item: the walk, but only on a named target (walkGate). Help when nothing at
  * all was given; a person types the target's name in a terminal; no terminal, no walk.
@@ -690,16 +683,7 @@ async function walk(args: ReadonlyArray<string>) {
       stop(`Cancelled: nothing changed. Next time name the target: ${walkCmd()}`);
     }
   }
-  const choices = parseWalkChoices(flagValue(args, "--with"), flagValue(args, "--without"));
-  if ("error" in choices) {
-    stop(choices.error);
-  }
-  await runWalk({
-    admin: flagValue(args, "--admin"),
-    choices,
-    deleteEmptyWorker: args.includes("--delete-empty-worker"),
-    showSecret: args.includes("--show-secret"),
-  });
+  await runWalk(walkFlags(args));
 }
 
 async function main() {
@@ -707,18 +691,24 @@ async function main() {
   const sub = args[0]?.toLowerCase();
   const yes = args.includes("--yes");
   const keepData = args.includes("--keep-data");
-  if (answerHelpOrVersion(sub === "status" || sub === "doctor" ? "doctor" : "setup", args)) {
+  const noBackup = args.includes("--no-backup");
+  const helpOf = args.includes("--remove-all")
+    ? "remove"
+    : sub === "status" || sub === "doctor"
+      ? "doctor"
+      : "setup";
+  if (answerHelpOrVersion(helpOf, args)) {
     return;
   }
 
   // `bun run setup -- --remove-all`: every item's remove, newest first (cli/remove-all.ts).
   if (args.includes("--remove-all")) {
-    process.exit((await runRemoveAll({ yes, keepData })) ? 0 : 1);
+    process.exit((await runRemoveAll({ yes, keepData, noBackup })) ? 0 : 1);
   }
   // The two environment items: the first deploy and the email sending subdomain.
   if (sub === "deploy") {
     const ok = args.includes("--remove")
-      ? await removeDeploymentItem({ yes, keepData })
+      ? await removeDeploymentItem({ yes, keepData, noBackup })
       : await runDeploy({
           gate: true,
           smoke: true,
@@ -730,7 +720,7 @@ async function main() {
     if (args.includes("--remove")) {
       process.exit((await removeEmailItem({ yes })) ? 0 : 1);
     }
-    await ensureEmailSending();
+    await ensureEmailSending(args.includes("--onboard-email"));
     return;
   }
   // `bun run setup -- --target <name>`: from nothing to fully set up (cli/setup-walk.ts).

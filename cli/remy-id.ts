@@ -1,7 +1,7 @@
 // `remy-id`: the one Remy ID command, built into a standalone binary per OS (cli/build-cli.ts;
 // releases carry it) and runnable from the checkout as `bun cli/remy-id.ts`. Its commands are the
-// operator scripts package.json runs (cli/remy-id-commands.ts): setup, doctor, admin, smoke, logs,
-// deploy.
+// operator scripts package.json runs (cli/remy-id-commands.ts): self-host, setup, doctor, admin,
+// smoke, logs, deploy, backup, remove.
 //
 //   remy-id                         help (so does --help, and `<command> --help`)
 //   remy-id --version               the version and the commit it was built from
@@ -17,8 +17,9 @@
 // does: `--target` picks the target, the shell's target values are dropped, and the target's
 // secrets come from Sigillo or fnox. The runner then runs this program again as `remy-id internal
 // <script> …`, which loads the script in this process: the binary carries every module, and never
-// needs Bun or a checkout to run one. The few steps that still run Void from source (deploy, `void
-// secret`, `void email`, `void db execute`) look for a checkout and say exactly what they need.
+// needs Bun or a checkout to run one. Inside a checkout the Worker's steps run Void from source
+// (deploy, `void secret`, `void email`, `void db execute`); outside one they go straight through
+// Cloudflare's API with the release's Worker bundle (cli/bundle-deploy.ts).
 //
 // Help and the version never reach a vault. Neither does a bare `setup`: it prints help, and the
 // walk refuses to start, before the runner, when no target was named and no terminal can ask.
@@ -57,6 +58,7 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   admin: async () => {
     await import("./admin");
   },
+  backup: async () => (await import("./backup")).backupMain(),
   "check-live": async () => {
     await import("./check-live");
   },
@@ -73,6 +75,7 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   "secrets-restore": async () => {
     await import("./secrets-restore");
   },
+  "self-host": async () => (await import("./self-host")).selfHostMain(),
   setup: async () => {
     await import("./setup");
   },

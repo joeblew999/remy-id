@@ -193,7 +193,7 @@ async function setUp(sync: boolean) {
   const putAll = sync || result.changed || result.newSecret !== null;
   for (const name of ACCESS_WORKER_NAMES) {
     if (putAll || !hasName(onWorker, name)) {
-      putSecret(name, values[name]);
+      await putSecret(name, values[name]);
     } else {
       say(
         `ok   ${name} already on the Worker (${targetCmd("bun run setup access -- --sync")} puts it again)`,
@@ -245,7 +245,7 @@ export async function removeAccess(options: RemoveOptions): Promise<void> {
   } else {
     for (const name of [...ACCESS_WORKER_NAMES].reverse()) {
       if (hasName(worker.names, name)) {
-        deleteSecret(name);
+        await deleteSecret(name);
       } else {
         say(`--   ${name} was not on the Worker`);
       }

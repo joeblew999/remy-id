@@ -6,7 +6,7 @@
 // (removeDeployment, removeEmailSending) and to say what is left (cloudflareLeftovers).
 //
 // The Void way first: Worker secrets go with `void secret delete`, the custom domain with
-// `void domain delete`. Void has no command for the rest on direct Cloudflare (`void project
+// `void domain delete` (outside a checkout, the same through Cloudflare's API). Void has no command for the rest on direct Cloudflare (`void project
 // delete` refuses: "inferred resources can be shared"; docs/reference/cli/project.md), so they go
 // through Cloudflare's API. Before anything is deleted it is checked to be this target's: its exact
 // name, and for D1 and KV the id the instance's state recorded (src/lib/instance-state.ts);
@@ -41,8 +41,11 @@ export interface VoidResult {
 
 export interface EnvironmentEffects {
   readonly api: CfApi;
-  /** Runs `void <args…>` for the target (the runner's fnox profile picks it). */
-  readonly runVoid: (args: ReadonlyArray<string>) => VoidResult;
+  /**
+   * Runs `void <args…>` for the target (the runner's fnox profile picks it); outside a checkout,
+   * the same commands through Cloudflare's API (cli/bundle-deploy.ts apiVoidCommands).
+   */
+  readonly runVoid: (args: ReadonlyArray<string>) => VoidResult | Promise<VoidResult>;
   readonly say: (line: string) => void;
 }
 
@@ -391,7 +394,7 @@ export async function removeDeployment(
 
   // 1. Worker secrets, the Void way (a Worker without versions has none Void can list).
   if (worker.kind === "deployed") {
-    const listed = effects.runVoid(["secret", "list"]);
+    const listed = await effects.runVoid(["secret", "list"]);
     const names = listed.ok ? secretNamesIn(listed.out) : [];
     if (!listed.ok) {
       report({
@@ -401,7 +404,7 @@ export async function removeDeployment(
       });
     }
     for (const name of names) {
-      const done = effects.runVoid(["secret", "delete", name]);
+      const done = await effects.runVoid(["secret", "delete", name]);
       report({
         what: `Worker secret ${name}`,
         outcome: done.ok ? "removed" : "failed",
@@ -429,7 +432,7 @@ export async function removeDeployment(
         });
         continue;
       }
-      const done = effects.runVoid(["domain", "delete", target.host]);
+      const done = await effects.runVoid(["domain", "delete", target.host]);
       report({
         what: `domain ${target.host}`,
         outcome: done.ok ? "removed" : "failed",

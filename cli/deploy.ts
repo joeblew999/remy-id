@@ -19,14 +19,16 @@
 //      code 10222 (the half-created Worker) and "identity changed" (a D1 id the build didn't keep).
 //   5. Smoke (cli/check-live.ts) against the target.
 //
-// It builds the Worker from this checkout's source, so the remy-id binary runs it only inside a
-// checkout with Bun (`remy-id deploy` says so elsewhere; stage 5 of plans/product.md deploys a
-// prebuilt release instead).
+// From a checkout it builds the Worker from source with Void, as above. Outside one (the remy-id
+// binary) and under `remy-id self-host`, steps 3 and 4 are the release's instead: no gate (the
+// release ran it in CI) and no Void, but the release bundle deployed through Cloudflare's API
+// (cli/bundle-deploy.ts), after the same preflight and ids.
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import {
   cliTarget,
   cliVault,
   readLine,
+  repoRoot,
   requireCheckout,
   say,
   stop,
@@ -37,8 +39,9 @@ import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import { findWorkersDevSubdomain, resolveStorage } from "./environment";
 import { FNOX_TOML } from "./fnox-file";
+import { deployBundle } from "./bundle-deploy";
 import { answerHelpOrVersion } from "./remy-id-commands";
-import { scriptCommand } from "./runtime";
+import { BUNDLE_ENV, scriptCommand, viaCloudflareApi } from "./runtime";
 import { fnoxManagedNames, runnerEnv } from "./target-args";
 import { deleteEmptyWorker, workerState } from "./worker-state";
 
@@ -52,6 +55,11 @@ export interface DeployOptions {
    * without asking (it serves nothing, and every deploy fails until it is gone).
    */
   deleteEmptyWorker?: boolean;
+  /**
+   * `--from <version>` (a release bundle's deploy only): the release a database that doesn't
+   * record one runs, for an update past a contract step (cli/bundle.ts planUpdate).
+   */
+  from?: string | null;
 }
 
 /** What needs the checkout, in the words requireCheckout() stops with. */
@@ -107,9 +115,12 @@ export function explainDeployFailure(stderr: string, target: DeployTarget): stri
 
 /**
  * Before deploying: an empty Worker is deleted (with a yes from a person), and a deployed Worker
- * must still hold BETTER_AUTH_SECRET. Returns false to stop.
+ * must still hold BETTER_AUTH_SECRET. Returns false to stop, else whether the Worker is new.
  */
-async function preflight(target: DeployTarget, options: DeployOptions): Promise<boolean> {
+async function preflight(
+  target: DeployTarget,
+  options: DeployOptions,
+): Promise<false | { newWorker: boolean }> {
   const state = await workerState(target);
   if (state.kind === "empty") {
     say(
@@ -128,7 +139,7 @@ async function preflight(target: DeployTarget, options: DeployOptions): Promise<
       );
       return false;
     }
-    return deleteEmptyWorker(target);
+    return (await deleteEmptyWorker(target)) ? { newWorker: true } : false;
   }
   if (state.kind === "deployed") {
     const listed = await tryWorkerSecretNames();
@@ -140,12 +151,12 @@ async function preflight(target: DeployTarget, options: DeployOptions): Promise<
     }
   } else if (state.kind === "missing") {
     say(
-      `...  first deploy of ${target.name}: Void creates the Worker ${target.worker}, D1 ${target.database.name}, KV ${target.worker}-kv and the domain ${target.host}`,
+      `...  first deploy of ${target.name}: ${viaCloudflareApi() ? "it" : "Void"} creates the Worker ${target.worker}, D1 ${target.database.name}, KV ${target.worker}-kv and the domain ${target.host}`,
     );
   } else {
     say(`warn could not ask Cloudflare about the Worker (${state.reason}); deploying anyway`);
   }
-  return true;
+  return { newWorker: state.kind === "missing" };
 }
 
 /**
@@ -189,13 +200,27 @@ export async function recordStorageIds(target: DeployTarget): Promise<boolean> {
 /** The pipeline; returns true when every step passed. */
 export async function runDeploy(options: DeployOptions): Promise<boolean> {
   const target = cliTarget();
-  requireCheckout(DEPLOY_NEEDS);
-  say(`\n=== Deploy ${target.name}: Worker ${target.worker} at https://${target.host} ===`);
-  if (!(await preflight(target, options))) {
+  const viaApi = viaCloudflareApi();
+  if (!viaApi) {
+    requireCheckout(DEPLOY_NEEDS);
+  }
+  say(
+    `\n=== Deploy ${target.name}: Worker ${target.worker} at https://${target.host}${viaApi ? " (a release bundle, through Cloudflare's API)" : ""} ===`,
+  );
+  const before = await preflight(target, options);
+  if (!before) {
     return false;
   }
   if (!(await recordStorageIds(target))) {
     return false;
+  }
+  if (viaApi) {
+    say("--   the gate: the release ran it before it was published");
+    if (!(await deployBundle({ newWorker: before.newWorker, from: options.from ?? null }))) {
+      say(`\nThe deploy of ${target.name} did not finish: see above.`);
+      return false;
+    }
+    return options.smoke ? runSmoke(target) : true;
   }
   if (options.gate) {
     say("\n...  the gate: bun run check");
@@ -213,35 +238,65 @@ export async function runDeploy(options: DeployOptions): Promise<boolean> {
     }
     return false;
   }
-  if (options.smoke) {
-    say(`\n...  smoke (${target.host})`);
-    if (runInherit(scriptCommand("check-live"), process.env) !== 0) {
-      say(`\nSmoke failed on ${target.name}: see above.`);
-      return false;
-    }
+  return options.smoke ? runSmoke(target) : true;
+}
+
+/** Smoke (cli/check-live.ts) against the target, as its own process. */
+function runSmoke(target: DeployTarget): boolean {
+  say(`\n...  smoke (${target.host})`);
+  const done = Bun.spawnSync(scriptCommand("check-live"), {
+    cwd: repoRoot,
+    env: process.env,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if ((done.exitCode ?? 1) !== 0) {
+    say(`\nSmoke failed on ${target.name}: see above.`);
+    return false;
   }
   return true;
 }
 
-/** `bun run deploy [-- --delete-empty-worker]` (and `remy-id deploy` inside a checkout). */
+/**
+ * `bun run deploy [-- --delete-empty-worker]`, and `remy-id deploy [--bundle <file>] [--from
+ * <version>]` outside a checkout (a release bundle).
+ */
 export async function deployMain(args: ReadonlyArray<string> = process.argv.slice(2)) {
   if (answerHelpOrVersion("deploy", args)) {
     return;
   }
-  const unknown = args.filter((arg) => arg !== "--delete-empty-worker");
+  const valued = new Set(["--bundle", "--from"]);
+  const unknown = args.filter(
+    (arg, i) =>
+      arg !== "--delete-empty-worker" && !valued.has(arg) && !valued.has(args[i - 1] ?? ""),
+  );
   if (unknown.length > 0) {
     stop(
       `Unknown deploy option: ${unknown.join(" ")}. See ${targetCmd("bun run deploy -- --help")}.`,
     );
   }
+  const bundle = flagValue(args, "--bundle");
+  if (bundle) {
+    process.env[BUNDLE_ENV] = bundle;
+  }
+  if ((bundle || args.includes("--from")) && !viaCloudflareApi()) {
+    stop("--bundle and --from are for a release bundle's deploy, outside a checkout.");
+  }
   const ok = await runDeploy({
     gate: true,
     smoke: true,
     deleteEmptyWorker: args.includes("--delete-empty-worker"),
+    from: flagValue(args, "--from") ?? null,
   });
   if (!ok) {
     stop(`Deploy to ${cliTarget().name} did not finish.`);
   }
+}
+
+function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
 }
 
 if (import.meta.main) {

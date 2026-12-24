@@ -189,7 +189,7 @@ async function store(values: ReadonlyArray<[string, string]>, onWorker: string, 
   say(`ok   Apple values in ${cliVault().place}`);
   for (const [name, value] of values) {
     if (force || !hasOnWorker(onWorker, name)) {
-      putSecret(name, value);
+      await putSecret(name, value);
     } else {
       say(`ok   ${name} already on the Worker`);
     }

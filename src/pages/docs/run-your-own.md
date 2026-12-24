@@ -1,22 +1,16 @@
 ---
 title: Run your own Remy ID
-description: What running your own Remy ID needs today, what the setup command does, which steps need a person, and the one-command install that is planned.
+description: What running your own Remy ID needs, the one command that installs and updates it from a release, which steps need a person, and how to back it up and restore it.
 order: 4
 nav: Run your own
 ---
 
 # Run your own Remy ID
 
-Remy ID runs on Cloudflare, on your own account and your own domain. This page says honestly what that takes
-today.
+Remy ID runs on Cloudflare, on your own account and your own domain. One command installs a release there, and the
+same command updates it later.
 
 [[toc]]
-
-## Where it stands
-
-Today you run Remy ID from a copy of its source code, with the same tools its maintainers use. It works, and every
-step the setup takes can be undone, but it is not yet a product you install with one command. That is planned
-([below](#coming-next)).
 
 ## What you need
 
@@ -31,14 +25,39 @@ step the setup takes can be undone, but it is not yet a product you install with
 - **Turnstile** against bots on the sign-in page;
 - optionally **Zero Trust** (Cloudflare Access in front of the admin area; the free tier is enough).
 
-**A domain whose DNS is on Cloudflare.** Remy ID gets its own hostname, such as `id.example.com`, and sends email
-from it.
+**A domain whose DNS is on Cloudflare.** Remy ID gets its own hostname, such as `remy-id.example.com`, and sends
+email from it.
 
 **For sign-in providers (optional):** a Google Cloud project for Sign in with Google, and an Apple Developer
 account for Sign in with Apple.
 
-**On your computer:** git, Bun and Node.js, and a Cloudflare API token for the account that holds your domain. No
-secrets vault is needed ([Your secrets](#your-secrets)).
+**On your computer:** the `remy-id` program for macOS, Linux or Windows, from a
+[release](https://github.com/joeblew999/remy-id/releases) (`mise use github:joeblew999/remy-id`, or download the
+file for your system and check it against the release's `SHA256SUMS`), and a Cloudflare API token for the account
+that holds your domain. Nothing else: no copy of the source code, no Bun or Node.js and no secrets vault.
+
+## Install
+
+In an empty folder:
+
+```sh
+remy-id init --domain example.com
+export CLOUDFLARE_API_TOKEN=…
+remy-id self-host --target staging
+```
+
+`remy-id init` writes your settings file, `remy-id.instance.json`: your domain, the service's name (`remy-id` unless
+you choose another) and its environments, `production` (protected: never removed by a script) and `staging`. Each
+environment's hostname follows from them: `remy-id.example.com` and `remy-id-staging.example.com`.
+
+`remy-id self-host` downloads the release that matches the program's version, checks it against the release's
+checksum, and walks the environment from nothing to fully set up ([The walk](#the-walk)). It needs the environment
+named, even the first one, so it never starts by accident. Try it on `staging` first, then run it again with
+`--target production`.
+
+To install a release file you already have, add `--bundle <file>` (its `.sha256` file beside it). Without a terminal,
+pass the staff list with `--admin <emails>`, approve the email DNS records with `--onboard-email`, and choose the
+optional steps with `--with` and `--without`.
 
 ## Your secrets
 
@@ -48,30 +67,30 @@ in plain files on your computer, so nothing else needs installing:
 - **Your Cloudflare API token** comes from your environment: `export CLOUDFLARE_API_TOKEN=…` before you run the
   setup. The setup asks Cloudflare which account the token belongs to; if it can use more than one, add
   `--account <id>` or set `CLOUDFLARE_ACCOUNT_ID`.
-- **What the setup makes or is given** is written to `.remy-id/<environment>.env`, beside your settings file
-  (`remy-id.instance.json`). The file is readable by you only, and its folder tells git to ignore it. A value set in
-  your shell wins over the file.
+- **What the setup makes or is given** is written to `.remy-id/<environment>.env`, beside your settings file. The
+  file is readable by you only, and its folder tells git to ignore it. A value set in your shell wins over the file.
 - **The one value to keep safe** is `BETTER_AUTH_SECRET`, which signs every session and token. The setup says where
   it is; copy it into your password manager or back the file up. To see it once, in a terminal, add
   `--show-secret`.
-- **Removing an item** moves its values to `.remy-id/<environment>.removed.env`, and `bun run secrets:restore` puts
-  them back.
+- **Removing an item** moves its values to `.remy-id/<environment>.removed.env`, and `remy-id setup restore-secrets`
+  puts them back.
+- **The ids Cloudflare gives** your database and cache are recorded in `instance-state/` beside your settings file.
+  Keep that folder with it.
 
 These files are the default when the settings file names no store. If your team already keeps its secrets in a
-secrets manager, the settings file can name that store instead (`"secrets": {"store": …}`). A copy of the source code
-comes with its maintainers' settings file, which names their own domain and store: put your own settings in it first.
+secrets manager, the settings file can name that store instead (`"secrets": {"store": …}`).
 
 ## The walk
 
-`bun run setup -- --target <environment>` takes a new Remy ID from nothing to fully set up, in this order. It needs
-the environment named, even the first one, so it never starts by accident. Each step looks first and skips what is
-already done, so you can run it again at any time:
+`remy-id self-host --target <environment>` takes a Remy ID from nothing to fully set up, in this order. Each step
+looks first and skips what is already done, so you can run it again at any time:
 
 1. **Secrets:** checks that your Cloudflare API token is there and finds its account.
 2. **Core secrets:** makes the server's secret and asks for the staff list (the email addresses of the people who
    may use the admin area), and keeps both in your secrets file.
-3. **Email:** prepares the sending hostname for Email Sending.
-4. **First deploy:** the database, caches, queues, the service and its domain.
+3. **Email:** prepares the sending hostname for Email Sending. It asks before it adds the DNS records.
+4. **First deploy:** the database and its tables, the cache, the queues, the service with the release's code and
+   files, its hostname and its schedules.
 5. **Core secrets on the server.**
 6. **Turnstile:** creates its widget.
 7. **Google** (asked): walks you through the Google Cloud console, then checks with Google.
@@ -81,9 +100,63 @@ already done, so you can run it again at any time:
 11. **Smoke checks:** the live site answers as it should.
 
 Then sign in at `https://<your hostname>/sign-in` with an address from the staff list, and open the admin area.
+`remy-id doctor --target <environment>` reports what is set up and the next command to run. To stop after one step,
+add `--until <step>` (for example `--until deploy`).
 
-Everything the walk creates has an equally complete remove. `bun run setup -- --remove-all --target <name>` takes
-a whole second environment down again and checks that nothing is left. It refuses the main one.
+## Updating
+
+Install the new `remy-id` (`mise up` when mise installed it, or download it), read the release's upgrade notes in
+its changelog, then run the same command:
+
+```sh
+remy-id self-host --target staging
+remy-id self-host --target production
+```
+
+An update runs only the database changes the new release adds, before its code goes live, and keeps everything
+else: the server's secret is never replaced, so nobody is signed out, and the accounts, apps and keys stay as they
+are. The release you run is recorded in the database.
+
+A release goes forward only. Now and then a release removes something an older one still reads. Such a release names
+the oldest release it can update, and `self-host` refuses to skip past it and says which release to install first.
+
+## Backups and restore
+
+**A backup file.** `remy-id backup --target <environment>` exports the whole database (every account, session, app
+and key) to `.remy-id/backups/<database>-<time>.sql`, readable by you only. The database holds other queries for
+the few seconds the export takes. `--out <folder>` writes it elsewhere. Keep backups as safe as the secrets file:
+they hold the same people's data.
+
+**Restore to a minute in the last 30 days.** D1 keeps every change for 30 days (Time Travel), so most mistakes need
+no backup file. Find the bookmark for a time, then restore to it:
+
+```sh
+curl -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/<database id>/time_travel/bookmark?timestamp=2026-12-24T10:00:00Z"
+curl -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/<database id>/time_travel/restore?bookmark=<bookmark>"
+```
+
+The database id is in `instance-state/`. Restoring replaces the database in place, and the answer names the
+bookmark from just before the restore, so a restore can be undone the same way.
+
+**Restore from a backup file.** The file holds the tables as well as the rows, so it goes into an empty database
+of the same name (`remy-id-staging-db` for `staging`). With Cloudflare's own command-line tool:
+
+```sh
+npx wrangler d1 create remy-id-staging-db
+npx wrangler d1 execute remy-id-staging-db --remote --file .remy-id/backups/<backup>.sql
+remy-id self-host --target staging
+```
+
+`self-host` finds the database by its name, sees which release and database changes it holds, and deploys onto it.
+To restore over a database that still exists, use Time Travel instead, or remove the environment first.
+
+## Removing
+
+`remy-id remove --target staging` removes a whole environment: everything the walk created, newest first, then it
+checks that nothing is left. It backs the database up first (`--no-backup` skips that; `--keep-data` keeps the
+database). It asks you to type the environment's hostname, and it never removes a protected environment.
 
 ## What needs a person
 
@@ -97,8 +170,9 @@ The walk pauses only where there is no API for the step:
 - **Apple:** creating the Services ID and key in the Apple Developer account.
 - **Zero Trust:** turning it on once in the Cloudflare dashboard, and giving the API token the Access permissions.
 
-## Coming next
+## From the source code
 
-A release you install with one command: a `remy-id` program for macOS, Linux and Windows that sets up a Remy ID on
-your own Cloudflare account from a release, with your domain and your settings. The same command updates it,
-applying only new database changes and never replacing its secret, and removing it makes a backup first.
+Maintainers, and anyone who changes Remy ID, run the same commands from a copy of the source code with Bun and
+Node.js (`bun run setup -- --target <environment>`, `bun run deploy`): the deploy then builds the service from the
+source and runs the full test suite first. Put your own settings in the copy's `remy-id.instance.json` first: it comes
+with its maintainers' domain and store.

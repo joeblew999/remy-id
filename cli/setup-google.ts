@@ -399,8 +399,8 @@ async function main() {
     await vaultSet("GOOGLE_CLIENT_ID", file.clientId);
     await vaultSet("GOOGLE_CLIENT_SECRET", file.clientSecret);
     say(`ok   stored GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in ${cliVault().place}`);
-    putSecret("GOOGLE_CLIENT_ID", file.clientId);
-    putSecret("GOOGLE_CLIENT_SECRET", file.clientSecret);
+    await putSecret("GOOGLE_CLIENT_ID", file.clientId);
+    await putSecret("GOOGLE_CLIENT_SECRET", file.clientSecret);
     trashClientJson(file.path);
     await verifyGoogleAccepts(file.clientId, file.clientSecret);
     await verifyLiveGoogleEnabled();
@@ -444,13 +444,13 @@ async function main() {
   }
 
   if (!hasIdOnWorker || forceSync || forceWizard) {
-    putSecret("GOOGLE_CLIENT_ID", clientId);
+    await putSecret("GOOGLE_CLIENT_ID", clientId);
   } else {
     say("ok   GOOGLE_CLIENT_ID already on the Worker");
   }
 
   if (!hasSecretOnWorker || forceSync || forceWizard) {
-    putSecret("GOOGLE_CLIENT_SECRET", clientSecret);
+    await putSecret("GOOGLE_CLIENT_SECRET", clientSecret);
   } else {
     say("ok   GOOGLE_CLIENT_SECRET already on the Worker");
   }

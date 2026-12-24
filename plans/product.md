@@ -4,6 +4,8 @@ Status: **building** — reviewed 2026-12-24 (install and operate, app developer
 client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
 docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built, and the binary reads the operator's own instance file (`remy-id init` writes one; left: the first tag, the owner's); stage 3's secrets store (the env store by default, fnox and Sigillo as options), cross-platform prompts and `register:client`'s output are in (left: Cloudflare credentials from the Void/cf login, Turnstile keys read back, the preflight);
 stage 8's security emails, data export and sign-in history for the person are in (left: email change by code, passkeys);
+stage 5's self-host from a release is built and proven against a fake Cloudflare (`remy-id self-host` from nothing and
+as an update, `backup`, `remove` backing up first; left: the first tag, then a real run on a stranger's account);
 waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -141,15 +143,27 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 ### 5. Self-host from a release
 
-- [ ] A target-neutral Worker bundle on each release (modules, assets, migrations, a manifest of bindings, crons,
-      queues, rate limits). Ask Void first for "deploy a prebuilt Worker artifact" (`--skip-build` is unavailable
-      for Worker apps); else the six `bunx void` calls move onto `cli/cloudflare-api.ts` (script upload with
-      assets, D1 migrations, queues, crons, domain, secrets, email onboarding).
-- [ ] `remy-id self-host --domain …` from nothing, the same command updates (only new migrations, never a new
-      `BETTER_AUTH_SECRET`), `remy-id remove` backs up first.
-- [ ] The installed version recorded in D1; a release with a contract step names the lowest release it may
-      upgrade from, and the installer refuses to skip past it.
-- [ ] `remy-id backup` (D1 export to a file) and a documented restore (Time Travel or an export).
+- [x] A target-neutral Worker bundle on each release (modules, assets, migrations, a manifest of bindings, crons,
+      queues, rate limits): `bun run build:bundle` (`cli/build-bundle.ts`, format in `cli/bundle.ts`) builds a
+      copy of the sources with a placeholder instance and turns Void's build output into `remy-id-worker.json.gz`
+      with placeholders for every per-target value; the release workflow attaches it and its `.sha256`. The Worker
+      reads the operator's instance from its `REMY_ID_INSTANCE_JSON` var (`src/lib/worker-site.ts`). Void wasn't
+      asked for "deploy a prebuilt Worker artifact" (this change reaches nothing outside): the Void calls moved
+      onto `cli/cloudflare-api.ts` instead (`cli/cloudflare-deploy.ts`: script upload with assets, D1 migrations
+      recorded as Void records them, queues and consumers, crons, domain, secrets, email onboarding, D1 export),
+      call for call with Void's executor, each tested against the fake Cloudflare (`cli/fake-cloudflare.ts`,
+      `tests/cloudflare-deploy.test.ts`). A checkout's `bun run deploy` still uses Void.
+- [x] `remy-id self-host --target <name>` from nothing (the walk, through the API outside a checkout), the same
+      command updates (only new migrations, never a new `BETTER_AUTH_SECRET`), `remy-id remove` backs up first.
+      Proven with the compiled binary from an empty folder against the fake Cloudflare: a first run, an update
+      to a later bundle (one migration, no secret, no asset upload) and a refused skip past a floor. (`--domain`
+      became `remy-id init --domain`, which writes the instance file self-host reads.)
+- [x] The installed version recorded in D1 (`runtime_setting` `installed_release`, by self-host); a contract step
+      names the lowest release it may upgrade from (`-- remy-id:upgrade-from <version>`, required by
+      `tests/migrations.test.ts`), and self-host refuses to skip past it, naming the release to install first
+      (`cli/bundle.ts` planUpdate; `--from <version>` for a database a checkout deployed).
+- [x] `remy-id backup` (D1 export to a file) and a documented restore (Time Travel or an export):
+      `docs/operations.md` and `/docs/run-your-own`.
 
 ### 6. Docs for strangers
 
@@ -166,9 +180,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       skips it).
 - [ ] The docs' markdown served as text (`/docs/<page>.md`) and an `llms-full.txt`: Void serves no raw markdown, and
       a route of our own would sit outside the contract (`tests/unity.test.ts`); look for a build-time way.
-- [ ] The README's "Try it" and `docs/operations.md` updated when self-host from a release (stage 5) lands, and
-      `run-your-own.md` when environment-variable secrets (stage 3) do. (The `remy-id` binary, stage 4: the README's
-      install note and `docs/operations.md`'s commands, done.)
+- [x] The README's "Run your own" and `docs/operations.md` updated for self-host from a release (stage 5), and
+      `run-your-own.md` for it and for environment-variable secrets (stage 3). (The `remy-id` binary, stage 4: the
+      README's install note and `docs/operations.md`'s commands, done.)
 
 ### 7. App developers
 

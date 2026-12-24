@@ -6,6 +6,7 @@
 //   -- --sync    re-push NodeWarden's keys to the Worker
 //   -- --wizard  ignore NodeWarden's keys: reuse the target's widget (or create one) and store its keys
 // Ends with a live check: the live /sign-in renders this site key and Cloudflare accepts the secret.
+import { cfApiBase } from "./cloudflare-api";
 import { z } from "zod";
 import { providerDomains } from "../src/lib/setup-spec";
 import { cliSite, cliVault, putSecret, remyIdOrigin, say, stop, targetCmd, vaultSet } from "./_lib";
@@ -15,7 +16,6 @@ import { requireWorkerSecretNames } from "./worker-state";
 const SITE = cliSite();
 const WIDGET_NAME = SITE.clientName;
 const DOMAINS = [...providerDomains(SITE), "localhost"];
-const CF_API = "https://api.cloudflare.com/client/v4";
 
 /** Cloudflare API v4 envelope; `result` is parsed separately with the caller's schema. */
 const CfEnvelopeSchema = z.object({
@@ -45,7 +45,7 @@ async function cfRequest<T>(
     "Content-Type": "application/json",
   });
   new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
-  const res = await fetch(`${CF_API}${path}`, { ...init, headers });
+  const res = await fetch(`${cfApiBase()}${path}`, { ...init, headers });
   const body = CfEnvelopeSchema.safeParse(await res.json());
   if (!res.ok || !body.success || !body.data.success || body.data.result === undefined) {
     const details = body.data?.errors
@@ -179,13 +179,13 @@ async function main() {
   // Site key first: with only the site key set, the page shows the widget and the Worker doesn't
   // check yet. The other order would briefly demand a token the page can't produce.
   if (!hasSiteOnWorker || forceSync || fresh) {
-    putSecret("TURNSTILE_SITE_KEY", siteKey);
+    await putSecret("TURNSTILE_SITE_KEY", siteKey);
   } else {
     say("ok   TURNSTILE_SITE_KEY already on the Worker");
   }
 
   if (!hasSecretOnWorker || forceSync || fresh) {
-    putSecret("TURNSTILE_SECRET_KEY", secretKey);
+    await putSecret("TURNSTILE_SECRET_KEY", secretKey);
   } else {
     say("ok   TURNSTILE_SECRET_KEY already on the Worker");
   }

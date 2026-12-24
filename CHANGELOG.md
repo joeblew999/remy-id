@@ -15,12 +15,27 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 ### Added
 
 - **The `remy-id` command**, one standalone binary per OS (macOS arm64 and x64, Linux x64 and arm64,
-  Windows x64) with no Bun, Node or checkout needed: `setup`, `doctor`, `admin`, `smoke`, `logs` and
-  `deploy`, each with `--help` and `--version`. Built by `bun run build:cli`; each GitHub release
-  carries the binaries and `SHA256SUMS`, installable with `mise use github:joeblew999/remy-id`.
-  Every command picks its target with `--target <name>` through the same target runner as the
-  `bun run` scripts. `deploy` and the steps that run Void from source (`void secret`, `void email`,
-  `void db execute`) still need a Remy ID checkout and say so.
+  Windows x64) with no Bun, Node or checkout needed: `self-host`, `setup`, `doctor`, `admin`,
+  `smoke`, `logs`, `deploy`, `backup` and `remove`, each with `--help` and `--version`. Built by
+  `bun run build:cli`; each GitHub release carries the binaries and `SHA256SUMS`, installable with
+  `mise use github:joeblew999/remy-id`. Every command picks its target with `--target <name>`
+  through the same target runner as the `bun run` scripts.
+- **Self-host from a release**: `remy-id self-host --target <name>` installs Remy ID on your own
+  Cloudflare account from the release's prebuilt Worker bundle (`remy-id-worker.json.gz`, checked
+  against its sha256; `--bundle <file>` for one you have), with no checkout, Bun or Void: the walk
+  through Cloudflare's API (D1, KV, queues, migrations, the Worker and its domain, Email Sending,
+  the secrets, Turnstile, the optional providers, smoke). The same command updates: only the new
+  migrations run, the secrets and data stay. The Worker reads your instance from its
+  `REMY_ID_INSTANCE_JSON` var, so one bundle serves every operator. Built by `bun run build:bundle`
+  and attached to each release.
+- **Safe updates**: the release a database runs is recorded in D1 (`runtime_setting`,
+  `installed_release`). A migration that drops what an older release reads names the oldest release
+  it may upgrade from (`-- remy-id:upgrade-from <version>`); self-host refuses to skip past it and
+  names the release to install first, and never goes back to an older release.
+- **Backups**: `remy-id backup --target <name>` exports the D1 database to a timestamped `.sql` file
+  (readable by you only) in `.remy-id/backups/`, and removing an unprotected environment backs it up
+  first (`--no-backup` to skip). Restoring (D1 Time Travel, or a backup file) is in
+  `/docs/run-your-own`.
 - **Secrets without our vault**: a secrets store per instance (`"secrets": {"store": …}` in
   `remy-id.instance.json`, or `REMY_ID_VAULT` for one run). `env`, the default, reads environment
   variables and keeps what the setup makes in `.remy-id/<environment>.env` beside the instance
@@ -72,6 +87,9 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 
 ### Upgrade notes
 
+- `remy-id self-host` on a database a checkout deployed (which records no release) needs
+  `--from <version>` only when the release contains a contract step; otherwise it updates as usual
+  and records its release. Checkout deploys (`bun run deploy`) are unchanged and record none.
 - Run the walk as `bun run setup -- --target <name>` (or `remy-id setup --target <name>`): a bare
   `bun run setup` now prints help instead of starting the walk on the default environment.
 - Scripts that ran the walk or the selftest unattended must answer the optional steps up front with

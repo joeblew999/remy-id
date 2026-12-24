@@ -13,11 +13,15 @@
 //
 // A migration that has to anyway (a table that stays small, the late drop of expand/contract) carries
 // `-- remy-id:allow-rebuild <reason>` on its own line, plus Void's own `-- void:allow-destructive`,
-// which Void requires for drops, renames and writes without a WHERE.
+// which Void requires for drops, renames and writes without a WHERE. The late drop or a rename (the
+// contract step: what an older release still reads goes) also names the lowest release it may
+// upgrade from, `-- remy-id:upgrade-from <version>`: the release bundle carries it, and `remy-id
+// self-host` refuses to skip past it (cli/bundle.ts planUpdate).
 // REMY_ID_MIGRATIONS_DIR points the guard at another folder, to try it on a sample.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { UPGRADE_FROM_MARKER, highestFloor, migrationUpgradeFrom } from "../cli/bundle";
 
 const MIGRATIONS_DIR =
   process.env.REMY_ID_MIGRATIONS_DIR ?? join(import.meta.dirname, "..", "src", "db", "migrations");
@@ -39,6 +43,12 @@ const GRANDFATHERED: ReadonlyArray<string> = [
   "20261224072128_real_king_cobra.sql",
   "20261224073531_daily_gertrude_yorkes.sql",
 ];
+
+/**
+ * Contract steps written before releases named an upgrade floor (2026-12-24): no published release
+ * still reads what they dropped, so they need none. Applied migrations never change.
+ */
+const BEFORE_UPGRADE_FLOORS: ReadonlySet<string> = new Set(["20261224084102_quick_agent_zero.sql"]);
 
 const ALLOW = /^-- remy-id:allow-rebuild(?:\s+(.*))?$/;
 const VOID_ALLOW = "-- void:allow-destructive";
@@ -329,6 +339,16 @@ function problemsOf(file: string, sql: string): Array<string> {
       `${file}: Void refuses its drops, renames or writes without a WHERE until "${VOID_ALLOW}" is on its own line`,
     ];
   }
+  // A contract step (a drop or rename that isn't a rebuild keeping the table's name) names the
+  // lowest release that no longer reads what it takes away.
+  const contract =
+    findings.some((finding) => finding.kind === "drop" || finding.kind === "rename") &&
+    !findings.some((finding) => finding.kind === "rebuild");
+  if (contract && !BEFORE_UPGRADE_FLOORS.has(file) && !migrationUpgradeFrom(sql)) {
+    return [
+      `${file}: a contract step names the lowest release it may upgrade from: "${UPGRADE_FROM_MARKER} <version>" on its own line (the first release that no longer reads what it drops)`,
+    ];
+  }
   return [];
 }
 
@@ -443,10 +463,39 @@ describe("the migration guard", () => {
         "x.sql",
         `${VOID_ALLOW}\n-- remy-id:allow-rebuild reads moved to locale in 20270101\n${drop}`,
       ),
+    ).toEqual([
+      `x.sql: a contract step names the lowest release it may upgrade from: "${UPGRADE_FROM_MARKER} <version>" on its own line (the first release that no longer reads what it drops)`,
+    ]);
+    expect(
+      problemsOf(
+        "x.sql",
+        `${VOID_ALLOW}\n-- remy-id:allow-rebuild reads moved to locale in 20270101\n${UPGRADE_FROM_MARKER} 0.3.0\n${drop}`,
+      ),
     ).toEqual([]);
     const copy = "CREATE TABLE `copy` AS SELECT * FROM `client_policy`;";
     expect(
       problemsOf("x.sql", `-- remy-id:allow-rebuild client_policy has one row per app\n${copy}`),
     ).toEqual([]);
+  });
+});
+
+function migration(name: string, sql: string) {
+  return { name, sql, upgradeFrom: migrationUpgradeFrom(sql) };
+}
+
+describe("the upgrade floor a release bundle carries (cli/bundle.ts)", () => {
+  it("is the highest upgrade-from of its migrations, none when no step contracts", () => {
+    expect(migrationUpgradeFrom(`${UPGRADE_FROM_MARKER} 0.4.1\nALTER TABLE a DROP b;`)).toBe(
+      "0.4.1",
+    );
+    expect(migrationUpgradeFrom(`${UPGRADE_FROM_MARKER} soon\nALTER TABLE a DROP b;`)).toBeNull();
+    expect(
+      highestFloor([
+        migration("1_a.sql", "CREATE TABLE a (b text);"),
+        migration("2_b.sql", `${UPGRADE_FROM_MARKER} 0.10.0\nALTER TABLE a DROP b;`),
+        migration("3_c.sql", `${UPGRADE_FROM_MARKER} 0.9.2\nALTER TABLE a DROP c;`),
+      ]),
+    ).toBe("0.10.0");
+    expect(highestFloor(files.map((name) => migration(name, "")))).toBeNull();
   });
 });

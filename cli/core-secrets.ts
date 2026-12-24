@@ -37,7 +37,9 @@ import {
   inlineSql,
   parseAdminEmails,
 } from "./core-secrets-plan";
-
+import { targetApiD1 } from "./bundle-deploy";
+import { cloudflareApi } from "./cloudflare-api";
+import { viaCloudflareApi } from "./runtime";
 import { workerSecretsOrGone } from "./worker-state";
 
 export { NEW_SECRET_EFFECTS };
@@ -106,6 +108,14 @@ export function sayBullet(text: string, indent = "       ") {
  * checkout's local dev database.
  */
 export function voidD1(remote: boolean): D1DatabaseLike {
+  // Outside a checkout (or under `remy-id self-host`): the same D1 API, called directly.
+  if (remote && viaCloudflareApi()) {
+    const api = cloudflareApi();
+    if (!api) {
+      stop("CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing: can't reach the target's D1.");
+    }
+    return targetApiD1(api);
+  }
   async function exec<T>(query: string, values: ReadonlyArray<unknown>) {
     const where = remote ? ["--remote", "--yes"] : [];
     const done = voidRun(["db", "execute", ...where, "--json", inlineSql(query, values)], {
@@ -358,7 +368,7 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
   // admins can't).
   if ("names" in listed) {
     for (const name of [...fromProfile, ...[...CORE_SECRET_NAMES].reverse()]) {
-      deleteSecret(name);
+      await deleteSecret(name);
     }
   }
   if (!options.keepVault) {

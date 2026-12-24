@@ -35,14 +35,16 @@ procedure_).
 
 **The `remy-id` command** carries the operator commands without a checkout, Bun or Node: one binary per OS on every
 GitHub release (`mise use github:joeblew999/remy-id`, or download `remy-id-<os>-<cpu>` and check it against
-`SHA256SUMS`). `remy-id setup`, `doctor`, `admin`, `smoke`, `logs` and `deploy` are the `bun run` scripts of the same
-name, through the same target runner: `remy-id doctor --target staging` is `bun run doctor -- --target staging`. Each
-takes `--help` and `--version`. `deploy`, and the setup steps that still run Void from source (`void secret`,
-`void email`, `void db execute`), need a Remy ID checkout: run `remy-id` inside one, or set `REMY_ID_CHECKOUT`.
-`bun run build:cli` builds the binaries into `build/cli/` (`-- --only host` for this machine). A `vX.Y.Z` tag (the
+`SHA256SUMS`). `remy-id self-host`, `setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`, `backup` and `remove` are
+the `bun run` scripts of the same name, through the same target runner: `remy-id doctor --target staging` is
+`bun run doctor -- --target staging`. Each takes `--help` and `--version`. Inside a checkout (or with
+`REMY_ID_CHECKOUT`) the Worker's steps run Void from source as always (`bun run deploy` is unchanged: the gate, then
+`void deploy`); outside one they go straight through Cloudflare's API with the release's Worker bundle
+([Self-host from a release](#self-host-from-a-release)). `bun run build:cli` builds the binaries into `build/cli/`
+(`-- --only host` for this machine) and `bun run build:bundle` the bundle into `build/bundle/`. A `vX.Y.Z` tag (the
 owner's) makes a release: `.github/workflows/release.yml` checks the tag against `package.json`'s `version`, runs the
-gate and publishes the binaries, `SHA256SUMS` and the tag's [CHANGELOG.md](../CHANGELOG.md) section. Versions and
-upgrade notes: [CHANGELOG.md](../CHANGELOG.md).
+gate and publishes the binaries, the bundle (`remy-id-worker.json.gz` and its `.sha256`), `SHA256SUMS` and the tag's
+[CHANGELOG.md](../CHANGELOG.md) section. Versions and upgrade notes: [CHANGELOG.md](../CHANGELOG.md).
 
 **The instance file.** The binary is built from our checkout, so it never runs as the instance compiled into it: it
 reads the operator's `remy-id.instance.json` at run time, from `--instance <path>`, else `REMY_ID_INSTANCE`, else the
@@ -71,7 +73,11 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 | `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                                                                                    |
 | `bun run deploy`                   | D1/KV ids by name → `check` → migrations → deploy to Cloudflare → `smoke` (`-- --target staging` first: prove it there)                                                                                                                |
 | `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (secrets store → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke); bare `setup` prints help; `--show-secret`                                            |
-| `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`)                                                                                                                              |
+| `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`); backs D1 up first unless `--no-backup`. Also `bun run remove`                                                               |
+| `bun run self-host`                | The walk with a release bundle through Cloudflare's API (what `remy-id self-host` runs outside a checkout); `-- --bundle <file>`, `--from <version>`, `--until <step>`                                                                 |
+| `bun run backup`                   | Export the target's D1 to `.remy-id/backups/<db>-<time>.sql` (0600) through D1's export API; `-- --out <folder>`                                                                                                                       |
+| `bun run build:bundle`             | The release's target-neutral Worker bundle into `build/bundle/` (a scratch build with a placeholder instance)                                                                                                                          |
+| `bun run fake:cloudflare`          | A fake Cloudflare API on `127.0.0.1:8788` (real SQL for D1), for proving self-host without an account (`REMY_ID_CLOUDFLARE_API`, tests only)                                                                                           |
 | `bun run void <args>`              | Any `void` command on the target, with its secrets: `secret list`, `project logs`, `db execute --remote …`                                                                                                                             |
 | `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                                                                                    |
 | `bun run doctor`                   | Setup checklist: the secrets store vs the Worker, live probes (Google, Turnstile, MCP), next action                                                                                                                                    |
@@ -138,6 +144,54 @@ Until it is set up the Worker's Access check is off. `-- --remove` takes it all 
 **Google:** `bun run setup google -- --wizard` guides the Google Cloud console (dedicated `remy-id` project, Web
 application client, origins and redirect URIs for both addresses above), imports the downloaded client JSON (then moves
 it to the Trash), and checks with Google that the redirect URI and the client secret are accepted.
+
+## Self-host from a release
+
+What `remy-id self-host` does for an operator without a checkout (plans/product.md stage 5), and how it stays the
+same Worker a checkout's `void deploy` makes:
+
+- **The bundle** (`cli/bundle.ts`, built by `cli/build-bundle.ts`): a gzipped JSON document with the Worker's modules
+  and static assets (each with Cloudflare's asset hash), the D1 migrations, and what Cloudflare must be told (the
+  bindings, compatibility date and flags, crons, queue consumers, observability, the assets' routing). It is built
+  from a copy of the sources with a placeholder instance (`example.invalid`, environment `release`) in place of
+  `remy-id.instance.json`, and every value of that target is swapped for a placeholder (`{{worker}}`, `{{d1.id}}`,
+  `{{queue:notices}}`, `{{ratelimit:1001}}`, …); the build stops if one is left. The Worker reads the operator's
+  instance at run time from the `REMY_ID_INSTANCE_JSON` var (`src/lib/worker-site.ts`), so one bundle serves every
+  operator; a checkout's Worker has no such var and uses the instance compiled in.
+- **The deploy** (`cli/bundle-deploy.ts`, each Cloudflare call in `cli/cloudflare-deploy.ts`, call for call with
+  Void's executor): the D1 and KV ids by name (created for a new environment), the update plan, the pending
+  migrations recorded in `d1_migrations` exactly as Void records them, read replication, the queues, the assets upload
+  session, one multipart script upload (secrets kept with `keep_bindings`; a new Worker gets the store's
+  `BETTER_AUTH_SECRET` and `ADMIN_EMAILS` in that first upload), workers.dev, the custom domain, the crons, the
+  consumers, then the release recorded in `runtime_setting` (`installed_release`). Smoke follows.
+- **Updates** run only pending migrations and never touch the secrets or the data. A contract migration (a drop or
+  rename) carries `-- remy-id:upgrade-from <version>`, the oldest release that no longer reads what it drops
+  (`tests/migrations.test.ts` requires it); the bundle carries the highest one, and self-host refuses to skip past it
+  and names the release to install first. A database a checkout deployed records no release: `--from <version>` says
+  which it runs. A database with migrations the bundle doesn't know runs a newer release, and a recorded newer release
+  is never replaced by an older one.
+- **The rest of the walk** outside a checkout: Email Sending onboarding through the zone's API (asked, or
+  `--onboard-email`), Worker secrets put and deleted through the API, `void db execute --remote` replaced by D1's
+  query API, and remove-all's `void secret`/`void domain` calls by the same API.
+- **Proving it without an account:** `bun run fake:cloudflare -- --port 8799`, then the binary with
+  `REMY_ID_CLOUDFLARE_API=http://127.0.0.1:8799/client/v4 CLOUDFLARE_API_TOKEN=fake-token` (`/__fake/calls` and
+  `/__fake/state` show what it did). `tests/cloudflare-deploy.test.ts` runs every call against the same fake.
+
+### Backups and restore
+
+`bun run backup -- --target <name>` (`remy-id backup`) exports D1 through its export API (D1 holds other queries
+meanwhile) into `.remy-id/backups/<db>-<YYYYMMDDTHHMMSSZ>.sql`, 0600. Remove-all on an unprotected environment backs up
+first and removes nothing when the backup fails (`--no-backup` skips it; `--keep-data` needs none).
+
+- **Time Travel** (any minute of the last 30 days, no file needed):
+  `GET /accounts/{account}/d1/database/{id}/time_travel/bookmark?timestamp=<RFC 3339>`, then
+  `POST /accounts/{account}/d1/database/{id}/time_travel/restore?bookmark=<bookmark>` (or `?timestamp=`). It replaces
+  the database in place and answers with the bookmark from just before, so a restore can be undone the same way.
+  Wrangler's `d1 time-travel info|restore` does the same. The id is in `instance-state/`.
+- **From a backup file** (it holds the schema and `d1_migrations` as well as the rows): into an empty database of the
+  target's name, `npx wrangler d1 create <db>`, then `npx wrangler d1 execute <db> --remote --file <backup>.sql`, then
+  `bun run deploy` (or `remy-id self-host`), which finds the database by name and runs only what is pending. Over a
+  database that still exists, use Time Travel, or remove the environment first.
 
 ## Staging
 

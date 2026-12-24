@@ -599,8 +599,12 @@ describe("package.json", () => {
     "scale:indexes",
     "scale:clean",
     "fake:providers",
+    // A fake Cloudflare API on a local port, for proving a self-host without an account.
+    "fake:cloudflare",
     // Compiles the remy-id binary; its commands go through the runner (tests/remy-id-cli.test.ts).
     "build:cli",
+    // The release's Worker bundle, built with a placeholder instance: no target's values in it.
+    "build:bundle",
   ]);
 
   it("has no staging-only script: --target picks the target for every script", () => {

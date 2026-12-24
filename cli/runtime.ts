@@ -6,9 +6,10 @@
 //     checkout, the binary itself with the hidden `internal` command outside it (never `bun`);
 //   - how commands read in messages and help (cliCommand): `bun run setup google -- --wizard` in the
 //     checkout, `remy-id setup google --wizard` from the binary;
-//   - where the checkout is (checkoutRoot), for the steps that still run Void from source (deploy,
+//   - where the checkout is (checkoutRoot), for the steps that run Void from source in one (deploy,
 //     `void secret …`, `void email …`, `void db execute`): the binary looks for one around the
-//     working directory, or at REMY_ID_CHECKOUT;
+//     working directory, or at REMY_ID_CHECKOUT; with none (or with a release bundle chosen,
+//     BUNDLE_ENV), those steps go through Cloudflare's API instead (viaCloudflareApi);
 //   - the version line (`--version`), and what an unattended run says when it meets a question.
 //
 // No Bun-only APIs at import time: tests load it.
@@ -34,18 +35,26 @@ export const BINARY_NAME = "remy-id";
 /** Names a checkout for the binary when it doesn't run inside one. */
 export const CHECKOUT_ENV = "REMY_ID_CHECKOUT";
 
+/**
+ * The release bundle (cli/bundle.ts) `remy-id self-host` deploys from, checked, for every step it
+ * runs: with it set, Worker steps go through Cloudflare's API even inside a checkout.
+ */
+export const BUNDLE_ENV = "REMY_ID_BUNDLE";
+
 /** The hidden command the binary runs its own scripts with (the runner and the walk use it). */
 export const INTERNAL_COMMAND = "internal";
 
 /** The CLI scripts one command can run as its own process: the binary embeds each of them. */
 export const CLI_SCRIPTS = [
   "admin",
+  "backup",
   "check-live",
   "deploy",
   "email-setup",
   "logs",
   "prove-exchange",
   "secrets-restore",
+  "self-host",
   "setup",
   "setup-access",
   "setup-app",
@@ -99,6 +108,15 @@ export function checkoutRoot(): string | null {
   }
 }
 
+/**
+ * Whether the Worker's steps (deploy, its secrets, D1 queries, email sending) go straight through
+ * Cloudflare's API with a release bundle (cli/bundle-deploy.ts), rather than through Void from a
+ * checkout: outside a checkout, or under `remy-id self-host`.
+ */
+export function viaCloudflareApi(): boolean {
+  return Boolean(process.env[BUNDLE_ENV]?.trim()) || checkoutRoot() === null;
+}
+
 /** Why a step can't run without a checkout, and how to give it one. */
 export function checkoutProblem(what: string): string {
   return COMPILED
@@ -135,6 +153,9 @@ const BINARY_FORMS: Readonly<Record<string, string>> = {
   smoke: "smoke",
   logs: "logs",
   deploy: "deploy",
+  "self-host": "self-host",
+  backup: "backup",
+  remove: "remove",
   "setup:selftest": "setup selftest",
   "setup:secrets": "setup secrets",
   "setup:turnstile": "setup turnstile",

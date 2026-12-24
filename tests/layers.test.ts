@@ -68,8 +68,10 @@ describe("what may load database code", () => {
   it("the CLI never does (it calls the contract; core secrets runs SQL text via void db execute)", () => {
     const reached = databaseCodeReachedFrom(["cli"]).filter(
       // The one CLI path that reaches D1 while the Worker refuses requests: SQL text, run by
-      // `void db execute` (cli/core-secrets.ts), never a module of src/.
-      (chain) => !chain.startsWith("cli/core-secrets"),
+      // `void db execute` (cli/core-secrets.ts), never a module of src/. The fake Cloudflare
+      // (cli/fake-cloudflare.ts) stands in for D1 with its own in-memory SQLite, for tests and the
+      // self-host proof: never Remy ID's database.
+      (chain) => !chain.startsWith("cli/core-secrets") && !chain.startsWith("cli/fake-cloudflare"),
     );
     expect(reached).toEqual([]);
   });

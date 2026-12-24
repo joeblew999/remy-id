@@ -33,7 +33,10 @@ the people who sign in, the apps that rely on it, and its own admin area.
 ## Apps and tokens
 
 - **Only staff register apps.** There is no self-service or dynamic registration. Redirect URIs must match exactly:
-  `https://` for web apps, a private-use scheme or `http://127.0.0.1` for native apps.
+  `https://` for web apps, a private-use scheme or `http://127.0.0.1` for native apps. An app's setup script uses a
+  registration credential staff issued for its one client, never Remy ID's own secret; it is stored hashed and can
+  be revoked at once.
+- **The `staff` claim** goes only to apps staff mark as first party, so an outside app can't learn who runs Remy ID.
 - **PKCE with S256** is required for every app. Each redirect carries `iss` (RFC 9207) so an app can't be tricked
   into sending a code to the wrong provider.
 - **Client secrets and tokens are stored hashed.** A client secret is shown once, when it is created.

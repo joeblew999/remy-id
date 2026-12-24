@@ -507,9 +507,9 @@ export const adminContract = {
         .meta(requires("clients:write"), audits({ input: "clientId" }))
         .input(IssueRegistrationCredentialInputSchema)
         .output(IssueRegistrationCredentialResultSchema),
-      /** Target: the credential's client id, learnt from the output (the input names the credential). */
+      /** Target: the credential's id; the row's words name its client. */
       revoke: oc
-        .meta(requires("clients:write"), audits({ input: "clientId" }))
+        .meta(requires("clients:write"), audits({ input: "credentialId" }))
         .input(RevokeRegistrationCredentialInputSchema)
         .output(RegistrationCredentialSchema),
     },

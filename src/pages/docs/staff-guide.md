@@ -15,14 +15,14 @@ assistant: all three call the same actions, with the same rules and the same aud
 
 ## The admin area
 
-| Area              | What you can do                                                                                                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Setup**         | See which settings and sign-in methods are ready and the next step for each. Turn email sign-in codes off and on again.                                                  |
-| **Apps**          | Add an app as one item: its web and native clients, iPhone bundle ID, Android package and Sign in with Apple. Check it, change it, or remove it once disabled.           |
-| **OAuth clients** | Register clients for web apps, native apps and services. Change redirect URIs and events URLs, rotate a secret, mark a client as staff only, disable, enable and delete. |
-| **Users**         | Find accounts, see their sessions and app tokens. Sign a person out everywhere, disable, enable or delete an account, or merge two accounts of one person.               |
-| **Audit log**     | Sign-in events, every change staff made, notices sent to apps and whether they arrived, and health checks.                                                               |
-| **Signing keys**  | The keys that sign tokens. Retire a key with a 25-hour grace period, revoke a compromised key at once, or remove expired keys.                                           |
+| Area              | What you can do                                                                                                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Setup**         | See which settings and sign-in methods are ready and the next step for each. Turn email sign-in codes off and on again.                                                                                                            |
+| **Apps**          | Add an app as one item: its web and native clients, iPhone bundle ID, Android package and Sign in with Apple. Check it, change it, or remove it once disabled.                                                                     |
+| **OAuth clients** | Register clients for web apps, native apps and services. Change redirect URIs and events URLs, rotate a secret, mark a client as staff only or first party, disable, enable and delete. Issue and revoke registration credentials. |
+| **Users**         | Find accounts, see their sessions and app tokens. Sign a person out everywhere, disable, enable or delete an account, or merge two accounts of one person.                                                                         |
+| **Audit log**     | Sign-in events, every change staff made, notices sent to apps and whether they arrived, and health checks.                                                                                                                         |
+| **Signing keys**  | The keys that sign tokens. Retire a key with a 25-hour grace period, revoke a compromised key at once, or remove expired keys.                                                                                                     |
 
 Some actions can't be undone, so they ask first and need the account or client to be disabled before it can be
 deleted. Disabling an account signs the person out everywhere, refuses every sign-in and refresh, and sends
@@ -37,6 +37,14 @@ it to the developer through a safe channel.
 
 New web and service clients skip the consent screen (they are treated as your own apps); native clients show it.
 Turn consent on for any app that isn't yours.
+
+Mark a client **first party** only when your organisation runs the app: only first-party apps receive the `staff`
+claim, which says whether the person is on this Remy ID's staff list. New clients start without it.
+
+If the developer's setup script registers the app itself, issue a **registration credential** for its client ID
+under **OAuth clients** and hand it over through a safe channel, as you would a client secret. It can register or
+update that one client and nothing else, and it can't change what you decide (staff only, consent, test sign-in,
+first party). Revoke it when the developer no longer needs it; deleting the client revokes it too.
 
 ## MCP for staff
 

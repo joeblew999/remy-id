@@ -17,8 +17,9 @@ Facts an integration needs:
   refused. Native clients are public: `client_id` only.
 - Scopes: `openid profile email offline_access`.
 - ID token: `iss`, `sub`, `aud`, `iat`, `exp` (10 hours), `auth_time`, `nonce`, `sid`, `at_hash`, `acr`, `locale`
-  (with `profile`), `staff`. No `email` or `name`: read them from userinfo.
-- Userinfo: `sub`, `email`, `email_verified`, `name`, `given_name`, `family_name`, `picture`, `locale`, `staff`.
+  (with `profile`), `staff` (first-party apps only). No `email` or `name`: read them from userinfo.
+- Userinfo: `sub`, `email`, `email_verified`, `name`, `given_name`, `family_name`, `picture`, `locale`, `staff`
+  (first-party apps only).
 - Tokens: authorization code 10 minutes, single use; access token 1 hour (opaque); with
   `resource=api://<app id>` the access token is a 15-minute JWT (`typ: at+jwt`); refresh token 30 days, rotated on
   every use, reuse after 30 seconds ends the token family.
@@ -29,7 +30,8 @@ Facts an integration needs:
   `prompt=none`, `ui_locales`.
 - Registration: the Remy ID's staff register apps (no self-service, no dynamic client registration). Redirect URIs
   match exactly: `https://` for web apps; a private-use scheme (`com.example.app:/oauth/callback`) or
-  `http://127.0.0.1/callback` for native apps.
+  `http://127.0.0.1/callback` for native apps. An app's setup script can register or update its own client with a
+  registration credential from staff: `POST <origin>/api/clients` with `Authorization: Bearer remyid_reg_…`.
 - Notices: Security Event Tokens (RFC 8417, `typ: secevent+jwt`) POSTed as `application/secevent+jwt` to the app's
   events URL (RFC 8935); `aud` is the client ID; answer 202. Events: `account-disabled`, `account-enabled`,
   `account-purged`, `identifier-changed` (under `https://schemas.openid.net/secevent/risc/event-type/`) and

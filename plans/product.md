@@ -180,7 +180,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       it as `Authorization: Bearer remyid_reg_…`. It registers or updates that one client only, can't touch staff's
       settings (staff only, consent, test sign-in, first party, scopes beyond OpenID Connect, service clients), and
       reaches no other procedure. Revoking it (`clients.credentials.revoke`) or deleting its client stops it at once.
-      `register:client` takes it as `REMY_ID_REGISTRATION_CREDENTIAL`; documented on `/docs/add-sign-in`.
+      Documented on `/docs/add-sign-in` and in `clients/README.md`. `register:client` is unchanged: it is staff's
+      tool and already calls `clients.register` through the signed oRPC client, not the HMAC (and the unity ratchet
+      keeps the CLI off `/api/clients`).
 - [ ] Retire the legacy HMAC on `POST /api/clients` once no app sends it: each use is logged as `rest.legacy_hmac`;
       when the logs show none for a release cycle, issue the remaining apps credentials, remove the HMAC path from
       `src/app/rest-face.ts` (and `legacy-hmac` from `src/lib/access.ts`), and say so in `CHANGELOG.md`.
@@ -188,6 +190,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       ID token through an oauth-provider extension, at userinfo by the token's client id. Every client registered
       before the flag was marked first party by its migration; new registrations start without it unless staff say
       so (`--first-party`, the checkbox on `/admin/clients`, `bun run admin clients first-party <id>`).
+- [ ] A first-party choice on `apps.add` / `apps.update` (`/admin/apps`, `bun run setup app`): an app added there starts
+      without the `staff` claim like any new client, and staff mark its clients with
+      `bun run admin clients first-party <client id>`.
 - [ ] A consent screen by default for clients that aren't first party (today web clients skip it by default, as
       the operator's own apps did): a decision for the owner before outside apps register.
 - [ ] The client library released (`clients-vX.Y.Z`, the owner's), then on crates.io and npm; the token verifier as

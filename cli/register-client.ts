@@ -5,11 +5,6 @@
 // cli/target.ts). For day-to-day client admin (list/update/disable/staff-only/rotate) use
 // `bun run admin clients …`, the same procedures.
 //
-// With REMY_ID_REGISTRATION_CREDENTIAL (a registration credential staff issued for this client id,
-// `bun run admin clients issue-credential`), no BETTER_AUTH_SECRET is needed: it sends
-// POST /api/clients with `Authorization: Bearer <credential>`, which can register or update that
-// one client only (src/lib/registration-credentials.ts).
-//
 // Where the credentials go (the client secret exists only in this answer):
 //   default             printed once, in a terminal (refused when stdout isn't one: use the next two)
 //   --json              stdout carries only {client_id, client_secret, issuer, …}; progress on stderr
@@ -22,7 +17,6 @@
 // admin set (plans/alignment.md D2), so re-running this never re-opens a staff-only client.
 import { chmodSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { z } from "zod";
 import { INSTANCE } from "../src/lib/instance";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import { adminRpc, humanOutputToStderr, remyIdOrigin, repoRoot as root, say, stop } from "./_lib";
@@ -129,54 +123,13 @@ function writeCredentials(path: string, creds: Credentials) {
   }
 }
 
-/** clients.register's answer as the two ways of calling it give it. */
-interface Registered {
-  clientId: string;
-  clientSecret?: string | null;
-  outcome: "created" | "updated" | "rotated";
-}
-
-/** The REST face's historical snake_case answer (src/app/rest-face.ts), or its `{ error }`. */
-const RestAnswerSchema = z.object({
-  client_id: z.string().optional(),
-  client_secret: z.string().nullish(),
-  rotated: z.boolean().optional(),
-  error: z.string().optional(),
-});
-
-/** POST /api/clients with a registration credential: the REST face's historical snake_case answer. */
-async function registerWithCredential(
-  origin: string,
-  credential: string,
-  body: { clientId?: string; name: string; redirectUris: Array<string>; rotate: boolean },
-): Promise<Registered> {
-  const res = await fetch(`${origin}/api/clients`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }).catch((error: unknown) => stop(`POST ${origin}/api/clients failed: ${String(error)}`));
-  const parsed = RestAnswerSchema.safeParse(await res.json().catch(() => null));
-  const data = parsed.success ? parsed.data : {};
-  if (!res.ok || !data.client_id) {
-    stop(`POST ${origin}/api/clients answered ${res.status}: ${data.error ?? "no answer"}`);
-  }
-  return {
-    clientId: data.client_id,
-    clientSecret: data.client_secret ?? null,
-    outcome: data.rotated ? "rotated" : res.status === 201 ? "created" : "updated",
-  };
-}
-
 async function main() {
   const asJson = hasFlag("--json");
   if (asJson) {
     humanOutputToStderr();
   }
-  const credential = process.env.REMY_ID_REGISTRATION_CREDENTIAL?.trim();
-  if (!credential && !process.env.BETTER_AUTH_SECRET?.trim()) {
-    stop(
-      "Neither REMY_ID_REGISTRATION_CREDENTIAL nor BETTER_AUTH_SECRET is set. Ask the staff of this Remy ID for a registration credential, or run `bun run setup secrets` in remy-id first.",
-    );
+  if (!process.env.BETTER_AUTH_SECRET?.trim()) {
+    stop("BETTER_AUTH_SECRET is missing. Run `bun run setup secrets` in remy-id first.");
   }
 
   const clientId = flagValue("--client-id")?.trim();
@@ -209,16 +162,18 @@ async function main() {
   }
 
   say(`Target: ${origin}`);
-  const rpc = credential ? null : adminRpc(origin);
+  const rpc = adminRpc(origin);
   const requestRegister = async (forceRotate: boolean): Promise<Credentials> => {
-    const input = { ...(clientId ? { clientId } : null), name, redirectUris, rotate: forceRotate };
-    const saved: Registered = rpc
-      ? await rpc.clients
-          .register(input)
-          .catch((error: unknown) =>
-            stop(`clients.register on ${origin} failed: ${rpcErrorMessage(error)}`),
-          )
-      : await registerWithCredential(origin, credential ?? "", input);
+    const saved = await rpc.clients
+      .register({
+        ...(clientId ? { clientId } : null),
+        name,
+        redirectUris,
+        rotate: forceRotate,
+      })
+      .catch((error: unknown) =>
+        stop(`clients.register on ${origin} failed: ${rpcErrorMessage(error)}`),
+      );
     return {
       client_id: saved.clientId,
       client_secret: saved.clientSecret ?? null,

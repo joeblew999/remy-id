@@ -46,7 +46,8 @@ write a notice receiver.
 - `sub` from the ID token is the person's stable ID: key the app's user records by it, never by email.
 - The ID token has **no email or name**. Call userinfo with the access token for `email`, `email_verified`,
   `name` (may be empty), `locale`.
-- Ignore `staff` for the app's permissions; it is about Remy ID itself. Roles and permissions stay in the app.
+- Ignore `staff` for the app's permissions; it is about Remy ID itself, and only first-party apps receive it. Roles
+  and permissions stay in the app.
 
 ## 5. Tokens
 

@@ -237,7 +237,7 @@ describe("registration credentials", () => {
     const revokedRow = (await audit()).find((r) => r.action === AUDIT_ACTIONS.credentialRevoked);
     expect(revokedRow).toMatchObject({
       actorEmail: ADMIN,
-      target: "notes",
+      target: credential.id,
       status: "success",
       procedure: "clients.credentials.revoke",
     });

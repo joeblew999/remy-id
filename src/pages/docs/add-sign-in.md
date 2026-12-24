@@ -309,6 +309,10 @@ names a key (`kid`) you don't have.
 
 ## Examples
 
+The short examples below show the calls that matter. Complete apps you can run, set by environment variables and
+checked against Remy ID, are in the `examples/` folder of Remy ID's source: a Node.js web app (openid-client), an
+API that checks access tokens (jose), Python (Authlib) and Go (go-oidc).
+
 ### Node.js with openid-client
 
 ```js

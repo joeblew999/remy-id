@@ -63,9 +63,9 @@ it Remy ID's `BETTER_AUTH_SECRET`:
 bun run admin clients issue-credential <client id> --label "<App> setup script"
 ```
 
-The script sends it as `Authorization: Bearer <credential>` on `POST /api/clients` (or sets
-`REMY_ID_REGISTRATION_CREDENTIAL` for `bun run register:client`). It registers or updates that one client and nothing
-else; `bun run admin clients revoke-credential <credential id> --yes` stops it. The request and its answers are on
+The script sends it as `Authorization: Bearer <credential>` on `POST /api/clients`. (`bun run register:client` is
+staff's own tool: it signs with the target's secret through the contract and needs no credential.) It registers or
+updates that one client and nothing else; `bun run admin clients revoke-credential <credential id> --yes` stops it. The request and its answers are on
 [Add sign-in to your app](../src/pages/docs/add-sign-in.md#register-from-a-setup-script).
 
 **2. Rust dependency** (`src-tauri/Cargo.toml`). The repo is private, so cargo needs your git

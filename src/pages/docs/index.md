@@ -44,8 +44,8 @@ a Remy ID site, it is the address in your browser.
 **Does Remy ID store passwords?** No. There are no passwords: people sign in with an email code, Google or Apple.
 
 **What does my app learn about a person?** Their Remy ID (`sub`, the same in every app on that Remy ID), email
-address and whether it is verified, display name, language, and whether they are on the Remy ID's staff. Nothing
-about which other apps they use.
+address and whether it is verified, display name and language. An app the operator runs itself (first party) also
+learns whether they are on the Remy ID's staff. Nothing about which other apps they use.
 
 **Can my app get roles or permissions from Remy ID?** No. Remy ID answers only who the person is. Roles, teams and
 permissions stay in your app, keyed by `sub`.

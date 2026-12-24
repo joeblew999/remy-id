@@ -200,7 +200,7 @@ export async function revokeRegistrationCredential(
   await recordAudit(note, {
     action: AUDIT_ACTIONS.credentialRevoked,
     actorEmail,
-    target: row.clientId,
+    target: credentialId,
     detail: `Revoked registration credential ${credentialId} for ${row.clientId}${row.label ? ` (${row.label})` : ""}`,
     meta,
   });

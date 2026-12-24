@@ -74,7 +74,7 @@ describe("every write procedure declares its audit target (unity)", () => {
         audited,
       );
     }
-    expect(procedures.filter((p) => isAuditedRule(getAccessRule(p.procedure))).length).toBe(26);
+    expect(procedures.filter((p) => isAuditedRule(getAccessRule(p.procedure))).length).toBe(28);
   });
 
   it("names a field the procedure's input has, or something fixed, or the caller", () => {

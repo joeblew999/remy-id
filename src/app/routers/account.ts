@@ -9,6 +9,7 @@ import { ORPCError } from "@orpc/server";
 import { meOf } from "../../lib/access";
 import { isAdminEmail } from "../../lib/admin";
 import { updateOwnName } from "../../lib/account";
+import { exportOwnData, listOwnSignIns } from "../../lib/account-data";
 import {
   disconnectMethod,
   listMethods,
@@ -86,7 +87,6 @@ export const accountRouter = {
       return revokeOtherOwnSessions(caller.userId, caller.sessionId);
     }),
   },
-  /** "Delete my Remy ID" (src/lib/identity-lifecycle.ts): typed email, recent sign-in, apps told. */
   methods: {
     list: os.account.methods.list.handler(async ({ context }) => {
       const { caller } = selfOf(context);
@@ -140,6 +140,19 @@ export const accountRouter = {
       );
     }),
   },
+  /** The caller's sign-in history from the audit log (src/lib/account-data.ts), paged. */
+  signIns: {
+    list: os.account.signIns.list.handler(({ context, input }) => {
+      const { caller } = selfOf(context);
+      return runAdminAsync(() => listOwnSignIns(caller.userId, input));
+    }),
+  },
+  /** "Download my data" (src/lib/account-data.ts): the caller's own data, each growing list capped. */
+  export: os.account.export.handler(({ context }) => {
+    const { caller } = selfOf(context);
+    return runAdminAsync(() => exportOwnData(caller));
+  }),
+  /** "Delete my Remy ID" (src/lib/identity-lifecycle.ts): typed email, recent sign-in, apps told. */
   delete: os.account.delete.handler(({ context, input }) => {
     const self = selfOf(context);
     const { caller } = self;

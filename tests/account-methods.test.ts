@@ -783,3 +783,159 @@ describe("users.merge", () => {
     expect(await userIdOf(t, RELAY)).toBe("");
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Security emails to the person (src/lib/account-notices.ts): what changed, when, what to do if it
+// wasn't them; in their language; never a link or a code. Sent after the response, so each change
+// is one request scope (asRequest, or the harness's own for Better Auth's callbacks).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The notices captured since the last clear (sign-in codes left out), as { to, subject }, by
+ * address: notices to several people are sent side by side.
+ */
+function notices(): Array<{ to: string; subject: string }> {
+  return mail.sent
+    .filter((sent) => !/\d{6}/.test(sent.text))
+    .map(({ to, subject }) => ({ to, subject }))
+    .sort((a, b) => a.to.localeCompare(b.to));
+}
+
+function noticeTo(to: string): { subject: string; text: string } {
+  const found = mail.sent.find((sent) => sent.to === to && !/\d{6}/.test(sent.text));
+  if (!found) {
+    throw new Error(`no notice to ${to}: ${JSON.stringify(mail.sent.map((s) => s.subject))}`);
+  }
+  return found;
+}
+
+/** Never a link or a code, and always the help and the "we never ask" lines. */
+function expectSafeNotice(text: string): void {
+  expect(text).not.toMatch(/https?:\/\/|www\./);
+  expect(text).not.toMatch(/\d{6}/);
+  expect(text).toContain("If you need help, contact an administrator of Remy ID.");
+  expect(text).toContain("Remy ID never asks for your sign-in code");
+}
+
+describe("security emails to the person", () => {
+  it("connecting and disconnecting Google from /account each email the person", async () => {
+    const t = await world();
+    const browser = await signedIn(t, PERSON);
+    const userId = await userIdOf(t, PERSON);
+    mail.clear();
+
+    await connect(t, browser, "google", { sub: GOOGLE_SUB, email: GMAIL });
+    expect(notices()).toEqual([
+      { to: PERSON, subject: "Google was connected to your Remy ID account" },
+    ]);
+    const connected = noticeTo(PERSON).text;
+    expect(connected).toContain(`Google was connected to your Remy ID account (${PERSON}) on `);
+    expect(connected).toContain(" UTC");
+    expect(connected).toContain("If you didn't make this change, sign in to Remy ID");
+    expectSafeNotice(connected);
+
+    mail.clear();
+    const [google] = (await methods(t, browser)).methods;
+    await asRequest(t, async () =>
+      call(
+        router.account.methods.disconnect,
+        { methodId: google.id },
+        { context: await rpcContext(t, browser) },
+      ),
+    );
+    expect(await links(t, userId)).toEqual([]);
+    expect(notices()).toEqual([
+      { to: PERSON, subject: "Google was disconnected from your Remy ID account" },
+    ]);
+    expectSafeNotice(noticeTo(PERSON).text);
+  });
+
+  it("a first sign-in with Google is no news; Google linked at sign-in to an existing account is", async () => {
+    const t = await world();
+    mail.clear();
+    await signInWithProvider(t, "google", { sub: GOOGLE_SUB, email: GMAIL });
+    expect(notices()).toEqual([]);
+
+    // An email-code account, then Google with the same verified address: Better Auth links it.
+    await signedIn(t, PERSON);
+    mail.clear();
+    await signInWithProvider(t, "google", { sub: "200000000000000000002", email: PERSON });
+    expect(await links(t, await userIdOf(t, PERSON))).toEqual(["google"]);
+    expect(notices()).toEqual([
+      { to: PERSON, subject: "Google was connected to your Remy ID account" },
+    ]);
+  });
+
+  it("a new address emails both the old and the new one, in the person's language", async () => {
+    const t = await world();
+    const browser = await signedIn(t, PERSON);
+    await connect(t, browser, "google", { sub: GOOGLE_SUB, email: GMAIL });
+    await call(
+      router.account.setLocale,
+      { locale: "th" },
+      { context: await rpcContext(t, browser) },
+    );
+    const [google] = (await methods(t, browser)).methods;
+    mail.clear();
+
+    await asRequest(t, async () =>
+      call(
+        router.account.email.use,
+        { methodId: google.id },
+        { context: await rpcContext(t, browser) },
+      ),
+    );
+    expect(notices().map((notice) => notice.to)).toEqual([GMAIL, PERSON].sort());
+    for (const to of [PERSON, GMAIL]) {
+      const { subject, text } = noticeTo(to);
+      expect(subject).not.toMatch(/[A-Za-z]{5}/);
+      expect(text).toContain(PERSON);
+      expect(text).toContain(GMAIL);
+      expect(text).not.toMatch(/https?:\/\//);
+    }
+  });
+
+  it("deleting your own account emails the address it had", async () => {
+    const t = await world();
+    const browser = await signedIn(t, PERSON);
+    mail.clear();
+    await asRequest(t, async () =>
+      call(router.account.delete, { confirm: PERSON }, { context: await rpcContext(t, browser) }),
+    );
+    expect(notices()).toEqual([{ to: PERSON, subject: "Your Remy ID account was deleted" }]);
+    const { text } = noticeTo(PERSON);
+    expect(text).toContain(`Your Remy ID account (${PERSON}) was deleted on `);
+    expect(text).toContain("If you didn't delete your account, contact an administrator");
+    expectSafeNotice(text);
+  });
+
+  it("staff deleting or merging an account email the people it was about", async () => {
+    const t = await world();
+    const { keepId, mergeId } = await twoIdentities(t);
+    mail.clear();
+    await asRequest(t, () =>
+      call(router.users.merge, { keepUserId: keepId, mergeUserId: mergeId }, { context: staff(t) }),
+    );
+    expect(notices()).toEqual(
+      [
+        { to: RELAY, subject: "Your Remy ID account was merged into another account" },
+        { to: PERSON, subject: "Apple was connected to your Remy ID account" },
+      ].sort((a, b) => a.to.localeCompare(b.to)),
+    );
+    expect(noticeTo(RELAY).text).toContain(
+      `An administrator merged your Remy ID account (${RELAY}) into the account for ${PERSON} on `,
+    );
+
+    await signedIn(t, OTHER);
+    const otherId = await userIdOf(t, OTHER);
+    await asRequest(t, () =>
+      call(router.users.disable, { userId: otherId }, { context: staff(t) }),
+    );
+    mail.clear();
+    await asRequest(t, () => call(router.users.delete, { userId: otherId }, { context: staff(t) }));
+    expect(notices()).toEqual([{ to: OTHER, subject: "Your Remy ID account was deleted" }]);
+    expect(noticeTo(OTHER).text).toContain(
+      `An administrator deleted your Remy ID account (${OTHER}) on `,
+    );
+  });
+});

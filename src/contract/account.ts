@@ -13,8 +13,10 @@ import {
   userTable,
 } from "@auth-schema";
 import { oc } from "@orpc/contract";
+import { auditLog } from "@schema";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
+import { EXPORT_FORMAT, SIGN_IN_METHODS, SIGN_IN_OUTCOMES } from "../lib/account-data-types";
 import {
   ADDRESS_BLOCKERS,
   CONNECTABLE_PROVIDERS,
@@ -25,6 +27,7 @@ import {
 import { locales } from "../lib/locale";
 import { anonymous, audits, requires } from "./access";
 import { AccountDeleteInputSchema, ProviderRevokeSchema, UserDeleteResultSchema } from "./identity";
+import { PageInputSchema, pageOf } from "./paging";
 
 /** Contract paths under this key are self-service (tests/admin-alignment.test.ts skips them). */
 export const ACCOUNT_CONTRACT_KEY = "account";
@@ -155,6 +158,95 @@ export const SignInMethodsSchema = z.object({
   newIdentity: z.boolean(),
 });
 
+/**
+ * One sign-in to the caller's account, or a failed or refused one: an `audit_log` row whose actor is
+ * their address (from the table, plans/typed-data.md), plus what is shown about it. Never the row's
+ * words (`detail`), which are for staff.
+ */
+export const SignInEventSchema = createSelectSchema(auditLog)
+  .pick({ id: true, createdAt: true, ip: true, country: true, userAgent: true })
+  .extend({
+    outcome: z.enum(SIGN_IN_OUTCOMES),
+    /** How: "email-otp", "google", "apple"; null when the row doesn't say. */
+    method: z.enum(SIGN_IN_METHODS).nullable(),
+    /** "Chrome on macOS". */
+    device: z.string(),
+  });
+
+/** A list in the export that can grow: the newest `limit` at most, and whether more were left out. */
+function cappedList<Item extends z.ZodType>(item: Item) {
+  return z.object({
+    items: z.array(item),
+    /** The most this export carries. */
+    limit: z.number().int(),
+    /** True when the person has more than `limit`: the oldest were left out. */
+    truncated: z.boolean(),
+  });
+}
+
+/** The caller's `user` row (from the table), times in milliseconds. */
+export const ExportProfileSchema = createSelectSchema(userTable, {
+  createdAt: z.number(),
+  updatedAt: z.number(),
+}).pick({
+  id: true,
+  email: true,
+  name: true,
+  emailVerified: true,
+  image: true,
+  locale: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+/** One linked sign-in method (an `account` row, from the table): never its tokens. */
+export const ExportMethodSchema = createSelectSchema(accountTable, { createdAt: z.number() })
+  .pick({ providerId: true, accountId: true, createdAt: true })
+  .extend({
+    /** "Google", "Apple", "Apple · Hide My Email". */
+    label: z.string(),
+    /** The address the provider gave with this link, if any. */
+    address: z.string().nullable(),
+    addressVerified: z.boolean(),
+  });
+
+/** One of the caller's own audit rows (from the table): what they did and their sign-ins. */
+export const ExportActivitySchema = createSelectSchema(auditLog)
+  .pick({
+    id: true,
+    action: true,
+    status: true,
+    createdAt: true,
+    ip: true,
+    country: true,
+    userAgent: true,
+    procedure: true,
+  })
+  .extend({
+    /** The sign-in method a sign-in row names; null for other rows. */
+    method: z.enum(SIGN_IN_METHODS).nullable(),
+  });
+
+/**
+ * `account.export`: the caller's own data in one JSON document ("Download my data"). Sessions and
+ * activity can grow, so each carries at most EXPORT_LIMITS (src/lib/account-data-types.ts), newest
+ * first, and says when it was cut. Activity is kept for `activity.keptDays` days.
+ */
+export const AccountExportSchema = z.object({
+  format: z.literal(EXPORT_FORMAT),
+  /** When this export was made (ms). */
+  exportedAt: z.number(),
+  profile: ExportProfileSchema,
+  signInMethods: z.array(ExportMethodSchema),
+  /** The apps the caller allowed to use their account (consents). */
+  connectedApps: z.array(GrantSchema),
+  sessions: cappedList(AccountSessionSchema),
+  activity: cappedList(ExportActivitySchema).extend({
+    /** Audit rows are deleted after this many days. */
+    keptDays: z.number().int(),
+  }),
+});
+
 export const accountContract = {
   /** Who is calling: signed in or not, staff or not, and the caller's scopes. Anyone may ask. */
   me: oc.meta(anonymous()).input(z.object({})).output(AccountMeSchema),
@@ -257,6 +349,27 @@ export const accountContract = {
       ),
   },
   /**
+   * The caller's recent sign-ins, failed sign-ins and refused ones (a disabled account), newest
+   * first, from the audit log: the rows whose actor is their current address, kept for
+   * AUDIT_RETENTION_DAYS. Paged (src/contract/paging.ts).
+   */
+  signIns: {
+    list: oc
+      .meta(requires("account:read"))
+      .input(PageInputSchema)
+      .output(
+        pageOf(SignInEventSchema).extend({
+          /** Audit rows are deleted after this many days, so the history goes back this far. */
+          keptDays: z.number().int(),
+        }),
+      ),
+  },
+  /**
+   * The caller's own data as one JSON document ("Download my data"): profile, sign-in methods
+   * (never a token), sessions, connected apps and their own activity. A read: nothing changes.
+   */
+  export: oc.meta(requires("account:read")).input(z.object({})).output(AccountExportSchema),
+  /**
    * Deletes the caller's own Remy ID ("Delete my Remy ID"): `confirm` is their email address, the
    * session must have signed in within 24 hours, never the last staff account. The apps they used
    * are told (plans/identity-lifecycle.md). The session goes with it.
@@ -275,5 +388,7 @@ export type Grant = z.infer<typeof GrantSchema>;
 export type LauncherAppItem = z.infer<typeof LauncherAppSchema>;
 export type SignInMethodItem = z.infer<typeof SignInMethodSchema>;
 export type SignInMethodList = z.infer<typeof SignInMethodsSchema>;
+export type SignInEvent = z.infer<typeof SignInEventSchema>;
+export type AccountExport = z.infer<typeof AccountExportSchema>;
 
 export { DISPLAY_NAME_MAX };

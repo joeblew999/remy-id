@@ -538,6 +538,24 @@ export const SELF_CAPABILITIES = [
     rest: null,
   },
   {
+    id: "account.sign-ins.list",
+    area: "account",
+    label: "Recent sign-in activity",
+    rpc: "account.signIns.list",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.export",
+    area: "account",
+    label: "Download my data",
+    rpc: "account.export",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
     id: "account.delete",
     area: "account",
     label: "Delete account",
@@ -905,4 +923,6 @@ export const AUDIT_ACTIONS = {
   linkConflict: "account.link_conflict",
   emailChanged: "account.email_changed",
   userMerged: "user.merged",
+  /** A security notice email to the person was given up on (src/lib/account-notices.ts). */
+  noticeEmailFailed: "account.notice_email_failed",
 } as const;

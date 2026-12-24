@@ -1,5 +1,5 @@
 import { useRouter } from "@void/react";
-import { ArrowUpRight, Link as LinkIcon, Trash2, Unlink } from "lucide-react";
+import { ArrowUpRight, Download, Link as LinkIcon, Trash2, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Badge } from "../components/ui/badge";
@@ -9,8 +9,14 @@ import { LanguagePicker } from "../components/LanguagePicker";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
 import { Card } from "../components/ui/card";
 import { DISPLAY_NAME_MAX } from "../lib/sign-in-method-types";
-import type { AccountSession, SignInMethodItem, SignInMethodList } from "../contract/account";
+import type {
+  AccountSession,
+  SignInEvent,
+  SignInMethodItem,
+  SignInMethodList,
+} from "../contract/account";
 import type { UserDeleteResult } from "../contract/identity";
+import { HISTORY_MORE_PAGE } from "../lib/account-data-types";
 import { authClient } from "../lib/auth-client";
 import { deviceParts } from "../lib/device";
 import {
@@ -26,7 +32,7 @@ import {
 import type { Locale } from "../lib/locale";
 import { useHydrated, usePageTime } from "../lib/page-time";
 import type { TimeValue } from "../lib/page-time";
-import { placeLabel } from "../lib/place";
+import { countryName, placeLabel } from "../lib/place";
 import { rpc } from "../lib/rpc-client";
 import { rpcErrorMessage } from "../lib/rpc-errors";
 import {
@@ -56,6 +62,43 @@ function deviceText(userAgent: string | null): string {
 /** Where a session started, with the country in the page's language; null when unknown. */
 function placeText(session: AccountSession): string | null {
   return placeLabel(session.place, intlLocale(pageLocale()), m.tor_network());
+}
+
+/** How a sign-in in the history ended, in the page's language. */
+function outcomeText(event: SignInEvent): string {
+  switch (event.outcome) {
+    case "success":
+      return m.history_signed_in();
+    case "refused":
+      return m.history_refused();
+    default:
+      return m.history_failed();
+  }
+}
+
+/** How a sign-in was made: an email code, Google or Apple; null when the row doesn't say. */
+function signInMethodText(event: SignInEvent): string | null {
+  if (event.method === "email-otp") {
+    return m.methods_email_code();
+  }
+  return event.method ? providerName(event.method) : null;
+}
+
+/** The export's file name: "remy-id-data-2026-12-24.json". */
+function exportFileName(exportedAt: number): string {
+  return `remy-id-data-${new Date(exportedAt).toISOString().slice(0, 10)}.json`;
+}
+
+/** Saves `data` as a JSON file through the browser's own download. */
+function saveJson(data: unknown, fileName: string): void {
+  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  // After the click has started the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** "5 minutes ago" for a time in ms (formatSince), the date for anything else. */
@@ -197,6 +240,7 @@ export default function AccountPage({
   grants,
   sessions,
   methods,
+  signIns,
   loadError: loadProblem,
 }: Props) {
   const router = useRouter();
@@ -209,6 +253,23 @@ export default function AccountPage({
   const [deleted, setDeleted] = useState<UserDeleteResult | null>(null);
   const [connecting, setConnecting] = useState<ConnectableProvider | null>(null);
   const [hintClosed, setHintClosed] = useState(false);
+  // The sign-in history: the loader's first page, then what each "Show more" added to that page.
+  // A reload of the page's data (a new first page) starts it again.
+  const [more, setMore] = useState<{
+    after: Props["signIns"];
+    items: Array<SignInEvent>;
+    nextCursor: string | null;
+  } | null>(null);
+  const shownMore = more?.after === signIns ? more : null;
+  const history = shownMore
+    ? {
+        ...signIns,
+        items: [...signIns.items, ...shownMore.items],
+        nextCursor: shownMore.nextCursor,
+      }
+    : signIns;
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const feedback = useFeedback();
   // Changes show only for a viewer who may make them (every session may); the server decides.
   const canWrite = can(viewer, "account:write");
@@ -352,6 +413,42 @@ export default function AccountPage({
       feedback.error("sessions", failure(error_, m.sign_out_others_failed()));
     } finally {
       setRevokingId(null);
+    }
+  }
+
+  async function moreHistory() {
+    if (!history.nextCursor) {
+      return;
+    }
+    setLoadingHistory(true);
+    feedback.clear();
+    try {
+      const next = await rpc.account.signIns.list({
+        cursor: history.nextCursor,
+        limit: HISTORY_MORE_PAGE,
+      });
+      setMore({
+        after: signIns,
+        items: [...(shownMore?.items ?? []), ...next.items],
+        nextCursor: next.nextCursor,
+      });
+    } catch (error_) {
+      feedback.error("history", failure(error_, m.history_load_failed()));
+    } finally {
+      setLoadingHistory(false);
+    }
+  }
+
+  async function downloadData() {
+    setExporting(true);
+    feedback.clear();
+    try {
+      const data = await rpc.account.export({});
+      saveJson(data, exportFileName(data.exportedAt));
+    } catch (error_) {
+      feedback.error("export", failure(error_, m.export_failed()));
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -732,6 +829,64 @@ export default function AccountPage({
         ) : (
           <Empty>{m.no_sessions()}</Empty>
         )}
+      </Section>
+
+      <Section
+        title={m.history_title()}
+        hint={m.history_hint({ days: formatCount(history.keptDays) })}
+      >
+        <FeedbackNotice feedback={feedback.at("history")} onDismiss={feedback.clear} />
+        {history.items.length > 0 ? (
+          <Card>
+            <ul className="divide-y divide-border">
+              {history.items.map((event) => (
+                <Row key={event.id}>
+                  <p className="text-sm font-medium">{outcomeText(event)}</p>
+                  <p
+                    className="text-xs break-words text-foreground/80"
+                    title={event.ip ? m.ip_address({ ip: event.ip }) : undefined}
+                  >
+                    {metaLine([
+                      signInMethodText(event),
+                      deviceText(event.userAgent),
+                      countryName(event.country, intlLocale(pageLocale()), m.tor_network()),
+                    ])}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{dateTime(event.createdAt)}</p>
+                </Row>
+              ))}
+            </ul>
+          </Card>
+        ) : (
+          <Empty>{m.history_none({ days: formatCount(history.keptDays) })}</Empty>
+        )}
+        {history.nextCursor ? (
+          <div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loadingHistory}
+              onClick={() => void moreHistory()}
+            >
+              {loadingHistory ? m.history_loading() : m.history_more()}
+            </Button>
+          </div>
+        ) : null}
+      </Section>
+
+      <Section title={m.export_title()} hint={m.export_hint()}>
+        <FeedbackNotice feedback={feedback.at("export")} onDismiss={feedback.clear} />
+        <div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={exporting}
+            onClick={() => void downloadData()}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            {exporting ? m.export_preparing() : m.export_download()}
+          </Button>
+        </div>
       </Section>
 
       {canWrite ? (

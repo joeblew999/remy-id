@@ -1,0 +1,1 @@
+CREATE INDEX `audit_log_actorEmail_createdAt_id_idx` ON `audit_log` (`actorEmail`,`createdAt`,`id`);

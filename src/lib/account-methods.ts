@@ -22,6 +22,7 @@ import { accountTable, userTable, verificationTable } from "@auth-schema";
 import { appleGrant } from "@schema";
 import { and, asc, db, eq, ne, sql } from "void/db";
 import { z } from "zod";
+import { tellPerson, noticeLocale } from "./account-notices";
 import { AdminError, isAdminEmail } from "./admin";
 import type { RemyIdEnv } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
@@ -370,6 +371,28 @@ export async function listMethods(
   };
 }
 
+/** account.export: the person's links as stored (provider, its account id, the address): never a token. */
+export async function linksForExport(userId: string): Promise<
+  Array<{
+    providerId: string;
+    accountId: string;
+    createdAt: number;
+    label: string;
+    address: string | null;
+    addressVerified: boolean;
+  }>
+> {
+  const links = await readLinks(primaryDb(), userId);
+  return links.map((link) => ({
+    providerId: link.provider,
+    accountId: link.accountId,
+    createdAt: link.linkedAt,
+    label: labelOf(link),
+    address: link.address,
+    addressVerified: link.verified,
+  }));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Connect
 // ---------------------------------------------------------------------------------------------
@@ -482,6 +505,10 @@ export async function disconnectMethod(
     await forgetRelayLink(link.accountId);
   }
   const label = labelOf(link);
+  // The person is told by email, after the response (src/lib/account-notices.ts).
+  tellPerson({ env: deps.env, now: deps.now }, await noticeLocale(user.id), [
+    { kind: "method-removed", to: user.email, email: user.email, provider: link.provider },
+  ]);
   await recordAudit(deps.audit, {
     action: AUDIT_ACTIONS.methodDisconnected,
     actorEmail: user.email,
@@ -554,6 +581,12 @@ export async function useMethodAddress(
     throw new AdminError(400, ADDRESS_MESSAGES.taken);
   }
   await sendNotices(deps, prepared);
+  // Both addresses are told by email, after the response (src/lib/account-notices.ts): the old
+  // one is where a takeover would be noticed.
+  tellPerson({ env: deps.env, now }, await noticeLocale(user.id), [
+    { kind: "email-changed", to: user.email, email: address, previous: user.email },
+    { kind: "email-changed", to: address, email: address, previous: user.email },
+  ]);
   const summary = noticeSummary(prepared);
   await recordAudit(deps.audit, {
     action: AUDIT_ACTIONS.emailChanged,

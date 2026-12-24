@@ -3,6 +3,7 @@
 Status: **building** — reviewed 2026-12-24 (install and operate, app developers, people and staff); the open
 client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
 docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built (left: Windows and Linux prompts, stage 3; the first tag is the owner's);
+stage 8's security emails, data export and sign-in history for the person are in (left: email change by code, passkeys);
 waits on the owner for the three decisions below.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -168,11 +169,26 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 
 - [ ] Operator settings (name, logo, colours, support address, privacy and terms links, sender name) in
       `runtime_setting`, through `public.config` and an audited admin procedure; "contact an administrator" names
-      the support address; privacy and terms on `/sign-in`, `/consent`, the footer and discovery.
+      the support address (the security emails' help line too: `notice_help`, its own message for this); privacy
+      and terms on `/sign-in`, `/consent`, the footer and discovery.
 - [ ] Staff managed from `/admin/users` (`ADMIN_EMAILS` as the bootstrap list), per-person CLI sign-in through
       Remy ID's own OpenID Connect instead of signing with the master secret, an MCP connect command without fnox.
-- [ ] Security emails to the person (address changed, method connected or removed, account deleted), data export,
-      email change by code, their own sign-in history, then passkeys.
+- [x] Security emails to the person (`src/lib/account-notices.ts`): the address changed (to the old and the new
+      address), Google or Apple connected (from `/account`, linked at sign-in, or moved by a staff merge) or
+      removed (`/account`, or Apple's notices), the account deleted (by the person or staff) or merged. In the
+      person's language (27), plain text, what happened and when (UTC), what to do if it wasn't them, never a link
+      or a code; sent after the change, and a passing failure is retried on the `sign-in-codes` queue (an audit
+      row only for one given up on). Tested in `tests/account-notices.test.ts` and `tests/account-methods.test.ts`.
+- [x] Data export: `account.export` ("Download my data" on `/account`, a JSON file): profile, sign-in methods (no
+      tokens), sessions, consents and the person's own audit rows (no staff words), sessions and activity capped
+      at `EXPORT_LIMITS` and marked `truncated`. Their own sign-in history on `/account`: `account.signIns.list`,
+      paged by keyset on the new `audit_log_actorEmail_createdAt_id_idx` (migration `20261224142742`), checked by
+      a query-plan test (`tests/account-data.test.ts`). Both follow the current address: rows under an earlier
+      address stay under it.
+- [ ] Email change by code (today `account.email.use` moves only to a linked provider's verified address), then
+      passkeys (Better Auth's passkey plugin).
+- [ ] Drop `audit_log_actorEmail_idx` one deploy after `audit_log_actorEmail_createdAt_id_idx` is live: the new
+      index answers the admin search's exact actor too (expand/contract).
 - [ ] An alert webhook as a second channel, `/health?deep=1`, and the Cloudflare plan and costs written down.
 
 ### 9. Trust files (after decision 1)

@@ -32,6 +32,7 @@ import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
 import { and, count, db, eq, inArray, ne, or, sql } from "void/db";
 import { logger } from "void/log";
+import { noticeLocale, tellPerson } from "./account-notices";
 import { AdminError, isAdminEmail, readAdminEmails } from "./admin";
 import { AUDIT_ACTIONS, userDeleteBlockerText, userDisableBlockerText } from "./admin-catalog";
 import type { RemyIdEnv } from "./admin";
@@ -423,23 +424,29 @@ async function deleteIdentity(
   deps: LifecycleDeps,
   user: UserRow,
   actorEmail: string | null,
-  how: string,
+  how: { words: string; by: "self" | "staff" },
   reason?: string | null,
 ): Promise<DeleteUserResult> {
   const prepared = await planNotices(deps, user, "account-purged");
+  // Read while the account is still there: the email to the person goes in their language.
+  const locale = await noticeLocale(user.id);
   const providers = await revokeProviders(user.id, deps.env, deps.providerRevokers, {
     email: user.email,
     requestUrl: deps.requestUrl ?? null,
   });
   const removed = await purgeIdentity(user);
   await sendNotices(deps, prepared);
+  // The person is told by email, after the response (src/lib/account-notices.ts).
+  tellPerson({ env: deps.env, now: deps.now }, locale, [
+    { kind: "deleted", to: user.email, email: user.email, by: how.by },
+  ]);
   const summary = noticeSummary(prepared);
   const why = reason?.trim();
   await recordAudit(deps.audit, {
     action: IDENTITY_AUDIT_ACTIONS.userDeleted,
     actorEmail,
     target: user.email,
-    detail: `${how} ${user.email} (id ${user.id}): ${removedDetail(removed)}${providerRevokeDetail(providers)}; ${noticeDetail(summary)}${why ? `; reason: ${why}` : ""}`,
+    detail: `${how.words} ${user.email} (id ${user.id}): ${removedDetail(removed)}${providerRevokeDetail(providers)}; ${noticeDetail(summary)}${why ? `; reason: ${why}` : ""}`,
     meta: deps.meta,
   });
   return { ok: true, userId: user.id, email: user.email, providers, ...removed, ...summary };
@@ -463,7 +470,13 @@ export async function deleteUserByAdmin(
   if (blocker) {
     throw new AdminError(400, blocker);
   }
-  return deleteIdentity(deps, user, input.actorEmail, "Deleted disabled Remy ID", input.reason);
+  return deleteIdentity(
+    deps,
+    user,
+    input.actorEmail,
+    { words: "Deleted disabled Remy ID", by: "staff" },
+    input.reason,
+  );
 }
 
 /**
@@ -535,7 +548,7 @@ export async function deleteOwnIdentity(
   ) {
     throw new AdminError(400, LAST_STAFF_MESSAGE);
   }
-  return deleteIdentity(deps, user, user.email, "Deleted own Remy ID");
+  return deleteIdentity(deps, user, user.email, { words: "Deleted own Remy ID", by: "self" });
 }
 
 // ---------------------------------------------------------------------------------------------

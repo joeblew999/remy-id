@@ -337,6 +337,25 @@ export default defineAuth(({ defaults, env, origin }) => {
       },
     },
     databaseHooks: {
+      // Security notices to the person (src/lib/account-notices.ts): a provider linked to an
+      // identity that existed before this request (from /account, or implicit linking at sign-in)
+      // is emailed to them; the first link of an identity made in the same request is not news.
+      user: {
+        create: {
+          after: async (user) => {
+            const { rememberNewIdentity } = await import("./lib/account-notices");
+            rememberNewIdentity(user.id);
+          },
+        },
+      },
+      account: {
+        create: {
+          after: async (account) => {
+            const { noticeMethodLinked } = await import("./lib/account-notices");
+            await noticeMethodLinked(env, account);
+          },
+        },
+      },
       session: {
         // Captured once, at creation: where the session was started is the question /account
         // asks. Read from this hook's own request (the one signing in), never from the config.

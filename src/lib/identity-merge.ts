@@ -27,6 +27,7 @@ import {
 import { appleGrant, userClientLink } from "@schema";
 import { db, eq, inArray, max, min, sql } from "void/db";
 import type { AnyColumn, SQL } from "void/db";
+import { noticeLocale, tellPerson } from "./account-notices";
 import { AdminError, isAdminEmail } from "./admin";
 import { AUDIT_ACTIONS, userMergeBlockerText } from "./admin-catalog";
 import { moveRelayState } from "./apple-relay";
@@ -182,7 +183,7 @@ export async function mergeUsers(
       // Moving a link isn't an edit of it: keep its updatedAt (Drizzle would set it to now).
       .set({ userId: keep.id, updatedAt: sql`${accountTable.updatedAt}` })
       .where(eq(accountTable.userId, merge.id))
-      .returning({ id: accountTable.id }),
+      .returning({ id: accountTable.id, providerId: accountTable.providerId }),
     moveAppleGrants(keep, merge),
     db.delete(appleGrant).where(eq(appleGrant.userId, merge.id)),
     db
@@ -194,8 +195,29 @@ export async function mergeUsers(
   ]);
   await moveRelayState(merge.id, keep.id);
 
+  // Read while both accounts are there: each email goes in its person's language.
+  const [keepLocale, mergeLocale] = await Promise.all([
+    noticeLocale(keep.id),
+    noticeLocale(merge.id),
+  ]);
   const removed = await purgeIdentity(merge);
   await sendNotices(deps, prepared);
+  // Both people are told by email, after the response (src/lib/account-notices.ts): the merged
+  // address that its account is now the kept one, the kept address which sign-in methods it gained
+  // (where a merge done on a false request would be noticed).
+  tellPerson({ env: deps.env, now }, mergeLocale, [
+    { kind: "merged", to: merge.email, email: merge.email, into: keep.email },
+  ]);
+  tellPerson(
+    { env: deps.env, now },
+    keepLocale,
+    [...new Set(links.map((link) => link.providerId))].map((provider) => ({
+      kind: "method-connected" as const,
+      to: keep.email,
+      email: keep.email,
+      provider,
+    })),
+  );
   const summary = noticeSummary(prepared);
   await recordAudit(deps.audit, {
     action: AUDIT_ACTIONS.userMerged,

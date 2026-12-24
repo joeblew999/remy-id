@@ -58,12 +58,13 @@ function placeOf(row: SessionRow): SessionPlace | null {
 
 /**
  * The caller's unexpired sessions: this device first, then the most recently active, so an entry
- * someone does not recognise is near the top.
+ * someone does not recognise is near the top. `limit`: at most that many (account.export).
  */
 export async function listOwnSessions(
   userId: string,
   currentSessionId: string,
   now: number = Date.now(),
+  limit?: number,
 ): Promise<Array<OwnSession>> {
   const rows: Array<SessionRow> = await primaryDb()
     .select({
@@ -80,7 +81,8 @@ export async function listOwnSessions(
     })
     .from(sessionTable)
     .where(and(eq(sessionTable.userId, userId), gt(sessionTable.expiresAt, new Date(now))))
-    .orderBy(desc(eq(sessionTable.id, currentSessionId)), desc(sessionTable.updatedAt));
+    .orderBy(desc(eq(sessionTable.id, currentSessionId)), desc(sessionTable.updatedAt))
+    .limit(limit ?? -1);
   return rows.map((row) => {
     const place = placeOf(row);
     return {

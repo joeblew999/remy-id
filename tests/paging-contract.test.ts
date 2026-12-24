@@ -17,6 +17,8 @@ const BOUNDED: Readonly<Record<string, string>> = {
   "account.grants.list": "one person's consents: one per app they use",
   "account.sessions.list": "one person's unexpired sessions: one per signed-in device",
   "account.methods.list": "one person's sign-in methods: one per provider (Google, Apple)",
+  "account.export":
+    "one person's own data in one file: their methods and consents, sessions and activity capped (EXPORT_LIMITS) and marked when cut",
   "apps.list": "Remy apps: one per Remy product, added by staff",
   "apps.check": "one app's fixed list of checks",
   "audit.health": "the fixed list of health checks (src/lib/health-spec.ts HEALTH_CHECK_IDS)",
@@ -114,9 +116,15 @@ const PROCEDURES = contractProcedures();
 const LISTS = PROCEDURES.filter(({ path, procedure }) => isList(path, procedure));
 
 describe("paging is a contract rule", () => {
-  it("finds the lists that can grow (users, audit, notices, clients) and they are paged", () => {
+  it("finds the lists that can grow (users, audit, notices, clients, sign-ins) and they are paged", () => {
     const paged = LISTS.filter(({ procedure }) => isPaged(procedure)).map(({ path }) => path);
-    expect(paged.sort()).toEqual(["audit.list", "audit.notices", "clients.list", "users.list"]);
+    expect(paged.sort()).toEqual([
+      "account.signIns.list",
+      "audit.list",
+      "audit.notices",
+      "clients.list",
+      "users.list",
+    ]);
   });
 
   it("pages every list procedure, unless BOUNDED says why it stays small", () => {

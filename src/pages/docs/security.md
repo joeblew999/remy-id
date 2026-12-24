@@ -24,6 +24,11 @@ the people who sign in, the apps that rely on it, and its own admin area.
   limit per IP address on everything else. A request over a limit gets 429.
 - **Linking providers** never joins two accounts by accident. A Google or Apple account that already belongs to
   another Remy ID is refused, and only staff can merge the two.
+- **Security emails** tell the person, in their language, when their account's email address changes (both the
+  old and the new address are told), when Google or Apple is connected or disconnected, and when the account is
+  deleted or merged. They never contain a link or a code, so a message that does is not from Remy ID.
+- **Their own record** is on their account page: recent sign-ins and failed attempts, and "Download my data", a
+  JSON copy of what Remy ID keeps about them.
 
 ## Apps and tokens
 

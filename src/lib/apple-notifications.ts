@@ -15,6 +15,7 @@
 import { accountTable, sessionTable, userTable } from "@auth-schema";
 import { and, count, db, eq, ne } from "void/db";
 import { logger } from "void/log";
+import { noticeLocale, tellPerson } from "./account-notices";
 import { isAdminEmail, isAdminError } from "./admin";
 import type { RemyIdEnv } from "./admin";
 import {
@@ -177,6 +178,17 @@ export async function handleAppleNotification(
   } else {
     await unlink;
     await signOut;
+  }
+  if (subject && plan.unlink) {
+    // The person is told by email that Apple is no longer a way in (src/lib/account-notices.ts).
+    tellPerson({ env: deps.env, now: deps.now }, await noticeLocale(subject.userId), [
+      {
+        kind: "method-removed",
+        to: subject.email,
+        email: subject.email,
+        provider: APPLE_PROVIDER_ID,
+      },
+    ]);
   }
   await logAudit({
     action: APPLE_NOTICE_AUDIT_ACTION,

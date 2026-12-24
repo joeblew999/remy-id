@@ -141,8 +141,8 @@ calling Remy ID. Without `resource` the access token stays opaque. Refresh token
   (`tests/migrations.test.ts`). Lists page by key (`cursor`, up to 200 a page) on the Web, the CLI and MCP alike.
 - **Rate limits:** Cloudflare rate-limit bindings per IP, per email address and per OAuth client
   (`src/lib/auth-rate-limits.ts`); each sign-in code also allows only 3 tries.
-- **Queues:** sign-in code retries (`sign-in-codes`), notices to apps (`notices`), Apple revokes
-  (`provider-revocations`), each retried on its own (`src/queues/`).
+- **Queues:** retries of the emails a person gets, sign-in codes and security emails (`sign-in-codes`), notices
+  to apps (`notices`), Apple revokes (`provider-revocations`), each retried on its own (`src/queues/`).
 - **Jobs** (`src/crons/`): `cleanup` (03:17 UTC: expired sessions, tokens and codes; audit rows after 30 days),
   `security-events` (every 5 min: re-sends lost notices), `health` (every 5 min: emails staff when sign-ins, code
   emails or notices go wrong, at most once an hour per check; `bun run admin audit health`), `signing-keys` (hourly:

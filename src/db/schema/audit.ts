@@ -32,6 +32,10 @@ export const auditLog = sqliteTable(
     index("audit_log_createdAt_id_idx").on(t.createdAt, t.id),
     // The admin search (src/lib/audit.ts auditSearch): an exact actor or target, an action prefix.
     index("audit_log_actorEmail_idx").on(t.actorEmail),
+    // One person's own rows, newest first (src/lib/account-data.ts): their sign-in history, paged
+    // by (createdAt, id), and the activity in their data export. It also answers the exact-actor
+    // search above, so audit_log_actorEmail_idx can go in a later deploy (expand/contract).
+    index("audit_log_actorEmail_createdAt_id_idx").on(t.actorEmail, t.createdAt, t.id),
     index("audit_log_target_idx").on(t.target),
     index("audit_log_action_idx").on(t.action),
     // The outcome filter (src/lib/audit.ts isFailure / isSuccess), newest first.

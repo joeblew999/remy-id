@@ -9,12 +9,21 @@
 //
 //   - node-web (openid-client on Hono): end to end, sign-in, /me, sign-out (refresh token revoked,
 //     on to Remy ID's end-session).
+//   - nextjs-authjs (Auth.js on Next.js): `next build`, `next start`, then end to end like node-web,
+//     through Auth.js's own callback (/api/auth/callback/remy-id) and a sign-out POST.
+//   - browser-bff (a page and its backend for frontend, openid-client on Hono): end to end through
+//     the page's own calls: sign-in, /bff/me, a userinfo call the backend makes with the access
+//     token (refreshed once when Remy ID refuses it), sign-out with the refresh token revoked. No
+//     token reaches the browser, and calls without the page's CSRF header are refused.
 //   - node-api (jose): a JWT access token for `api://<app>` from a real code flow is accepted; no
 //     token, and an ID token, are refused.
 //   - go-oidc: `go vet` and `go build`, then end to end like node-web, when Go is installed.
 //   - python-authlib: a syntax check with any python3; end to end like node-web when a Python 3.11+
 //     is found (REMY_ID_EXAMPLES_PYTHON, or python3.11+ on PATH), in a virtual environment made from
 //     requirements.txt under the system's temporary folder.
+//
+// What a missing tool keeps from running is listed as skipped, unless REMY_ID_EXAMPLES_REQUIRE_ALL=1
+// (as in CI): then it fails.
 //
 // The person signing in is a user and session row in the Worker's D1 with Better Auth's signed
 // session cookie (as tests/http.test.ts does: createTestApp() captures no email). Clients are
@@ -162,8 +171,17 @@ function navigate(url: URL): Promise<{ status: number; location: string; body: s
 }
 
 /** Runs a command to the end; throws with its output when it fails. */
-function run(command: string, args: ReadonlyArray<string>, cwd: string): string {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", env: process.env });
+function run(
+  command: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  env: Record<string, string> = {},
+): string {
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+  });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(" ")} failed in ${cwd}:\n${output}`);
@@ -234,12 +252,12 @@ function locationOf(response: Response): string {
   return response.headers.get("location") ?? "";
 }
 
-/** A web client registered through the contract, sending people back to `appUrl`/callback. */
-async function registerWebClient(name: string, appUrl: string) {
+/** A web client registered through the contract, sending people back to `appUrl` + `callback`. */
+async function registerWebClient(name: string, appUrl: string, callback = "/callback") {
   const result = await staffRpc().clients.register({
     name,
     applicationType: "web",
-    redirectUris: [`${appUrl}/callback`],
+    redirectUris: [`${appUrl}${callback}`],
   });
   expect(result.outcome).toBe("created");
   if (!result.clientSecret) {
@@ -361,6 +379,56 @@ describe("node-web: openid-client on Hono", () => {
   });
 });
 
+/**
+ * A real code flow for a web client, played without an app: the tokens Remy ID gives it, for
+ * `resource` when one is named.
+ */
+async function codeFlow(
+  client: { clientId: string; clientSecret: string },
+  redirectUri: string,
+  resource?: string,
+) {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const authorize = new URL(`${issuer}/oauth2/authorize`);
+  for (const [key, value] of Object.entries({
+    response_type: "code",
+    client_id: client.clientId,
+    redirect_uri: redirectUri,
+    scope: SCOPES,
+    state: "code-flow",
+    nonce: "code-flow",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    ...(resource ? { resource } : null),
+  })) {
+    authorize.searchParams.set(key, value);
+  }
+  const authorized = await navigate(authorize);
+  expect(authorized.status, authorized.body).toBe(302);
+  const code = new URL(authorized.location).searchParams.get("code") ?? "";
+  expect(code, authorized.location).toBeTruthy();
+  const credentials = `${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`;
+  const token = await fetch(`${issuer}/oauth2/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      authorization: `Basic ${btoa(credentials)}`,
+    },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+      ...(resource ? { resource } : null),
+    }),
+  });
+  expect(token.status).toBe(200);
+  return z
+    .object({ access_token: z.string(), id_token: z.string(), refresh_token: z.string() })
+    .parse(await token.json());
+}
+
 /** A real code flow for the app's web client, asking for its resource. */
 async function tokensFor(resource: string, appUrl: string) {
   const added = await staffRpc().apps.add({
@@ -372,45 +440,7 @@ async function tokensFor(resource: string, appUrl: string) {
   const clientSecret = added.webClientSecret ?? "";
   expect(clientId && clientSecret).toBeTruthy();
   expect(added.config.resource).toBe(resource);
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  const redirectUri = `${appUrl}/callback`;
-  const authorize = new URL(`${issuer}/oauth2/authorize`);
-  for (const [key, value] of Object.entries({
-    response_type: "code",
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    scope: SCOPES,
-    state: "api-check",
-    nonce: "api-check",
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    resource,
-  })) {
-    authorize.searchParams.set(key, value);
-  }
-  const authorized = await navigate(authorize);
-  expect(authorized.status, authorized.body).toBe(302);
-  const code = new URL(authorized.location).searchParams.get("code") ?? "";
-  expect(code, authorized.location).toBeTruthy();
-  const token = await fetch(`${issuer}/oauth2/token`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      authorization: `Basic ${btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`)}`,
-    },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
-      code_verifier: verifier,
-      resource,
-    }),
-  });
-  expect(token.status).toBe(200);
-  const tokens = z
-    .object({ access_token: z.string(), id_token: z.string() })
-    .parse(await token.json());
+  const tokens = await codeFlow({ clientId, clientSecret }, `${appUrl}/callback`, resource);
   return { clientId, ...tokens };
 }
 
@@ -445,13 +475,257 @@ describe("node-api: jose", () => {
   });
 });
 
+describe("nextjs-authjs: Auth.js (next-auth v5) on Next.js", () => {
+  // `next build` then `next start`: the app as it runs in production, with Auth.js's production
+  // rules (it trusts the host only through AUTH_URL). The build takes seconds, and `next dev`
+  // would compile each route on its first request instead.
+  it("signs a person in and out", async () => {
+    const dir = join(EXAMPLES, "nextjs-authjs");
+    installNode(dir);
+    const next = join(dir, "node_modules", "next", "dist", "bin", "next");
+    const quiet = { NEXT_TELEMETRY_DISABLED: "1" };
+    run("node", [next, "build"], dir, quiet);
+    const port = await freePort();
+    const appUrl = `http://localhost:${port}`;
+    const client = await registerWebClient("Next.js example", appUrl, "/api/auth/callback/remy-id");
+    const running = await start(
+      "node",
+      [next, "start", "--port", String(port)],
+      dir,
+      {
+        ...quiet,
+        REMY_ID_ISSUER: issuer,
+        REMY_ID_CLIENT_ID: client.clientId,
+        REMY_ID_CLIENT_SECRET: client.clientSecret,
+        AUTH_SECRET: randomBytes(32).toString("base64url"),
+        AUTH_URL: appUrl,
+      },
+      appUrl,
+    );
+    const why = () => `${running.output()}\n${app.logs.map((log) => log.message).join("\n")}`;
+
+    const login = await fetch(`${appUrl}/login`, { redirect: "manual" });
+    expect(login.status, why()).toBe(302);
+    let jar = withCookies("", login);
+    const authorize = new URL(locationOf(login));
+    expect(`${authorize.origin}${authorize.pathname}`).toBe(`${issuer}/oauth2/authorize`);
+    expect(authorize.searchParams.get("client_id")).toBe(client.clientId);
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${appUrl}/api/auth/callback/remy-id`);
+    expect(authorize.searchParams.get("scope")).toBe(SCOPES);
+    expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorize.searchParams.get("nonce")).toBeTruthy();
+    expect(authorize.searchParams.get("state")).toBeTruthy();
+
+    const authorized = await navigate(authorize);
+    expect(authorized.status, `${authorized.body}\n${why()}`).toBe(302);
+    const callback = new URL(authorized.location);
+    expect(`${callback.origin}${callback.pathname}`, authorized.location).toBe(
+      `${appUrl}/api/auth/callback/remy-id`,
+    );
+    const done = await fetch(callback, { headers: { cookie: jar }, redirect: "manual" });
+    expect(done.status, why()).toBe(302);
+    expect(locationOf(done), why()).toBe(`${appUrl}/`);
+    jar = withCookies(jar, done);
+
+    const me = await fetch(`${appUrl}/me`, { headers: { cookie: jar } });
+    expect(me.status, why()).toBe(200);
+    expect(PersonSchema.parse(await me.json())).toEqual({
+      sub: personId,
+      email: PERSON.email,
+      name: PERSON.name,
+    });
+    expect(await liveRefreshTokens(client.clientId)).toBe(1);
+
+    const logout = (from: string) =>
+      fetch(`${appUrl}/logout`, {
+        method: "POST",
+        headers: { cookie: jar, origin: from },
+        redirect: "manual",
+      });
+    expect((await logout("https://elsewhere.example")).status).toBe(403);
+    expect(await liveRefreshTokens(client.clientId)).toBe(1);
+    const signedOut = await logout(appUrl);
+    expect(signedOut.status, why()).toBe(303);
+    jar = withCookies(jar, signedOut);
+    const endSession = new URL(locationOf(signedOut));
+    expect(`${endSession.origin}${endSession.pathname}`).toBe(`${issuer}/oauth2/end-session`);
+    expect(endSession.searchParams.get("post_logout_redirect_uri")).toBe(`${appUrl}/`);
+    expect(endSession.searchParams.get("id_token_hint")).toBeTruthy();
+    expect(await liveRefreshTokens(client.clientId), why()).toBe(0);
+    expect((await fetch(`${appUrl}/me`, { headers: { cookie: jar } })).status).toBe(401);
+  });
+});
+
+/** Every token Remy ID issued to `clientId`, revoked ones too, as it stores them (SHA-256). */
+async function issuedTokenHashes(clientId: string): Promise<Set<string>> {
+  const rows = await workerDb()
+    .prepare(
+      "SELECT token FROM oauthAccessToken WHERE clientId = ?1 UNION ALL SELECT token FROM oauthRefreshToken WHERE clientId = ?1",
+    )
+    .bind(clientId)
+    .all<{ token: string }>();
+  return new Set(rows.results.map((row) => row.token));
+}
+
+/**
+ * Whether `text` holds a JWT (an ID token, a JWT access token) or one of the opaque tokens whose
+ * hashes are given (Remy ID's are 32 letters): each 32-letter window of each run of letters.
+ */
+function holdsToken(text: string, hashes: Set<string>): boolean {
+  if (/eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/.test(text)) {
+    return true;
+  }
+  for (const letters of text.match(/[A-Za-z]{32,}/g) ?? []) {
+    for (let at = 0; at + 32 <= letters.length; at += 1) {
+      const hash = createHash("sha256")
+        .update(letters.slice(at, at + 32))
+        .digest("base64url");
+      if (hashes.has(hash)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function refreshTokenRows(clientId: string): Promise<number> {
+  return workerDb()
+    .prepare("SELECT COUNT(*) AS n FROM oauthRefreshToken WHERE clientId = ?")
+    .bind(clientId)
+    .first<{ n: number }>()
+    .then((row) => Number(row?.n ?? 0));
+}
+
+describe("browser-bff: a page and its backend for frontend", () => {
+  it("signs in, calls Remy ID through the backend, keeps every token from the browser, signs out", async () => {
+    const dir = join(EXAMPLES, "browser-bff");
+    installNode(dir);
+    const appUrl = `http://localhost:${await freePort()}`;
+    const client = await registerWebClient("Browser BFF example", appUrl, "/bff/callback");
+    const running = await start("node", ["server.js"], dir, webEnv(appUrl, client), appUrl);
+    const why = () => `${running.output()}\n${app.logs.map((log) => log.message).join("\n")}`;
+
+    // The browser: every body, cookie and redirect the app sends it is kept, to look for tokens.
+    const seen: Array<string> = [];
+    let jar = "";
+    const browse = async (path: string, init: { method?: string; page?: boolean } = {}) => {
+      const response = await fetch(new URL(path, appUrl), {
+        method: init.method ?? "GET",
+        headers: { cookie: jar, ...(init.page === false ? null : { "x-csrf": "1" }) },
+        redirect: "manual",
+      });
+      const body = await response.text();
+      seen.push(body, ...response.headers.getSetCookie(), locationOf(response));
+      jar = withCookies(jar, response);
+      return { status: response.status, body, location: locationOf(response), response };
+    };
+
+    const page = await browse("/", { page: false });
+    expect(page.status).toBe(200);
+    expect(page.response.headers.get("content-security-policy")).toContain("connect-src 'self'");
+    expect((await browse("/app.js", { page: false })).status).toBe(200);
+    expect((await browse("/bff/me")).status).toBe(401);
+    // A call without the page's header (a link, a form or a script on another site) is refused.
+    expect((await browse("/bff/me", { page: false })).status).toBe(403);
+
+    const login = await browse("/bff/login", { page: false });
+    expect(login.status, why()).toBe(302);
+    const authorize = new URL(login.location);
+    expect(`${authorize.origin}${authorize.pathname}`).toBe(`${issuer}/oauth2/authorize`);
+    expect(authorize.searchParams.get("client_id")).toBe(client.clientId);
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${appUrl}/bff/callback`);
+    expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorize.searchParams.get("nonce")).toBeTruthy();
+    expect(authorize.searchParams.get("state")).toBeTruthy();
+
+    const authorized = await navigate(authorize);
+    expect(authorized.status, `${authorized.body}\n${why()}`).toBe(302);
+    const callback = new URL(authorized.location);
+    expect(`${callback.origin}${callback.pathname}`).toBe(`${appUrl}/bff/callback`);
+    const done = await browse(`${callback.pathname}${callback.search}`, { page: false });
+    expect(done.status, why()).toBe(302);
+    expect(done.location).toBe("/");
+    expect(jar.split("; ").map((pair) => pair.split("=", 1)[0])).toEqual(["session"]);
+
+    const me = await browse("/bff/me");
+    expect(me.status, why()).toBe(200);
+    expect(PersonSchema.parse(JSON.parse(me.body))).toEqual({
+      sub: personId,
+      email: PERSON.email,
+      name: PERSON.name,
+    });
+    expect(await liveRefreshTokens(client.clientId)).toBe(1);
+
+    // The page's call to Remy ID, made by the backend with the access token.
+    const UserinfoSchema = z.object({ sub: z.string(), email: z.string(), name: z.string() });
+    expect((await browse("/bff/api/userinfo", { page: false })).status).toBe(403);
+    const userinfo = await browse("/bff/api/userinfo");
+    expect(userinfo.status, why()).toBe(200);
+    expect(UserinfoSchema.parse(JSON.parse(userinfo.body))).toMatchObject({
+      sub: personId,
+      email: PERSON.email,
+      name: PERSON.name,
+    });
+    // Remy ID refuses an expired access token; the backend refreshes it once and calls again.
+    await workerDb()
+      .prepare("UPDATE oauthAccessToken SET expiresAt = ? WHERE clientId = ?")
+      .bind(Date.now() - 60_000, client.clientId)
+      .run();
+    const again = await browse("/bff/api/userinfo");
+    expect(again.status, why()).toBe(200);
+    expect(UserinfoSchema.parse(JSON.parse(again.body)).sub).toBe(personId);
+    expect(await refreshTokenRows(client.clientId)).toBe(2);
+    expect(await liveRefreshTokens(client.clientId)).toBe(1);
+
+    expect((await browse("/bff/logout", { method: "POST", page: false })).status).toBe(403);
+    expect(await liveRefreshTokens(client.clientId)).toBe(1);
+    const logout = await browse("/bff/logout", { method: "POST" });
+    expect(logout.status, why()).toBe(200);
+    const { endSessionUrl } = z
+      .object({ endSessionUrl: z.string() })
+      .parse(JSON.parse(logout.body));
+    const endSession = new URL(endSessionUrl);
+    expect(`${endSession.origin}${endSession.pathname}`).toBe(`${issuer}/oauth2/end-session`);
+    expect(endSession.searchParams.get("client_id")).toBe(client.clientId);
+    expect(endSession.searchParams.get("post_logout_redirect_uri")).toBe(`${appUrl}/`);
+    expect(endSession.searchParams.has("id_token_hint")).toBe(false);
+    expect(await liveRefreshTokens(client.clientId), why()).toBe(0);
+    expect(jar).toBe("");
+    expect((await browse("/bff/me")).status).toBe(401);
+    // Without an ID token, Remy ID asks the person before ending its own session.
+    const confirm = await navigate(endSession);
+    expect(confirm.status, confirm.body).toBe(200);
+
+    // No token in anything the browser was sent: not the ID token, not an access or refresh token
+    // (the refreshed ones too).
+    const hashes = await issuedTokenHashes(client.clientId);
+    for (const text of seen) {
+      expect(holdsToken(text, hashes), text).toBe(false);
+    }
+    // And the search finds each kind of token, given one: a code flow of the test's own.
+    const own = await codeFlow(client, `${appUrl}/bff/callback`);
+    const withOwn = await issuedTokenHashes(client.clientId);
+    for (const token of [own.access_token, own.refresh_token, own.id_token]) {
+      expect(holdsToken(`{"token":"${token}"}`, withOwn)).toBe(true);
+    }
+  });
+});
+
 /**
  * The tests that need a tool; without it, one skipped entry that says what was not run (the
- * script's verbose reporter lists it).
+ * script's verbose reporter lists it), or with REMY_ID_EXAMPLES_REQUIRE_ALL=1 (CI) one that fails.
  */
 function needs(tool: boolean, why: string, tests: () => void): void {
   if (tool) {
     tests();
+    return;
+  }
+  if (process.env.REMY_ID_EXAMPLES_REQUIRE_ALL === "1") {
+    it(`not run: ${why}`, () => {
+      throw new Error(
+        `Not run: ${why}. REMY_ID_EXAMPLES_REQUIRE_ALL=1 asks for every example: install the tool, or unset it.`,
+      );
+    });
     return;
   }
   it.skip(`not run: ${why}`, () => {});

@@ -43,3 +43,29 @@ jobs:
             echo "::error::setup without --target and without a terminal must refuse the walk"
             exit 1
           fi
+
+  # `bun run examples:check`: every example in examples/ against a local Remy ID, with Go and a
+  # Python 3.11+ installed so nothing is skipped. REMY_ID_EXAMPLES_REQUIRE_ALL=1 turns a missing
+  # tool into a failure instead of a skip.
+  examples:
+    runs-on: ubuntu-latest
+    env:
+      MISE_ENABLE_TOOLS: bun,node
+      REMY_ID_EXAMPLES_REQUIRE_ALL: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v5
+        with:
+          cache_key_prefix: mise-v0-bun-node
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: examples/go-oidc/go.mod
+          cache-dependency-path: examples/go-oidc/go.sum
+      - id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: bun install --frozen-lockfile
+      - run: bun run examples:check
+        env:
+          REMY_ID_EXAMPLES_PYTHON: ${{ steps.python.outputs.python-path }}

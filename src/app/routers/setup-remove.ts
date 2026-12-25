@@ -2,16 +2,24 @@
 // Also the MCP `setup_remove` tool. Same rules as `bun run setup <item> -- --remove` (cli/setup.ts),
 // all read from src/lib/setup-checklist.ts:
 //   server   → the Worker removes it here: email codes off (a D1 switch; setup.restore turns them
-//              back on) or the MCP connector client in D1;
+//              back on), the MCP connector client in D1, or the /docs/try page's public client
+//              (setup.restore registers it again);
 //   terminal → Worker secrets + the secrets store: only an admin's terminal can change them, so this
 //              returns the command for a person (or an agent with a terminal) to run, plus the
 //              provider-console steps (src/lib/setup-providers.ts removalGuide) for google/apple;
 //   none     → refused with the reason (no item uses it today).
+import { deleteDocsTryClient } from "../../lib/docs-try";
 import { setupItem, removeCommand } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";
 import { deleteMcpClient } from "../../lib/setup-mcp";
 import { removalGuide, toNumberedSteps } from "../../lib/setup-providers";
-import { REMY_ID_MCP_CLIENT_ID, readStringProp, siteCommand } from "../../lib/setup-spec";
+import {
+  DOCS_TRY_CLIENT_ID,
+  DOCS_TRY_PATH,
+  REMY_ID_MCP_CLIENT_ID,
+  readStringProp,
+  siteCommand,
+} from "../../lib/setup-spec";
 import { requestSite } from "../../lib/worker-site";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
@@ -62,6 +70,18 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
         message: turnedOff
           ? `Email sign-in codes are off: /sign-in hides the email form and the Worker rejects code requests. Turn them back on with setup.restore (Web: ${item.restoreLabel} · terminal: ${itemCommand} · MCP: setup_restore).`
           : `Email sign-in codes are already off: nothing to remove. Turn them back on with ${itemCommand}.`,
+        command,
+        steps: [],
+      };
+    }
+    if (input.id === "docs-try") {
+      const removed = await deleteDocsTryClient(admin.email, admin.meta, context.audit);
+      return {
+        id: input.id,
+        outcome: removed ? ("removed" as const) : ("absent" as const),
+        message: removed
+          ? `Deleted ${DOCS_TRY_CLIENT_ID} with its consents and tokens: ${DOCS_TRY_PATH} now says it isn't set up. Set it up again with setup.restore (Web: ${item.restoreLabel} · terminal: ${itemCommand} · MCP: setup_restore).`
+          : `${DOCS_TRY_CLIENT_ID} is not registered: nothing to remove.`,
         command,
         steps: [],
       };

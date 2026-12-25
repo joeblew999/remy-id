@@ -22,6 +22,7 @@ export const ENVIRONMENT_SETUP_ORDER = [
   "apple",
   "mcp",
   "access",
+  "docs-try",
   "apps",
   "smoke",
 ] as const;
@@ -49,6 +50,7 @@ export function removeAllList(
     apps: `apps: every registered app (its OAuth clients and tokens)${options.keepData ? " — kept with the data" : ""}`,
     access: `Cloudflare Access: ACCESS_* off the Worker, the "${target.worker} staff" application and policies, the ${target.worker}-cli service token, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (${vault.place})`,
     mcp: `MCP: the remy-id-mcp client, MCP_CLIENT_ID and MCP_CLIENT_SECRET (${vault.place})`,
+    "docs-try": "try-it page: the remy-id-docs-try client /docs/try signs in with (no secret)",
     apple: `Apple: the Worker's Apple values, ${vault.name}'s copies, then the Services ID and key in Apple's console (walked)`,
     google: `Google: the ${target.worker} OAuth client (walked in Google Cloud), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET`,
     turnstile: `Turnstile: the "${target.worker}" widget, TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY`,

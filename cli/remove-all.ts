@@ -3,7 +3,8 @@
 // The order and the rules are cli/environment-plan.ts; this file supplies the real effects, each one
 // the item's own remove:
 //
-//   apps, email codes, MCP    the same oRPC procedures as `bun run setup <item> -- --remove`
+//   apps, email codes, MCP,   the same oRPC procedures as `bun run setup <item> -- --remove`
+//   the try-it page client
 //   core secrets, Turnstile,  cli/core-secrets.ts and cli/setup-remove.ts (Worker secrets with
 //   Google, Apple             `void secret delete`, NodeWarden items to its Trash, provider side)
 //   Cloudflare Access         cli/setup-access.ts removeAccess (Worker values, then Cloudflare's
@@ -170,6 +171,14 @@ async function removeOne(
         "MCP client",
         `${left.join(", ")} to ${cliVault().removedTo}; the client goes with D1`,
       );
+    }
+    case "docs-try": {
+      // In D1 only, no secret anywhere: the Worker deletes it, else it goes with the database.
+      if (!serving) {
+        return gone("try-it page client", "the Worker isn't serving: it goes with the D1 database");
+      }
+      await removeItem("docs-try", options);
+      return done("try-it page client");
     }
     case "access": {
       const cloud = await accessLeftovers(api, target);

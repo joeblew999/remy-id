@@ -299,9 +299,21 @@ These libraries were checked against Remy ID:
 | go-oidc 3.22                     | Go         | Verifies EdDSA ID tokens with its default settings.             |
 | Authlib 1.6                      | Python     | Flask, Django and Starlette integrations; Basic is its default. |
 
-Libraries that assume RS256 need configuration, and some can't verify Ed25519 at all. .NET
-(`Microsoft.IdentityModel`) and Spring Security's default `NimbusJwtDecoder` setup are among them. Check that your
-library supports EdDSA before you start.
+Libraries that assume RS256 need configuration, and some can't verify Ed25519 at all. Check that your library
+supports EdDSA before you start. As of December 2026, two common ones can't without extra code:
+
+- **.NET** (`Microsoft.IdentityModel`, up to 8.25) has no EdDSA support. It skips the Ed25519 signing keys quietly
+  and then rejects every token with IDX10511. The
+  [ScottBrady.IdentityModel](https://www.nuget.org/packages/ScottBrady.IdentityModel) package adds an
+  `EdDsaSecurityKey` you can resolve the keys with. Support is tracked in
+  [issue 2426](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/issues/2426).
+- **Spring Security** (up to 7.2) supports RS, ES and PS algorithms only. `NimbusJwtDecoder` and the OIDC login's
+  `OidcIdTokenDecoderFactory` refuse Ed25519 keys, so you need your own `JwtDecoder` (or
+  `JwtDecoderFactory<ClientRegistration>`) built on Nimbus's `Ed25519Verifier`. Support is tracked in
+  [issue 17098](https://github.com/spring-projects/spring-security/issues/17098).
+
+Remy ID doesn't offer RS256 today. Offering it beside EdDSA, chosen per app, needs the sign-in library Remy ID is
+built on to sign each app's ID tokens with the algorithm that app asks for, which its next version adds.
 
 The signing key changes every 90 days. The next key appears at the signing-keys address 48 hours before it signs
 anything, and an old key stays there for 30 days after it stops. Cache the keys, and fetch them again when a token

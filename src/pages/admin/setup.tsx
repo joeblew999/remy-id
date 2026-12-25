@@ -147,7 +147,7 @@ function RemoveSection({
   }
 
   // "Turn off" for a switch (email codes), "Remove" for everything else.
-  const RemoveIcon = item.restoreVia === "server" ? PowerOff : Trash2;
+  const RemoveIcon = item.removeLabel === "Turn off" ? PowerOff : Trash2;
 
   async function remove() {
     try {
@@ -205,14 +205,23 @@ function RemoveSection({
 }
 
 /**
- * Set a removed item up again where the Worker can do it itself (email codes back on). Items that
- * need the secrets store show their terminal command in the row instead.
+ * Whether the Worker can set this row's item up again itself: removed, or (the try-it page's
+ * client) changed from what it needs. Items that need the secrets store show their terminal
+ * command in the row instead.
+ */
+function canRestoreHere(row: ChecklistRow): boolean {
+  return row.restoreVia === "server" && (row.status === "missing" || row.status === "warn");
+}
+
+/**
+ * Set a removed item up again where the Worker can do it itself (email codes back on, the try-it
+ * page's client registered again).
  */
 function RestoreSection({ row, onResult }: { row: ChecklistRow; onResult: ResultHandler }) {
   const [busy, setBusy] = useState(false);
   const item = setupItem(row.id);
 
-  if (row.restoreVia !== "server" || row.status !== "missing") {
+  if (!canRestoreHere(row)) {
     return null;
   }
 
@@ -239,7 +248,11 @@ function RestoreSection({ row, onResult }: { row: ChecklistRow; onResult: Result
     <div className="space-y-2 border-t border-border pt-3">
       <Button size="sm" onClick={() => void restore()} disabled={busy}>
         <Power className="h-3.5 w-3.5" aria-hidden="true" />
-        {busy ? "Turning on…" : item.restoreLabel}
+        {busy
+          ? item.removeLabel === "Turn off"
+            ? "Turning on…"
+            : "Setting up…"
+          : item.restoreLabel}
       </Button>
       <p className="text-xs text-muted-foreground">{item.restoreNote}</p>
     </div>
@@ -325,8 +338,7 @@ function ChecklistItemRow({
   // Shown only to a viewer who may do it (setup.remove / setup.restore); the server still decides.
   const removable =
     row.removeVia !== "none" && row.status !== "missing" && can(viewer, "setup:remove");
-  const restorable =
-    row.restoreVia === "server" && row.status === "missing" && can(viewer, "setup:write");
+  const restorable = canRestoreHere(row) && can(viewer, "setup:write");
   const noticeLine = (
     <FeedbackNotice feedback={notice} onDismiss={onDismissNotice} className="mb-3 ml-7" />
   );

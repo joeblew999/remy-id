@@ -26,7 +26,12 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import type { SetupStep } from "../../contract/steps";
-import { adminArea, capabilityLabel } from "../../lib/admin-catalog";
+import {
+  FIRST_PARTY_EFFECT,
+  FIRST_PARTY_LABEL,
+  adminArea,
+  capabilityLabel,
+} from "../../lib/admin-catalog";
 import { rpc } from "../../lib/rpc-client";
 import { rpcErrorMessage } from "../../lib/rpc-errors";
 import { cn } from "../../lib/utils";
@@ -81,6 +86,7 @@ function AddAppForm({
   const [apple, setApple] = useState(true);
   const [packageName, setPackageName] = useState("");
   const [loopback, setLoopback] = useState(true);
+  const [firstParty, setFirstParty] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -94,6 +100,7 @@ function AddAppForm({
           ...(packageName.trim() ? { android: { packageName: packageName.trim() } } : null),
           desktop: { loopback },
         },
+        firstParty,
       });
       onAdded({
         appId: result.app.id,
@@ -198,6 +205,18 @@ function AddAppForm({
               <span className="text-muted-foreground">(otherwise it uses the deep link only)</span>
             </span>
           </label>
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={firstParty}
+              onChange={(e) => setFirstParty(e.target.checked)}
+            />
+            <span>
+              {FIRST_PARTY_LABEL}{" "}
+              <span className="text-muted-foreground">({FIRST_PARTY_EFFECT})</span>
+            </span>
+          </label>
         </div>
         <p className="text-xs text-muted-foreground">
           App IDs are not final yet, so placeholders are fine. To change an ID later, remove the app
@@ -270,6 +289,7 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
   const [adding, setAdding] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [checks, setChecks] = useState<Record<string, AppCheck>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
   const { refreshing, refresh, reload } = usePageRefresh();
 
   async function check(appId: string) {
@@ -278,6 +298,23 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
       setChecks((current) => ({ ...current, [appId]: result }));
     } catch (error_) {
       feedback.error(`app:${appId}`, rpcErrorMessage(error_));
+    }
+  }
+
+  async function setFirstParty(app: AppItem, firstParty: boolean) {
+    const at = `app:${app.id}`;
+    setBusyId(`first-party:${app.id}`);
+    try {
+      const result = await rpc.apps.update({ id: app.id, firstParty });
+      await reload();
+      feedback.success(
+        at,
+        `${result.app.name} is ${result.app.firstParty ? "now" : "no longer"} marked as first party.`,
+      );
+    } catch (error_) {
+      feedback.error(at, rpcErrorMessage(error_));
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -356,6 +393,9 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="text-sm font-medium">{app.name}</span>
                       <span className="font-mono text-xs text-muted-foreground">{app.id}</span>
+                      {app.firstParty ? (
+                        <Badge variant="secondary">{FIRST_PARTY_LABEL}</Badge>
+                      ) : null}
                       {app.problems.length > 0 ? (
                         <Badge variant="secondary" className="text-amber-700">
                           Needs attention
@@ -365,7 +405,10 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
                     <p className="text-xs text-muted-foreground">{platformsLine(app)}</p>
                     <p className="text-xs text-muted-foreground">
                       {metaLine([
-                        ...app.clients.map((c) => `${c.clientId}: ${c.state}`),
+                        ...app.clients.map(
+                          (c) =>
+                            `${c.clientId}: ${c.state}${c.firstParty && !app.firstParty ? `, ${FIRST_PARTY_LABEL.toLowerCase()}` : ""}`,
+                        ),
                         `Added ${formatWhen(app.createdAt)}`,
                       ])}
                     </p>
@@ -380,6 +423,30 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
                       <SearchCheck className="h-4 w-4" />
                       {capabilityLabel("apps.check")}
                     </Button>
+                    {can(viewer, "apps:write") && app.clients.length > 0 ? (
+                      app.firstParty ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busyId === `first-party:${app.id}`}
+                          onClick={() => void setFirstParty(app, false)}
+                        >
+                          {busyId === `first-party:${app.id}`
+                            ? "Saving…"
+                            : capabilityLabel("apps.not-first-party")}
+                        </Button>
+                      ) : (
+                        <ConfirmAction
+                          align="end"
+                          label={capabilityLabel("apps.first-party")}
+                          question={`Mark ${app.name} as first party?`}
+                          effect={FIRST_PARTY_EFFECT}
+                          confirmLabel={capabilityLabel("apps.first-party")}
+                          busyLabel="Saving…"
+                          onConfirm={() => setFirstParty(app, true)}
+                        />
+                      )
+                    ) : null}
                     {can(viewer, "apps:remove") ? (
                       <ConfirmAction
                         align="end"

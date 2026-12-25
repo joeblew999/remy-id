@@ -10,6 +10,8 @@
 //   bun run setup email     -> the email sending subdomain ready (`void email setup` in a terminal)
 //   bun run setup deploy    -> deploy (= bun run deploy: ids by name, the gate, void deploy, smoke)
 //   bun run setup email-otp -> turns 6-digit email codes back on (oRPC setup.restore, signed CLI)
+//   bun run setup docs-try  -> registers the public client /docs/try signs in with (setup.restore:
+//                              the Worker does it itself; src/lib/docs-try.ts)
 //   bun run setup secrets   -> delegates to cli/setup-secrets.ts (-- --sync re-pushes NodeWarden's values)
 //   bun run setup turnstile -> delegates to cli/setup-turnstile.ts
 //   bun run setup google    -> delegates to cli/setup-google.ts
@@ -21,7 +23,8 @@
 //   bun run setup app …     -> delegates to cli/setup-app.ts: the "add app" item, one Remy app at a
 //                              time (list, check, add, update, remove; oRPC apps.*)
 //   bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]
-//                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp, access) so it
+//                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp, access,
+//                              docs-try) so it
 //                              can be set up again. email-otp: the Worker turns codes off. secrets:
 //                              typed host confirmation; the Worker refuses every request until
 //                              `bun run setup secrets -- --sync` (with --keep-vault) or
@@ -53,6 +56,7 @@ import {
 import {
   EMAIL_OTP_DETAIL,
   SETUP_ITEMS,
+  SETUP_STATUSES,
   SETUP_STATUS_LABEL,
   SETUP_TIERS,
   SETUP_TIER_TITLE,
@@ -70,7 +74,7 @@ import {
   googleSecretWarning,
   probeGoogleClientSecret,
 } from "../src/lib/setup-providers";
-import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
+import { DOCS_TRY_CLIENT_ID, DOCS_TRY_DETAIL, MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
 import type { GoogleProbeResult } from "../src/lib/setup-providers";
 import { ACCESS_VAULT_NAMES, ACCESS_WORKER_NAMES } from "../src/lib/admin-access";
 import { createRpcClient } from "../src/lib/rpc-client";
@@ -99,7 +103,7 @@ import { CORE_SYNC_COMMAND } from "./core-secrets";
 import { parseAdminEmails } from "./core-secrets-plan";
 import { runDeploy } from "./deploy";
 import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
-import { setupEmailOtp } from "./setup-email-otp";
+import { restoreServerItem, setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import { ensureEmailSending, runWalk, walkFlags } from "./setup-walk";
 import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./turnstile";
@@ -264,7 +268,7 @@ function runScript(target: string, extraArgs: Array<string>): number {
   const script = SCRIPT_MAP[target];
   if (!script) {
     stop(
-      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, access, smoke, selftest, status`,
+      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, access, docs-try, smoke, selftest, status`,
     );
   }
   const proc = Bun.spawnSync(scriptCommand(script, extraArgs), {
@@ -289,6 +293,24 @@ interface LiveStatus {
   emailOtpEnabled?: boolean;
   /** The Apple card's hint ("key a1B2c3D4e5F6… · 1 app"): which key the live Worker holds. */
   appleHint?: string;
+  /** The live checklist's rows the Worker alone can see (its D1), by id. */
+  rows?: ReadonlyMap<string, { status: SetupStatusWord; detail: string }>;
+}
+
+const LiveRowsSchema = z.object({
+  readiness: z.array(
+    z.object({ id: z.string(), status: z.enum(SETUP_STATUSES), detail: z.string() }),
+  ),
+});
+
+/** The live checklist rows in a setup.status answer, by id (older deploys lack some). */
+function liveRowsOf(json: unknown): LiveStatus["rows"] {
+  const parsed = LiveRowsSchema.safeParse(json);
+  return parsed.success
+    ? new Map(
+        parsed.data.readiness.map((row) => [row.id, { status: row.status, detail: row.detail }]),
+      )
+    : undefined;
 }
 
 const LiveProvidersSchema = z.object({
@@ -318,6 +340,7 @@ function parseLiveStatus(json: unknown): LiveStatus | null {
   return {
     emailOtpEnabled: typeof emailOtp === "boolean" ? emailOtp : undefined,
     appleHint: appleHintOf(json),
+    rows: liveRowsOf(json),
     progress:
       typeof progress === "object" && progress !== null
         ? {
@@ -513,6 +536,31 @@ async function withTurnstileProbe(rows: Array<SetupCheck>): Promise<Array<SetupC
   return proven.length > 0
     ? rows.map((r) => (r === row ? { ...r, detail: `${r.detail} · ${proven.join(" + ")}` } : r))
     : rows;
+}
+
+/** The /docs/try page's public client: only the live Worker sees it (its D1), so its row as is. */
+function docsTryRow(live: LiveStatus | null, workerDown: boolean): SetupCheck {
+  const row = live?.rows?.get("docs-try");
+  if (!row) {
+    return setupCheck(
+      "docs-try",
+      "warn",
+      workerDown
+        ? `Unknown: ${WORKER_DOWN}`
+        : live?.rows
+          ? "The live Worker predates the try-it page: deploy, then run the doctor again"
+          : "Unknown: could not read the live Worker",
+      workerDown || !live?.rows ? null : "bun run deploy",
+    );
+  }
+  return setupCheck(
+    "docs-try",
+    row.status,
+    row.detail,
+    row.detail === DOCS_TRY_DETAIL.disabled
+      ? `bun run admin clients enable ${DOCS_TRY_CLIENT_ID}`
+      : undefined,
+  );
 }
 
 /** MCP row: endpoint lock-down (probed here) + staff-only client (from the live Worker's D1). */
@@ -761,6 +809,11 @@ async function main() {
     return;
   }
 
+  if (sub === "docs-try") {
+    await restoreServerItem("docs-try");
+    return;
+  }
+
   if (sub && sub in SCRIPT_MAP) {
     const code = runScript(sub, args.slice(1));
     process.exit(code);
@@ -768,7 +821,7 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
+      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, docs-try, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
     );
   }
   const target = cliSite().target;
@@ -802,6 +855,7 @@ async function main() {
           ...buildRows(onWorker, live),
           await checkMcpLive(live, workerDown),
           await accessRow(onWorker),
+          docsTryRow(live, workerDown),
         ]),
       ),
       live,

@@ -14,7 +14,7 @@ import type { RemoveOptions } from "./setup-remove";
 
 /** How an item is set up again after removal. */
 export type SelftestRestore =
-  /** `bun run setup email-otp`: setup.restore through the signed oRPC client. */
+  /** `bun run setup email-otp` / `docs-try`: setup.restore through the signed oRPC client. */
   | { kind: "rpc" }
   /** `bun run setup mcp`: registers the client again and stores its new secret in NodeWarden. */
   | { kind: "mcp" }

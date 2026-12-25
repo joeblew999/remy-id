@@ -24,6 +24,7 @@ English.
 | Run Remy ID for your own apps                                                  | [Run your own Remy ID](/docs/run-your-own)   |
 | Look after a Remy ID as a member of staff                                      | [Staff guide](/docs/staff-guide)             |
 | Understand how Remy ID protects accounts                                       | [Security model](/docs/security)             |
+| See the whole sign-in work, with the tokens decoded, before you write code     | [Try sign-in](/docs/try)                     |
 
 ## In five minutes
 

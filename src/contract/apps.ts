@@ -68,6 +68,12 @@ export const AddAppInputSchema = z.object({
       desktop: AppDesktopInputSchema.optional(),
     })
     .optional(),
+  /**
+   * Its clients are first party: an app the operator runs itself, whose ID tokens and userinfo
+   * carry the `staff` claim (src/lib/staff-claim.ts). Off for a new app, as for any new client;
+   * left as it is when omitted.
+   */
+  firstParty: z.boolean().optional(),
 });
 
 /** apps.update: only what is sent changes; `null` removes a platform. */
@@ -79,6 +85,8 @@ export const UpdateAppInputSchema = z.object({
   desktop: AppDesktopInputSchema.nullable().optional(),
   /** The native client's events URL; "" removes it. */
   eventsUri: z.string().max(2000).optional(),
+  /** Marks every client of the app first party (the `staff` claim), or not. */
+  firstParty: z.boolean().optional(),
 });
 
 export const AppRefInputSchema = z.object({ id: AppIdSchema });
@@ -89,6 +97,8 @@ export const AppClientStateSchema = z.object({
   /** ok · missing (deleted outside apps.*) · disabled · drifted (redirects or grants differ). */
   state: z.enum(["ok", "missing", "disabled", "drifted"]),
   detail: z.string(),
+  /** First party: its ID tokens and userinfo carry the `staff` claim. */
+  firstParty: z.boolean(),
 });
 
 /** An `app` row (its key, name and client ids), plus its platforms and what is derived from them. */
@@ -132,6 +142,8 @@ export const AppSchema = createSelectSchema(app)
     resource: z.string(),
     /** The Remy ID side of each client. */
     clients: z.array(AppClientStateSchema),
+    /** Derived: every client of the app is first party (apps.add / apps.update `firstParty`). */
+    firstParty: z.boolean(),
     /** What is wrong on the Remy ID side (empty when nothing). */
     problems: z.array(z.string()),
   });

@@ -1,12 +1,23 @@
 // oRPC `setup.restore`: set one removed setup item up again, the counterpart of `setup.remove`.
 // Also the MCP `setup_restore` tool, the Web "Turn back on" button and `bun run setup email-otp`
 // (signed CLI, so it works even when nobody can sign in). Rules from src/lib/setup-checklist.ts:
-//   server   → the Worker restores it here (email codes back on, a D1 switch);
+//   server   → the Worker restores it here (email codes back on, a D1 switch; the /docs/try
+//              page's public client registered again, src/lib/docs-try.ts);
 //   terminal → it needs secrets saved in the secrets store (Worker secrets, the MCP client secret), so
 //              this returns the command for a person (or an agent with a terminal) to run.
+import {
+  docsTryClientState,
+  docsTryExpectedRedirects,
+  registerDocsTryClient,
+} from "../../lib/docs-try";
 import { setupItem } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";
-import { siteCommand } from "../../lib/setup-spec";
+import {
+  DOCS_TRY_CLIENT_ID,
+  DOCS_TRY_DETAIL,
+  DOCS_TRY_PATH,
+  siteCommand,
+} from "../../lib/setup-spec";
 import { requestSite } from "../../lib/worker-site";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
@@ -23,6 +34,36 @@ export const setupRestore = os.setup.restore.handler(({ context, input }) =>
         command: item.command
           ? siteCommand(requestSite(context.request?.url, context.env), item.command)
           : null,
+      };
+    }
+    if (input.id === "docs-try") {
+      const url = context.request?.url;
+      const expected = docsTryExpectedRedirects(requestSite(url, context.env), url);
+      const before = await docsTryClientState(expected);
+      if (before === "ok") {
+        return {
+          id: input.id,
+          outcome: "already" as const,
+          message: `${DOCS_TRY_DETAIL.ok}: nothing to do.`,
+          command: null,
+        };
+      }
+      const outcome = await registerDocsTryClient(
+        expected,
+        admin.email,
+        admin.meta,
+        context.audit,
+        url,
+      );
+      const after = await docsTryClientState(expected);
+      return {
+        id: input.id,
+        outcome: "restored" as const,
+        message:
+          after === "ok"
+            ? `${outcome === "created" ? "Registered" : "Set back"} ${DOCS_TRY_CLIENT_ID}: ${DOCS_TRY_PATH} signs in with it, back to ${expected.join(", ")}.`
+            : `${outcome === "created" ? "Registered" : "Set back"} ${DOCS_TRY_CLIENT_ID}, but ${DOCS_TRY_DETAIL[after]}.`,
+        command: null,
       };
     }
     const changed = await setEmailOtpEnabled(true, admin.email, admin.meta, context.audit);

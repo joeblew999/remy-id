@@ -22,7 +22,28 @@ export type PublicConfig = z.infer<typeof PublicConfigSchema>;
 export const ServedPublicConfigSchema = PublicConfigSchema.required();
 export type ServedPublicConfig = z.infer<typeof ServedPublicConfigSchema>;
 
+/**
+ * What the /docs/try page needs to sign in as an outside app would (src/components/DocsTry.tsx):
+ * the issuer for the address it was asked at, its public client and redirect, and whether that
+ * client is set up (the docs-try setup item, src/lib/docs-try.ts). Never a secret: the client has
+ * none.
+ */
+export const DocsTrySchema = z.object({
+  /** The address it was asked at, followed by /api/auth: the page reads discovery from it. */
+  issuer: z.string(),
+  clientId: z.string(),
+  /** Where Remy ID sends the person back to: /docs/try at the address it was asked at. */
+  redirectUri: z.string(),
+  scopes: z.array(z.string()),
+  /** The client is registered as the page needs it, with this redirect. */
+  ready: z.boolean(),
+});
+
+export type DocsTry = z.infer<typeof DocsTrySchema>;
+
 export const publicContract = {
   /** Turnstile site key, whether email codes are on, which social sign-ins work. */
   config: oc.meta(anonymous()).input(z.object({})).output(ServedPublicConfigSchema),
+  /** The /docs/try page's issuer, public client and whether it is set up. */
+  docsTry: oc.meta(anonymous()).input(z.object({})).output(DocsTrySchema),
 };

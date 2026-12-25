@@ -597,6 +597,8 @@ describe("package.json", () => {
     "build:cli",
     // The release's Worker bundle, built with a placeholder instance: no target's values in it.
     "build:bundle",
+    // Tags and pushes v<version> from main to trigger GitHub Actions Release; reaches no target.
+    "release",
   ]);
 
   it("has no staging-only script: --target picks the target for every script", () => {

@@ -48,13 +48,17 @@ registers it gets a registration credential from staff, never Remy ID's own secr
 
 Remy ID runs on your own Cloudflare account (Workers Paid plan) and domain, installed from a release with one
 command and updated with the same one. With the `remy-id` program ([below](#install-the-remy-id-command)) and a
-Cloudflare API token, in an empty folder:
+Cloudflare API token (or a `wrangler login` on this computer), in an empty folder:
 
 ```sh
 remy-id init --domain example.com          # your settings: remy-id.instance.json
 export CLOUDFLARE_API_TOKEN=…
+remy-id preflight --target staging         # can the token do everything? changes nothing
 remy-id self-host --target staging         # from nothing to fully set up; run it again to update
 ```
+
+`preflight` checks the token against everything the setup will do and, when a permission is missing, names it and
+links to Cloudflare's token form with what is needed filled in; `self-host` runs it first too.
 
 `self-host` downloads the release's prebuilt server, checks its checksum, and creates everything on your account:
 the database, cache, queues, the service on `remy-id-staging.example.com`, email sending, the secrets, the bot check
@@ -66,7 +70,8 @@ whole environment down again, backing it up first. No secrets vault is needed: w
 
 ## Install the remy-id command
 
-The operator commands (`self-host`, `setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`, `backup`, `remove`) come
+The operator commands (`preflight`, `self-host`, `setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`, `backup`,
+`remove`) come
 as one `remy-id` program for macOS, Linux and Windows, attached to each
 [GitHub release](https://github.com/joeblew999/remy-id/releases) from 0.1.0 with the server bundle it installs, with
 no Bun or Node.js needed. Install it with `mise use github:joeblew999/remy-id`, or download the file for your system

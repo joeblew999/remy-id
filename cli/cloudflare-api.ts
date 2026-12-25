@@ -26,6 +26,8 @@ export interface CfResult {
   readonly result: unknown;
   /** Cloudflare's error messages, joined ("" when none). */
   readonly errors: string;
+  /** Cloudflare's error codes (10000: the token lacks a permission; cli/cloudflare-permissions.ts). */
+  readonly codes?: ReadonlyArray<number>;
   readonly totalPages: number | null;
 }
 
@@ -55,7 +57,9 @@ type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 // answer is thrown away (the first real remove-all on staging, 2026-12-24, read "HTTP 200" as failed).
 const EnvelopeSchema = z.object({
   result: z.unknown().nullish(),
-  errors: z.array(z.object({ message: z.string().nullish() })).nullish(),
+  errors: z
+    .array(z.object({ code: z.number().nullish(), message: z.string().nullish() }))
+    .nullish(),
   result_info: z.object({ total_pages: z.number().nullish() }).nullish(),
 });
 
@@ -101,6 +105,7 @@ export function cloudflareApi(
         status: res.status,
         result: body.result ?? null,
         errors: (body.errors ?? []).map((e) => e.message ?? "error").join("; "),
+        codes: (body.errors ?? []).flatMap((e) => (typeof e.code === "number" ? [e.code] : [])),
         totalPages: body.result_info?.total_pages ?? null,
       };
     },
@@ -153,10 +158,12 @@ const AccountsSchema = z.array(z.object({ id: z.string(), name: z.string().catch
 /**
  * The accounts CLOUDFLARE_API_TOKEN can use (`GET /accounts`), for when CLOUDFLARE_ACCOUNT_ID isn't
  * set (the env store: the target runner looks it up, cli/target.ts). Never prints the token.
+ * `label`: what the token is called in an error (a CLI login's token, cli/cloudflare-login.ts).
  */
 export async function tokenAccounts(
   token: string,
   fetchImpl: FetchLike = fetch,
+  label = "CLOUDFLARE_API_TOKEN",
 ): Promise<{ accounts: Array<CfAccount> } | { error: string }> {
   let res: Response;
   try {
@@ -176,7 +183,7 @@ export async function tokenAccounts(
     : "";
   if (!res.ok) {
     return {
-      error: `Cloudflare refused CLOUDFLARE_API_TOKEN (HTTP ${res.status}${said ? `: ${said}` : ""})`,
+      error: `Cloudflare refused ${label} (HTTP ${res.status}${said ? `: ${said}` : ""})`,
     };
   }
   const accounts = AccountsSchema.safeParse(parsed.success ? parsed.data.result : null);

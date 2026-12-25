@@ -61,7 +61,7 @@ lost; each setup item round-trips; staging first, then production.
 **Wave 2, agents in worktrees, in parallel.** They never reach Cloudflare, GitHub or the vault; each proves its
 work against the fakes and in the gate; the lead merges, runs the gate and deploys.
 
-- **A. Operators' setup (stage 3):** the preflight, Cloudflare credentials from the cf/wrangler login, Turnstile's
+- **A. Operators' setup (stage 3), merged 2026-12-25:** the preflight, Cloudflare credentials from the cf/wrangler login, Turnstile's
   keys read back from Cloudflare.
 - **B. Staff (stage 8):** staff managed in `/admin/users` (`ADMIN_EMAILS` the bootstrap list); per-person CLI
   sign-in through Remy ID's own OpenID Connect (its public client a setup item that round-trips) instead of the
@@ -134,8 +134,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       asked of Cloudflare (`--account` when the token can use several). `BETTER_AUTH_SECRET` is handed to the person
       once (where it is, and `--show-secret` in a terminal only). The staff screens say "the secrets store" and name
       the instance's.
-- [ ] Cloudflare credentials from the Void/cf login, and the Turnstile keys read back from Cloudflare rather than
-      kept in the store.
+- [x] Cloudflare credentials from the Void/cf login, and the Turnstile keys read back from Cloudflare rather than
+      kept in the store. (`cli/cloudflare-login.ts`: wrangler's and cf's login, renewed; Void's own login is kept
+      encrypted and is named, not read. `cli/turnstile-widget.ts`.)
 - [x] Cross-platform prompts and openers (`cli/terminal.ts`): questions through `node:readline` with hidden input
       where the terminal can hide it, the platform's own opener, the clipboard only on macOS, a hung child's whole
       process tree stopped on any OS (`taskkill /T` on Windows, no `pgrep` needed); `~/.Trash` only on macOS. No
@@ -143,8 +144,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 - [x] `register:client` hands the app its credentials: printed once in a terminal, or `--json` on stdout, or
       `--out <file>` (`0600`); our sibling repos' vault folders and Worker secrets (`--target-folder`,
       `--target-dir`) only when asked.
-- [ ] A preflight before the walk: the token's permissions (`GET /user/tokens/verify` and a probe per API), the
-      zone, Email Sending, the plan; a pre-filled token-creation link.
+- [x] A preflight before the walk: the token's permissions (`GET /user/tokens/verify` and a probe per API), the
+      zone, Email Sending, the plan; a pre-filled token-creation link. (`bun run preflight`, `cli/preflight-checks.ts`;
+      the plan through Email Sending's entitlement.)
 
 ### 4. The `remy-id` binary and releases
 

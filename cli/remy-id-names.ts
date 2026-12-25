@@ -3,6 +3,7 @@
 // an instance file, before it has found one (cli/remy-id.ts). No Bun-only APIs: tests load it.
 
 export const COMMAND_NAMES = [
+  "preflight",
   "self-host",
   "setup",
   "doctor",
@@ -16,6 +17,7 @@ export const COMMAND_NAMES = [
 export type CommandName = (typeof COMMAND_NAMES)[number];
 
 export const COMMAND_SUMMARIES: Readonly<Record<CommandName, string>> = {
+  preflight: "Check that your Cloudflare token can do everything the setup needs, changing nothing",
   "self-host":
     "Deploy a release to your own Cloudflare account, from nothing; run it again to update",
   setup: "Take a target from nothing to fully set up, or set up and remove one item",

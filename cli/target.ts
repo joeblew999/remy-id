@@ -15,9 +15,12 @@
 //
 //   env      the default for any instance: the shell's environment with the target's own file under
 //            it (.remy-id/<target>.env beside the instance file; a shell value wins). No fnox, no
-//            keychain. The runner sets REMY_ID_TARGET itself and, when CLOUDFLARE_ACCOUNT_ID is
-//            absent, asks Cloudflare which account CLOUDFLARE_API_TOKEN belongs to (exactly one,
-//            else `--account <id>`, or a question in a terminal).
+//            keychain. The runner sets REMY_ID_TARGET itself. Without CLOUDFLARE_API_TOKEN it uses
+//            the token of a `wrangler login` or `cf auth login` on this computer, renewing an
+//            expired one (cli/cloudflare-login.ts; REMY_ID_CLOUDFLARE_LOGIN says which), and with
+//            neither it stops with a link to a token form filled in with what the walk needs. When
+//            CLOUDFLARE_ACCOUNT_ID is absent it asks Cloudflare which account the token belongs to
+//            (exactly one, else `--account <id>`, or a question in a terminal).
 //   fnox     ours: Sigillo when this Mac's keychain holds its tokens (service sigillo-token,
 //            accounts remy-id and shared; plans/secrets.md): the runner downloads the target's
 //            environment of remy-id and the shared project, checks that every name fnox.toml lists
@@ -44,6 +47,9 @@ import { SECRETS_ORIGIN, SHARED_SECRETS, targetCommand } from "../src/lib/deploy
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { INSTANCE } from "../src/lib/instance";
 import { pickAccount, tokenAccounts } from "./cloudflare-api";
+import { LOGIN_WORDS, cloudflareLogin, shownLoginPath, thisPlace } from "./cloudflare-login";
+import type { LoginRead } from "./cloudflare-login";
+import { permissionsFor, tokenAdvice } from "./cloudflare-permissions";
 import { envStoreEnv, envStoreFiles, readEnvFile, shownPath } from "./env-store";
 import { FNOX_TOML } from "./fnox-file";
 import { instanceHome, installInstance } from "./instance-file";
@@ -55,6 +61,7 @@ import { SigilloError, sigilloClient, sigilloToken } from "./sigillo";
 import { PromptCancelledError, ask } from "./terminal";
 import {
   ACCOUNT_FLAG,
+  CF_LOGIN_ENV,
   TARGET_NAMED_ENV,
   VAULT_ENV,
   asksForHelp,
@@ -75,27 +82,70 @@ interface Refused {
 }
 
 /** Values only the runner sets for a command: never taken from a store's file or the shell. */
-const RUNNER_OWNED = ["REMY_ID_TARGET", "FNOX_PROFILE", VAULT_ENV, TARGET_NAMED_ENV];
+const RUNNER_OWNED = ["REMY_ID_TARGET", "FNOX_PROFILE", VAULT_ENV, TARGET_NAMED_ENV, CF_LOGIN_ENV];
 
 /**
- * CLOUDFLARE_ACCOUNT_ID for the env store: `--account`, else the shell or the target's file, else
- * the one account CLOUDFLARE_API_TOKEN can use (asked of Cloudflare), else a question in a terminal.
+ * Why there are no Cloudflare credentials, and how to get them: a CLI login Remy ID can read, or a
+ * token from the link with every permission the walk needs filled in (cli/cloudflare-permissions.ts).
+ */
+function noCredentials(
+  login: Extract<LoginRead, { kind: "none" }>,
+  where: string,
+  target: DeployTarget,
+  env: Record<string, string | undefined>,
+  home: string,
+): string {
+  const shown = (path: string) => shownLoginPath(path, home);
+  return [
+    `CLOUDFLARE_API_TOKEN is not set, and there is no Cloudflare login on this computer that Remy ID can use. Nothing ran.`,
+    `  Looked for a login in: ${login.looked.map(shown).join(", ")}`,
+    ...login.problems.map((p) => `  ${shown(p.file)}: ${p.problem}`),
+    `Log in with \`${LOGIN_WORDS.wrangler.login}\` (Remy ID reads that login), or:`,
+    ...tokenAdvice(permissionsFor({ access: false }), {
+      account: env.CLOUDFLARE_ACCOUNT_ID?.trim() || null,
+      worker: target.worker,
+      zone: target.zone,
+    }),
+    `Then export CLOUDFLARE_API_TOKEN=… (or put CLOUDFLARE_API_TOKEN=… in ${where}) and run this again.`,
+  ].join("\n");
+}
+
+/**
+ * CLOUDFLARE_API_TOKEN for the env store: the shell's or the target's file, else the token of a
+ * `wrangler login` or `cf auth login` on this computer (renewed when it has expired; never
+ * printed). Then CLOUDFLARE_ACCOUNT_ID: `--account`, else the shell or the target's file, else the
+ * one account the token can use (asked of Cloudflare), else a question in a terminal.
  */
 async function resolveAccount(
   env: Record<string, string | undefined>,
   named: string | null,
   where: string,
+  target: DeployTarget,
 ): Promise<Refused | null> {
-  const token = env.CLOUDFLARE_API_TOKEN?.trim();
+  let token = env.CLOUDFLARE_API_TOKEN?.trim();
+  let from = "CLOUDFLARE_API_TOKEN";
   if (!token) {
-    return {
-      refused: `CLOUDFLARE_API_TOKEN is not set. Export a Cloudflare API token for the account that holds ${INSTANCE.zone} (or put CLOUDFLARE_API_TOKEN=… in ${where}), then run this again. Nothing ran.`,
-    };
+    const place = thisPlace(env);
+    const login = await cloudflareLogin(place);
+    if (login.kind !== "token") {
+      return { refused: noCredentials(login, where, target, env, place.home) };
+    }
+    token = login.token;
+    from = `the token of your ${LOGIN_WORDS[login.source].name}`;
+    env.CLOUDFLARE_API_TOKEN = login.token;
+    env[CF_LOGIN_ENV] = login.source;
+    const until =
+      login.expiresAt === null
+        ? ""
+        : `, until ${new Date(login.expiresAt).toISOString().slice(11, 16)} UTC`;
+    process.stderr.write(
+      `note Cloudflare token from your ${LOGIN_WORDS[login.source].name} (${shownLoginPath(login.file, place.home)}${login.renewed ? ", renewed just now" : ""}${until}); set CLOUDFLARE_API_TOKEN to use an API token instead\n`,
+    );
   }
   if (!named && env.CLOUDFLARE_ACCOUNT_ID?.trim()) {
     return null;
   }
-  const listed = await tokenAccounts(token);
+  const listed = await tokenAccounts(token, fetch, from);
   if ("error" in listed) {
     return {
       refused: `${listed.error}. Check the token (Cloudflare dashboard → My Profile → API Tokens), or set CLOUDFLARE_ACCOUNT_ID. Nothing ran.`,
@@ -169,7 +219,7 @@ async function envStoreRun(
       `warn ${differs.join(", ")}: your shell's value is used, not the one in ${shown}\n`,
     );
   }
-  const problem = await resolveAccount(env, account, shown);
+  const problem = await resolveAccount(env, account, shown, target);
   if (problem) {
     return problem;
   }

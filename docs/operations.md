@@ -72,7 +72,8 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 | `bun run db:seed`                  | `void db seed`: **reset** local D1, re-apply migrations, load sample data (`src/db/seed.ts`); restart `dev` after                                                                                                                                                                                                                                    |
 | `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                                                                                                                                                                                                  |
 | `bun run deploy`                   | D1/KV ids by name → `check` → migrations → deploy to Cloudflare → `smoke` (`-- --target staging` first: prove it there)                                                                                                                                                                                                                              |
-| `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (secrets store → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke); bare `setup` prints help; `--show-secret`                                                                                                                                                          |
+| `bun run preflight`                | Before the walk, changing nothing: the Cloudflare token reaches every API the walk uses (one read each), the zone is active, Email Sending available; names each missing permission with a pre-filled token link; `--with access`, `--json`; exits 0 ready, 1 not                                                                                    |
+| `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (secrets store and preflight → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke); bare `setup` prints help; `--show-secret`, `--skip-preflight`                                                                                                                        |
 | `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`); backs D1 up first unless `--no-backup`. Also `bun run remove`                                                                                                                                                                             |
 | `bun run self-host`                | The walk with a release bundle through Cloudflare's API (what `remy-id self-host` runs outside a checkout); `-- --bundle <file>`, `--from <version>`, `--until <step>`                                                                                                                                                                               |
 | `bun run backup`                   | Export the target's D1 to `.remy-id/backups/<db>-<time>.sql` (0600) through D1's export API; `-- --out <folder>`                                                                                                                                                                                                                                     |
@@ -121,13 +122,35 @@ from one setup step to the next. The instance file names its kind (`"secrets": {
   or is given is written to that file. A value a remove takes away moves to `.remy-id/<target>.removed.env` until
   `bun run secrets:restore` (`remy-id setup restore-secrets`) puts it back. The one value to keep safe is
   `BETTER_AUTH_SECRET`: the walk says so and where it is, and `--show-secret` shows it once, only in a terminal. It
-  needs `CLOUDFLARE_API_TOKEN`; the account is `CLOUDFLARE_ACCOUNT_ID` when set, else the one that token can use
-  (asked of Cloudflare), or `--account <id>` when it can use several.
+  needs `CLOUDFLARE_API_TOKEN`, or else uses the token of a `wrangler login` (or `cf auth login`) on this computer
+  (`cli/cloudflare-login.ts`: the CLI's own file under the XDG config folder or `~/.wrangler`, renewed with its
+  refresh token when it has expired and written back in the CLI's form; a login kept in the keychain is named, not
+  read; the runner says which login, and hands `REMY_ID_CLOUDFLARE_LOGIN` to the command). With neither, it stops
+  with a link to Cloudflare's token form filled in with what the walk needs. The account is `CLOUDFLARE_ACCOUNT_ID`
+  when set, else the one that token can use (asked of Cloudflare), or `--account <id>` when it can use several.
 - **fnox**, ours: NodeWarden through fnox profiles (`Projects/remy-id`, `Projects/remy-id-staging`, `Shared`), or
   Sigillo (`remy-id/<target>`) automatically once its tokens are in this Mac's keychain
   ([plans/secrets.md](../plans/secrets.md)). Removed items go to NodeWarden's Trash, or from Sigillo into the
   keychain until `bun run secrets:restore`.
 - **sigillo**: Sigillo only, its tokens in the keychain.
+
+**Preflight:** `bun run preflight -- --target <name>` (`remy-id preflight`, `cli/preflight.ts`) checks the
+Cloudflare token before the walk changes anything, with one harmless read per permission the walk needs
+(`cli/cloudflare-permissions.ts`): the token (`/user/tokens/verify`, else `/accounts/{id}/tokens/verify` for an
+account token; a login's OAuth token has no verify endpoint and is checked by the reads), the account, Workers scripts,
+KV, D1, Queues, Turnstile, the zone (on this account and active), its DNS, Workers routes and Email Sending (not
+entitled: Workers Paid), and Access's three with `--with access`. A refusal (HTTP 403, code 10000) names the
+permission, and the report links to Cloudflare's token template form for an account-owned token with every
+permission the walk needs (Turnstile has no template key: added by hand). `--json` for scripts; exit 0 ready, 1 not.
+The walk runs it in step 1 and self-host before it downloads the bundle; `--skip-preflight` skips it. A read proves
+the API answers the token, not that it may write: a token given Read where the walk writes fails at that step.
+
+**Turnstile:** `bun run setup turnstile` reads the target's widget (named after its Worker) back from Cloudflare with
+its secret (`GET /accounts/{id}/challenges/widgets/{sitekey}`; `cli/turnstile-widget.ts`), or creates it, and puts the
+keys on the Worker; they are not kept in the secrets store. A pair an earlier setup stored is tolerated: its site key
+finds a widget set up by hand under another name, and the pair is used only when Cloudflare can't be asked. The
+doctor compares the widget with the Worker's secret names and probes the live site key and secret; a remove deletes
+the widget, the Worker secrets and any stored pair.
 
 **MCP connector:** `bun run setup mcp` registers `remy-id-mcp` (staff only, with a consent screen) for the default
 scopes `setup:read setup:write setup:remove clients:read apps:read users:read audit:read keys:read`;

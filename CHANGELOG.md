@@ -74,6 +74,19 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   (`setup -- --remove-all`), with staging as a second target and Sigillo or NodeWarden as the vault.
 - **Operations**: `doctor`, `smoke`, `logs`, Analytics Engine metrics and a health job that emails
   staff.
+- **Preflight**: `remy-id preflight --target <name>` (`bun run preflight`) checks, changing nothing, that the
+  Cloudflare token reaches every API the setup uses, that the zone is on the account and active, and that Email
+  Sending is available; it names each missing permission with a link to Cloudflare's token form filled in with what
+  the setup needs. `--json`; exits 0 when ready, 1 when not. The walk and `self-host` run it first
+  (`--skip-preflight` skips it).
+- **Your `wrangler login` as the Cloudflare credential**: without `CLOUDFLARE_API_TOKEN`, the env store uses the
+  login `wrangler login` (or `cf auth login`) left on this computer, renewing it when it has expired.
+- **Rate limits per installation**: each installation counts its sign-in rate limits in its own block of
+  Cloudflare rate-limit ids, picked from its service and domain (`rateLimitOffset` in the instance file sets
+  it), so two installations on one Cloudflare account never share their limits.
+- **`bun run self-host:selftest`**: a stranger's whole lifecycle with the compiled `remy-id` binary from an
+  empty folder (init, self-host, update, a later release, a refused skip past a floor, backup, remove, nothing
+  left), against a fake Cloudflare in CI, and as a throwaway installation on a real account with `--real`.
 
 ### Changed
 
@@ -84,6 +97,11 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 - `register:client` prints the app's credentials once in a terminal, or writes them as JSON
   (`--json` to stdout, `--out <file>` readable by you only). Writing another app's vault folder
   (`--target-folder`) or its Worker secrets (`--target-dir`) happens only when asked.
+- **Turnstile's keys are read back from Cloudflare** (the widget named after the service) instead of being kept in
+  the secrets store; `setup secrets` no longer pushes them.
+- **Remove without a live Worker**: the removes that go through the Worker (apps, email codes, the MCP client)
+  first ask its `/health`; when it doesn't answer, what they would delete goes with the database.
+- **A checkout's deploy records its release** in the database, as `remy-id self-host` does.
 
 ### Upgrade notes
 
@@ -105,3 +123,12 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   other apps that relied on it writing their vault folder must pass `--target-folder` and
   `--target-dir`.
 - Nothing changes in the database or the Worker's secrets.
+- Turnstile keys a store already holds keep working and are no longer needed; nothing writes them now, and a remove
+  still takes them away. In `fnox.toml`, `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are now
+  `if_missing = "ignore"`. The setup token needs Account → Turnstile → Edit to read the widget's secret (run
+  `remy-id preflight` to check).
+- The walk now stops before changing anything when the token lacks a permission; pass `--skip-preflight` to start
+  it anyway.
+- An installation that already counts in rate-limit ids 1001–1007 and wants to keep them sets
+  `"rateLimitOffset": 0` in its instance file; otherwise its counts start fresh in its own block after the next
+  deploy (a minute's limits reset, nothing else).

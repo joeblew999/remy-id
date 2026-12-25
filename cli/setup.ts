@@ -103,6 +103,8 @@ import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import { ensureEmailSending, runWalk, walkFlags } from "./setup-walk";
 import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./turnstile";
+import { readTurnstileWidget, storedTurnstileKeys } from "./turnstile-widget";
+import type { TurnstileKeys } from "./turnstile-widget";
 import { workerProblem, workerState } from "./worker-state";
 
 // Rows, order, labels, status words and commands come from src/lib/setup-checklist.ts — the same
@@ -201,7 +203,82 @@ function emailOtpRow(live: LiveStatus | null, workerDown: boolean): SetupCheck {
     : setupCheck("email-otp", "missing", EMAIL_OTP_DETAIL.off);
 }
 
-function buildRows(onWorker: string, live: LiveStatus | null): Array<SetupCheck> {
+const TURNSTILE_KEYS = ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"] as const;
+
+/**
+ * Turnstile's row: its keys are read back from Cloudflare (cli/turnstile-widget.ts), so the row
+ * compares the target's widget with the Worker's secret names. A pair the store still holds is
+ * tolerated (it finds a widget set up by hand, and is compared when Cloudflare can't be asked).
+ * Also the keys, for the live probe.
+ */
+async function turnstileRow(
+  onWorker: string,
+): Promise<{ row: SetupCheck; keys: TurnstileKeys | null }> {
+  const command = setupItem("turnstile").command ?? "";
+  const name = cliSite().clientName;
+  const missingOnWorker = TURNSTILE_KEYS.filter((key) => !hasWorkerKey(onWorker, key));
+  const anyWorker = missingOnWorker.length < TURNSTILE_KEYS.length;
+  const stored = storedTurnstileKeys(process.env);
+  const api = cloudflareApi();
+  const read = api
+    ? await readTurnstileWidget(api, name, stored?.sitekey)
+    : { kind: "unknown" as const, reason: "no CLOUDFLARE_API_TOKEN", refused: false };
+  if (read.kind === "unknown") {
+    const asked = `Cloudflare not asked (${read.reason})`;
+    if (stored) {
+      const row = pairRow("turnstile", TURNSTILE_KEYS, onWorker);
+      return { row: { ...row, detail: `${row.detail} · ${asked}` }, keys: stored };
+    }
+    return {
+      row: setupCheck(
+        "turnstile",
+        missingOnWorker.length === 0 ? "warn" : anyWorker ? "drifted" : "missing",
+        missingOnWorker.length === 0 ? `${asked}; both keys are on the Worker` : asked,
+        command,
+      ),
+      keys: null,
+    };
+  }
+  if (read.kind === "absent") {
+    return {
+      row: anyWorker
+        ? setupCheck(
+            "turnstile",
+            "drifted",
+            `On the Worker, but Cloudflare has no "${name}" widget (deleted?): every email code request fails`,
+            `${command} -- --wizard`,
+          )
+        : setupCheck("turnstile", "missing", "Not configured yet"),
+      keys: null,
+    };
+  }
+  const widget =
+    read.via === "name"
+      ? `Cloudflare widget "${name}"`
+      : `Cloudflare widget "${read.name}" (${cliVault().name}'s site key)`;
+  const older =
+    stored && (stored.sitekey !== read.sitekey || stored.secret !== read.secret)
+      ? ` · ${cliVault().name} holds an older pair (ignored)`
+      : "";
+  return {
+    row:
+      missingOnWorker.length === 0
+        ? setupCheck("turnstile", "ok", `${widget} & Worker in sync${older}`)
+        : setupCheck(
+            "turnstile",
+            anyWorker ? "drifted" : "missing",
+            `${widget}; missing on the Worker: ${missingOnWorker.join(", ")}${older}`,
+            `${command} -- --sync`,
+          ),
+    keys: read,
+  };
+}
+
+function buildRows(
+  onWorker: string,
+  live: LiveStatus | null,
+  turnstile: SetupCheck,
+): Array<SetupCheck> {
   const authWorker = hasWorkerKey(onWorker, "BETTER_AUTH_SECRET");
   const coreSecrets: SetupCheck = (() => {
     const authVault = Boolean(process.env.BETTER_AUTH_SECRET?.trim());
@@ -237,8 +314,6 @@ function buildRows(onWorker: string, live: LiveStatus | null): Array<SetupCheck>
       `Needs sync: ${missing.join(", ")}${authWorker ? "" : ` (${WORKER_DOWN})`}`,
     );
   })();
-
-  const turnstile = pairRow("turnstile", ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"], onWorker);
 
   const google = pairRow(
     "google",
@@ -473,12 +548,15 @@ async function withGoogleProbe(rows: Array<SetupCheck>): Promise<Array<SetupChec
 /**
  * Folds live Turnstile checks into its row: keys being set is not enough. A deleted widget's keys
  * still look "in sync", but then every email code request fails. Checks the site key the live
- * /sign-in renders and asks Cloudflare whether NodeWarden's secret still verifies.
+ * /sign-in renders against the widget's, and asks Cloudflare whether the widget's secret verifies.
  */
-async function withTurnstileProbe(rows: Array<SetupCheck>): Promise<Array<SetupCheck>> {
+async function withTurnstileProbe(
+  rows: Array<SetupCheck>,
+  keys: TurnstileKeys | null,
+): Promise<Array<SetupCheck>> {
   const row = rows.find((r) => r.id === "turnstile");
-  const siteKey = process.env.TURNSTILE_SITE_KEY?.trim();
-  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  const siteKey = keys?.sitekey;
+  const secret = keys?.secret;
   if (!row || row.status !== "ok" || !siteKey || !secret) {
     return rows;
   }
@@ -492,14 +570,14 @@ async function withTurnstileProbe(rows: Array<SetupCheck>): Promise<Array<SetupC
       ? setupCheck(
           "turnstile",
           "warn",
-          `Cloudflare rejects ${cliVault().name}'s TURNSTILE_SECRET_KEY (widget deleted?): every email code request fails`,
+          "Cloudflare rejects the Turnstile secret (widget deleted?): every email code request fails",
           `${command} -- --wizard`,
         )
       : typeof live === "string" && live !== siteKey
         ? setupCheck(
             "turnstile",
             "drifted",
-            `Live /sign-in renders site key ${shortSiteKey(live)}, ${cliVault().name} has ${shortSiteKey(siteKey)}`,
+            `Live /sign-in renders site key ${shortSiteKey(live)}, the widget's is ${shortSiteKey(siteKey)}`,
             `${command} -- --sync`,
           )
         : null;
@@ -795,14 +873,16 @@ async function main() {
   if (!live && workerDown) {
     say(`warn BETTER_AUTH_SECRET is not on the Worker: ${WORKER_DOWN}`);
   }
+  const turnstile = await turnstileRow(onWorker);
   const rows = orderChecks(
     await withAppleProbe(
       await withTurnstileProbe(
         await withGoogleProbe([
-          ...buildRows(onWorker, live),
+          ...buildRows(onWorker, live, turnstile.row),
           await checkMcpLive(live, workerDown),
           await accessRow(onWorker),
         ]),
+        turnstile.keys,
       ),
       live,
     ),

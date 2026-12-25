@@ -30,9 +30,11 @@ CLOUDFLARE_OBSERVABILITY_TOKEN = { provider = "shared", value = "CLOUDFLARE_OBSE
 BETTER_AUTH_SECRET = { provider = "project", value = "BETTER_AUTH_SECRET", if_missing = "warn" }
 ADMIN_EMAILS = { provider = "project", value = "ADMIN_EMAILS", if_missing = "warn" }
 
-# Optional Cloudflare Turnstile keys for /sign-in bot protection (managed by bun run setup:turnstile).
-TURNSTILE_SITE_KEY = { provider = "project", value = "TURNSTILE_SITE_KEY", if_missing = "warn" }
-TURNSTILE_SECRET_KEY = { provider = "project", value = "TURNSTILE_SECRET_KEY", if_missing = "warn" }
+# Cloudflare Turnstile's keys are read back from its widget (bun run setup turnstile, cli/turnstile-widget.ts)
+# and no longer stored. A pair an earlier setup stored is tolerated (it finds a widget set up by hand,
+# and is used only when Cloudflare can't be asked), and a remove still takes it away.
+TURNSTILE_SITE_KEY = { provider = "project", value = "TURNSTILE_SITE_KEY", if_missing = "ignore" }
+TURNSTILE_SECRET_KEY = { provider = "project", value = "TURNSTILE_SECRET_KEY", if_missing = "ignore" }
 
 # Optional Google OAuth credentials for upstream "Sign in with Google" (managed by bun run setup:google).
 GOOGLE_CLIENT_ID = { provider = "project", value = "GOOGLE_CLIENT_ID", if_missing = "warn" }

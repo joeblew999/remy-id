@@ -72,7 +72,9 @@ import {
 } from "./setup-selftest-plan";
 import type { SelftestEntry, SelftestStep } from "./setup-selftest-plan";
 import { TARGET_NAMED_ENV, fnoxProjectNames } from "./target-args";
+import { cloudflareApi } from "./cloudflare-api";
 import { liveTurnstileSiteKey, probeTurnstileSecret } from "./turnstile";
+import { readTurnstileWidget } from "./turnstile-widget";
 
 type SetupStatus = Awaited<ReturnType<ReturnType<typeof adminRpc>["setup"]["status"]>>;
 
@@ -198,19 +200,30 @@ async function preflight(step: SelftestStep, before: SetupStatus): Promise<strin
   if (step.restore.kind !== "sync") {
     return null;
   }
+  if (step.id === "turnstile") {
+    // Turnstile's kept copy is its Cloudflare widget (cli/turnstile-widget.ts): --sync puts its
+    // keys back, so the widget must be there and be the live one.
+    const api = cloudflareApi();
+    const read = api
+      ? await readTurnstileWidget(api, cliSite().clientName, env("TURNSTILE_SITE_KEY") || null)
+      : null;
+    if (!read || read.kind !== "widget") {
+      return `Cloudflare shows no Turnstile widget for --sync to put back (${read?.kind === "unknown" ? read.reason : read ? "none" : "no CLOUDFLARE_API_TOKEN"})`;
+    }
+    if ((await liveTurnstileSiteKey(remyIdOrigin())) !== read.sitekey) {
+      return `the Turnstile widget's site key is not the one the live /sign-in renders (see ${targetCmd("bun run doctor")})`;
+    }
+    if ((await probeTurnstileSecret(read.secret)) !== "valid") {
+      return `Cloudflare does not accept the Turnstile widget's secret (see ${targetCmd("bun run doctor")})`;
+    }
+    return null;
+  }
   const missing = setupItem(step.id).removeKeys.filter((name) => !env(name));
   if (missing.length > 0) {
     return `${cliVault().name} has no ${missing.join(", ")}, so --sync could not put it back`;
   }
   const origin = remyIdOrigin();
-  if (step.id === "turnstile") {
-    if ((await liveTurnstileSiteKey(origin)) !== env("TURNSTILE_SITE_KEY")) {
-      return `${cliVault().name}'s TURNSTILE_SITE_KEY is not the one the live /sign-in renders (see ${targetCmd("bun run doctor")})`;
-    }
-    if ((await probeTurnstileSecret(env("TURNSTILE_SECRET_KEY"))) !== "valid") {
-      return `Cloudflare does not accept ${cliVault().name}'s TURNSTILE_SECRET_KEY (see ${targetCmd("bun run doctor")})`;
-    }
-  } else if (step.id === "google") {
+  if (step.id === "google") {
     const liveId = googleClientIdFromUrl(await fetchLiveGoogleAuthorizeUrl(origin));
     if (liveId !== env("GOOGLE_CLIENT_ID")) {
       return `${cliVault().name}'s GOOGLE_CLIENT_ID is not the one the live sign-in uses (see ${targetCmd("bun run doctor")})`;

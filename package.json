@@ -24,6 +24,7 @@
     "db:seed": "void db seed",
     "connect": "bun cli/target.ts void connect --platform cloudflare",
     "deploy": "bun cli/target.ts bun cli/deploy.ts",
+    "preflight": "bun cli/target.ts bun cli/preflight.ts",
     "self-host": "bun cli/target.ts bun cli/self-host.ts",
     "self-host:selftest": "bun cli/target.ts bun cli/self-host-selftest.ts",
     "backup": "bun cli/target.ts bun cli/backup.ts",

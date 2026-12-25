@@ -34,7 +34,8 @@ account for Sign in with Apple.
 **On your computer:** the `remy-id` program for macOS, Linux or Windows, from a
 [release](https://github.com/joeblew999/remy-id/releases) (`mise use github:joeblew999/remy-id`, or download the
 file for your system and check it against the release's `SHA256SUMS`), and a Cloudflare API token for the account
-that holds your domain. Nothing else: no copy of the source code, no Bun or Node.js and no secrets vault.
+that holds your domain, or a `wrangler login` on this computer. Nothing else: no copy of the source code, no Bun or
+Node.js and no secrets vault.
 
 ## Install
 
@@ -43,6 +44,7 @@ In an empty folder:
 ```sh
 remy-id init --domain example.com
 export CLOUDFLARE_API_TOKEN=…
+remy-id preflight --target staging
 remy-id self-host --target staging
 ```
 
@@ -54,14 +56,34 @@ Two installations on one Cloudflare account keep their sign-in rate limits apart
 rate-limit ids, picked from its name and domain. In the rare case two installations land on the same block, set
 `"rateLimitOffset"` in one settings file to another multiple of 100000.
 
-`remy-id self-host` downloads the release that matches the program's version, checks it against the release's
-checksum, and walks the environment from nothing to fully set up ([The walk](#the-walk)). It needs the environment
+`remy-id preflight` checks, before anything changes, that the token can do everything the setup needs
+([Check the token first](#check-the-token-first)). `remy-id self-host` runs the same check first, then downloads the
+release that matches the program's version, checks it against the release's checksum, and walks the environment
+from nothing to fully set up ([The walk](#the-walk)). It needs the environment
 named, even the first one, so it never starts by accident. Try it on `staging` first, then run it again with
 `--target production`.
 
 To install a release file you already have, add `--bundle <file>` (its `.sha256` file beside it). Without a terminal,
 pass the staff list with `--admin <emails>`, approve the email DNS records with `--onboard-email`, and choose the
 optional steps with `--with` and `--without`.
+
+## Check the token first
+
+`remy-id preflight --target <environment>` checks the Cloudflare token against everything the setup will do, and
+changes nothing. Each check is a harmless read:
+
+- the token itself (a user token or an account token, and active) and the account it can use;
+- each part of Cloudflare the setup uses: Workers, D1, KV, Queues and Turnstile on the account, and on your domain
+  its DNS, Workers routes and Email Sending (Access too, with `--with access`);
+- your domain: on this account, and active;
+- Email Sending: available on the account (it needs the Workers Paid plan).
+
+When the token lacks a permission, the preflight names each one and prints a link to Cloudflare's token form with
+everything the setup needs filled in. The form can't fill in Turnstile, so add **Account → Turnstile → Edit** by
+hand, and you may narrow the zone permissions to your domain. Create the token, set `CLOUDFLARE_API_TOKEN` to it,
+and run the preflight again. It exits with 0 when ready and 1 when not, and `--json` gives the report as JSON for
+scripts. The walk runs it as its first step and stops before changing anything when the token isn't ready
+(`--skip-preflight` skips it).
 
 ## Your secrets
 
@@ -71,6 +93,10 @@ in plain files on your computer, so nothing else needs installing:
 - **Your Cloudflare API token** comes from your environment: `export CLOUDFLARE_API_TOKEN=…` before you run the
   setup. The setup asks Cloudflare which account the token belongs to; if it can use more than one, add
   `--account <id>` or set `CLOUDFLARE_ACCOUNT_ID`.
+- **Or your `wrangler login`:** without `CLOUDFLARE_API_TOKEN`, the setup uses the login that `wrangler login` (or
+  `cf auth login`) left on this computer, renews it when it has expired, and says which login it used. It can't read
+  a login kept in the system keychain. A login's token may lack a permission the setup needs (often DNS): the
+  preflight says so, and an API token from its link takes the login's place.
 - **What the setup makes or is given** is written to `.remy-id/<environment>.env`, beside your settings file. The
   file is readable by you only, and its folder tells git to ignore it. A value set in your shell wins over the file.
 - **The one value to keep safe** is `BETTER_AUTH_SECRET`, which signs every session and token. The setup says where
@@ -80,6 +106,8 @@ in plain files on your computer, so nothing else needs installing:
   puts them back.
 - **The ids Cloudflare gives** your database and cache are recorded in `instance-state/` beside your settings file.
   Keep that folder with it.
+- **Turnstile's keys** are not kept in the file: the setup reads them back from your Turnstile widget on Cloudflare
+  whenever it needs them.
 
 These files are the default when the settings file names no store. If your team already keeps its secrets in a
 secrets manager, the settings file can name that store instead (`"secrets": {"store": …}`).
@@ -89,14 +117,15 @@ secrets manager, the settings file can name that store instead (`"secrets": {"st
 `remy-id self-host --target <environment>` takes a Remy ID from nothing to fully set up, in this order. Each step
 looks first and skips what is already done, so you can run it again at any time:
 
-1. **Secrets:** checks that your Cloudflare API token is there and finds its account.
+1. **Secrets and preflight:** checks that your Cloudflare token is there, finds its account, and checks that it can
+   do everything that follows ([Check the token first](#check-the-token-first)).
 2. **Core secrets:** makes the server's secret and asks for the staff list (the email addresses of the people who
    may use the admin area), and keeps both in your secrets file.
 3. **Email:** prepares the sending hostname for Email Sending. It asks before it adds the DNS records.
 4. **First deploy:** the database and its tables, the cache, the queues, the service with the release's code and
    files, its hostname and its schedules.
 5. **Core secrets on the server.**
-6. **Turnstile:** creates its widget.
+6. **Turnstile:** creates its widget, or reads the keys of the one already there.
 7. **Google** (asked): walks you through the Google Cloud console, then checks with Google.
 8. **Apple** (asked): sets up Sign in with Apple with your Apple Developer account.
 9. **MCP:** registers the connector staff use from AI assistants.
@@ -166,7 +195,8 @@ database). It asks you to type the environment's hostname, and it never removes 
 
 The walk pauses only where there is no API for the step:
 
-- **The Cloudflare API token:** creating it in the Cloudflare dashboard and setting it in your shell.
+- **The Cloudflare API token:** creating it in the Cloudflare dashboard (the preflight's link fills in the form) and
+  setting it in your shell, or logging in once with `wrangler login`.
 - **The staff list:** typing the first staff email addresses.
 - **Email DNS:** approving the records for the sending hostname. The setup shows them and asks first.
 - **Google:** creating the OAuth client in the Google Cloud console. The setup opens the right pages and checks the

@@ -85,7 +85,7 @@ export const SELFTEST_USAGE =
 
 /** The walk's own flags --from-nothing hands it as they are: with a value, and switches. */
 export const WALK_VALUE_FLAGS = ["--admin", "--with", "--without"] as const;
-export const WALK_SWITCHES = ["--delete-empty-worker"] as const;
+export const WALK_SWITCHES = ["--delete-empty-worker", "--skip-preflight"] as const;
 
 /** The walk's flags in `argv`, in order, for --from-nothing to hand to the walk. */
 export function walkArgsOf(argv: ReadonlyArray<string>): Array<string> {

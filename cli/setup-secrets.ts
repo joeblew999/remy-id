@@ -178,31 +178,8 @@ async function main() {
     }
   }
 
-  // 4. Optional Turnstile keys — from flags or existing NodeWarden values.
-  const optionalPairs: Array<{ name: string; flag: string }> = [
-    { name: "TURNSTILE_SITE_KEY", flag: "--turnstile-site" },
-    { name: "TURNSTILE_SECRET_KEY", flag: "--turnstile-secret" },
-  ];
-  for (const { name, flag } of optionalPairs) {
-    const argVal = flagValue(flag)?.trim();
-    const val = argVal || process.env[name]?.trim();
-    const hasOnWorker = new RegExp(`\\b${name}\\b`).test(onWorker);
-    if (val) {
-      if (argVal) {
-        await vaultSet(name, val);
-        say(`ok   stored ${name} in ${cliVault().place}`);
-      }
-      if (!hasOnWorker || argVal || forceSync) {
-        await putSecret(name, val);
-      } else {
-        say(`ok   ${name} already on the Worker`);
-      }
-    } else if (!hasOnWorker) {
-      say(`skip ${name} not set (optional; pass ${flag} <value> to enable Turnstile)`);
-    } else {
-      say(`ok   ${name} already on the Worker`);
-    }
-  }
+  // Turnstile's keys are not core secrets: `bun run setup turnstile` reads them back from its
+  // Cloudflare widget and puts them on the Worker (cli/turnstile-widget.ts).
 
   if (changedCore && isDeployedTarget()) {
     await verifyLive();

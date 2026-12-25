@@ -404,8 +404,8 @@ function setUpAgain(
     ];
   }
   if (id === "turnstile") {
-    // setup-turnstile creates a new widget whenever NodeWarden has no keys.
-    return [`To set it up again: ${command}${options.keepVault ? " -- --sync" : ""}`];
+    // setup-turnstile reads the widget's keys back from Cloudflare, or creates a new widget.
+    return [`To set it up again: ${command}`];
   }
   return [`To set it up again: ${command}${options.keepVault ? " -- --sync" : " -- --wizard"}`];
 }
@@ -444,7 +444,11 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
       : `     ${item.removeNote}`,
   );
   if (options.keepVault) {
-    say(`     --keep-vault: ${cliVault().name} keeps its copy, so \`-- --sync\` can restore it.`);
+    say(
+      id === "turnstile"
+        ? "     --keep-vault: the widget stays in Cloudflare, so `-- --sync` reads its keys back."
+        : `     --keep-vault: ${cliVault().name} keeps its copy, so \`-- --sync\` can restore it.`,
+    );
   }
   if (keepProvider && item.removeVia === "terminal") {
     say(

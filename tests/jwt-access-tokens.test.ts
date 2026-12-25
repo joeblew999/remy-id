@@ -393,10 +393,7 @@ describe("revocation", () => {
 describe("the resource follows the app", () => {
   it("apps.add creates it linked to the app's clients; apps.remove deletes it", async () => {
     const t = await world();
-    expect(t.added.config.resource).toBe(RESOURCE);
-    expect(JSON.parse(t.added.config.tauriConf)).toMatchObject({
-      "remy-id": { clientId: NATIVE, resource: RESOURCE },
-    });
+    expect(t.added.config).toMatchObject({ clientId: NATIVE, resource: RESOURCE });
     expect(t.added.app.resource).toBe(RESOURCE);
     expect(t.added.app.problems).not.toContainEqual(expect.stringContaining(RESOURCE));
     const resource = await one<{ accessTokenTtl: number; allowedScopes: string }>(

@@ -18,7 +18,7 @@ Remy ID is a Void app: **Void's docs are the reference**, not other repos. Befor
 - **Email sender:** each target sends from its own sending subdomain (`remy-id@remy-id.ubuntusoftware.net` for production, `remy-id@remy-id-staging.ubuntusoftware.net` for staging; never `id.ubuntusoftware.net`).
 - **OAuth / OIDC stack:** `@better-auth/oauth-provider` + `jwt({ disableSettingJwtHeader: true })` with `disabledPaths: ["/token"]` (never the deprecated `oidcProvider` plugin).
 - **Single-primary D1:** `database: { readReplication: false }` in `void.config.ts`. Always use Void's single `db` (`import { db } from "void/db"`).
-- **Apps sign in through `clients/`** (Rust `remy-id-client`, `tauri-plugin-remy-id`, `clients/js`). Keep the shared surface backward compatible and run `bun run client:check` whenever touching `clients/` or OIDC/JWKS/token-exchange endpoints.
+- **Apps sign in through `clients/`** (`clients/capacitor`, Rust `remy-id-client`, `clients/js`). Keep the shared surface backward compatible and run `bun run client:check` whenever touching `clients/` or OIDC/JWKS/token-exchange endpoints.
 - **Versions:** `version` in `package.json` is reported by `/health`, MCP, and `remy-id --version`. Release tags (`vX.Y.Z`, `clients-vX.Y.Z`) are the owner's.
 
 ## Environments & Targets
@@ -38,12 +38,12 @@ Remy ID is a Void app: **Void's docs are the reference**, not other repos. Befor
 
 ## Shared Surface (`clients/` ↔ `src/`)
 
-| Piece              | App side (`clients/`)                                                     | Server side (`src/`)                                                                                        |
-| ------------------ | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Sign-in (OIDC)     | `clients/remy-id-client/`, `clients/tauri-plugin-remy-id/`, `clients/js/` | `src/auth.ts`, `src/routes/.well-known/`                                                                    |
-| App registration   | app setup script + registration credential                                | `POST /api/clients`, `src/lib/clients.ts`, `src/lib/registration-credentials.ts`, `src/lib/app-registry.ts` |
-| Token verification | `clients/remy-id-client/src/jwt.rs`, `clients/js/src/verify.ts`           | `/api/auth/jwks` (`src/lib/keys.ts`), `src/lib/token-exchange.ts`                                           |
-| Security notices   | app events URL                                                            | `src/lib/security-events.ts`, `src/queues/notices.ts`                                                       |
+| Piece              | App side (`clients/`)                                           | Server side (`src/`)                                                                                        |
+| ------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Sign-in (OIDC)     | `clients/capacitor/`, `clients/remy-id-client/`, `clients/js/`  | `src/auth.ts`, `src/routes/.well-known/`                                                                    |
+| App registration   | app setup script + registration credential                      | `POST /api/clients`, `src/lib/clients.ts`, `src/lib/registration-credentials.ts`, `src/lib/app-registry.ts` |
+| Token verification | `clients/remy-id-client/src/jwt.rs`, `clients/js/src/verify.ts` | `/api/auth/jwks` (`src/lib/keys.ts`), `src/lib/token-exchange.ts`                                           |
+| Security notices   | app events URL                                                  | `src/lib/security-events.ts`, `src/queues/notices.ts`                                                       |
 
 ## Adding a Procedure
 

@@ -14,7 +14,7 @@
  * await remyId.signIn({ provider: "google" });
  * ```
  *
- * The result is the same `RemyId` as the Tauri plugin's bindings, so an app's screens don't change.
+ * Returns a typed `RemyId` client (`signIn`, `cancelSignIn`, `currentUser`, `accessToken`, `signOut`).
  */
 import { SecureStorage } from "@aparajita/capacitor-secure-storage";
 import { App } from "@capacitor/app";

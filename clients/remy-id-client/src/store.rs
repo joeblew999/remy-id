@@ -1,7 +1,7 @@
 //! Where the refresh token lives between launches.
 //!
 //! The refresh token is the long-lived secret (30 days, rotating): it goes to the OS keychain and
-//! nowhere else. Never `localStorage`, never `tauri-plugin-store` (a plain JSON file). The access
+//! nowhere else. Never `localStorage` or a plain JSON file. The access
 //! token stays in memory.
 //!
 //! | Platform | Store                                                                     |

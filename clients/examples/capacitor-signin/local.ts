@@ -62,10 +62,16 @@ export async function sql(statement: string): Promise<void> {
   });
   const outcome: unknown = await res.json();
   const failed =
-    typeof outcome === "object" && outcome !== null && "success" in outcome && outcome.success === false;
+    typeof outcome === "object" &&
+    outcome !== null &&
+    "success" in outcome &&
+    outcome.success === false;
   if (!res.ok || failed) {
     const errors =
-      typeof outcome === "object" && outcome !== null && "errors" in outcome && Array.isArray(outcome.errors)
+      typeof outcome === "object" &&
+      outcome !== null &&
+      "errors" in outcome &&
+      Array.isArray(outcome.errors)
         ? outcome.errors
             .map((e: unknown) =>
               typeof e === "object" && e !== null && "message" in e ? String(e.message) : String(e),

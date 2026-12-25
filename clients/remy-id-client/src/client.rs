@@ -272,7 +272,7 @@ const CLIENT_JWKS_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// One app's Remy ID client. Cheap to share (`Arc`); every method takes `&self`.
 ///
-/// Needs a Tokio runtime (Tauri's is one): keychain calls run on its blocking pool.
+/// Needs a Tokio runtime: keychain calls run on its blocking pool.
 pub struct Client {
     config: Config,
     http: reqwest::Client,
@@ -288,7 +288,7 @@ impl Client {
     /// A client with its own HTTP stack (rustls with the ring provider).
     pub fn new(config: Config, store: Arc<dyn TokenStore>) -> Result<Self> {
         // reqwest is built with `rustls-no-provider`: install ring unless the app installed a
-        // provider already. ring, as Tauri's own `rustls-tls` feature, because it cross-compiles
+        // provider already. ring is used because it cross-compiles
         // to iOS and Android without cmake; rustls 0.23.48 deprecated it for lacking post-quantum
         // key exchange (aws-lc-rs has it). An app that wants that installs aws-lc-rs first.
         #[allow(deprecated)]

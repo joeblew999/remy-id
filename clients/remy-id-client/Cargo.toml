@@ -19,8 +19,7 @@ base64 = "0.22"
 ed25519-dalek = "2.2"
 getrandom = "0.3"
 log.workspace = true
-# The same reqwest as Tauri 3 (tauri depends on reqwest 0.13), with rustls and the ring provider
-# (what Tauri's own `rustls-tls` feature uses), so an app builds one HTTP stack.
+# reqwest 0.13 with rustls and the ring provider (cross-compiles cleanly to mobile and desktop).
 reqwest = { version = "0.13", default-features = false, features = [
   "json",
   "form",

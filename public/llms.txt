@@ -44,7 +44,7 @@ Facts an integration needs:
 - [Add sign-in to your app](/docs/add-sign-in.md): issuer, discovery, registration, redirect rules, scopes, claims,
   token lifetimes, JWT access tokens for APIs, sign-out, hints, EdDSA and libraries, examples (openid-client, jose,
   Authlib), errors.
-- [Native apps](/docs/native-apps.md): iPhone, Android and desktop apps, AppAuth-style libraries, the Tauri client
+- [Native apps](/docs/native-apps.md): iPhone, Android and desktop apps, AppAuth-style libraries, the Capacitor client
   library, native Sign in with Apple through RFC 8693 token exchange.
 - [Notices to your app](/docs/notices.md): the five events, the token format, verification, answers, retries and a
   receiver that handles every event.

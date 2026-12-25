@@ -2,7 +2,7 @@
 // typed oRPC client (apps.list / check / add / remove), the same procedures as `bun run setup app`
 // and the MCP tools. An app is its Remy ID clients plus its phone identities (iPhone bundle id with
 // native Sign in with Apple, Android package, desktop loopback); the grants and redirect URIs are
-// derived, never typed in. Adding answers with the tauri.conf.json block and the console steps
+// derived, never typed in. Adding answers with the client config and the console steps
 // left; removing (after its clients are disabled on /admin/clients) answers with the undo steps.
 // App ids are not final yet: placeholders, changed with remove + add.
 import { Plus, SearchCheck, Trash2 } from "lucide-react";
@@ -55,7 +55,6 @@ interface Outcome {
   appId: string;
   title: string;
   steps: Array<SetupStep>;
-  tauriConf: string | null;
   /** The app's resource: its API checks it as the access token's `aud`. */
   resource: string | null;
   webClientSecret: string | null;
@@ -106,7 +105,6 @@ function AddAppForm({
         appId: result.app.id,
         title: `${result.app.name} ${result.outcome === "created" ? "added" : "updated"}`,
         steps: result.steps,
-        tauriConf: result.config.tauriConf,
         resource: result.config.resource,
         webClientSecret: result.webClientSecret,
       });
@@ -262,17 +260,6 @@ function OutcomeCard({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () =
           <CopyField label="Resource" value={outcome.resource} />
         </div>
       ) : null}
-      {outcome.tauriConf ? (
-        <div className="space-y-1.5">
-          <p className="text-xs text-muted-foreground">
-            The plugins block for the app&apos;s <code className="font-mono">tauri.conf.json</code>{" "}
-            (see clients/README.md):
-          </p>
-          <pre className="overflow-x-auto rounded-md border border-input bg-muted/40 p-3 font-mono text-xs">
-            {outcome.tauriConf}
-          </pre>
-        </div>
-      ) : null}
       {outcome.steps.length > 0 ? (
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground">Remaining steps outside Remy ID:</p>
@@ -326,7 +313,6 @@ export default function AdminAppsPage({ viewer, apps: data, loadError }: Props) 
         appId: result.id,
         title: `${result.name} removed${grants.deleted ? ` · Apple tokens: ${grants.revoked} revoked${grants.failed ? `, ${grants.failed} to be retried for up to 24 hours` : ""}` : ""}`,
         steps: result.steps,
-        tauriConf: null,
         resource: null,
         webClientSecret: null,
       });

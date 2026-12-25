@@ -1,7 +1,7 @@
 {
-  "name": "tauri-plugin-remy-id-api",
+  "name": "remy-id-verify",
   "version": "0.1.0",
-  "description": "Typed page-side bindings for tauri-plugin-remy-id: sign in through Remy ID from a Tauri app; /verify checks its access tokens in the app's API",
+  "description": "Verify Remy ID JWT access tokens locally against Remy ID's JWKS in TypeScript/JavaScript APIs",
   "license": "MIT",
   "repository": {
     "type": "git",

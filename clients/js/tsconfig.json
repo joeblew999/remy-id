@@ -1,5 +1,5 @@
 {
-  // The page-side package: no DOM, no Tauri import (the app passes `invoke` in). Type-checked by
+  // The TypeScript token-verification package (no DOM). Type-checked by
   // `bun run typecheck`; built (without the tests) by tsconfig.build.json.
   "compilerOptions": {
     "target": "ES2022",

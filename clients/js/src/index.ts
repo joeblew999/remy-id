@@ -1,26 +1,6 @@
 /**
- * Typed bindings for `tauri-plugin-remy-id`: sign in through Remy ID from a Tauri app's page.
- *
- * The package imports nothing. Hand it Tauri's `invoke` once, in the one file of your app that
- * may import Tauri:
- *
- * ```ts
- * import { invoke } from "@tauri-apps/api/core";
- * import { createRemyId } from "tauri-plugin-remy-id-api";
- *
- * export const remyId = createRemyId(invoke);
- * ```
- *
- * The refresh token never reaches the page: it stays in Rust and the OS keychain (Android: storage
- * sealed by an Android Keystore key). The page gets the person ({@link User}) and short-lived
- * access tokens.
+ * Shared TypeScript types and errors for Remy ID clients (`capacitor-remy-id` and `remy-id-verify`).
  */
-
-/** The arguments the plugin's commands take. */
-export type InvokeArgs = { options: SignInOptions } | { options: AccessTokenOptions };
-
-/** Tauri's `invoke` from `@tauri-apps/api/core` (or any function with its shape, e.g. a test fake). */
-export type Invoke = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 
 /** The signed-in person. Link your own records by `sub` (the same in every Remy app), not email. */
 export interface User {
@@ -40,10 +20,9 @@ export interface User {
 
 /**
  * How the sign-in page is shown and how its redirect comes back:
- * - `auto` (default): desktop `deepLink` when the OS can deliver it (a bundled macOS app, a
- *   registered scheme on Windows/Linux), else `loopback`; mobile `sheet`.
+ * - `auto` (default): system browser or phone sign-in sheet.
  * - `deepLink`: the system browser, then the OS hands the redirect to the app.
- * - `loopback`: the system browser, then a one-shot listener on 127.0.0.1 (works in `tauri dev`).
+ * - `loopback`: the system browser, then a one-shot listener on 127.0.0.1.
  * - `sheet`: the phone's sign-in sheet (iOS ASWebAuthenticationSession, Android Auth Tab).
  */
 export type Via = "auto" | "deepLink" | "loopback" | "sheet";
@@ -55,8 +34,8 @@ export interface SignInOptions {
   /** Prefills the email address on Remy ID's sign-in page. */
   loginHint?: string;
   /**
-   * The person pressed this provider's button. iPhone/iPad with `nativeApple`: Apple's own Sign in
-   * with Apple sheet. Everywhere else: Remy ID's page, sent straight to that provider.
+   * The person pressed this provider's button. Native Apple/Google sheet when configured,
+   * otherwise Remy ID's page sent straight to that provider.
    */
   provider?: Provider;
 }
@@ -77,7 +56,7 @@ export interface SignOutResult {
  */
 export type Provider = "apple" | "google";
 
-/** The codes `tauri-plugin-remy-id` sends (`remy_id_client::Error::code`). */
+/** The stable error codes shared across Remy ID clients (`remy_id_client::Error::code`). */
 export const REMY_ID_ERROR_CODES = [
   "config",
   "network",
@@ -96,10 +75,10 @@ export const REMY_ID_ERROR_CODES = [
   "browser",
 ] as const;
 
-/** A plugin error code, or `unknown` for anything else (e.g. Tauri refusing a command). */
+/** A client error code, or `unknown` for anything else. */
 export type RemyIdErrorCode = (typeof REMY_ID_ERROR_CODES)[number] | "unknown";
 
-/** Every function here rejects with this. Branch on `code`. */
+/** Every client call rejects with this. Branch on `code`. */
 export class RemyIdError extends Error {
   readonly code: RemyIdErrorCode;
 
@@ -109,7 +88,7 @@ export class RemyIdError extends Error {
     this.code = code;
   }
 
-  /** Whatever `invoke` rejected with, as a `RemyIdError`. */
+  /** Coerce an unknown error into a `RemyIdError`. */
   static from(error: unknown): RemyIdError {
     if (error instanceof RemyIdError) {
       return error;
@@ -131,40 +110,16 @@ export function isSignedOut(error: unknown): boolean {
   return error instanceof RemyIdError && error.code === "signed_out";
 }
 
-/** The plugin's commands, typed. */
+/** The Remy ID client interface. */
 export interface RemyId {
-  /**
-   * Signs the person in and resolves with who they are: Remy ID's page in the system browser
-   * (desktop) or the sign-in sheet (phones), or Apple's own sheet for `{ provider: "apple" }` on
-   * iPhone with `nativeApple`.
-   */
+  /** Signs the person in and resolves with who they are. */
   signIn(options?: SignInOptions): Promise<User>;
   /** Ends a sign-in still waiting for its redirect (it rejects with `cancelled`). */
   cancelSignIn(): Promise<boolean>;
-  /** The signed-in person or `null`; after a restart, restores the session from the keychain. */
+  /** The signed-in person or `null`; after a restart, restores the session from secure storage. */
   currentUser(): Promise<User | null>;
   /** A valid access token for your API (refreshed when needed). Rejects `signed_out`. */
   accessToken(options?: AccessTokenOptions): Promise<string>;
   /** Revokes the session at Remy ID and forgets it on this device. */
   signOut(): Promise<SignOutResult>;
-}
-
-const PLUGIN = "plugin:remy-id|";
-
-/** The plugin's commands over `invoke`. */
-export function createRemyId(invoke: Invoke): RemyId {
-  async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
-    try {
-      return await invoke<T>(PLUGIN + command, args);
-    } catch (error) {
-      throw RemyIdError.from(error);
-    }
-  }
-  return {
-    signIn: (options = {}) => call<User>("sign_in", { options }),
-    cancelSignIn: () => call<boolean>("cancel_sign_in"),
-    currentUser: () => call<User | null>("current_user"),
-    accessToken: (options = {}) => call<string>("access_token", { options }),
-    signOut: () => call<SignOutResult>("sign_out"),
-  };
 }

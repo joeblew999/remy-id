@@ -1,4 +1,4 @@
-// Native apps (Tauri, iOS, Android) sign in to Remy ID the RFC 8252 way: a public client registered
+// Native apps (Capacitor, iOS, Android) sign in to Remy ID the RFC 8252 way: a public client registered
 // through clients.register (src/lib/clients.ts), PKCE S256, the system browser, and a redirect back
 // to a private-use reverse-DNS scheme or to 127.0.0.1 on any port. These tests run remy-id's REAL
 // Better Auth config (src/auth.ts, through tests/auth-harness.ts) over Void's local D1 and drive it

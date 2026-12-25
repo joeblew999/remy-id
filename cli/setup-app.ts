@@ -3,7 +3,7 @@
 // the same procedures /admin/apps and the MCP tools call (src/contract/apps.ts). Usage: APP_USAGE in
 // cli/app-args.ts. Aim it at a local dev server with REMY_ID_URL=http://localhost:5174.
 //
-// add/update print the `plugins` block for the app's tauri.conf.json, then walk what is left in the
+// add/update print the derived client settings, then walk what is left in the
 // Apple and Google consoles (open the page, copy each value); remove walks the undo steps. Never
 // prints a secret (the web client is registered with `bun run register:client`).
 import type { SetupStep } from "../src/contract/steps";
@@ -50,7 +50,6 @@ function printConfig(config: {
   loopbackRedirectUri: string | null;
   nativeApple: boolean;
   resource: string;
-  tauriConf: string;
 }) {
   say(`\nThe app's resource (its API checks this as the access token's aud): ${config.resource}`);
   if (!config.clientId) {
@@ -64,8 +63,6 @@ function printConfig(config: {
     say(`  redirect (desktop loopback):          ${config.loopbackRedirectUri}`);
   }
   say(`  native Sign in with Apple on iPhone:  ${config.nativeApple ? "on" : "off"}`);
-  say("\nPaste into the app's tauri.conf.json (clients/README.md):");
-  say(config.tauriConf);
 }
 
 async function main() {

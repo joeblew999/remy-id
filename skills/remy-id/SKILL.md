@@ -6,7 +6,7 @@ description: Add Remy ID sign-in (OpenID Connect) to an app, check its tokens in
 # Remy ID
 
 Remy ID is a standard OpenID Connect provider. Add sign-in with the app's usual OpenID Connect library; don't write
-the protocol by hand and don't look for a Remy ID SDK (one exists only for Tauri apps: `tauri-plugin-remy-id`).
+the protocol by hand and don't look for a Remy ID SDK (mobile apps use `capacitor-remy-id` in `clients/capacitor/`).
 
 The Remy ID's own docs are the reference, served by every Remy ID at `<origin>/docs` and summarised at
 `<origin>/llms.txt`. Read `<origin>/docs/add-sign-in` before you write code, and `<origin>/docs/notices` before you

@@ -1,14 +1,14 @@
 # capacitor-remy-id
 
-Sign in through Remy ID from a Capacitor 9 app on iPhone and Android. The functions are the same as the Tauri
-plugin's page bindings: `signIn`, `cancelSignIn`, `currentUser`, `accessToken`, `signOut`.
+Sign in through Remy ID from a Capacitor 9 app on iPhone and Android: `signIn`, `cancelSignIn`, `currentUser`,
+`accessToken`, `signOut`.
 
 - **Remy ID's page** opens in the system browser (`@capacitor/browser`), never in an embedded web view.
 - **Native Google and Apple buttons** (`@capgo/capacitor-social-login`) are traded for a Remy ID sign-in. Without
   their settings, and for Apple on Android, the button opens Remy ID's page instead.
 - **The session** is kept in the iOS Keychain, or a file sealed by the Android Keystore
-  (`@aparajita/capacitor-secure-storage`). Only the refresh token is stored. Unlike the Tauri plugin, the page's
-  JavaScript handles it, so don't load other people's scripts in the app.
+  (`@aparajita/capacitor-secure-storage`). Only the refresh token is stored. Because the page's
+  JavaScript handles it, don't load other people's scripts in the app.
 
 ## In an app
 

@@ -238,10 +238,10 @@ Remy Sport does not move until every gate is ticked.
 **Remy ID**
 
 - [ ] Gaps 4–5: Remy Sport's events URL receives `account-disabled`, `account-enabled` and `account-purged`, proven
-      locally and against staging.
-- [ ] Gaps 1 and 6: `/sign-in`, `/consent`, `/account` and the code email in the 27 languages; `ui_locales`; the
-      `locale` claim.
-- [ ] N1: sign-in codes hashed at rest.
+      locally and against staging. _(Sender side built in `src/lib/security-events.ts`; waits on Remy Sport's receiver.)_
+- [x] Gaps 1 and 6: `/sign-in`, `/consent`, `/account` and the code email in the 27 languages; `ui_locales`; the
+      `locale` claim. _(Verified: 27 files in `messages/`, `ui_locales` in `src/lib/locale.ts`, `localeClaim` in `src/auth.ts`.)_
+- [x] N1: sign-in codes hashed at rest. _(Verified: `storeOTP: "hashed"` in `src/auth.ts:737`.)_
 - [x] N2: test sign-in per client (dormant on production until `TEST_SIGN_IN=on`).
 - [x] N3: `login_hint` and `idp_hint=email`.
 - [x] Web clients may redirect to `http://localhost` (native-apps.md): on a local Remy ID.

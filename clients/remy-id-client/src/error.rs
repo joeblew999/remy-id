@@ -1,4 +1,4 @@
-//! Typed errors. [`Error::code`] is the stable name the Tauri plugin sends to the page and the
+//! Typed errors. [`Error::code`] is the stable error code exposed to callers.
 //! TypeScript package exposes as `RemyIdErrorCode`; change one, change both.
 
 use crate::jwt::TokenError;

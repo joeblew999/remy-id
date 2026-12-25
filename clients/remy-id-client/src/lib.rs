@@ -1,8 +1,7 @@
 //! # remy-id-client
 //!
 //! The protocol core every Remy app uses to sign in through Remy ID (plans/apps-on-remy-id.md):
-//! OpenID Connect for native apps (RFC 8252), no UI. The Tauri plugin
-//! (`tauri-plugin-remy-id`) puts the system browser and deep links on top; anything else (a CLI,
+//! OpenID Connect for native apps (RFC 8252), no UI. Any Rust caller (a CLI, desktop app, or API)
 //! another shell) can drive it directly:
 //!
 //! ```no_run

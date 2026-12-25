@@ -771,35 +771,10 @@ export function appRemovalGuide(app: RegisteredApp): Array<GuideStep> {
   return steps;
 }
 
-/** The `plugins` block of an app's tauri.conf.json (deep-link and the shared client). */
-interface TauriPlugins {
-  "deep-link"?: {
-    desktop: { schemes: Array<string> };
-    mobile: Array<{ scheme: Array<string>; appLink: boolean }>;
-  };
-  "remy-id": { issuer: string; clientId: string | null; resource: string; nativeApple?: boolean };
-}
-
-/** What the app pastes into tauri.conf.json `plugins` (clients/README.md). */
+/** Derived native client config for an app (clients/README.md). */
 export function appConfig(app: RegisteredApp, origin: string, env: unknown): AppConfig {
   const derived = deriveApp(app, googleWebClientId(env));
   const nativeApple = Boolean(app.ios?.apple);
-  const plugins: TauriPlugins = {
-    ...(derived.scheme
-      ? {
-          "deep-link": {
-            desktop: { schemes: [derived.scheme] },
-            mobile: [{ scheme: [derived.scheme], appLink: false }],
-          },
-        }
-      : null),
-    "remy-id": {
-      issuer: origin,
-      clientId: app.nativeClientId,
-      resource: appResource(app.id),
-      ...(nativeApple ? { nativeApple: true } : null),
-    },
-  };
   return {
     issuer: origin,
     clientId: app.nativeClientId,
@@ -808,7 +783,6 @@ export function appConfig(app: RegisteredApp, origin: string, env: unknown): App
     nativeApple,
     googleServerClientId: derived.googleAudiences.length > 0 ? googleWebClientId(env) : null,
     resource: appResource(app.id),
-    tauriConf: JSON.stringify(plugins, null, 2),
   };
 }
 

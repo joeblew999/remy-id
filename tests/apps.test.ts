@@ -51,9 +51,6 @@ describe("apps.add / apps.list", () => {
     expect(added.app.grantTypes).toContain(TOKEN_EXCHANGE_GRANT);
     expect(added.app.appleAudiences).toEqual([BUNDLE]);
     expect(added.config).toMatchObject({ clientId: "example-app", nativeApple: true });
-    expect(JSON.parse(added.config.tauriConf)).toMatchObject({
-      "remy-id": { clientId: "example-app", nativeApple: true },
-    });
     expect(added.steps.map((s) => s.id)).toContain("app-apple-app-id");
     expect(added.webClientSecret).toBeNull();
 

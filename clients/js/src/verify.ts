@@ -1,7 +1,7 @@
 /**
  * Checking Remy ID access tokens in an app's API (a Worker, Bun or Node server), locally against
  * Remy ID's JWKS (RFC 9068): `import { createAccessTokenVerifier } from
- * "tauri-plugin-remy-id-api/verify"`. The same checks as the Rust client's `AccessTokenVerifier`.
+ * "remy-id-verify"`. The same checks as the Rust client's `AccessTokenVerifier`.
  *
  * An app that asks for its resource (`api://<app id>`, the plugin's `resource` setting) gets JWT
  * access tokens. The verifier finds the JWKS through discovery, keeps it for `jwksTtlSeconds` (so a

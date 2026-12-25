@@ -1,4 +1,4 @@
-// `bun run prove:native` — proves, against a running Remy ID, that a native app (Tauri, iOS,
+// `bun run prove:native` — proves, against a running Remy ID, that a native app (Capacitor, iOS,
 // Android, desktop) can sign in the RFC 8252 way: OAuth 2.1 authorization code + PKCE S256 as a
 // public client (no secret), the system browser, and a redirect back to a private-use reverse-DNS
 // scheme (deep link) or to any 127.0.0.1 port (loopback). Plan and app-side guide: plans/native-apps.md.

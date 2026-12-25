@@ -90,7 +90,7 @@ export default defineAuth(({ defaults, env }) => ({
 }
 
 /**
- * What a native app (Tauri, iOS, Android) needs: RFC 8252 public client, PKCE S256, system browser,
+ * What a native app (Capacitor, iOS, Android) needs: RFC 8252 public client, PKCE S256, system browser,
  * redirect back to its own scheme (or 127.0.0.1, any port). Proven by `bun run prove:native`;
  * the app-side guide is plans/native-apps.md.
  */

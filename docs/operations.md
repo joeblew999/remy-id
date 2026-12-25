@@ -309,7 +309,7 @@ What other apps use, and where its code is, is in [`AGENTS.md`](../AGENTS.md) (_
 Connect), app registration (`POST /api/clients`, `bun run setup app`), token checking and notices to apps. Apps sign in
 through the shared client in [`clients/`](../clients/README.md). An app's API checks access tokens itself: a client that
 asks for `resource=api://<app id>` gets a 15-minute JWT access token (`typ: at+jwt`, EdDSA, keys at `/api/auth/jwks`),
-which `AccessTokenVerifier` (Rust) or `createAccessTokenVerifier` (`tauri-plugin-remy-id-api/verify`) checks without
+which `AccessTokenVerifier` (Rust) or `createAccessTokenVerifier` (`remy-id-verify`) checks without
 calling Remy ID. Without `resource` the access token stays opaque. Refresh tokens stay opaque and revocable.
 
 ## Built for a Million Users
@@ -366,4 +366,4 @@ instance once per origin, so `src/auth.ts` may not read the request). Upgrade on
 - `src/auth.ts` — Better Auth server config (`emailOTP`, `jwt`, `oauthProvider`, social providers, hooks).
 - `cli/` — The CLI (`bun run setup`, `admin`, `doctor`, `smoke`, `logs`).
 - `src/crons/`, `src/queues/` — Background jobs and queue consumers; `src/db/schema/`, `src/db/migrations/` — Remy ID's tables.
-- [`clients/`](../clients/README.md) — The shared app-side client every Remy app imports (Rust core, Tauri plugin, TypeScript bindings, example app); `bun run client:check`.
+- [`clients/`](../clients/README.md) — The shared app-side clients every Remy app imports (Capacitor 9 client + example, Rust core, TypeScript token verifier); `bun run client:check`.

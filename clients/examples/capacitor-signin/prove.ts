@@ -91,7 +91,14 @@ async function install(found: Array<Phone>) {
   for (const phone of found) {
     const script = `client:capacitor:${phone.platform}`;
     say(`building and installing (bun run ${script})…`);
-    const built = await run(["bun", "run", script, "--target", phone.id, ...(STAGING ? ["--staging"] : [])]);
+    const built = await run([
+      "bun",
+      "run",
+      script,
+      "--target",
+      phone.id,
+      ...(STAGING ? ["--staging"] : []),
+    ]);
     if (!built.ok) {
       fail(built.out.slice(-4000));
     }

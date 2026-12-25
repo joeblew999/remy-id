@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The redirect's intent filter (for the Custom Tab fallback) comes from the app's
-     plugins.deep-link.mobile scheme; the Auth Tab needs none. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

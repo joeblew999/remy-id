@@ -7,7 +7,7 @@ fnox = "latest"
 bitwarden = "latest"
 cloudflared = "latest"
 jq = "latest"
-# The Capacitor and Tauri examples' Android builds: Gradle's JDK, and the SDK's folder (ANDROID_HOME).
+# The Capacitor example's Android build: Gradle's JDK, and the SDK's folder (ANDROID_HOME).
 # The SDK is pinned to Remy Sport's version so both use one folder: a new version is an empty one.
 java = "21"
 "vfox:android-sdk" = "24.0"

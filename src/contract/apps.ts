@@ -150,7 +150,7 @@ export const AppSchema = createSelectSchema(app)
 
 export const AppListSchema = z.object({ apps: z.array(AppSchema) });
 
-/** What an app pastes into `plugins.remy-id` (clients/README.md), from apps.add and apps.update. */
+/** Derived native client config returned by apps.add and apps.update. */
 export const AppConfigSchema = z.object({
   /** Remy ID's origin (the client finds the issuer through discovery). */
   issuer: z.string(),
@@ -161,12 +161,10 @@ export const AppConfigSchema = z.object({
   /** Remy ID's Google web client, which native Google would pass as serverClientId (null: off). */
   googleServerClientId: z.string().nullable(),
   /**
-   * The app's resource: its apps ask for it (`resource`, in tauriConf too), so their access tokens
+   * The app's resource: its apps ask for it (`resource`), so their access tokens
    * are JWTs with this `aud`, which the app's API checks locally against Remy ID's JWKS.
    */
   resource: z.string(),
-  /** The `plugins` block for tauri.conf.json, as JSON text. */
-  tauriConf: z.string(),
 });
 
 export const AddAppResultSchema = z.object({

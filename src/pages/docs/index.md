@@ -57,5 +57,5 @@ as the `locale` claim.
 **Which libraries work?** Any that supports EdDSA (Ed25519) signatures. See the
 [list we checked](/docs/add-sign-in#signing-algorithm).
 
-**Is there a library for my app?** For Tauri apps, yes: see [Native apps](/docs/native-apps). Everyone else uses
-a standard OpenID Connect library.
+**Is there a library for my app?** For Capacitor mobile apps (and Rust/TypeScript APIs), yes: see
+[Native apps](/docs/native-apps). Everyone else uses a standard OpenID Connect library.

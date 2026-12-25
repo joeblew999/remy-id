@@ -63,17 +63,16 @@ revoke the refresh token at the revocation endpoint with your `client_id`, then 
 
 ## The Remy ID client library
 
-Remy ID comes with a client library for apps built with Tauri. It does the whole protocol once, so the app supplies
+Remy ID comes with client libraries for mobile apps and APIs. They implement the protocol once, so the app supplies
 only its IDs:
 
-| Part                       | What it is                                                                                                                                                                                                                                                           |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `remy-id-client` (Rust)    | The core, with no user interface: discovery, PKCE, the code exchange, ID token and `iss` checks against the signing keys, userinfo, refresh with rotation, revocation, the keychain, the token exchange for native Apple, and an access-token verifier for your API. |
-| `tauri-plugin-remy-id`     | A Tauri plugin around the core: `sign_in`, `cancel_sign_in`, `current_user`, `access_token`, `sign_out`, on desktop, iPhone and Android.                                                                                                                             |
-| `tauri-plugin-remy-id-api` | TypeScript bindings for the plugin, and `createAccessTokenVerifier` for an API written in TypeScript.                                                                                                                                                                |
+| Part                    | What it is                                                                                                                                                                                                                                                                |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capacitor-remy-id`     | Capacitor 9 client for iPhone and Android: `signIn`, `cancelSignIn`, `currentUser`, `accessToken`, `signOut`, system browser + native Apple/Google token exchange, Keychain/Keystore storage.                                                                             |
+| `remy-id-client` (Rust) | The Rust core, with no user interface: discovery, PKCE, the code exchange, ID token and `iss` checks against the signing keys, userinfo, refresh with rotation, revocation, the keychain, the token exchange for native Apple, and an access-token verifier for your API. |
+| `remy-id-verify`        | TypeScript `createAccessTokenVerifier` for verifying Remy ID access tokens in an API.                                                                                                                                                                                     |
 
-Today the plugin targets Tauri 3 (alpha). For Tauri 2 or another Rust app, use the core crate directly. The
-library is MIT-licensed; its README covers installation, configuration and platform notes.
+The libraries are MIT-licensed; their READMEs cover installation, configuration and platform notes.
 
 ## Native Sign in with Apple on iPhone
 

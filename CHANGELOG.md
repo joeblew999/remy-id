@@ -1,7 +1,6 @@
 # Changelog
 
-Every release of Remy ID: the server (the Worker) and the `remy-id` command. The client library in
-`clients/` is released on its own (`clients-vX.Y.Z` tags, `clients/README.md`).
+Every release of Remy ID: the server (the Worker), the `remy-id` binary, and `@joeblew999/remy-id-client`.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each release has an **Upgrade notes**
@@ -10,15 +9,17 @@ tag is `vX.Y.Z`; the release workflow checks that it matches the `version` in `p
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
 The first versioned release, 0.1.0. Everything below is what exists today.
 
 ### Added
 
+- **`@joeblew999/remy-id-client`**: unified TypeScript client package (`./capacitor` for Capacitor 9 iOS/Android sign-in, `./verify` for local JWT access-token verification in APIs), published to GitHub Packages and attached as a `.tgz` on each GitHub release.
 - **The `remy-id` command**, one standalone binary per OS (macOS arm64 and x64, Linux x64 and arm64,
   Windows x64) with no Bun, Node or checkout needed: `self-host`, `setup`, `doctor`, `admin`,
   `smoke`, `logs`, `deploy`, `backup` and `remove`, each with `--help` and `--version`. Built by
-  `bun run build:cli`; each GitHub release carries the binaries and `SHA256SUMS`, installable with
-  `mise use github:joeblew999/remy-id`. Every command picks its target with `--target <name>`
+  `bun run build:cli`; each GitHub release carries the binaries and `SHA256SUMS`. Every command picks its target with `--target <name>`
   through the same target runner as the `bun run` scripts.
 - **Self-host from a release**: `remy-id self-host --target <name>` installs Remy ID on your own
   Cloudflare account from the release's prebuilt Worker bundle (`remy-id-worker.json.gz`, checked

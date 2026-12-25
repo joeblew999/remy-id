@@ -76,11 +76,12 @@ bun run client:ios                     # build & open the example app on iOS sim
 bun run client:android                 # build & open the example app on Android emulator
 ```
 
-### Deploying (always stage before production)
+### Deploying & releasing (always stage before production)
 
 ```sh
 bun run deploy -- --target staging     # gate → deploy → auto-sync missing secrets → live smoke
 bun run deploy                         # deploy production (restores production void.lock.json)
+bun run release                        # verify clean main + checks + CHANGELOG, then tag & push v<version>
 bun run self-host:selftest             # prove full standalone binary + bundle lifecycle on a throwaway Cloudflare instance
 ```
 

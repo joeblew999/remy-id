@@ -22,6 +22,7 @@
     "db:reset": "void db reset",
     "db:seed": "void db seed",
     "deploy": "bun cli/target.ts bun cli/deploy.ts",
+    "release": "bun cli/release.ts",
     "preflight": "bun cli/target.ts bun cli/preflight.ts",
     "self-host": "bun cli/target.ts bun cli/self-host.ts",
     "self-host:selftest": "bun cli/target.ts bun cli/self-host-selftest.ts",

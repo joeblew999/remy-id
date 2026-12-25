@@ -10,7 +10,7 @@ export const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exch
 /**
  * Apple's subject: the native authorization code, which Remy ID redeems at Apple (that also gives
  * the refresh token account deletion revokes). A type is a name, not a URL to fetch. The same
- * strings as clients/remy-id-client/src/client.rs.
+ * strings as clients/capacitor/src/core.ts.
  */
 export const APPLE_CODE_TOKEN_TYPE =
   "https://remy-id.ubuntusoftware.net/token-type/apple-authorization-code";

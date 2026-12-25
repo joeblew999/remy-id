@@ -1,5 +1,0 @@
-# Cargo's build output for clients/ lives in build/clients-target, outside clients/: `void deploy`
-# copies the project (minus node_modules, .git, .void, build, dist, …) to check the database schema,
-# and a 17 GB clients/target copied on every deploy filled the disk (2026-12-24).
-[build]
-target-dir = "build/clients-target"

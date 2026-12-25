@@ -14,7 +14,7 @@ Public screens: `/sign-in`, `/consent`, and `/account` (manage linked sign-in me
 
 - **Web apps:** use any OIDC library with EdDSA (Ed25519) + PKCE against issuer `https://<host>/api/auth`. Guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
 - **Mobile apps (iOS & Android):** use [`clients/capacitor/`](clients/capacitor/README.md) (`capacitor-remy-id`: system browser + native Google/Apple token exchange + Keychain/Keystore storage). Working example: [`clients/examples/capacitor-signin/`](clients/examples/capacitor-signin).
-- **APIs verifying access tokens:** check JWTs locally against `/api/auth/jwks` using `remy-id-verify` (`clients/js`) or `remy-id-client` (Rust) — see [`clients/README.md`](clients/README.md).
+- **APIs verifying access tokens:** check JWTs locally against `/api/auth/jwks` using `remy-id-verify` (`clients/js`) — see [`clients/README.md`](clients/README.md).
 - **Account lifecycle notices:** receive signed Security Event Tokens (`account-disabled`, `account-enabled`, `account-purged`) — see [`src/pages/docs/notices.md`](src/pages/docs/notices.md).
 - **AI agents:** [`public/llms.txt`](public/llms.txt) and [`skills/remy-id/SKILL.md`](skills/remy-id/SKILL.md).
 
@@ -57,7 +57,7 @@ Prerequisites: [mise](https://mise.jdx.dev) (`mise install && bun install`).
 ```sh
 bun run dev                            # local server (with target secrets); no secrets needed with `bunx vp dev`
 bun run check                          # format, lint, typecheck, build, and all server/CLI/JS tests
-bun run client:check                   # Rust core + JS verifier + Capacitor checks and lint
+bun run client:check                   # JS verifier + Capacitor checks and lint
 ```
 
 ### Mobile E2E proof (Capacitor iOS & Android)

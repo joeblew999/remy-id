@@ -1,5 +1,3 @@
-# Cargo build output (the workspace in this folder).
-target/
 examples/*/dist/
 # The TypeScript package, built by `bun run client:pack`.
 js/dist/

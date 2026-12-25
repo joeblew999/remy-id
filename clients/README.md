@@ -5,12 +5,11 @@ supplies only its own ids; the protocol, the keychain, refresh and sign-out are 
 Decisions behind it: [`plans/apps-on-remy-id.md`](../plans/apps-on-remy-id.md),
 [`plans/native-apps.md`](../plans/native-apps.md), [`plans/mobile-sign-in.md`](../plans/mobile-sign-in.md).
 
-| Part                                                      | What it is                                                                                                                                                                                                                                                                                                                                            |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`capacitor/`](capacitor)                                 | Sign in through Remy ID for Capacitor 9 apps on iPhone and Android (system browser + native Apple/Google token exchange + Keychain/Keystore storage).                                                                                                                                                                                                 |
-| [`examples/capacitor-signin/`](examples/capacitor-signin) | Example Capacitor 9 app (iOS + Android) with Maestro end-to-end proofs against local or staging Remy ID.                                                                                                                                                                                                                                              |
-| [`remy-id-client/`](remy-id-client)                       | Rust core, no UI. OIDC discovery, PKCE S256, the public-client code exchange, `iss` (RFC 9207) and id_token checks against Remy ID's JWKS (EdDSA only), userinfo, single-flight refresh with rotation, revocation, the keychain, and the RFC 8693 token exchange for native Apple. `AccessTokenVerifier`: the app's API checks access tokens locally. |
-| [`js/`](js)                                               | TypeScript API verification (`/verify`: `createAccessTokenVerifier`, the same access-token check for an API in TypeScript).                                                                                                                                                                                                                           |
+| Part                                                      | What it is                                                                                                                                            |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`capacitor/`](capacitor)                                 | Sign in through Remy ID for Capacitor 9 apps on iPhone and Android (system browser + native Apple/Google token exchange + Keychain/Keystore storage). |
+| [`examples/capacitor-signin/`](examples/capacitor-signin) | Example Capacitor 9 app (iOS + Android) with Maestro end-to-end proofs against local or staging Remy ID.                                              |
+| [`js/`](js)                                               | TypeScript API verification (`remy-id-verify`: `createAccessTokenVerifier`, checking JWT access tokens locally against Remy ID's JWKS).               |
 
 ## How sign-in looks on each platform
 
@@ -86,21 +85,6 @@ when `openid` was granted), `client_id` and `azp` (which of your app's clients),
 (the Remy ID session), `iat`, `exp` (15 minutes) and `jti`. There is no email or name: those come
 from userinfo (the id_token carries neither).
 
-Rust (on a server, use the core without the keychain:
-`remy-id-client = { git = "https://github.com/joeblew999/remy-id", tag = "clients-vX.Y.Z", default-features = false }`):
-
-```rust
-use remy_id_client::{AccessTokenVerifier, Error};
-
-let verifier = AccessTokenVerifier::new("https://remy-id.ubuntusoftware.net", "api://<app id>")?;
-// for each request, with the bearer value:
-match verifier.verify(bearer).await {
-    Ok(claims) => { /* claims.sub, claims.client_id, claims.has_scope("email") */ }
-    Err(Error::AccessToken(_)) => { /* 401 */ }
-    Err(_) => { /* no JWKS at all (Remy ID unreachable, none kept): 503 */ }
-}
-```
-
 TypeScript (Cloudflare Workers, Bun, Node 20+, Deno; WebCrypto Ed25519, no dependencies):
 
 ```ts
@@ -160,14 +144,14 @@ session.
 
 | Script                                 | What it does                                                                                                                       |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run client:check`                 | `cargo fmt --check`, clippy `-D warnings`, TS typecheck, `client:test`, Capacitor checks, and lint                                 |
-| `bun run client:test`                  | Rust core tests (`remy-id-client`) and TS verifier tests (`clients/js`)                                                            |
+| `bun run client:check`                 | TS typecheck, `client:test`, Capacitor checks, and lint                                                                            |
+| `bun run client:test`                  | TS verifier tests (`clients/js`)                                                                                                   |
 | `bun run client:ios`, `client:android` | builds the Capacitor example and opens it on a simulator or emulator, registered with the local Remy ID                            |
 | `bun run client:prove`                 | the Capacitor example end to end on every running simulator and emulator: sign-in, refresh, restore, sign-out, the plugins, cancel |
 | `bun run client:pack`                  | builds the `remy-id-verify` TS tarball                                                                                             |
 
-`bun run check` covers the TS parts (lint and format, typecheck, `clients/js` tests). The Rust and
-Capacitor checks run in `client:check`.
+`bun run check` covers the TS parts (lint and format, typecheck, `clients/js` tests). Capacitor
+checks run in `client:check`.
 
 ## Not built yet
 

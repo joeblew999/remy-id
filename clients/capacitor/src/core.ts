@@ -2,7 +2,7 @@
  * Remy ID sign-in for a phone app's page, with no Capacitor import: the protocol only. `index.ts`
  * hands it the phone ({@link Phone}); the tests hand it a fake one.
  *
- * The same rules as `remy-id-client` (Rust): a public client with PKCE S256, `state` and `iss`
+ * Public client with PKCE S256, `state` and `iss`
  * checked before any exchange, only the refresh token stored, access tokens in memory, one refresh
  * at a time, and a refused refresh means signed out.
  *

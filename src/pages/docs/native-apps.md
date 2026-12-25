@@ -66,11 +66,10 @@ revoke the refresh token at the revocation endpoint with your `client_id`, then 
 Remy ID comes with client libraries for mobile apps and APIs. They implement the protocol once, so the app supplies
 only its IDs:
 
-| Part                    | What it is                                                                                                                                                                                                                                                                |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `capacitor-remy-id`     | Capacitor 9 client for iPhone and Android: `signIn`, `cancelSignIn`, `currentUser`, `accessToken`, `signOut`, system browser + native Apple/Google token exchange, Keychain/Keystore storage.                                                                             |
-| `remy-id-client` (Rust) | The Rust core, with no user interface: discovery, PKCE, the code exchange, ID token and `iss` checks against the signing keys, userinfo, refresh with rotation, revocation, the keychain, the token exchange for native Apple, and an access-token verifier for your API. |
-| `remy-id-verify`        | TypeScript `createAccessTokenVerifier` for verifying Remy ID access tokens in an API.                                                                                                                                                                                     |
+| Part                | What it is                                                                                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capacitor-remy-id` | Capacitor 9 client for iPhone and Android: `signIn`, `cancelSignIn`, `currentUser`, `accessToken`, `signOut`, system browser + native Apple/Google token exchange, Keychain/Keystore storage. |
+| `remy-id-verify`    | TypeScript `createAccessTokenVerifier` for verifying Remy ID access tokens in an API.                                                                                                         |
 
 The libraries are MIT-licensed; their READMEs cover installation, configuration and platform notes.
 

@@ -247,6 +247,10 @@ describe("a title on every tab (void.config.ts titleTemplate, each page's head()
       await app.fetch(at("/account"), { headers: { cookie }, redirect: "manual" })
     ).text();
     expect(titleOf(account)).toBe("Account · Remy ID");
+    // The passkeys section and the new-address button render on the server (signed in just now).
+    expect(wordsOf(account)).toContain("Passkeys");
+    expect(wordsOf(account)).toContain("You have no passkeys yet.");
+    expect(wordsOf(account)).toContain("Change email address");
     const consent = await (
       await app.fetch(at("/consent?client_id=nobody"), { headers: { cookie }, redirect: "manual" })
     ).text();

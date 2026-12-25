@@ -1,7 +1,7 @@
 # Remy ID as a product other people can use
 
 Status: **building** — waves 1 and 2 under _Next, in order_ are done, proven and live (2026-12-25); what's left:
-wave 3 (AppAuth examples, retiring the legacy HMAC; the docs stay in English), wave 2's live proofs that need a
+wave 3 (the costs at 1M users, a flaky test, retiring the legacy HMAC; the docs stay in English, no AppAuth examples), wave 2's live proofs that need a
 person, and decisions 1–4 and the first tags, which wait on the owner.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -78,7 +78,7 @@ after the Shared token gets Access's permissions.
   local Remy ID; Next.js (Auth.js) and browser-app examples; `/docs/try` (its public client a setup item); the docs'
   markdown as text and `llms-full.txt`, built at build time; a note on RS256/ES256.
 
-**Wave 3, after wave 2:** AppAuth examples (iOS, Android); retiring the legacy HMAC once
+**Wave 3, after wave 2:** the costs at 1M users and the flaky gate test (agents); retiring the legacy HMAC once
 the logs show no use for a release cycle.
 
 **Waits on the owner:** decisions 1–4, the `v0.1.0` tag, the client library's tag.
@@ -275,7 +275,8 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 - [x] Examples run in CI against a local Remy ID (the `examples` job, Go and Python 3.13,
       `REMY_ID_EXAMPLES_REQUIRE_ALL=1`), and more of them: Next.js with Auth.js, a browser app with a backend for
       frontend.
-- [ ] AppAuth examples for iOS and Android (wave 3).
+- [x] AppAuth examples for iOS and Android: dropped (the owner decided 2026-12-25). Remy apps sign in through the
+      shared client in `clients/`.
 - [x] Discovery says only what registration can do (`src/lib/discovery-spec.ts`): token and revocation auth
       `none` and `client_secret_basic`, introspection `client_secret_basic`, no JWT client-auth algorithms, no
       `private_key_jwt` or `client_secret_post`, `backchannel_logout_supported: false`; the same at all four

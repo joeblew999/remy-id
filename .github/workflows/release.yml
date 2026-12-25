@@ -56,10 +56,10 @@ jobs:
           (cd build/cli && sha256sum *.tgz >> SHA256SUMS)
       - name: Publish @joeblew999/remy-id-client to GitHub Packages
         env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
+          NPM_CONFIG_TOKEN: ${{ github.token }}
         run: |
-          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" > clients/js/.npmrc
-          npm publish clients/js --registry https://npm.pkg.github.com
+          echo "//npm.pkg.github.com/:_authToken=${NPM_CONFIG_TOKEN}" > clients/js/.npmrc
+          (cd clients/js && bun publish --registry https://npm.pkg.github.com)
           rm -f clients/js/.npmrc
       - name: Run the Linux binary without Bun, outside the checkout
         run: |

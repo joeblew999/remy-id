@@ -142,7 +142,7 @@ How Remy ID's screens, emails and staff tools read: calm, formal and clear, in o
   written once (`src/lib/setup-checklist.ts`, `src/lib/admin-catalog.ts`). MCP tool descriptions, log lines and
   audit event names are outside both. `tests/wording.test.ts` fails on English written into a public page or an
   internal name in its words. The `/docs` pages (`src/pages/docs/*.md`) are for developers and operators: English
-  for now, written in this voice, no internal names and no paths into this repository (`tests/docs.test.ts`).
+  only (the owner decided 2026-12-25), written in this voice, no internal names and no paths into this repository (`tests/docs.test.ts`).
 
 ## What other apps use (the shared surface)
 

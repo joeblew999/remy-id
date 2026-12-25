@@ -1,7 +1,7 @@
 # Remy ID as a product other people can use
 
 Status: **building** — waves 1 and 2 under _Next, in order_ are done, proven and live (2026-12-25); what's left:
-wave 3 (the docs in 27 languages, AppAuth examples, retiring the legacy HMAC), wave 2's live proofs that need a
+wave 3 (AppAuth examples, retiring the legacy HMAC; the docs stay in English), wave 2's live proofs that need a
 person, and decisions 1–4 and the first tags, which wait on the owner.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -78,7 +78,7 @@ after the Shared token gets Access's permissions.
   local Remy ID; Next.js (Auth.js) and browser-app examples; `/docs/try` (its public client a setup item); the docs'
   markdown as text and `llms-full.txt`, built at build time; a note on RS256/ES256.
 
-**Wave 3, after wave 2:** the docs in 27 languages; AppAuth examples (iOS, Android); retiring the legacy HMAC once
+**Wave 3, after wave 2:** AppAuth examples (iOS, Android); retiring the legacy HMAC once
 the logs show no use for a release cycle.
 
 **Waits on the owner:** decisions 1–4, the `v0.1.0` tag, the client library's tag.
@@ -236,8 +236,8 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       against the site it is served from and shows the tokens decoded and verified; its client is the `docs-try`
       setup item (`bun run setup docs-try`, remove and restore from Web, CLI and MCP), not first party, with the
       consent screen.
-- [ ] The docs in Paraglide (27 languages): today `/docs` is English, with English page chrome (the locale middleware
-      skips it).
+- [x] The docs stay in English (the owner decided 2026-12-25: no translations); the 27 languages are for what a
+      person signing in reads.
 - [x] The docs' markdown served as text (`/docs.md`, `/docs/<page>.md`) and `/llms-full.txt`, made from the pages
       at build time by a Vite plugin (`cli/docs-text.ts`) and served as static files; `llms.txt` points at them.
 - [x] The README's "Run your own" and `docs/operations.md` updated for self-host from a release (stage 5), and

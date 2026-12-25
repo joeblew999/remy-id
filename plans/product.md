@@ -1,8 +1,8 @@
 # Remy ID as a product other people can use
 
-Status: **building** — reviewed 2026-12-24; stages 0, 1, 2, 4, 5, 6 and 7 are mostly in and live; what's left runs
-in the order under _Next, in order_ (wave 1 the lead, wave 2 four agents in parallel, wave 3 after), and decisions
-1–4 and the first tags wait on the owner.
+Status: **building** — waves 1 and 2 under _Next, in order_ are done, proven and live (2026-12-25); what's left:
+wave 3 (the docs in 27 languages, AppAuth examples, retiring the legacy HMAC), wave 2's live proofs that need a
+person, and decisions 1–4 and the first tags, which wait on the owner.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
 Bun. A product works for someone who has never met us: they find it, install it, set it up, use it, update it and
@@ -58,8 +58,15 @@ lost; each setup item round-trips; staging first, then production.
    Cloudflare token through the target runner, removed at the end.
 6. Run it for real, fix what differs from the fake, deploy to staging, then production.
 
-**Wave 2, agents in worktrees, in parallel.** They never reach Cloudflare, GitHub or the vault; each proves its
-work against the fakes and in the gate; the lead merges, runs the gate and deploys.
+**Wave 2, agents in worktrees, in parallel: merged, proven and live 2026-12-25.** They never reached Cloudflare,
+GitHub or the vault; each proved its work against the fakes and in the gate; the lead merged, ran the gate and
+deployed. Proofs, each a script: `bun run setup:selftest -- --from-nothing --yes --without
+google,apple,access,alerts --target staging` (unattended, 3.1 minutes: every remove, nothing left, the 14-step walk,
+smoke) and `bun run self-host:selftest -- --real --target staging` (install, update, a later release, a refused
+skip, backup, remove); then staging and production, with the upgrade notes' steps (`setup mcp`, `setup cli`, `setup
+docs-try`) on both, and `bun run doctor` ready on both. Left, needing a person once: `bun run admin login` in a
+browser and `bun run mcp:connect -- --apply` in Claude Code (the owner); `bun run setup access` with added staff,
+after the Shared token gets Access's permissions.
 
 - **A. Operators' setup (stage 3), merged 2026-12-25:** the preflight, Cloudflare credentials from the cf/wrangler login, Turnstile's
   keys read back from Cloudflare.

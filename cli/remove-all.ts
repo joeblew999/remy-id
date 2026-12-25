@@ -20,7 +20,7 @@
 // can be run again.
 // `bun run setup deploy -- --remove` and `bun run setup email -- --remove` run one of the two new
 // items alone.
-import { SETUP_ITEMS, setupItem } from "../src/lib/setup-checklist";
+import { setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId } from "../src/lib/setup-checklist";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
@@ -54,14 +54,13 @@ import {
 import type { EnvironmentEffects, Leftover, StepReport } from "./environment";
 import { removeAll } from "./environment-plan";
 import type { RemovableStep } from "./environment-plan";
-import { FNOX_TOML } from "./fnox-file";
+import { PROJECT_SECRET_NAMES } from "./secret-manifest";
 import { backupDatabase, backupsDir } from "./backup";
 import { apiVoidCommands } from "./bundle-deploy";
 import { envStoreFiles, readEnvFile, shownPath } from "./env-store";
 import { instanceHome } from "./instance-file";
 import { viaCloudflareApi } from "./runtime";
 import { removeItem } from "./setup-remove";
-import { fnoxProjectNames } from "./target-args";
 
 function requireApi(): CfApi {
   const api = cloudflareApi();
@@ -83,22 +82,7 @@ function environmentEffects(api: CfApi): EnvironmentEffects {
 
 /** The secret names a target's store may hold for Remy ID. */
 function projectNames(): Array<string> {
-  const fromFnox = fnoxProjectNames(FNOX_TOML);
-  if (fromFnox.length > 0) {
-    return fromFnox;
-  }
-  const names = new Set<string>();
-  for (const item of SETUP_ITEMS) {
-    for (const key of item.removeKeys) {
-      names.add(key);
-    }
-    if ("optionalKeys" in item) {
-      for (const key of item.optionalKeys) {
-        names.add(key);
-      }
-    }
-  }
-  return [...names];
+  return [...PROJECT_SECRET_NAMES];
 }
 
 const done = (what: string, detail = "see above"): Array<StepReport> => [

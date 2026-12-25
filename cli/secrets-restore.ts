@@ -13,7 +13,7 @@
 // values on the Worker again. Never prints a value.
 import { cliEnvFiles, cliTarget, cliVault, say, stop, targetCmd } from "./_lib";
 import { envFileKeptNames, envFileRestore } from "./env-store";
-import { FNOX_TOML } from "./fnox-file";
+import { PROJECT_SECRET_NAMES } from "./secret-manifest";
 import { macKeychain } from "./keychain";
 import {
   REMOVED_SERVICE,
@@ -23,7 +23,6 @@ import {
   sigilloClient,
   sigilloToken,
 } from "./sigillo";
-import { fnoxProjectNames } from "./target-args";
 
 type Restored = "restored" | "same" | "conflict" | "none";
 
@@ -57,7 +56,7 @@ async function restoreSigillo(given: ReadonlyArray<string>): Promise<boolean> {
   const names =
     given.length > 0
       ? given
-      : fnoxProjectNames(FNOX_TOML).filter(
+      : PROJECT_SECRET_NAMES.filter(
           (name) =>
             macKeychain.read(REMOVED_SERVICE, removedAccount(target.secrets, name)) !== null,
         );

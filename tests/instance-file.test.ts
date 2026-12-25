@@ -122,7 +122,7 @@ describe("finding the instance file", () => {
     const wrong = loadInstanceFile("x.json", () => JSON.stringify({ service: "Remy ID" }));
     expect("error" in wrong ? wrong.error : "").toMatch(/x\.json/);
     const ours = loadInstanceFile(join(ROOT, INSTANCE_FILE));
-    expect("instance" in ours ? ours.instance.secretsStore : null).toBe("fnox");
+    expect("instance" in ours ? ours.instance.secretsStore : null).toBe("sigillo");
   });
 });
 

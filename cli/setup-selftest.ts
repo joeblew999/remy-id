@@ -58,7 +58,7 @@ import {
   walkCmd,
 } from "./_lib";
 import { waitForHealth } from "./core-secrets";
-import { FNOX_TOML } from "./fnox-file";
+import { PROJECT_SECRET_NAMES } from "./secret-manifest";
 import { scriptCommand } from "./runtime";
 import type { CliScript } from "./runtime";
 import { restoreServerItem } from "./setup-email-otp";
@@ -72,7 +72,7 @@ import {
   walkArgsOf,
 } from "./setup-selftest-plan";
 import type { SelftestEntry, SelftestStep } from "./setup-selftest-plan";
-import { TARGET_NAMED_ENV, fnoxProjectNames } from "./target-args";
+import { TARGET_NAMED_ENV } from "./target-args";
 import { cloudflareApi } from "./cloudflare-api";
 import { liveTurnstileSiteKey, probeTurnstileSecret } from "./turnstile";
 import { readTurnstileWidget } from "./turnstile-widget";
@@ -473,7 +473,7 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
     stop("FAIL remove-all left something (listed above): fix it, then run --from-nothing again.");
   }
   const fresh: Record<string, string | undefined> = { ...process.env };
-  for (const name of fnoxProjectNames(FNOX_TOML)) {
+  for (const name of PROJECT_SECRET_NAMES) {
     delete fresh[name];
   }
   // The target was named (a protected one never gets here) and confirmed above: the walk starts on it.

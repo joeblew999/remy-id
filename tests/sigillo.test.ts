@@ -17,6 +17,11 @@ import {
   sigilloToken,
 } from "../cli/sigillo";
 import {
+  MANAGED_SECRET_NAMES,
+  PROJECT_SECRET_NAMES,
+  targetSecretSpecs,
+} from "../cli/secret-manifest";
+import {
   fnoxManagedNames,
   fnoxProjectNames,
   fnoxTargetSecrets,
@@ -237,6 +242,11 @@ describe("the target runner's choice and merge (cli/target-args.ts)", () => {
     expect(staging.filter((x) => x.from === "project").map((x) => x.name)).toEqual(
       fnoxProjectNames(FNOX_TOML),
     );
+    // The typed manifest (used by Sigillo, deploy, and the standalone binary) matches fnox.toml.
+    expect(targetSecretSpecs(PRODUCTION)).toEqual(production);
+    expect(targetSecretSpecs(STAGING)).toEqual(staging);
+    expect(MANAGED_SECRET_NAMES).toEqual(fnoxManagedNames(FNOX_TOML));
+    expect(PROJECT_SECRET_NAMES).toEqual(fnoxProjectNames(FNOX_TOML));
   });
 
   it("hands each name from its own place, and names exactly what is missing", () => {

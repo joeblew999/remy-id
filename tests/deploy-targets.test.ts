@@ -535,8 +535,8 @@ describe("the secrets store the runner reads (cli/secret-store.ts)", () => {
     }
   }
 
-  it("is the instance's (ours: fnox, so Sigillo or NodeWarden as before); a new instance's is env", () => {
-    expect(INSTANCE.secretsStore).toBe("fnox");
+  it("is the instance's (ours: sigillo); a new instance's is env", () => {
+    expect(INSTANCE.secretsStore).toBe("sigillo");
     expect(remyIdSite(DEFAULT_TARGET).target.fnoxProfile).toBe("default");
     expect(deriveTarget(ACME_STAGING.name).fnoxProfile).toBe("staging");
   });

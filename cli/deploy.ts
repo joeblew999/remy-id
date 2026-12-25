@@ -27,6 +27,7 @@ import type { DeployTarget } from "../src/lib/deploy-targets";
 import {
   cliTarget,
   cliVault,
+  putSecret,
   readLine,
   repoRoot,
   requireCheckout,
@@ -38,14 +39,14 @@ import {
 import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import { findWorkersDevSubdomain, resolveStorage } from "./environment";
-import { FNOX_TOML } from "./fnox-file";
+import { MANAGED_SECRET_NAMES, WORKER_SECRET_NAMES } from "./secret-manifest";
 import { deployBundle } from "./bundle-deploy";
 import { gitCommit } from "./build-stamp";
 import { recordInstalledRelease } from "./cloudflare-deploy";
 import { alignLockSender } from "./lock-sender";
 import { answerHelpOrVersion } from "./remy-id-commands";
 import { BUNDLE_ENV, checkoutRoot, cliVersion, scriptCommand, viaCloudflareApi } from "./runtime";
-import { fnoxManagedNames, runnerEnv } from "./target-args";
+import { runnerEnv } from "./target-args";
 import { deleteEmptyWorker, workerState } from "./worker-state";
 
 export interface DeployOptions {
@@ -68,9 +69,9 @@ export interface DeployOptions {
 /** What needs the checkout, in the words requireCheckout() stops with. */
 const DEPLOY_NEEDS = "Deploying (it builds the Worker from source with Void and runs the gate)";
 
-/** The environment of a step that must not see what fnox handed over (the gate). */
+/** The environment of a step that must not see what the secrets store handed over (the gate). */
 function withoutFnox(): Record<string, string | undefined> {
-  return runnerEnv(process.env, cliTarget(), true, fnoxManagedNames(FNOX_TOML));
+  return runnerEnv(process.env, cliTarget(), true, MANAGED_SECRET_NAMES);
 }
 
 function runInherit(cmd: Array<string>, env: Record<string, string | undefined>): number {
@@ -147,10 +148,18 @@ async function preflight(
   if (state.kind === "deployed") {
     const listed = await tryWorkerSecretNames();
     if ("names" in listed && !/\bBETTER_AUTH_SECRET\b/.test(listed.names)) {
-      say(
-        `\n!!   BETTER_AUTH_SECRET is not on the ${target.worker} Worker: Void's deploy would make a random one, and ${cliVault().name}'s would no longer match. Restore it first: ${targetCmd("bun run setup secrets -- --sync")} (or ${targetCmd("bun run setup secrets")} if ${cliVault().name} has none).`,
-      );
-      return false;
+      const fromStore = process.env.BETTER_AUTH_SECRET?.trim();
+      if (fromStore) {
+        say(
+          `...  BETTER_AUTH_SECRET missing on ${target.worker}: syncing automatically from ${cliVault().place}`,
+        );
+        await putSecret("BETTER_AUTH_SECRET", fromStore);
+      } else {
+        say(
+          `\n!!   BETTER_AUTH_SECRET is not on the ${target.worker} Worker and not in ${cliVault().place}: Void's deploy would make a random one. Set it first: ${targetCmd("bun run setup secrets")}.`,
+        );
+        return false;
+      }
     }
   } else if (state.kind === "missing") {
     say(
@@ -247,8 +256,29 @@ export async function runDeploy(options: DeployOptions): Promise<boolean> {
     }
     return false;
   }
+  await syncMissingWorkerSecrets(target);
   await recordCheckoutRelease(target);
   return options.smoke ? runSmoke(target) : true;
+}
+
+/**
+ * Automatically pushes any Worker secret that is present in the secrets store (`process.env`) but
+ * missing from the deployed Worker, so `bun run deploy` converges config without a separate
+ * `setup secrets -- --sync` run.
+ */
+async function syncMissingWorkerSecrets(target: DeployTarget): Promise<void> {
+  const listed = await tryWorkerSecretNames();
+  if (!("names" in listed)) {
+    return;
+  }
+  for (const name of WORKER_SECRET_NAMES) {
+    const value = process.env[name]?.trim();
+    if (!value || new RegExp(`\\b${name}\\b`).test(listed.names)) {
+      continue;
+    }
+    say(`...  syncing missing Worker secret ${name} to ${target.worker}`);
+    await putSecret(name, value);
+  }
 }
 
 /**

@@ -49,7 +49,7 @@ import { INSTANCE } from "../src/lib/instance";
 import { pickAccount, tokenAccounts } from "./cloudflare-api";
 import { permissionsFor, tokenAdvice } from "./cloudflare-permissions";
 import { envStoreEnv, envStoreFiles, readEnvFile, shownPath } from "./env-store";
-import { FNOX_TOML } from "./fnox-file";
+import { MANAGED_SECRET_NAMES, targetSecretSpecs } from "./secret-manifest";
 import { instanceHome, installInstance } from "./instance-file";
 import { macKeychain } from "./keychain";
 import { alignLockSender } from "./lock-sender";
@@ -62,8 +62,6 @@ import {
   TARGET_NAMED_ENV,
   VAULT_ENV,
   asksForHelp,
-  fnoxManagedNames,
-  fnoxTargetSecrets,
   parseRunnerArgs,
   pickTarget,
   runnerCommand,
@@ -309,13 +307,7 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
   } else {
     // Every name fnox.toml manages is dropped from the shell's environment first: only the target's
     // own profile (or its Sigillo environment) hands values to the command.
-    env = runnerEnv(
-      process.env,
-      target,
-      vault !== "none",
-      fnoxManagedNames(FNOX_TOML),
-      pick.explicit,
-    );
+    env = runnerEnv(process.env, target, vault !== "none", MANAGED_SECRET_NAMES, pick.explicit);
   }
   if (vault === "fnox") {
     env[VAULT_ENV] = "nodewarden";
@@ -331,7 +323,7 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
         refused: `${error instanceof SigilloError ? error.message : String(error)}\nNothing ran. (Without Sigillo's tokens in the keychain the runner reads fnox.)`,
       };
     }
-    const values = sigilloValues(fnoxTargetSecrets(FNOX_TOML, target.fnoxProfile), ...downloaded);
+    const values = sigilloValues(targetSecretSpecs(target), ...downloaded);
     const at = `Sigillo ${target.secrets.project}/${target.secrets.environment} or ${SHARED_SECRETS.project}/${SHARED_SECRETS.environment}`;
     if (values.missing.length > 0) {
       return {

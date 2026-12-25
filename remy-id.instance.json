@@ -1,15 +1,13 @@
 {
   "service": "remy-id",
   "domain": "ubuntusoftware.net",
-  "zone": "ubuntusoftware.net",
   "environments": [
     { "name": "production", "protected": true },
     { "name": "staging", "protected": false }
   ],
   "workersDevSubdomain": "gedw99",
   "secretsOrigin": "https://secrets.ubuntusoftware.net",
-  "secrets": { "store": "fnox" },
+  "secrets": { "store": "sigillo" },
   "privacyUrl": "https://ubuntusoftware.net/privacy-policy",
-  "senderName": "remy-id",
   "rateLimitOffset": 0
 }

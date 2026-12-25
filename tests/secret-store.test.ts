@@ -81,14 +81,12 @@ describe("which store the runner reads (pickStore)", () => {
         }
       }
     }
-    // Ours is a fnox instance: NodeWarden, or Sigillo when the keychain holds both tokens.
-    expect(INSTANCE.secretsStore).toBe("fnox");
+    // Ours is a sigillo instance: requires both keychain tokens, refuses without them.
+    expect(INSTANCE.secretsStore).toBe("sigillo");
     expect(pickStore(vault, INSTANCE.secretsStore, null, BOTH, PROJECTS)).toEqual({
       store: "sigillo",
     });
-    expect(pickStore(vault, INSTANCE.secretsStore, null, NONE, PROJECTS)).toEqual({
-      store: "fnox",
-    });
+    expect(pickStore(vault, INSTANCE.secretsStore, null, NONE, PROJECTS)).toHaveProperty("error");
   });
 
   it("reads the env store for an env instance, never the keychain's Sigillo", () => {

@@ -63,8 +63,7 @@ describe("our instance: every derived name is the live one (a fork puts its own 
       ],
       workersDevSubdomain: "gedw99",
       secretsOrigin: "https://secrets.ubuntusoftware.net",
-      // Ours stays on fnox (NodeWarden, or Sigillo when this Mac's keychain holds its tokens).
-      secretsStore: "fnox",
+      secretsStore: "sigillo",
       privacyUrl: "https://ubuntusoftware.net/privacy-policy",
       senderName: "remy-id",
       // Pinned, so production and staging keep counting in the ids they had (1001–1007, 2001–2007).
@@ -143,14 +142,11 @@ describe("our instance: every derived name is the live one (a fork puts its own 
     );
     // Staff read where each target's secrets live; the Worker can't see which store a run used.
     expect(production.secretsStore).toEqual({
-      kind: "fnox",
-      label: "NodeWarden (through fnox)",
-      place:
-        "Projects/remy-id, or Sigillo remy-id/production when this Mac's keychain holds its tokens",
+      kind: "sigillo",
+      label: "Sigillo",
+      place: "remy-id/production",
     });
-    expect(staging.secretsStore.place).toMatch(
-      /^Projects\/remy-id-staging, or Sigillo remy-id\/staging /,
-    );
+    expect(staging.secretsStore.place).toBe("remy-id/staging");
     // Production sends from its own sending subdomain; never id.ubuntusoftware.net, another
     // identity provider's.
     expect(production.target.sender).not.toContain("@id.ubuntusoftware.net");

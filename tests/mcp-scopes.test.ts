@@ -55,7 +55,8 @@ async function registerMcp(db: D1DatabaseLike, scopes: ReadonlyArray<string>) {
     {
       clientId: REMY_ID_MCP_CLIENT_ID,
       name: "Remy ID MCP",
-      applicationType: "web",
+      // A public client, as `bun run setup mcp` registers it (plans/product.md stage 8).
+      applicationType: "native",
       redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
       scopes: [...scopes],
       staffOnly: true,
@@ -243,6 +244,24 @@ describe("the MCP client in the database", () => {
     await registerMcp(fx.db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
     expect(await mcpClientState()).toBe("ok");
     expect(await mcpRegisteredScopes()).toEqual([...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]);
+  });
+
+  it("asks for a new setup while it still needs a secret (an older setup's web client)", async () => {
+    await registerClient(
+      {
+        clientId: REMY_ID_MCP_CLIENT_ID,
+        name: "Remy ID MCP",
+        applicationType: "web",
+        redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
+        scopes: [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES],
+        staffOnly: true,
+        skipConsent: false,
+        rotate: false,
+      },
+      null,
+      META,
+    );
+    expect(await mcpClientState()).toBe("confidential");
   });
 
   it("ends the client's tokens when its scopes change, and only then (R6)", async () => {

@@ -33,6 +33,7 @@ import { logEvent } from "../lib/log";
 import type { LogOutcome } from "../lib/log";
 import { recordMetric } from "../lib/metrics";
 import { SCOPES } from "../lib/scopes";
+import { staffCheck } from "../lib/staff";
 import type { AuthWithContext } from "../lib/security-events";
 import type { Scope } from "../lib/scopes";
 import type { RegistrationGrant } from "../lib/registration-credentials";
@@ -151,6 +152,10 @@ function refusal(credential: Credential, scope: Scope): ORPCError<string, unknow
     // The token carries the scope but its user is no longer staff.
     return new ORPCError("FORBIDDEN", { message: ADMIN_MESSAGES.adminRequired });
   }
+  if (credential.kind === "cli-token") {
+    // A command-line sign-in holds the person's staff scopes, so this person isn't staff.
+    return new ORPCError("FORBIDDEN", { message: ADMIN_MESSAGES.adminRequired });
+  }
   return new ORPCError("FORBIDDEN", { message: missingScopeMessage(scope) });
 }
 
@@ -164,7 +169,7 @@ const base = implement(contract).$context<RpcContext>();
 export async function grantAccess(context: RpcContext, rule: AccessRule): Promise<Access> {
   const env = remyIdEnv(context.env);
   const { credential } = context;
-  const scopes = await effectiveScopes(credential, env);
+  const scopes = await effectiveScopes(credential, staffCheck(env));
   if (rule.kind === "anonymous") {
     return { scopes };
   }

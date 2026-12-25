@@ -19,6 +19,7 @@ import { AdminLayout } from "../../components/AdminLayout";
 import { ConfirmAction } from "../../components/ConfirmAction";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../../components/Notice";
 import { Pager } from "../../components/Pager";
+import { StaffPanel } from "../../components/StaffPanel";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import type { AdminUser } from "../../contract/admin";
@@ -38,6 +39,7 @@ import {
   userDeleteBlockerText,
   userDisableBlockerText,
   userMergeBlockerText,
+  userRole,
 } from "../../lib/admin-catalog";
 import { countText, pagerQueries } from "../../lib/paging";
 import type { PageQuery } from "../../lib/paging";
@@ -266,6 +268,8 @@ export default function AdminUsersPage({
   paging,
   list,
   loadError,
+  staff,
+  staffError,
 }: Props) {
   const router = useRouter();
   const [searchInput, setSearchInput] = useState(searchQuery);
@@ -429,7 +433,7 @@ export default function AdminUsersPage({
                   <div className="min-w-0 flex-1 space-y-0.5 sm:min-w-96">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="text-sm font-medium break-all">{u.email}</span>
-                      {u.isAdmin ? (
+                      {userRole(u) === "staff" ? (
                         <Badge variant="secondary">{USER_ROLE_LABEL.staff}</Badge>
                       ) : null}
                       {disabled ? <Badge variant="destructive">{USER_DISABLED_LABEL}</Badge> : null}
@@ -522,6 +526,7 @@ export default function AdminUsersPage({
         </EmptyState>
       )}
       <Pager label="User pages" backHref={pageHref(pages.back)} nextHref={pageHref(pages.next)} />
+      <StaffPanel viewer={viewer} staff={staff} loadError={staffError} onChanged={reload} />
     </AdminLayout>
   );
 }

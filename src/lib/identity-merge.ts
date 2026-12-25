@@ -28,7 +28,7 @@ import { appleGrant, userClientLink } from "@schema";
 import { db, eq, inArray, max, min, sql } from "void/db";
 import type { AnyColumn, SQL } from "void/db";
 import { noticeLocale, tellPerson } from "./account-notices";
-import { AdminError, isAdminEmail } from "./admin";
+import { AdminError, isBootstrapStaff } from "./admin";
 import { AUDIT_ACTIONS, userMergeBlockerText } from "./admin-catalog";
 import { moveRelayState } from "./apple-relay";
 import { recordAudit } from "./audit";
@@ -167,7 +167,7 @@ export async function mergeUsers(
     merge: {
       email: merge.email,
       disabled: await isUserDisabled(merge.id),
-      isAdmin: await isAdminEmail(merge.email, deps.env),
+      isAdmin: await isBootstrapStaff(merge.email, deps.env),
     },
     includeDisabled: input.includeDisabled === true,
   });

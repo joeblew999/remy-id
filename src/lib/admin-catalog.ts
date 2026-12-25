@@ -293,6 +293,34 @@ export const ADMIN_CAPABILITIES = [
     rest: null,
   },
   {
+    // plans/product.md stage 8: ADMIN_EMAILS (the bootstrap list) plus the staff added here.
+    id: "users.staff.list",
+    area: "users",
+    label: "List staff",
+    rpc: "users.staff.list",
+    cli: "bun run admin staff list",
+    args: "[--limit <n>] [--cursor <c>] [--all]",
+    rest: null,
+  },
+  {
+    id: "users.staff.add",
+    area: "users",
+    label: "Add staff",
+    rpc: "users.staff.add",
+    cli: "bun run admin staff add",
+    args: "<email>",
+    rest: null,
+  },
+  {
+    id: "users.staff.remove",
+    area: "users",
+    label: "Remove staff",
+    rpc: "users.staff.remove",
+    cli: "bun run admin staff remove",
+    args: "<email> --yes",
+    rest: null,
+  },
+  {
     id: "audit.list",
     area: "audit",
     label: "List events",
@@ -961,7 +989,63 @@ export const AUDIT_RETENTION_DAYS = 30;
 export const AUDIT_RETENTION_MIN_DAYS = 1;
 export const AUDIT_RETENTION_MAX_DAYS = 3650;
 
-/** A user whose email is in ADMIN_EMAILS is labelled "Staff" everywhere. */
+// ---------------------------------------------------------------------------------------------
+// Staff (plans/product.md stage 8): ADMIN_EMAILS, the bootstrap list, plus the people staff add in
+// /admin/users (src/lib/staff.ts). The words the page, the CLI and the procedures share.
+// ---------------------------------------------------------------------------------------------
+
+/** How many people staff may add besides ADMIN_EMAILS (keeps every staff query a small one). */
+export const STAFF_ADDED_MAX = 200;
+
+/** What users.staff.add and users.staff.remove did. */
+export const STAFF_CHANGE_OUTCOMES = ["added", "already", "removed", "absent"] as const;
+export type StaffChangeOutcome = (typeof STAFF_CHANGE_OUTCOMES)[number];
+
+/** What gives Cloudflare Access the staff list again after a change (cli/setup-access.ts). */
+export const STAFF_ACCESS_COMMAND = "bun run setup access";
+
+/** What "Add staff" does (Web confirmation, CLI output). */
+export const STAFF_ADD_EFFECT =
+  "Gives this address every staff permission: Admin, the staff command line and the MCP connector. It works from their next sign-in, and they don't need a Remy ID yet.";
+
+/** What "Remove staff" does (Web confirmation, CLI output). */
+export const STAFF_REMOVE_EFFECT =
+  "Takes every staff permission away at once: Admin, the command line and the MCP connector refuse this person from their next request. Their Remy ID and their sign-ins to apps stay.";
+
+/** Badge for an ADMIN_EMAILS address on the staff list (Web and CLI), and what it means. */
+export const STAFF_BOOTSTRAP_LABEL = "ADMIN_EMAILS";
+export const STAFF_BOOTSTRAP_HINT =
+  "The bootstrap list, a Worker secret: always staff, and it can't be removed here.";
+
+/** Badge for a staff address that hasn't signed in to Remy ID yet. */
+export const STAFF_NO_ACCOUNT_LABEL = "No Remy ID yet";
+
+/** What users.staff.add / users.staff.remove did, in words (Web and CLI). */
+export const STAFF_CHANGE_OUTCOME_LABEL: Record<StaffChangeOutcome, string> = {
+  added: "Added to staff",
+  already: "Already staff",
+  removed: "Removed from staff",
+  absent: "Not staff added here: nothing to remove",
+};
+
+/** How ADMIN_EMAILS, the bootstrap list, is changed: never from the screen. */
+export const STAFF_BOOTSTRAP_COMMAND = "bun run setup secrets -- --admin <emails>";
+
+/** Why an ADMIN_EMAILS address can't be removed here (Web, CLI and the procedure). */
+export function staffBootstrapRefusal(email: string): string {
+  return `${email} is in ADMIN_EMAILS, the bootstrap list, so it is always staff and can't be removed here. To change ADMIN_EMAILS, run \`${STAFF_BOOTSTRAP_COMMAND}\`.`;
+}
+
+/**
+ * What staff are told after a change when Cloudflare Access is in front of Admin: Access lets in
+ * only the emails its staff policy was given, and only a terminal can change that policy (the
+ * Worker holds no Cloudflare token; plans/admin-access.md D3).
+ */
+export function staffAccessNote(command: string): string {
+  return `Cloudflare Access lets in only the staff it was given. Run \`${command}\` to give it the new staff list; until then, \`bun run doctor\` reports the difference.`;
+}
+
+/** Staff (ADMIN_EMAILS or added in /admin/users) are labelled "Staff" everywhere. */
 export const USER_ROLES = ["staff", "user"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 export const USER_ROLE_LABEL: Record<UserRole, string> = {
@@ -969,8 +1053,8 @@ export const USER_ROLE_LABEL: Record<UserRole, string> = {
   user: "User",
 };
 
-export function userRole(user: { isAdmin: boolean }): UserRole {
-  return user.isAdmin ? "staff" : "user";
+export function userRole(user: { isAdmin: boolean; staff?: boolean }): UserRole {
+  return (user.staff ?? user.isAdmin) ? "staff" : "user";
 }
 
 /**
@@ -1018,4 +1102,10 @@ export const AUDIT_ACTIONS = {
   userMerged: "user.merged",
   /** A security notice email to the person was given up on (src/lib/account-notices.ts). */
   noticeEmailFailed: "account.notice_email_failed",
+  /** Staff added and removed in /admin/users (plans/product.md stage 8, src/lib/staff-admin.ts). */
+  staffAdded: "staff.added",
+  staffRemoved: "staff.removed",
+  /** The command-line sign-in client (setup item `cli`, src/lib/setup-cli.ts). */
+  cliClientRegistered: "setup.cli_registered",
+  cliClientRemoved: "setup.cli_removed",
 } as const;

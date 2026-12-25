@@ -5,7 +5,8 @@
 //   1. Zero Trust is on, and One-time PIN is a login method (added when missing); otherwise it
 //      stops and names the one dashboard step.
 //   2. The service token `<worker>-cli` (one year; renewed within 30 days of its end), the policies
-//      `<worker> staff` (Allow: ADMIN_EMAILS, by one-time PIN) and `<worker> cli` (Service Auth),
+//      `<worker> staff` (Allow: Remy ID's staff, ADMIN_EMAILS plus those added in /admin/users,
+//      by one-time PIN; cli/staff-emails.ts) and `<worker> cli` (Service Auth),
 //      and the application `<worker> staff` on the covered paths, 24-hour sessions.
 //   3. The token's id and secret into the target's vault folder (CF_ACCESS_CLIENT_ID,
 //      CF_ACCESS_CLIENT_SECRET), which the CLIs send from then on (cli/_lib.ts accessHeaders).
@@ -48,6 +49,7 @@ import type { EdgeAnswer } from "./admin-access";
 import { cloudflareApi } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
 import { parseAdminEmails } from "./core-secrets-plan";
+import { remyIdStaffEmails } from "./staff-emails";
 import type { RemoveOptions } from "./setup-remove";
 import { requireWorkerSecretNames, workerSecretsOrGone } from "./worker-state";
 
@@ -155,19 +157,25 @@ async function setUp(sync: boolean) {
   }
   const api = requireApi();
   const onWorker = await requireWorkerSecretNames();
-  const admins = parseAdminEmails(process.env.ADMIN_EMAILS ?? "");
-  if (!admins) {
+  if (!parseAdminEmails(process.env.ADMIN_EMAILS ?? "")) {
     stop(
       `ADMIN_EMAILS is not in ${cliVault().place}: the staff policy is made from it. Run ${targetCmd("bun run setup secrets")} first.`,
     );
   }
+  // ADMIN_EMAILS plus the staff added in /admin/users: run this again after staff change there.
+  const staff = await remyIdStaffEmails();
+  if (staff.warning) {
+    say(`warn ${staff.warning}`);
+  }
   const names = adminAccessNames(target);
   say(`\nCloudflare Access in front of ${target.name}'s Admin (${target.host})`);
-  say(`     application "${names.application}", token "${names.serviceToken}", staff: ${admins}`);
+  say(
+    `     application "${names.application}", token "${names.serviceToken}", staff: ${staff.emails.join(",")}`,
+  );
 
   const [idName, secretName] = ACCESS_VAULT_NAMES;
   const result = await ensureAccess(api, target, {
-    adminEmails: admins.split(","),
+    adminEmails: staff.emails,
     vault: {
       clientId: process.env[idName]?.trim() ?? "",
       clientSecret: process.env[secretName]?.trim() ?? "",

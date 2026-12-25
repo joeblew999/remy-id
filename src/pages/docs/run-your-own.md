@@ -95,11 +95,14 @@ looks first and skips what is already done, so you can run it again at any time:
 6. **Turnstile:** creates its widget.
 7. **Google** (asked): walks you through the Google Cloud console, then checks with Google.
 8. **Apple** (asked): sets up Sign in with Apple with your Apple Developer account.
-9. **MCP:** registers the connector staff use from AI assistants.
-10. **Cloudflare Access** (asked): one-time PIN sign-in in front of the admin area.
-11. **Smoke checks:** the live site answers as it should.
+9. **MCP:** registers the connector staff use from AI assistants (`remy-id mcp connect` adds it to one, with no
+   secret).
+10. **Command-line sign-in:** registers the sign-in staff use for the admin command line (`remy-id admin login`).
+11. **Cloudflare Access** (asked): one-time PIN sign-in in front of the admin area.
+12. **Smoke checks:** the live site answers as it should.
 
 Then sign in at `https://<your hostname>/sign-in` with an address from the staff list, and open the admin area.
+Staff add and remove more staff there, under **Users → Staff**.
 `remy-id doctor --target <environment>` reports what is set up and the next command to run. To stop after one step,
 add `--until <step>` (for example `--until deploy`).
 

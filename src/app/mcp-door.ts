@@ -12,7 +12,6 @@ import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelconte
 import { McpRegistrar } from "@orpc/mcp";
 import { credentialEmail, effectiveScopes } from "../lib/access";
 import type { Credential } from "../lib/access";
-import { isAdminEmail } from "../lib/admin";
 import { mcpBearerDecision } from "../lib/bearer";
 import type { BearerFacts } from "../lib/bearer";
 import { remyIdEnv } from "../lib/env";
@@ -20,6 +19,7 @@ import { MCP_TOOLS, isExposedMcpTool } from "../lib/mcp-tools";
 import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { mcpRegisteredScopes } from "../lib/setup-mcp";
 import type { RemyIdSite } from "../lib/setup-spec";
+import { staffCheck } from "../lib/staff";
 import { REMY_ID_VERSION } from "../lib/version";
 import { requestSite } from "../lib/worker-site";
 import { router } from "./router";
@@ -101,9 +101,10 @@ export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps)
   if (credential.kind === "anonymous") {
     return unauthorized(site, scopesSupported);
   }
-  if (!(await isAdminEmail(credentialEmail(credential), env))) {
+  const isStaff = staffCheck(env);
+  if (!(await isStaff(credentialEmail(credential)))) {
     return Response.json(
-      { error: "Admin access required (email must be in ADMIN_EMAILS)." },
+      { error: "Admin access required (the account must be staff)." },
       { status: 403, headers: NO_STORE_HEADERS },
     );
   }
@@ -114,7 +115,7 @@ export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps)
     context: { credential, env: rawEnv, request: req },
   });
   // Offer only what this caller's scopes unlock (a call would be refused anyway).
-  const held = await effectiveScopes(credential, env);
+  const held = await effectiveScopes(credential, isStaff);
   for (const tool of MCP_TOOLS) {
     if (!held.has(tool.scope)) {
       registered.tools[tool.name]?.remove();

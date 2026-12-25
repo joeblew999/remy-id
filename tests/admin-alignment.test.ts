@@ -124,6 +124,7 @@ const ADMIN_MCP_TOOLS = [
   "clients_credentials_list",
   "clients_delete",
   "users_list",
+  "users_staff_list",
   "audit_list",
   "audit_notices",
   "audit_health",

@@ -8,6 +8,7 @@ export { clientPolicy } from "./schema/policy";
 export { providerRevocation } from "./schema/provider-revocation";
 export { registrationCredential } from "./schema/registration";
 export { runtimeSetting } from "./schema/settings";
+export { staffMember } from "./schema/staff";
 export {
   clientEventReceiver,
   disabledUser,

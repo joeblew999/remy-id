@@ -29,7 +29,7 @@ describe("setup selftest plan", () => {
 
   it("locally runs only the server-side items, through the Worker", () => {
     const plan = planSelftest(LOCAL);
-    expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp"]);
+    expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp", "cli"]);
     for (const entry of plan.filter(isSkip)) {
       expect(setupItem(entry.id).removeVia).toBe("terminal");
       expect(entry.skip).toContain("--live");
@@ -59,6 +59,7 @@ describe("setup selftest plan", () => {
       "google",
       "apple",
       "mcp",
+      "cli",
     ]);
     const core = planSelftest(PROD).find((entry) => entry.id === "core-secrets");
     expect(core && isSkip(core) && core.skip).toContain("--include-core-secrets");
@@ -76,6 +77,9 @@ describe("setup selftest plan", () => {
     expect(byId.get("email-otp")?.restoreCommand).toBe("bun run setup email-otp");
     expect(byId.get("mcp")?.restore).toEqual({ kind: "mcp" });
     expect(byId.get("mcp")?.restoreCommand).toBe("bun run setup mcp");
+    expect(byId.get("cli")?.restore).toEqual({ kind: "rpc" });
+    expect(byId.get("cli")?.removeCommand).toBe("bun run setup cli -- --remove --yes");
+    expect(byId.get("cli")?.restoreCommand).toBe("bun run setup cli");
     expect(byId.get("turnstile")?.removeCommand).toBe(
       "bun run setup turnstile -- --remove --yes --keep-provider --keep-vault",
     );

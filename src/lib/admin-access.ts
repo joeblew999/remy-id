@@ -21,7 +21,6 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { JWTVerifyGetKey } from "jose";
 import { z } from "zod";
-import { isAdminEmail } from "./admin";
 import type { DeployTarget } from "./deploy-targets";
 
 /** The contract's staff routers (`/api/rpc/<router>/…`): every procedure under them is staff-only. */
@@ -249,8 +248,11 @@ export interface AccessCheckInput {
   readonly config: AccessConfig;
   /** The team's keys: accessCerts(teamDomain) on the Worker, a local key set in tests. */
   readonly keys: JWTVerifyGetKey;
-  /** The Worker's ADMIN_EMAILS. */
-  readonly adminEmails: string | undefined;
+  /**
+   * The one staff check (src/lib/staff.ts isStaff, bound to the request's env), handed in so this
+   * module loads no database code (the CLI imports it).
+   */
+  readonly isStaff: (email: string) => Promise<boolean>;
   /** The Remy ID session's email on this request, if there is one. */
   readonly sessionEmail: string | null;
   readonly now?: Date;
@@ -298,7 +300,7 @@ export async function checkAccess(input: AccessCheckInput): Promise<AccessVerdic
   }
   const email = claim(payload.email)?.toLowerCase() ?? null;
   if (email) {
-    if (!(await isAdminEmail(email, { ADMIN_EMAILS: input.adminEmails }))) {
+    if (!(await input.isStaff(email))) {
       return refuse("notStaff");
     }
     if (input.sessionEmail && input.sessionEmail.trim().toLowerCase() !== email) {

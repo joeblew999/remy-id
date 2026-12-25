@@ -129,6 +129,10 @@ export const SCOPES = {
   // Merge two Remy IDs of one person (plans/mobile-sign-in.md, "One person, several sign-in
   // methods"): the merged one is deleted and its apps told, so a person decides, never a token.
   "users:merge": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
+  // Staff added and removed in /admin/users (plans/product.md stage 8): who may manage Remy ID is
+  // a person's decision, never a token's. Listing staff is users:read.
+  "staff:write": { kind: "write", holder: "admin", bearer: "never", consent: null },
+  "staff:remove": { kind: "destructive", holder: "admin", bearer: "never", consent: null },
   "audit:read": {
     kind: "read",
     holder: "admin",

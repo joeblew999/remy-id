@@ -18,7 +18,11 @@ import type { McpClientState } from "./setup-spec";
  */
 async function mcpClientRow() {
   const row = await primaryDb()
-    .select({ disabled: oauthClientTable.disabled, scopes: oauthClientTable.scopes })
+    .select({
+      disabled: oauthClientTable.disabled,
+      scopes: oauthClientTable.scopes,
+      tokenEndpointAuthMethod: oauthClientTable.tokenEndpointAuthMethod,
+    })
     .from(oauthClientTable)
     .where(eq(oauthClientTable.clientId, REMY_ID_MCP_CLIENT_ID))
     .get();
@@ -36,6 +40,10 @@ export async function mcpClientState(): Promise<McpClientState> {
     }
     if (!(await isClientStaffOnly(REMY_ID_MCP_CLIENT_ID))) {
       return "open";
+    }
+    if (row.tokenEndpointAuthMethod !== "none") {
+      // Registered before stage 8, with a secret: connecting still needs the secrets store.
+      return "confidential";
     }
     return tokenScopes(safeParseStringArray(row.scopes)).length > 0 ? "ok" : "stale";
   } catch {
@@ -62,7 +70,8 @@ export { MCP_CLIENT_DETAIL } from "./setup-spec";
  * Deletes the MCP client and everything hanging off it (consents, tokens, staff-only policy), so
  * connected MCP clients are signed out. Returns false when there was nothing to delete.
  * Same deletion as `clients.delete` (src/lib/clients.ts `deleteClient`), without its safeguards:
- * setup owns this client, and `bun run setup mcp -- --remove` also clears its copy in the secrets store.
+ * setup owns this client, and `bun run setup mcp -- --remove` also clears any copy an older setup
+ * left in the secrets store.
  */
 export async function deleteMcpClient(
   actorEmail: string,

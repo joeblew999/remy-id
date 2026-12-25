@@ -279,12 +279,12 @@ function McpGuide({ mcp }: { mcp: SetupStatus["mcp"] }) {
   return (
     <div className="space-y-3">
       <p className="text-xs leading-relaxed text-muted-foreground">
-        MCP uses Remy ID&apos;s own OAuth 2.1 sign-in and is open to staff only (
-        <code className="font-mono text-foreground">ADMIN_EMAILS</code>). MCP clients sign in
+        MCP uses Remy ID&apos;s own OAuth 2.1 sign-in and is open to staff only. MCP clients sign in
         through the staff-only OAuth client{" "}
-        <code className="font-mono text-foreground">{mcp.clientId}</code>. To register it, run{" "}
-        <code className="font-mono text-foreground">bun run setup mcp</code>; its secret is kept in
-        the secrets store as <code className="font-mono text-foreground">MCP_CLIENT_SECRET</code>.
+        <code className="font-mono text-foreground">{mcp.clientId}</code>, a public client with no
+        secret. To register it, run{" "}
+        <code className="font-mono text-foreground">bun run setup mcp</code>; to add it to Claude
+        Code, run <code className="font-mono text-foreground">bun run mcp:connect -- --apply</code>.
         Tools: <KeyNames names={mcp.tools} />.
       </p>
       <div className="space-y-1.5">

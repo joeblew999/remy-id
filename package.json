@@ -43,6 +43,8 @@
     "register:client": "bun cli/target.ts bun cli/register-client.ts",
     "admin": "bun cli/target.ts bun cli/admin.ts",
     "smoke": "bun cli/target.ts --no-vault bun cli/check-live.ts",
+    "mcp": "bun cli/target.ts --no-vault bun cli/mcp.ts",
+    "mcp:connect": "bun cli/target.ts --no-vault bun cli/mcp.ts connect",
     "upgrade:check": "bun cli/upgrade-check.ts",
     "scale:seed": "bun cli/scale.ts seed",
     "scale:measure": "bun cli/scale.ts measure",

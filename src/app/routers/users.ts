@@ -1,7 +1,8 @@
 // oRPC `users.*` — logic in src/lib/users.ts. `list` is also the MCP `users_list` tool.
-// Access: users:read / users:revoke / users:disable / users:delete / users:merge
-// (src/contract/admin.ts), enforced by `os`. disable/enable/delete: src/lib/identity-lifecycle.ts
-// (plans/identity-lifecycle.md); merge: src/lib/identity-merge.ts (plans/mobile-sign-in.md).
+// Access: users:read / users:revoke / users:disable / users:delete / users:merge, and for staff
+// (`users.staff.*`) users:read / staff:write / staff:remove (src/contract/admin.ts), enforced by
+// `os`. disable/enable/delete: src/lib/identity-lifecycle.ts (plans/identity-lifecycle.md); merge:
+// src/lib/identity-merge.ts (plans/mobile-sign-in.md); staff: src/lib/staff-admin.ts.
 import { remyIdEnv } from "../../lib/env";
 import {
   countDisabledUsers,
@@ -11,9 +12,26 @@ import {
   withDisabledState,
 } from "../../lib/identity-lifecycle";
 import { mergeUsers } from "../../lib/identity-merge";
+import { readStringProp } from "../../lib/setup-spec";
+import { addStaff, listStaff, removeStaff } from "../../lib/staff-admin";
+import type { StaffDeps } from "../../lib/staff-admin";
 import { listUsers, revokeUserSessions } from "../../lib/users";
+import { requestSite } from "../../lib/worker-site";
 import { lifecycleDeps } from "../lifecycle";
 import { adminOf, os, runAdminAsync } from "../rpc";
+import type { RpcContext } from "../rpc";
+
+/** The Worker's staff list and Access values, and the target this request reached. */
+function staffDeps(context: RpcContext): StaffDeps {
+  return {
+    env: {
+      ...remyIdEnv(context.env),
+      ACCESS_TEAM_DOMAIN: readStringProp(context.env, "ACCESS_TEAM_DOMAIN"),
+      ACCESS_AUD: readStringProp(context.env, "ACCESS_AUD"),
+    },
+    site: requestSite(context.request?.url, context.env),
+  };
+}
 
 export const usersRouter = {
   // One page (src/contract/paging.ts); a bad cursor is BAD_REQUEST.
@@ -73,4 +91,30 @@ export const usersRouter = {
       }),
     );
   }),
+  staff: {
+    // One page of the staff added here, plus the whole bootstrap list (ADMIN_EMAILS).
+    list: os.users.staff.list.handler(({ context, input }) =>
+      runAdminAsync(() => listStaff(staffDeps(context), input)),
+    ),
+    add: os.users.staff.add.handler(({ context, input }) => {
+      const admin = adminOf(context);
+      return runAdminAsync(() =>
+        addStaff(staffDeps(context), {
+          email: input.email,
+          actorEmail: admin.email,
+          note: context.audit,
+        }),
+      );
+    }),
+    remove: os.users.staff.remove.handler(({ context, input }) => {
+      const admin = adminOf(context);
+      return runAdminAsync(() =>
+        removeStaff(staffDeps(context), {
+          email: input.email,
+          actorEmail: admin.email,
+          note: context.audit,
+        }),
+      );
+    }),
+  },
 };

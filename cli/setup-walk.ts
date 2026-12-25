@@ -90,6 +90,7 @@ export const WALK_STEP_IDS = [
   "google",
   "apple",
   "mcp",
+  "cli",
   "access",
   "smoke",
 ] as const;
@@ -142,7 +143,7 @@ function spawn(cmd: Array<string>): number {
 }
 
 function heading(step: number, title: string) {
-  say(`\n── ${step}/11 ${title} ──`);
+  say(`\n── ${step}/12 ${title} ──`);
 }
 
 function pause(message: string, rerun = walkCmd()): never {
@@ -447,7 +448,20 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(10, "Cloudflare Access (optional)");
+  heading(10, "command-line sign-in");
+  // The client `bun run admin login` signs staff in with; until it exists the walk's own steps are
+  // signed with BETTER_AUTH_SECRET (cli/_lib.ts adminRpc).
+  if (runStep("setup", ["cli"]) !== 0) {
+    pause(
+      "The command-line client is not registered yet: see above.",
+      targetCmd("bun run setup cli"),
+    );
+  }
+  if (stopsAfter("cli")) {
+    return;
+  }
+
+  heading(11, "Cloudflare Access (optional)");
   if (await chosen("access", flags.choices)) {
     if (runStep("setup-access") !== 0) {
       pause("Cloudflare Access is not set up yet: see above.", targetCmd("bun run setup access"));
@@ -461,7 +475,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(11, "smoke");
+  heading(12, "smoke");
   if (runStep("check-live") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }

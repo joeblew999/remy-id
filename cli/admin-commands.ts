@@ -37,6 +37,12 @@ import {
   REGISTRATION_CREDENTIAL_STATUS_LABEL,
   REGISTRATION_REVOKE_EFFECT,
   SKIP_CONSENT_LABEL,
+  STAFF_ADD_EFFECT,
+  STAFF_BOOTSTRAP_HINT,
+  STAFF_BOOTSTRAP_LABEL,
+  STAFF_CHANGE_OUTCOME_LABEL,
+  STAFF_NO_ACCOUNT_LABEL,
+  STAFF_REMOVE_EFFECT,
   TEST_IDENTITY_LABEL,
   TEST_SIGN_IN_LABEL,
   USER_DELETE_EFFECT,
@@ -588,6 +594,80 @@ export const ADMIN_CLI_ACTIONS: Record<string, AdminCommand> = {
         }
       }
       printMore(ctx, "users.list", data.nextCursor);
+    },
+  },
+  "staff list": {
+    capability: "users.staff.list",
+    run: async (ctx) => {
+      const id = "users.staff.list";
+      const data = await readPages(ctx, id, (page) => ctx.rpc.users.staff.list(page));
+      if (ctx.json) {
+        printJson(ctx, data);
+        return;
+      }
+      heading(
+        ctx,
+        "users",
+        `${USER_ROLE_LABEL.staff}: ${plural(data.bootstrap.length, "address")} in ${STAFF_BOOTSTRAP_LABEL} · ${data.added} added here`,
+      );
+      for (const member of data.bootstrap) {
+        const tags = [
+          badge(STAFF_BOOTSTRAP_LABEL),
+          ...(member.hasAccount ? [] : [badge(STAFF_NO_ACCOUNT_LABEL)]),
+        ];
+        ctx.print(`  ${tags.join(" ")} ${member.email}`);
+      }
+      for (const member of data.items) {
+        const tags = member.hasAccount ? [] : [badge(STAFF_NO_ACCOUNT_LABEL)];
+        ctx.print(`  ${[...tags, member.email].join(" ")}`);
+        ctx.print(`      Added ${when(member.addedAt)} by ${member.addedBy}`);
+      }
+      ctx.print(`  ${STAFF_BOOTSTRAP_LABEL}: ${STAFF_BOOTSTRAP_HINT}`);
+      printMore(ctx, id, data.nextCursor);
+      if (data.accessNote) {
+        ctx.print(`note ${data.accessNote}`);
+      }
+    },
+  },
+  "staff add": {
+    capability: "users.staff.add",
+    run: async (ctx) => {
+      const id = "users.staff.add";
+      const email = requireArg(ctx, id, "<email>");
+      const result = await ctx.rpc.users.staff.add({ email });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(`ok   ${STAFF_CHANGE_OUTCOME_LABEL[result.outcome]}: ${result.email}`);
+      if (result.outcome === "added") {
+        ctx.print(`     ${STAFF_ADD_EFFECT}`);
+      }
+      if (result.accessNote) {
+        ctx.print(`note ${result.accessNote}`);
+      }
+    },
+  },
+  "staff remove": {
+    capability: "users.staff.remove",
+    run: async (ctx) => {
+      const id = "users.staff.remove";
+      const cap = capability(id);
+      const email = requireArg(ctx, id, "<email>");
+      if (!ctx.flags.has("yes")) {
+        throw new UsageError(
+          `Not removed: ${email}.\n${STAFF_REMOVE_EFFECT}\nTo remove: ${cap.cli} ${email} --yes`,
+        );
+      }
+      const result = await ctx.rpc.users.staff.remove({ email });
+      if (ctx.json) {
+        printJson(ctx, result);
+        return;
+      }
+      ctx.print(`ok   ${STAFF_CHANGE_OUTCOME_LABEL[result.outcome]}: ${result.email}`);
+      if (result.accessNote) {
+        ctx.print(`note ${result.accessNote}`);
+      }
     },
   },
   "users revoke-sessions": {

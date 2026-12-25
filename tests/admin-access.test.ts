@@ -96,6 +96,12 @@ async function accessToken(
 const staffClaims = { email: STAFF, sub: "user-1", identity_nonce: "n", country: "TH" };
 const cliClaims = { common_name: CLI_ID, sub: "" };
 
+/** A staff check over a fixed list, as isStaff answers for ADMIN_EMAILS (any case). */
+function staffList(list: string): (email: string) => Promise<boolean> {
+  const staff = new Set(list.split(",").map((e) => e.trim().toLowerCase()));
+  return async (email) => staff.has(email.trim().toLowerCase());
+}
+
 function check(
   token: string | null,
   overrides: { sessionEmail?: string | null; config?: AccessConfig } = {},
@@ -104,7 +110,7 @@ function check(
     headers: new Headers(token === null ? {} : { "Cf-Access-Jwt-Assertion": token }),
     config: overrides.config ?? CONFIG,
     keys: createLocalJWKSet({ keys: [publicJwk] }),
-    adminEmails: `other@remy-id.test, ${STAFF.toUpperCase()}`,
+    isStaff: staffList(`other@remy-id.test, ${STAFF.toUpperCase()}`),
     sessionEmail: overrides.sessionEmail ?? null,
   });
 }
@@ -242,7 +248,7 @@ describe("the Access check", () => {
       keys: () => {
         throw new Error("keys must not be fetched");
       },
-      adminEmails: STAFF,
+      isStaff: staffList(STAFF),
       sessionEmail: null,
     });
     expect(result).toMatchObject({ ok: false, refusal: "invalid" });
@@ -281,7 +287,7 @@ describe("the Access check", () => {
       keys: async () => {
         throw new TypeError("fetch failed");
       },
-      adminEmails: STAFF,
+      isStaff: staffList(STAFF),
       sessionEmail: null,
     });
     expect(result).toMatchObject({ ok: false, status: 503, refusal: "unavailable" });
@@ -550,7 +556,7 @@ describe("the setup item's Cloudflare side (cli/admin-access.ts)", () => {
     }
     const report = accessCloudReport(await findAccessPieces(api(world), STAGING), STAGING, [STAFF]);
     expect(report.problems.join("\n")).toMatch(/service token ends on .* \(in (9|10) days\)/);
-    expect(report.problems.join("\n")).toMatch(/emails differ from ADMIN_EMAILS/);
+    expect(report.problems.join("\n")).toMatch(/emails differ from Remy ID's staff/);
   });
 });
 

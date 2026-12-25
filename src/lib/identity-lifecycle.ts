@@ -33,7 +33,7 @@ import { APIError, getSessionFromCtx } from "better-auth/api";
 import { and, count, db, eq, inArray, ne, or, sql } from "void/db";
 import { logger } from "void/log";
 import { noticeLocale, tellPerson } from "./account-notices";
-import { AdminError, isAdminEmail, readAdminEmails } from "./admin";
+import { AdminError, isBootstrapStaff, readAdminEmails } from "./admin";
 import { AUDIT_ACTIONS, userDeleteBlockerText, userDisableBlockerText } from "./admin-catalog";
 import type { RemyIdEnv } from "./admin";
 import { extractRequestMeta, logAudit, recordAudit } from "./audit";
@@ -263,7 +263,7 @@ export async function disableUser(
   const user = await findUser(input.userId);
   const blocker = userDisableBlocker({
     email: user.email,
-    isAdmin: await isAdminEmail(user.email, deps.env),
+    isAdmin: await isBootstrapStaff(user.email, deps.env),
     disabled: await isUserDisabled(user.id),
   });
   if (blocker) {
@@ -464,7 +464,7 @@ export async function deleteUserByAdmin(
   const user = await findUser(input.userId);
   const blocker = userDeleteBlocker({
     email: user.email,
-    isAdmin: await isAdminEmail(user.email, deps.env),
+    isAdmin: await isBootstrapStaff(user.email, deps.env),
     disabled: await isUserDisabled(user.id),
   });
   if (blocker) {
@@ -543,7 +543,7 @@ export async function deleteOwnIdentity(
     throw new AdminError(403, STALE_SIGN_IN_MESSAGE);
   }
   if (
-    (await isAdminEmail(user.email, deps.env)) &&
+    (await isBootstrapStaff(user.email, deps.env)) &&
     (await otherStaffAccounts(deps.env, user.id)) === 0
   ) {
     throw new AdminError(400, LAST_STAFF_MESSAGE);
@@ -565,7 +565,7 @@ async function blockedIdentity(
   userId: string,
   email: string | null,
 ): Promise<boolean> {
-  if (await isAdminEmail(email, deps.env)) {
+  if (await isBootstrapStaff(email, deps.env)) {
     return false;
   }
   return isUserDisabled(userId);

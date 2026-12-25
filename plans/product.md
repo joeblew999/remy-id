@@ -43,7 +43,7 @@ Everything below follows AGENTS.md: each step an operator takes is a `package.js
 needs it without a checkout, a `remy-id` command; **each proof is a script too**, never commands typed once and
 lost; each setup item round-trips; staging first, then production.
 
-**Wave 1, the lead, in this order (it reaches Cloudflare):**
+**Wave 1, the lead, in this order (it reaches Cloudflare): done 2026-12-25.**
 
 1. The rate-limit namespaces per instance (stage 2's open box), so a second instance on one Cloudflare account
    never shares production's sign-in limits.
@@ -51,7 +51,7 @@ lost; each setup item round-trips; staging first, then production.
    deploy in the binary.
 3. A checkout's `bun run deploy` records the installed release too, so self-host never needs `--from` on it.
 4. Drop `audit_log_actorEmail_idx` (stage 8's open box; the new index has been live since 2026-12-24).
-5. `bun run self-host:selftest`: a stranger's whole lifecycle as a script, with the compiled binary from an empty
+5. `bun run self-host:selftest` (passed for real): a stranger's whole lifecycle as a script, with the compiled binary from an empty
    folder and no Bun on its PATH: `init`, `self-host` from nothing, smoke, `self-host` again as an update (nothing
    run twice, the secrets file unchanged), `backup`, `remove`, the nothing-left check. Against the fake Cloudflare
    by default; `--real` against a throwaway instance (`selfhost-check.<our domain>`) on our account, with our
@@ -120,8 +120,9 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       fails on code that picks a target by the name "production" or "staging".
 - [x] One `AUDIT_RETENTION_DAYS` (30, the owner's 2026-12-24 decision) for the nightly job, the Web prune and the
       contract's default.
-- [ ] The Worker's rate-limit namespace ids per instance: today every instance counts in 1001–1007 (+1000 per
-      environment), which collide when two instances share a Cloudflare account.
+- [x] The Worker's rate-limit namespace ids per instance: each instance counts in its own block of 100,000
+      (`rateLimitOffset` in the instance file, else derived from service and domain; ours pinned at 0, so 1001–1007
+      and 2001–2007 stay), environments 1,000 apart inside it (`tests/instance.test.ts`).
 
 ### 3. Secrets without our vault
 
@@ -201,9 +202,16 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
 - [x] `remy-id backup` (D1 export to a file) and a documented restore (Time Travel or an export):
       `docs/operations.md` and `/docs/run-your-own`.
 
-- [ ] Remove without a reachable Worker: the apps, MCP and email-code removes talk to the live Worker by its
-      address and fail when it isn't there (a half-made environment, or the fake Cloudflare); when the database is
-      deleted anyway they should skip, not fail.
+- [x] Remove without a reachable Worker: the apps, MCP and email-code removes first ask the Worker's `/health`;
+      when it doesn't answer, what they would delete goes with the D1 database (kept, and said so, with
+      `--keep-data`).
+- [x] A checkout's `bun run deploy` records the installed release too, so self-host never needs `--from` on it.
+- [x] `bun run self-host:selftest`: a stranger's whole lifecycle with the compiled binary from an empty folder, no
+      Bun on PATH (init, self-host from nothing, update, a later release, a refused skip past a floor, backup,
+      remove, nothing left), and the bundle checked for this instance's names and ids. Passes against the fake
+      Cloudflare (also in CI) and, on 2026-12-25, for real: `-- --real --target staging` made a throwaway instance
+      (`selfhost-check-staging`) on our account with the binary alone, smoke passed, and it was removed with
+      nothing left.
 
 ### 6. Docs for strangers
 
@@ -283,8 +291,8 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       address stay under it.
 - [ ] Email change by code (today `account.email.use` moves only to a linked provider's verified address), then
       passkeys (Better Auth's passkey plugin).
-- [ ] Drop `audit_log_actorEmail_idx` one deploy after `audit_log_actorEmail_createdAt_id_idx` is live: the new
-      index answers the admin search's exact actor too (expand/contract).
+- [x] Drop `audit_log_actorEmail_idx` one deploy after `audit_log_actorEmail_createdAt_id_idx` is live: the new
+      index answers the admin search's exact actor too (expand/contract; migration `20261225011850`).
 - [ ] An alert webhook as a second channel, `/health?deep=1`, and the Cloudflare plan and costs written down.
 
 ### 9. Trust files (after decision 1)

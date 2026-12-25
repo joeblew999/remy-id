@@ -3,6 +3,9 @@
 // bar is `npx sigillo self-host`). The instance file (`remy-id init` writes one) names the domain
 // and environments; the secrets store hands over the Cloudflare token.
 //
+//   0. The preflight (cli/preflight.ts): the Cloudflare token reaches every API the walk uses, the
+//      zone is active and Email Sending available, before anything is downloaded or changed
+//      (`--skip-preflight` skips it).
 //   1. The release's Worker bundle (cli/bundle.ts): this binary's version from GitHub Releases, or
 //      `--bundle <file>` with its `.sha256` beside it; its sha256 checked either way.
 //   2. The walk (cli/setup-walk.ts), every step through Cloudflare's API: the store, the core
@@ -21,8 +24,8 @@ import { cliTarget, readLine, say, stop } from "./_lib";
 import { compareVersions } from "./bundle";
 import { downloadReleaseBundle, loadBundleFile, releasesDir } from "./bundle-deploy";
 import { answerHelpOrVersion } from "./remy-id-commands";
-import { BUNDLE_ENV, cliVersion } from "./runtime";
-import { runWalk, walkFlags } from "./setup-walk";
+import { BUNDLE_ENV, cliCommand, cliVersion } from "./runtime";
+import { preflightStep, runWalk, walkFlags } from "./setup-walk";
 import { TARGET_NAMED_ENV } from "./target-args";
 
 function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
@@ -47,6 +50,10 @@ export async function selfHostMain(args: ReadonlyArray<string> = process.argv.sl
       stop("Cancelled: nothing changed.");
     }
   }
+  // The token's permissions before anything is downloaded or changed (the walk then skips it).
+  const flags = walkFlags(args);
+  say(`\n=== Preflight: ${target.name} (https://${target.host}) ===`);
+  await preflightStep(flags, cliCommand(`bun run self-host -- --target ${target.name}`));
   const version = cliVersion();
   const named = flagValue(args, "--bundle");
   let path: string;
@@ -78,7 +85,7 @@ export async function selfHostMain(args: ReadonlyArray<string> = process.argv.sl
   // Every step from here on (and the processes it starts) deploys this bundle through the API.
   process.env[BUNDLE_ENV] = path;
   say(`\n=== Self-host Remy ID ${bundle.version}: ${target.name} at https://${target.host} ===`);
-  await runWalk(walkFlags(args));
+  await runWalk({ ...flags, skipPreflight: true });
 }
 
 if (import.meta.main) {

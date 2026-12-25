@@ -101,11 +101,11 @@ export const SETUP_ITEMS = [
     removeKeys: ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"],
     removeLabel: "Remove",
     removeNote:
-      "Deletes the remy-id Turnstile widget in Cloudflare and removes both keys from the Worker and the secrets store. Sign-in then works without the bot check.",
+      "Deletes the remy-id Turnstile widget in Cloudflare and removes both keys from the Worker, and from the secrets store if an earlier setup kept them there. Sign-in then works without the bot check.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Its keys are kept in Worker secrets and the secrets store, so it is set up again from a terminal: run `bun run setup turnstile`.",
+      "Its keys are read back from its Cloudflare widget and kept in Worker secrets, so it is set up again from a terminal: run `bun run setup turnstile`.",
   },
   {
     id: "google",

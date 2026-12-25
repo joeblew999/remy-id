@@ -1,115 +1,93 @@
-// `bun run setup turnstile`: zero-argument Turnstile provisioning via fnox + NodeWarden + Cloudflare
-// API, on the target the runner picked (`-- --target staging`). Reuses or creates the target's own
-// managed Turnstile widget (named after its Worker: remy-id, remy-id-staging), saves
-// TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to the target's NodeWarden folder, and pipes them into
-// `void secret put` — never printed.
-//   -- --sync    re-push NodeWarden's keys to the Worker
-//   -- --wizard  ignore NodeWarden's keys: reuse the target's widget (or create one) and store its keys
-// Ends with a live check: the live /sign-in renders this site key and Cloudflare accepts the secret.
-import { cfApiBase } from "./cloudflare-api";
-import { z } from "zod";
+// `bun run setup turnstile`: Turnstile for the target the runner picked (`-- --target staging`),
+// with no question. Its keys come from Cloudflare, not the secrets store (cli/turnstile-widget.ts):
+// the target's managed widget (named after its Worker: remy-id, remy-id-staging) is read back with
+// its secret, or created, and its keys go onto the Worker (`void secret put`, or Cloudflare's API
+// outside a checkout), never printed and never stored.
+//   -- --sync    put the widget's keys onto the Worker again
+//   -- --wizard  ignore a site key the store still holds (an install from before): only the widget
+//                named after the Worker counts
+// A pair the store still holds is tolerated: its site key finds a widget set up by hand, and the
+// pair is used only when Cloudflare can't be asked. Ends with a live check: the live /sign-in
+// renders this site key and Cloudflare accepts the secret.
 import { providerDomains } from "../src/lib/setup-spec";
-import { cliSite, cliVault, putSecret, remyIdOrigin, say, stop, targetCmd, vaultSet } from "./_lib";
-import { probeTurnstileSecret, shortSiteKey, waitForLiveTurnstile } from "./turnstile";
+import { cliSite, cliVault, putSecret, remyIdOrigin, say, stop, targetCmd } from "./_lib";
+import { cloudflareApi } from "./cloudflare-api";
+import { PERMISSIONS, permissionLabel } from "./cloudflare-permissions";
+import {
+  liveTurnstileSiteKey,
+  probeTurnstileSecret,
+  shortSiteKey,
+  waitForLiveTurnstile,
+} from "./turnstile";
+import {
+  createTurnstileWidget,
+  readTurnstileWidget,
+  storedTurnstileKeys,
+} from "./turnstile-widget";
+import type { TurnstileKeys } from "./turnstile-widget";
 import { requireWorkerSecretNames } from "./worker-state";
 
 const SITE = cliSite();
 const WIDGET_NAME = SITE.clientName;
 const DOMAINS = [...providerDomains(SITE), "localhost"];
+const NEEDS = `Give the Cloudflare token ${permissionLabel(PERMISSIONS.turnstile)} (check it with ${targetCmd("bun run preflight")}), then run ${targetCmd("bun run setup turnstile")} again.`;
 
-/** Cloudflare API v4 envelope; `result` is parsed separately with the caller's schema. */
-const CfEnvelopeSchema = z.object({
-  success: z.boolean(),
-  errors: z
-    .array(z.object({ code: z.number().optional(), message: z.string().optional() }))
-    .optional(),
-  result: z.unknown().optional(),
-});
-
-/** The Turnstile widget fields this script reads (`secret` only comes back on create/get). */
-const CfWidgetSchema = z.object({
-  sitekey: z.string(),
-  secret: z.string().optional(),
-  name: z.string(),
-});
-
-async function cfRequest<T>(
-  token: string,
-  path: string,
-  resultSchema: z.ZodType<T>,
-  init?: RequestInit,
-): Promise<T> {
-  // Caller headers win over the defaults, whatever HeadersInit shape (object, tuples, Headers) they use.
-  const headers = new Headers({
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
-  });
-  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
-  const res = await fetch(`${cfApiBase()}${path}`, { ...init, headers });
-  const body = CfEnvelopeSchema.safeParse(await res.json());
-  if (!res.ok || !body.success || !body.data.success || body.data.result === undefined) {
-    const details = body.data?.errors
-      ?.map((e) => `${e.code ?? res.status}: ${e.message ?? "error"}`)
-      .join("; ");
-    if (res.status === 403 || res.status === 401) {
-      stop(
-        `Cloudflare API returned ${res.status} (${details || "unauthorized"}).\n` +
-          `Give CLOUDFLARE_API_TOKEN the "Account: Turnstile Sites: Edit" permission in Cloudflare and re-run \`${targetCmd("bun run setup turnstile")}\`.`,
+/**
+ * The widget's keys: read back from Cloudflare (by its name, else by the stored site key), or a new
+ * widget; `fresh` when Cloudflare made it now. A stored pair only when Cloudflare can't be asked.
+ */
+async function widgetKeys(wizard: boolean): Promise<{ keys: TurnstileKeys; fresh: boolean }> {
+  const stored = wizard ? null : storedTurnstileKeys(process.env);
+  const api = cloudflareApi();
+  if (!api) {
+    if (stored) {
+      say(
+        `warn no Cloudflare token: using the Turnstile keys ${cliVault().name} still holds (Cloudflare not asked)`,
+      );
+      return { keys: stored, fresh: false };
+    }
+    stop(
+      `Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID (run via \`${targetCmd("bun run setup turnstile")}\`).`,
+    );
+  }
+  const read = await readTurnstileWidget(api, WIDGET_NAME, stored?.sitekey);
+  if (read.kind === "widget") {
+    say(
+      read.via === "name"
+        ? `ok   read the keys of the Turnstile widget "${WIDGET_NAME}" from Cloudflare`
+        : `ok   read the keys of the Turnstile widget "${read.name}" from Cloudflare (${cliVault().name}'s site key points at it)`,
+    );
+    if (stored && (stored.sitekey !== read.sitekey || stored.secret !== read.secret)) {
+      say(
+        `note ${cliVault().name} holds an older Turnstile pair: Cloudflare's widget is used, the stored pair is ignored`,
       );
     }
-    stop(`Cloudflare API ${path} failed (${res.status}): ${details || "unknown error"}`);
+    return { keys: read, fresh: false };
   }
-  const result = resultSchema.safeParse(body.data.result);
-  if (!result.success) {
-    stop(`Cloudflare API ${path} returned an unexpected result: ${result.error.message}`);
-  }
-  return result.data;
-}
-
-async function ensureWidgetKeys(
-  token: string,
-  accountId: string,
-): Promise<{ sitekey: string; secret: string }> {
-  // per_page: the account holds other services' widgets too; the default page could miss ours.
-  const widgets = await cfRequest(
-    token,
-    `/accounts/${accountId}/challenges/widgets?per_page=100`,
-    z.array(CfWidgetSchema),
-  );
-  const existing = widgets.find((w) => w.name === WIDGET_NAME);
-
-  if (existing) {
-    const details = await cfRequest(
-      token,
-      `/accounts/${accountId}/challenges/widgets/${encodeURIComponent(existing.sitekey)}`,
-      CfWidgetSchema,
-    );
-    if (!details.secret) {
-      stop(`Found Turnstile widget "${WIDGET_NAME}" but Cloudflare API did not return a secret.`);
+  if (read.kind === "unknown") {
+    if (stored) {
+      say(
+        `warn Cloudflare can't be asked about Turnstile (${read.reason}): using the keys ${cliVault().name} still holds`,
+      );
+      return { keys: stored, fresh: false };
     }
-    say(`ok   reused existing Turnstile widget "${WIDGET_NAME}"`);
-    return { sitekey: details.sitekey, secret: details.secret };
+    stop(
+      `Cloudflare can't be asked about Turnstile (${read.reason}).${read.refused ? ` ${NEEDS}` : ""}`,
+    );
   }
-
-  const created = await cfRequest(
-    token,
-    `/accounts/${accountId}/challenges/widgets`,
-    CfWidgetSchema,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        name: WIDGET_NAME,
-        domains: DOMAINS,
-        mode: "managed",
-        region: "world",
-      }),
-    },
-  );
-  if (!created.sitekey || !created.secret) {
-    stop(`Created Turnstile widget "${WIDGET_NAME}" but response was missing sitekey or secret.`);
+  if (stored) {
+    say(
+      `note ${cliVault().name}'s Turnstile keys belong to no widget on this account (deleted?): a new widget replaces them`,
+    );
+  }
+  const created = await createTurnstileWidget(api, WIDGET_NAME, DOMAINS);
+  if ("error" in created) {
+    stop(
+      `Could not create the Turnstile widget "${WIDGET_NAME}" (${created.error}).${created.refused ? ` ${NEEDS}` : ""}`,
+    );
   }
   say(`ok   created Turnstile widget "${WIDGET_NAME}" for ${DOMAINS.join(", ")}`);
-  return { sitekey: created.sitekey, secret: created.secret };
+  return { keys: created, fresh: true };
 }
 
 /**
@@ -141,55 +119,33 @@ async function verifyLive(siteKey: string, secretKey: string) {
 
 async function main() {
   const forceSync = process.argv.includes("--sync");
-  const forceWizard = process.argv.includes("--wizard");
+  const wizard = process.argv.includes("--wizard");
   const onWorker = await requireWorkerSecretNames();
-
-  let siteKey = forceWizard ? "" : process.env.TURNSTILE_SITE_KEY?.trim() || "";
-  let secretKey = forceWizard ? "" : process.env.TURNSTILE_SECRET_KEY?.trim() || "";
   const hasSiteOnWorker = /\bTURNSTILE_SITE_KEY\b/.test(onWorker);
   const hasSecretOnWorker = /\bTURNSTILE_SECRET_KEY\b/.test(onWorker);
-  // Keys fresh from Cloudflare always go to the Worker: the ones there may belong to a deleted widget.
-  let fresh = false;
 
-  if (siteKey && secretKey && hasSiteOnWorker && hasSecretOnWorker && !forceSync) {
-    say(
-      `ok   TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY already in ${cliVault().place} and on the Worker`,
-    );
-    await verifyLive(siteKey, secretKey);
-    return;
-  }
-
-  if (!siteKey || !secretKey) {
-    const cfToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-    const cfAccountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-    if (!cfToken || !cfAccountId) {
-      stop(
-        `Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID (run via \`${targetCmd("bun run setup turnstile")}\`).`,
+  const { keys, fresh } = await widgetKeys(wizard);
+  // Worker secrets can't be read back: the live /sign-in's site key says whether the Worker holds
+  // this widget's keys. Another widget's keys there are replaced.
+  let push = forceSync || fresh || !hasSiteOnWorker || !hasSecretOnWorker;
+  if (!push) {
+    const live = await liveTurnstileSiteKey(remyIdOrigin());
+    if (typeof live === "string" && live !== keys.sitekey) {
+      say(
+        `warn the live /sign-in renders site key ${shortSiteKey(live)}, not the widget's ${shortSiteKey(keys.sitekey)}: putting the widget's keys on the Worker`,
       );
+      push = true;
+    } else {
+      say("ok   TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY already on the Worker");
     }
-    const widget = await ensureWidgetKeys(cfToken, cfAccountId);
-    siteKey = widget.sitekey;
-    secretKey = widget.secret;
-    fresh = true;
-    await vaultSet("TURNSTILE_SITE_KEY", siteKey);
-    await vaultSet("TURNSTILE_SECRET_KEY", secretKey);
-    say(`ok   stored TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in ${cliVault().place}`);
   }
-
-  // Site key first: with only the site key set, the page shows the widget and the Worker doesn't
-  // check yet. The other order would briefly demand a token the page can't produce.
-  if (!hasSiteOnWorker || forceSync || fresh) {
-    await putSecret("TURNSTILE_SITE_KEY", siteKey);
-  } else {
-    say("ok   TURNSTILE_SITE_KEY already on the Worker");
+  if (push) {
+    // Site key first: with only the site key set, the page shows the widget and the Worker doesn't
+    // check yet. The other order would briefly demand a token the page can't produce.
+    await putSecret("TURNSTILE_SITE_KEY", keys.sitekey);
+    await putSecret("TURNSTILE_SECRET_KEY", keys.secret);
   }
-
-  if (!hasSecretOnWorker || forceSync || fresh) {
-    await putSecret("TURNSTILE_SECRET_KEY", secretKey);
-  } else {
-    say("ok   TURNSTILE_SECRET_KEY already on the Worker");
-  }
-  await verifyLive(siteKey, secretKey);
+  await verifyLive(keys.sitekey, keys.secret);
 }
 
 await main();

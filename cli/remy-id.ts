@@ -1,7 +1,7 @@
 // `remy-id`: the one Remy ID command, built into a standalone binary per OS (cli/build-cli.ts;
 // releases carry it) and runnable from the checkout as `bun cli/remy-id.ts`. Its commands are the
-// operator scripts package.json runs (cli/remy-id-commands.ts): self-host, setup, doctor, admin,
-// smoke, logs, deploy, backup, remove.
+// operator scripts package.json runs (cli/remy-id-commands.ts): preflight, self-host, setup, doctor,
+// admin, smoke, logs, deploy, backup, remove.
 //
 //   remy-id                         help (so does --help, and `<command> --help`)
 //   remy-id --version               the version and the commit it was built from
@@ -69,6 +69,7 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   logs: async () => {
     await import("./logs");
   },
+  preflight: async () => (await import("./preflight")).preflightMain(),
   "prove-exchange": async () => {
     await import("./prove-exchange");
   },

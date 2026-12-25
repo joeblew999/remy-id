@@ -5,7 +5,9 @@
 // what is already done, so it can be run any time:
 //
 //    1 store         the secrets store answers with a Cloudflare token (cli/secret-store.ts: the
-//                    env store, NodeWarden through fnox, or Sigillo)
+//                    env store, NodeWarden through fnox, or Sigillo), then the preflight: the token
+//                    reaches every API the walk uses, the zone is active, Email Sending is
+//                    available (cli/preflight.ts; `--skip-preflight` skips it)
 //    2 core secrets  in the store: BETTER_AUTH_SECRET (made for a brand-new environment; with the
 //                    env store the one value the person keeps, handOverAuthSecret) and
 //                    ADMIN_EMAILS (asked, or `--admin a@x,b@y`)
@@ -57,9 +59,11 @@ import type { CfApi } from "./cloudflare-api";
 import { emailSendingState, onboardEmailSending } from "./cloudflare-deploy";
 import { runDeploy } from "./deploy";
 import { findDatabases, findEmailDns, findWorker } from "./environment";
+import { printPreflight, runPreflight } from "./preflight";
 import { BUNDLE_ENV, scriptCommand, viaCloudflareApi } from "./runtime";
 import type { CliScript } from "./runtime";
 import { OPTIONAL_QUESTION, choiceFlags, parseWalkChoices } from "./setup-walk-plan";
+import { CF_LOGIN_ENV } from "./target-args";
 import type { OptionalStep, WalkChoices } from "./setup-walk-plan";
 
 export interface WalkFlags {
@@ -77,6 +81,8 @@ export interface WalkFlags {
   onboardEmail?: boolean;
   /** `--from <version>`: the release an unrecorded database runs (a release bundle's deploy). */
   from?: string | null;
+  /** `--skip-preflight`: don't check the Cloudflare token's permissions first (cli/preflight.ts). */
+  skipPreflight?: boolean;
 }
 
 /** The walk's steps, by the names `--until` takes. */
@@ -121,6 +127,7 @@ export function walkFlags(args: ReadonlyArray<string>): WalkFlags {
     showSecret: args.includes("--show-secret"),
     onboardEmail: args.includes("--onboard-email"),
     from: flagValue(args, "--from") ?? null,
+    skipPreflight: args.includes("--skip-preflight"),
     ...(until ? { until } : null),
   };
 }
@@ -266,6 +273,36 @@ export async function ensureEmailSending(onboard?: boolean): Promise<void> {
   }
 }
 
+/**
+ * The walk's preflight (also `remy-id self-host`'s first step): the token reaches every API the
+ * walk uses, else the walk stops before it changes anything, naming what is missing. Access's
+ * permissions only when `--with access` chose it (otherwise its own step checks them).
+ */
+export async function preflightStep(flags: WalkFlags, rerun = walkCmd()): Promise<void> {
+  if (flags.skipPreflight) {
+    say(
+      `--   preflight skipped (--skip-preflight); check the token any time with ${targetCmd("bun run preflight")}`,
+    );
+    return;
+  }
+  const access = flags.choices?.access === true;
+  const report = await runPreflight({ access });
+  if ("error" in report) {
+    pause(report.error, rerun);
+  }
+  if (!report.ready) {
+    say("!!   preflight: the Cloudflare token is not ready for the walk");
+    printPreflight(report, access, false);
+    pause(
+      "The walk stopped before changing anything. Fix the token, or skip this check with --skip-preflight.",
+      rerun,
+    );
+  }
+  say(
+    `ok   preflight: the token reaches everything the walk uses${access ? "" : " (Access is checked if you choose it)"}`,
+  );
+}
+
 /** The walk; stops (with what to do) where a person must act, returns when the target is set up. */
 export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   const target = cliTarget();
@@ -286,7 +323,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return true;
   };
 
-  heading(1, "secrets store");
+  heading(1, "secrets store and preflight");
   const api = cloudflareApi();
   if (!api) {
     const kind = cliVault().kind;
@@ -300,9 +337,10 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
   say(
     cliVault().kind === "env"
-      ? `ok   ${cliVault().place}, with a Cloudflare token`
+      ? `ok   ${cliVault().place}, with a Cloudflare token${process.env[CF_LOGIN_ENV] ? ` (your ${process.env[CF_LOGIN_ENV]} login's)` : ""}`
       : `ok   ${cliVault().place} answers, with the shared Cloudflare token`,
   );
+  await preflightStep(flags);
 
   if (stopsAfter("store")) {
     return;

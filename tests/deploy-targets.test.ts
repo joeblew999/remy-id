@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -505,14 +506,24 @@ describe("the secrets store the runner reads (cli/secret-store.ts)", () => {
    * `bun cli/target.ts <command>` on the default target with this environment and a `fnox` first on
    * PATH that only leaves a mark: the command prints what it was handed.
    */
-  function runner(env: Record<string, string>) {
+  function runner(
+    env: Record<string, string>,
+    options: { home?: (dir: string) => Record<string, string>; show?: Array<string> } = {},
+  ) {
     const dir = mkdtempSync(join(tmpdir(), "remy-id-runner-"));
     try {
       const mark = join(dir, "fnox-ran");
       const fnox = join(dir, "fnox");
       writeFileSync(fnox, `#!/bin/sh\ntouch "${mark}"\nexit 1\n`);
       chmodSync(fnox, 0o755);
-      const shown = ["REMY_ID_VAULT", "REMY_ID_TARGET", "CLOUDFLARE_ACCOUNT_ID", "ADMIN_EMAILS"];
+      const fromHome = options.home?.(dir) ?? {};
+      const shown = [
+        "REMY_ID_VAULT",
+        "REMY_ID_TARGET",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "ADMIN_EMAILS",
+        ...(options.show ?? []),
+      ];
       const done = spawnSync(
         bun,
         [
@@ -526,6 +537,7 @@ describe("the secrets store the runner reads (cli/secret-store.ts)", () => {
           env: {
             PATH: [dir, dirname(bun), "/usr/bin", "/bin"].join(delimiter),
             HOME: dir,
+            ...fromHome,
             ...env,
           },
           stdio: ["ignore", "pipe", "pipe"],
@@ -570,6 +582,41 @@ describe("the secrets store the runner reads (cli/secret-store.ts)", () => {
     expect(ran.err).toContain("CLOUDFLARE_API_TOKEN is not set");
     expect(ran.out).toBe("");
     expect(ran.fnoxRan).toBe(false);
+  });
+
+  it("with the env store and no token, hands the command the token of a wrangler login in this home", () => {
+    // A temporary home with a fresh wrangler login (cli/cloudflare-login.ts): never the real one.
+    const ran = runner(
+      { REMY_ID_VAULT: "env", CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef" },
+      {
+        home: (dir) => {
+          const config = join(dir, "xdg", ".wrangler", "config");
+          mkdirSync(config, { recursive: true });
+          writeFileSync(
+            join(config, "default.toml"),
+            `oauth_token = "login-token"\nexpiration_time = "${new Date(Date.now() + 3_600_000).toISOString()}"\nrefresh_token = "r"\n`,
+          );
+          return { XDG_CONFIG_HOME: join(dir, "xdg") };
+        },
+        show: ["CLOUDFLARE_API_TOKEN", "REMY_ID_CLOUDFLARE_LOGIN"],
+      },
+    );
+    expect(ran.code, ran.err).toBe(0);
+    expect(JSON.parse(ran.out)).toMatchObject({
+      CLOUDFLARE_API_TOKEN: "login-token",
+      REMY_ID_CLOUDFLARE_LOGIN: "wrangler",
+    });
+    expect(ran.err).toContain("Cloudflare token from your wrangler login");
+    expect(ran.err).not.toContain("login-token");
+  });
+
+  it("with the env store, no token and no login, links to a token form with what the walk needs", () => {
+    const ran = runner({ REMY_ID_VAULT: "env", REMY_ID_CLOUDFLARE_LOGIN: "wrangler" });
+    expect(ran.code).toBe(2);
+    expect(ran.err).toContain("there is no Cloudflare login on this computer");
+    expect(ran.err).toContain("https://dash.cloudflare.com/?to=");
+    expect(ran.err).toContain("permissionGroupKeys=");
+    expect(ran.out).toBe("");
   });
 
   it("refuses a REMY_ID_VAULT that names no store", () => {

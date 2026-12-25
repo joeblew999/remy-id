@@ -73,6 +73,11 @@ The owner and agents talk in these names; use them, and add a name here before u
   remove, newest first, then the **nothing-left check**. **From nothing**: the whole cycle, remove-all then the walk
   (`bun run setup:selftest -- --from-nothing`). **Admin CLI**: `bun run admin`.
   **Void CLI**: `void …`, Void's own. Every other `bun run` command is a **script**, not a CLI.
+- **The preflight**: `bun run preflight -- --target <name>` (`remy-id preflight`), one harmless read per Cloudflare
+  permission the walk needs (`cli/preflight-checks.ts`, `cli/cloudflare-permissions.ts`), naming what is missing with a
+  link to Cloudflare's token form; the walk's first step and self-host's. **The Cloudflare login**: the OAuth login
+  `wrangler login` (or `cf auth login`) left on this computer, which the env store's runner uses when
+  `CLOUDFLARE_API_TOKEN` isn't set (`cli/cloudflare-login.ts`).
 - **The `remy-id` binary** (also "the binary"): `cli/remy-id.ts` compiled per OS by `bun run build:cli`, with the
   operator commands (`setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`) and no checkout needed, except where Void
   still runs from source. **A release**: a `vX.Y.Z` tag, whose GitHub Release carries the binaries, `SHA256SUMS` and

@@ -6,13 +6,23 @@
 // REMY_ID_CLOUDFLARE_API=http://127.0.0.1:<port>/client/v4 points the CLI at it (that variable is
 // for this fake and tests only).
 //
-//   bun run fake:cloudflare -- [--port 8788] [--token <token>]
+// It also answers as Cloudflare does to a token that isn't enough, for the preflight
+// (cli/preflight-checks.ts): user and account API tokens and OAuth tokens (each verify endpoint
+// answers only its own kind), tokens without some permissions (Cloudflare's 403 with code 10000,
+// "Authentication error", and a zone list without the zones it can't see), a zone that isn't
+// active or is on another account, an account not entitled to Email Sending (code 10105), and
+// Zero Trust off. Turnstile widgets keep their secrets (read back by `GET …/widgets/{sitekey}`), and
+// `POST /oauth2/token` renews an OAuth login (cli/cloudflare-login.ts) from its refresh token.
+//
+//   bun run fake:cloudflare -- [--port 8788] [--token <token>] [--missing <permission,…>]
 //   GET  /__fake/calls          every call so far, as JSON ({method, path})
 //   POST /__fake/calls/clear    forget them (between two runs)
 //   GET  /__fake/state          what the account holds
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { JsonObject } from "./bundle";
+import { PERMISSION_IDS } from "./cloudflare-permissions";
+import type { PermissionId } from "./cloudflare-permissions";
 
 export interface FakeCall {
   readonly method: string;
@@ -36,9 +46,40 @@ interface Queue {
   consumers: Array<{ consumer_id: string; script: string; settings: unknown }>;
 }
 
+/** A token the fake knows: its kind, whether Cloudflare still takes it, and what it may do. */
+export interface FakeToken {
+  readonly kind: "user" | "account" | "oauth";
+  status: "active" | "disabled" | "expired";
+  /** The permissions it holds (cli/cloudflare-permissions.ts), or every one. */
+  readonly permissions: ReadonlySet<PermissionId> | "all";
+}
+
+export interface FakeWidget {
+  readonly name: string;
+  readonly secret: string;
+  readonly domains: ReadonlyArray<string>;
+  readonly mode: string;
+}
+
+export interface FakeZone {
+  readonly id: string;
+  readonly status: string;
+  /** The account that holds it (the world's own when absent). */
+  readonly account: string;
+}
+
 export interface FakeCloudflareWorld {
   readonly account: string;
+  /** The first token: a user API token with every permission unless `tokens` says otherwise. */
   readonly token: string;
+  readonly tokens: Map<string, FakeToken>;
+  /** OAuth refresh tokens, and the permissions a token renewed from each holds. */
+  readonly refreshTokens: Map<string, ReadonlySet<PermissionId> | "all">;
+  readonly widgets: Map<string, FakeWidget>;
+  /** Zones by name; null: any zone asked for is active on this account. */
+  readonly zones: Map<string, FakeZone> | null;
+  emailSending: "available" | "not-entitled";
+  zeroTrust: boolean;
   readonly calls: Array<FakeCall>;
   readonly scripts: Map<string, Script>;
   readonly d1: Map<string, { name: string; db: DatabaseSync; replication: string }>;
@@ -52,12 +93,49 @@ export interface FakeCloudflareWorld {
   counter: number;
 }
 
-export function fakeCloudflareWorld(
-  options: { account?: string; token?: string } = {},
-): FakeCloudflareWorld {
+export interface FakeCloudflareOptions {
+  account?: string;
+  token?: string;
+  /** More tokens, or the first token with less (`{ "fake-token": { permissions: … } }`). */
+  tokens?: Record<string, Partial<FakeToken>>;
+  refreshTokens?: Record<string, ReadonlySet<PermissionId> | "all">;
+  zones?: Record<string, Partial<Omit<FakeZone, "id">>>;
+  emailSending?: FakeCloudflareWorld["emailSending"];
+  zeroTrust?: boolean;
+}
+
+export function fakeCloudflareWorld(options: FakeCloudflareOptions = {}): FakeCloudflareWorld {
+  const account = options.account ?? "fake-account";
+  const token = options.token ?? "fake-token";
+  const tokens = new Map<string, FakeToken>();
+  const given: Record<string, Partial<FakeToken>> = { [token]: {}, ...options.tokens };
+  for (const [value, one] of Object.entries(given)) {
+    tokens.set(value, {
+      kind: one.kind ?? "user",
+      status: one.status ?? "active",
+      permissions: one.permissions ?? "all",
+    });
+  }
   return {
-    account: options.account ?? "fake-account",
-    token: options.token ?? "fake-token",
+    account,
+    token,
+    tokens,
+    refreshTokens: new Map(Object.entries(options.refreshTokens ?? {})),
+    widgets: new Map(),
+    zones: options.zones
+      ? new Map(
+          Object.entries(options.zones).map(([name, zone]) => [
+            name,
+            {
+              id: `zone-${name}`,
+              status: zone.status ?? "active",
+              account: zone.account ?? account,
+            },
+          ]),
+        )
+      : null,
+    emailSending: options.emailSending ?? "available",
+    zeroTrust: options.zeroTrust ?? false,
     calls: [],
     scripts: new Map(),
     d1: new Map(),
@@ -83,6 +161,71 @@ const json = (result: unknown, status = 200, extra: JsonObject = {}) =>
     { status },
   );
 const notFound = (what: string) => json(`${what} not found`, 404);
+
+/** Cloudflare's error envelope with its own code (10000: a permission the token lacks). */
+const cfError = (status: number, code: number, message: string) =>
+  Response.json(
+    { success: false, errors: [{ code, message }], messages: [], result: null },
+    { status },
+  );
+
+/** The permission a request needs (cli/cloudflare-permissions.ts), or null for none. */
+export function permissionOf(path: string, account: string): PermissionId | null {
+  if (path === "/zones") {
+    return "zone";
+  }
+  const zone = /^\/zones\/[^/]+(\/.*)$/.exec(path)?.[1] ?? null;
+  if (zone !== null) {
+    return zone.startsWith("/dns_records")
+      ? "dns"
+      : zone.startsWith("/workers/routes")
+        ? "workers-routes"
+        : zone.startsWith("/email/sending")
+          ? "email-sending"
+          : "zone";
+  }
+  const prefix = `/accounts/${account}`;
+  if (!path.startsWith(`${prefix}/`)) {
+    return null;
+  }
+  const rest = path.slice(prefix.length);
+  const rules: ReadonlyArray<[RegExp, PermissionId]> = [
+    [/^\/workers\/(scripts|subdomain|domains)\b/, "workers-scripts"],
+    [/^\/storage\/kv\//, "workers-kv"],
+    [/^\/d1\//, "d1"],
+    [/^\/queues\b/, "queues"],
+    [/^\/challenges\/widgets\b/, "turnstile"],
+    [/^\/access\/(apps|policies)\b/, "access-apps"],
+    [/^\/access\/service_tokens\b/, "access-service-tokens"],
+    [/^\/access\/(organizations|identity_providers)\b/, "access-organizations"],
+  ];
+  return rules.find(([pattern]) => pattern.test(rest))?.[1] ?? null;
+}
+
+/** `POST /oauth2/token`: a new access token (and refresh token) for a known refresh token. */
+async function renewOAuth(world: FakeCloudflareWorld, request: Request): Promise<Response> {
+  const form = new URLSearchParams(await request.text());
+  const given = form.get("refresh_token") ?? "";
+  const permissions = world.refreshTokens.get(given);
+  if (form.get("grant_type") !== "refresh_token" || !form.get("client_id") || !permissions) {
+    return Response.json(
+      { error: "invalid_grant", error_description: "The refresh token is invalid" },
+      { status: 400 },
+    );
+  }
+  world.refreshTokens.delete(given);
+  const access = nextId(world, "oauth");
+  const refresh = nextId(world, "refresh");
+  world.tokens.set(access, { kind: "oauth", status: "active", permissions });
+  world.refreshTokens.set(refresh, permissions);
+  return Response.json({
+    access_token: access,
+    expires_in: 3600,
+    refresh_token: refresh,
+    scope: "account:read user:read workers:write",
+    token_type: "bearer",
+  });
+}
 
 function nextId(world: FakeCloudflareWorld, prefix: string): string {
   world.counter += 1;
@@ -171,10 +314,30 @@ export function fakeCloudflare(
     }
     const path = url.pathname.replace(/^.*?\/client\/v4/, "");
     world.calls.push({ method, path });
+    if (path === "/oauth2/token" && method === "POST") {
+      return renewOAuth(world, request);
+    }
     const auth = request.headers.get("authorization") ?? "";
     const assetsUpload = path === `/accounts/${world.account}/workers/assets/upload`;
-    if (!assetsUpload && auth !== `Bearer ${world.token}`) {
+    const token = world.tokens.get(auth.replace(/^Bearer /, ""));
+    const userVerify = path === "/user/tokens/verify";
+    const accountVerify = path === `/accounts/${world.account}/tokens/verify`;
+    if (userVerify || accountVerify) {
+      const own = token?.kind === (userVerify ? "user" : "account");
+      return own && token
+        ? json({ id: "token-id", status: token.status, expires_on: null })
+        : cfError(401, 1000, "Invalid API Token");
+    }
+    if (!assetsUpload && !token) {
       return json("Invalid API token", 403);
+    }
+    if (token && token.status !== "active") {
+      return cfError(401, 1000, "Invalid API Token");
+    }
+    const needs = permissionOf(path, world.account);
+    if (token && needs && token.permissions !== "all" && !token.permissions.has(needs)) {
+      // Listing zones shows only the zones a token can see.
+      return path === "/zones" ? json([]) : cfError(403, 10_000, "Authentication error");
     }
     const body: unknown =
       method === "GET" ||
@@ -194,7 +357,20 @@ export function fakeCloudflare(
     }
     if (path === "/zones") {
       const name = q.get("name") ?? "";
-      return json(name ? [{ id: `zone-${name}`, name }] : []);
+      const zone = world.zones
+        ? world.zones.get(name)
+        : { id: `zone-${name}`, status: "active", account: world.account };
+      return json(
+        name && zone
+          ? [{ id: zone.id, name, status: zone.status, account: { id: zone.account, name: "" } }]
+          : [],
+      );
+    }
+    if (/^\/zones\/[^/]+\/workers\/routes$/.test(path) && method === "GET") {
+      return json([]);
+    }
+    if (world.emailSending === "not-entitled" && /^\/zones\/[^/]+\/email\/sending\//.test(path)) {
+      return cfError(403, 10_105, "account is not entitled to Email Sending");
     }
     if ((m = /^\/zones\/([^/]+)\/email\/sending\/subdomains$/.exec(path))) {
       const zone = m[1] ?? "";
@@ -226,9 +402,62 @@ export function fakeCloudflare(
     }
     const rest = path.slice(a.length);
 
-    // Turnstile (none: the proof stops before its step)
+    // Turnstile: the list leaves the secret out; create and read one give it back.
     if (rest === "/challenges/widgets" && method === "GET") {
+      return json(
+        [...world.widgets].map(([sitekey, w]) => ({
+          sitekey,
+          name: w.name,
+          domains: w.domains,
+          mode: w.mode,
+        })),
+        200,
+        { result_info: { total_pages: 1 } },
+      );
+    }
+    if (rest === "/challenges/widgets" && method === "POST") {
+      const sitekey = `0x4AAAAAAA${cloudflareId(world, "hex").slice(-12)}`;
+      const widget: FakeWidget = {
+        name: String(b.name ?? ""),
+        secret: `0x4AAAAAAA-secret-${cloudflareId(world, "hex").slice(-12)}`,
+        domains: Array.isArray(b.domains) ? b.domains.map(String) : [],
+        mode: String(b.mode ?? "managed"),
+      };
+      world.widgets.set(sitekey, widget);
+      return json({ sitekey, ...widget });
+    }
+    if ((m = /^\/challenges\/widgets\/([^/]+)$/.exec(rest))) {
+      const sitekey = decodeURIComponent(m[1] ?? "");
+      const widget = world.widgets.get(sitekey);
+      if (!widget) {
+        return notFound(`widget ${sitekey}`);
+      }
+      if (method === "DELETE") {
+        world.widgets.delete(sitekey);
+        return json({ sitekey });
+      }
+      return json({ sitekey, ...widget });
+    }
+
+    // Cloudflare Access: the organization only when Zero Trust is on; nothing set up yet.
+    if (rest === "/access/organizations" && method === "GET") {
+      return world.zeroTrust
+        ? json({ name: "Fake team", auth_domain: "fake-team.cloudflareaccess.com" })
+        : notFound("organization");
+    }
+    if (
+      /^\/access\/(apps|policies|service_tokens|identity_providers)$/.test(rest) &&
+      method === "GET"
+    ) {
       return json([], 200, { result_info: { total_pages: 1 } });
+    }
+
+    if (rest === "/workers/scripts" && method === "GET") {
+      return json(
+        [...world.scripts.keys()].map((id) => ({ id })),
+        200,
+        { result_info: { total_pages: 1 } },
+      );
     }
 
     // Workers
@@ -540,6 +769,7 @@ export function stateOf(world: FakeCloudflareWorld) {
     })),
     domains: world.domains.map((d) => `${d.hostname} → ${d.service}`),
     emailSending: [...world.sending.values()].flat().map((row) => row.name),
+    widgets: [...world.widgets.values()].map((w) => w.name),
     assets: world.assets.size,
   };
 }
@@ -551,7 +781,28 @@ function flag(args: ReadonlyArray<string>, name: string): string | undefined {
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const world = fakeCloudflareWorld({ token: flag(args, "--token") ?? "fake-token" });
+  const token = flag(args, "--token") ?? "fake-token";
+  const missing = (flag(args, "--missing") ?? "").split(",").filter(Boolean);
+  const unknown = missing.filter(
+    (name) => !(PERMISSION_IDS as ReadonlyArray<string>).includes(name),
+  );
+  if (unknown.length > 0) {
+    process.stderr.write(
+      `--missing takes: ${PERMISSION_IDS.join(", ")} (not ${unknown.join(", ")})\n`,
+    );
+    process.exit(2);
+  }
+  const world = fakeCloudflareWorld({
+    token,
+    tokens: {
+      [token]: {
+        permissions:
+          missing.length > 0
+            ? new Set(PERMISSION_IDS.filter((id) => !missing.includes(id)))
+            : "all",
+      },
+    },
+  });
   const handler = fakeCloudflare(world);
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -568,6 +819,6 @@ if (import.meta.main) {
     },
   });
   process.stdout.write(
-    `fake Cloudflare on http://127.0.0.1:${server.port}/client/v4 (account ${world.account}, token ${world.token})\n`,
+    `fake Cloudflare on http://127.0.0.1:${server.port}/client/v4 (account ${world.account}, token ${world.token}${missing.length > 0 ? `, without ${missing.join(", ")}` : ""})\n`,
   );
 }

@@ -3,6 +3,10 @@
     "production": {
       "database": "856ec34a-9158-4257-95f7-02fa29c0f4ec",
       "kv": "a44d1eece0254be699723283723b8245"
+    },
+    "staging": {
+      "database": "8f9db4f0-aabc-4028-9742-d80196ea68f5",
+      "kv": "fa3479661ad845fc89c37b97750e58e8"
     }
   }
 }

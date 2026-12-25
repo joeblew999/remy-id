@@ -88,14 +88,7 @@ const OTHERS = Object.values(DEPLOY_TARGETS).filter((target) => !target.isDefaul
 /** The ids the Setup CLI recorded for this instance (src/lib/instance-state.ts). */
 const STATE = readInstanceState();
 /** The `cloudflare` keys that belong to one Worker: each target sets every one of them. */
-const PER_WORKER_KEYS = [
-  "name",
-  "routes",
-  "d1_databases",
-  "kv_namespaces",
-  "ratelimits",
-  "analytics_engine_datasets",
-];
+const PER_WORKER_KEYS = ["name", "routes", "d1_databases", "kv_namespaces", "ratelimits"];
 
 const savedTarget = process.env.REMY_ID_TARGET;
 afterEach(() => {
@@ -192,7 +185,6 @@ describe("the naming convention", () => {
         routes: z.array(z.object({ pattern: z.string() })),
         d1_databases: z.array(z.object({ database_name: z.string(), database_id: z.string() })),
         kv_namespaces: z.array(z.object({ id: z.string() })),
-        analytics_engine_datasets: z.array(z.object({ dataset: z.string() })),
         vars: z.object({ __VOID_EMAIL_FROM: z.string() }),
       }),
     });
@@ -206,7 +198,6 @@ describe("the naming convention", () => {
     expect(lock.d1_databases[0]?.database_name).toBe(DEFAULT_TARGET.database.name);
     expect(lock.d1_databases[0]?.database_id).toBe(ids?.database);
     expect(lock.kv_namespaces[0]?.id).toBe(ids?.kv);
-    expect(lock.analytics_engine_datasets[0]?.dataset).toBe(DEFAULT_TARGET.dataset);
     expect(lock.vars.__VOID_EMAIL_FROM).toBe(DEFAULT_TARGET.sender);
   });
 
@@ -292,9 +283,6 @@ describe("void.config.ts per target", () => {
       ]);
       expect(cf.kv_namespaces).toEqual([{ binding: "KV", ...(ids.kv ? { id: ids.kv } : null) }]);
       expect(cf.ratelimits).toEqual(Object.values(AUTH_LIMITERS));
-      expect(cf.analytics_engine_datasets).toEqual([
-        { binding: "AUTH_EVENTS", dataset: DEFAULT_TARGET.dataset },
-      ]);
       expect(config.email.from).toBe(DEFAULT_TARGET.sender);
     }
   });
@@ -323,12 +311,6 @@ describe("void.config.ts per target", () => {
       );
       const prodNamespaces = new Set(prod.ratelimits.map((limit) => limit.namespace_id));
       expect(cf.ratelimits.filter((limit) => prodNamespaces.has(limit.namespace_id))).toEqual([]);
-      // The same dataset bindings, written to datasets of their own.
-      expect(cf.analytics_engine_datasets.map((ds) => ds.binding)).toEqual(
-        prod.analytics_engine_datasets.map((ds) => ds.binding),
-      );
-      const prodDatasets = new Set(prod.analytics_engine_datasets.map((ds) => ds.dataset));
-      expect(cf.analytics_engine_datasets.filter((ds) => prodDatasets.has(ds.dataset))).toEqual([]);
     }
   });
 

@@ -60,7 +60,6 @@ import { backupDatabase, backupsDir } from "./backup";
 import { apiVoidCommands } from "./bundle-deploy";
 import { shownPath } from "./env-store";
 import { viaCloudflareApi } from "./runtime";
-import { cliSignInLeft, forgetCliSignIns } from "./setup-cli";
 import { removeItem } from "./setup-remove";
 import { fnoxProjectNames } from "./target-args";
 
@@ -130,9 +129,7 @@ async function removeOne(
   const serving =
     worker.kind === "deployed" &&
     /\bBETTER_AUTH_SECRET\b/.test(onWorker) &&
-    (id === "apps" || id === "email-otp" || id === "mcp" || id === "cli" || id === "docs-try"
-      ? await workerAnswers()
-      : true);
+    (id === "apps" || id === "email-otp" || id === "mcp" ? await workerAnswers() : true);
   switch (id) {
     case "apps": {
       if (keepData) {
@@ -207,35 +204,6 @@ async function removeOne(
         `${left.join(", ")} to ${cliVault().removedTo}; the client goes with D1`,
       );
     }
-    case "cli": {
-      if (serving) {
-        await removeItem("cli", options);
-        return done("command-line sign-in");
-      }
-      // No Worker to delete the client from (it goes with D1): this computer's sign-in still goes.
-      const local = forgetCliSignIns();
-      return local.startsWith("ok")
-        ? done("command-line sign-in", "this computer's sign-in file; the client goes with D1")
-        : gone("command-line sign-in", "no Worker serving and no sign-in on this computer");
-    }
-    case "docs-try": {
-      // In D1 only, no secret anywhere: the Worker deletes it, else it goes with the database.
-      if (!serving) {
-        return gone(
-          "try-it page client",
-          "the Worker doesn't answer: it goes with the D1 database",
-        );
-      }
-      await removeItem("docs-try", options);
-      return done("try-it page client");
-    }
-    case "alerts": {
-      if (!anyLeft("alerts", onWorker)) {
-        return gone("alert webhook", `nothing on the Worker or in ${cliVault().name}`);
-      }
-      await removeItem("alerts", options);
-      return done("alert webhook");
-    }
     case "access": {
       const cloud = await accessLeftovers(api, target);
       if (!anyLeft("access", onWorker) && cloud.every((left) => left.expected)) {
@@ -303,11 +271,6 @@ export async function environmentLeftovers(
     if (process.env[name]?.trim()) {
       left.push({ where: "vault", what: `${name} in ${cliVault().place}` });
     }
-  }
-  // The command-line sign-in kept beside the instance file (setup item `cli`).
-  const signIn = cliSignInLeft();
-  if (signIn) {
-    left.push({ where: "vault", what: signIn });
   }
   left.push({
     where: "provider",

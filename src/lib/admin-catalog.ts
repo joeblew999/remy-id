@@ -712,16 +712,6 @@ export const SELF_CAPABILITIES = [
     args: "",
     rest: null,
   },
-  {
-    // The /docs/try page's issuer and public client (the docs-try setup item registers it).
-    id: "public.docs-try",
-    area: "public",
-    label: "Try sign-in",
-    rpc: "public.docsTry",
-    cli: null,
-    args: "",
-    rest: null,
-  },
 ] as const satisfies ReadonlyArray<{
   id: string;
   area: SelfAreaId;

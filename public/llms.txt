@@ -54,4 +54,3 @@ Facts an integration needs:
 - [Run your own Remy ID](/docs/run-your-own.md): what self-hosting on Cloudflare needs today.
 - [Staff guide](/docs/staff-guide.md): the admin area, MCP for staff.
 - [Security model](/docs/security.md): sign-in codes, rate limits, tokens, signing keys, the audit log.
-- [Try sign-in](/docs/try.md): the whole sign-in against this Remy ID from a browser, with the tokens decoded.

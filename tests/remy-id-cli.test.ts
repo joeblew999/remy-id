@@ -159,30 +159,26 @@ describe("unattended runs", () => {
       google: true,
       apple: false,
       access: false,
-      alerts: false,
     });
     expect(parseWalkChoices("all", undefined)).toEqual({
       google: true,
       apple: true,
       access: true,
-      alerts: true,
     });
     expect(parseWalkChoices("none", undefined)).toEqual({
       google: false,
       apple: false,
       access: false,
-      alerts: false,
     });
     expect(parseWalkChoices(undefined, "apple")).toEqual({ apple: false });
     expect(parseWalkChoices("google", "apple,access")).toEqual({
       google: true,
       apple: false,
       access: false,
-      alerts: false,
     });
     expect(parseWalkChoices("gogle", undefined)).toHaveProperty("error");
     expect(parseWalkChoices("google", "google")).toHaveProperty("error");
-    expect(OPTIONAL_STEPS).toEqual(["google", "apple", "access", "alerts"]);
+    expect(OPTIONAL_STEPS).toEqual(["google", "apple", "access"]);
   });
 
   it("hand the walk's flags through --from-nothing, in any order", () => {
@@ -205,13 +201,6 @@ describe("unattended runs", () => {
       'No terminal to answer "Email". Answer it up front with --email <you@example.com>, or run this in a terminal.',
     );
     expect(unattendedProblem("Press Enter... ")).toContain("a person must answer it");
-  });
-
-  it("stop at once on a question no flag answered", () => {
-    const login = remyId(["internal", "admin", "login"]);
-    expect(login.code).toBe(1);
-    expect(login.out).toContain("No terminal to answer");
-    expect(login.out).toContain("--no-browser");
   });
 });
 

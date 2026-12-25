@@ -42,9 +42,6 @@ export default defineConfig({
       "void.lock.json",
       // Compiled by Paraglide from messages/*.json (`bun run messages`).
       "src/paraglide/**",
-      // @void/md reads an island page's <script> block only before its frontmatter; the markdown
-      // formatter would take that frontmatter for a horizontal rule and break the page.
-      "src/pages/docs/try.md",
     ],
   },
   test: { include: ["tests/**/*.test.ts"], testTimeout: 30_000, hookTimeout: 60_000 },

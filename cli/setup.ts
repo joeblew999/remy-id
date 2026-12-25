@@ -54,11 +54,6 @@
 import { z } from "zod";
 import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../src/lib/apple-setup";
 import {
-  ALERT_WEBHOOK_NAMES,
-  alertWebhookHost,
-  alertWebhookUrlProblem,
-} from "../src/lib/alert-webhook-spec";
-import {
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
@@ -84,14 +79,13 @@ import {
   googleSecretWarning,
   probeGoogleClientSecret,
 } from "../src/lib/setup-providers";
-import { DOCS_TRY_CLIENT_ID, DOCS_TRY_DETAIL, MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
+import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
 import type { GoogleProbeResult } from "../src/lib/setup-providers";
 import { ACCESS_VAULT_NAMES, ACCESS_WORKER_NAMES } from "../src/lib/admin-access";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import {
   accessHeaders,
-  adminAuth,
   cliSite,
   cliVault,
   readLine,
@@ -113,9 +107,8 @@ import { cloudflareApi } from "./cloudflare-api";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
 import { runDeploy } from "./deploy";
 import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
-import { setupCli } from "./setup-cli";
 import { remyIdStaffEmails } from "./staff-emails";
-import { restoreServerItem, setupEmailOtp } from "./setup-email-otp";
+import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import { ensureEmailSending, runWalk, walkFlags } from "./setup-walk";
 import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./turnstile";
@@ -131,7 +124,6 @@ const SCRIPT_MAP: Readonly<Record<string, CliScript>> = {
   secrets: "setup-secrets",
   turnstile: "setup-turnstile",
   access: "setup-access",
-  alerts: "setup-alerts",
   google: "setup-google",
   apple: "setup-apple",
   app: "setup-app",
@@ -291,30 +283,6 @@ async function turnstileRow(
   };
 }
 
-/** The command-line client's row: the live Worker's own, plus this computer's sign-in. */
-function cliRow(live: LiveStatus | null, workerDown: boolean): SetupCheck {
-  const row = live?.rows?.get("cli");
-  if (!row) {
-    return setupCheck(
-      "cli",
-      "warn",
-      workerDown ? `Unknown: ${WORKER_DOWN}` : "Unknown: could not read the live Worker",
-      null,
-    );
-  }
-  const auth = adminAuth();
-  const here =
-    auth.kind === "person"
-      ? `this computer is signed in as ${auth.email || "a person"}`
-      : "this computer is not signed in";
-  return setupCheck(
-    "cli",
-    row.status,
-    row.status === "ok" ? `${row.detail} · ${here}` : row.detail,
-    row.command ?? undefined,
-  );
-}
-
 function buildRows(
   onWorker: string,
   live: LiveStatus | null,
@@ -369,21 +337,7 @@ function buildRows(
   // Services ID, Team ID, Key ID and key; the probe and key comparison come in withAppleProbe.
   const apple = pairRow("apple", providerSecretNames("apple"), onWorker);
 
-  // The alert webhook: its URL (whose host is shown) and signing secret.
-  const alerts = pairRow("alerts", ALERT_WEBHOOK_NAMES, onWorker, ([url = ""]) => {
-    const problem = alertWebhookUrlProblem(url);
-    return problem ? { warn: problem } : { detail: `alerts to ${alertWebhookHost(url)}` };
-  });
-
-  return [
-    emailOtpRow(live, !authWorker),
-    coreSecrets,
-    turnstile,
-    google,
-    apple,
-    cliRow(live, !authWorker),
-    alerts,
-  ];
+  return [emailOtpRow(live, !authWorker), coreSecrets, turnstile, google, apple];
 }
 
 function badge(status: SetupStatusWord): string {
@@ -675,31 +629,6 @@ async function withTurnstileProbe(
     : rows;
 }
 
-/** The /docs/try page's public client: only the live Worker sees it (its D1), so its row as is. */
-function docsTryRow(live: LiveStatus | null, workerDown: boolean): SetupCheck {
-  const row = live?.rows?.get("docs-try");
-  if (!row) {
-    return setupCheck(
-      "docs-try",
-      "warn",
-      workerDown
-        ? `Unknown: ${WORKER_DOWN}`
-        : live?.rows
-          ? "The live Worker predates the try-it page: deploy, then run the doctor again"
-          : "Unknown: could not read the live Worker",
-      workerDown || !live?.rows ? null : "bun run deploy",
-    );
-  }
-  return setupCheck(
-    "docs-try",
-    row.status,
-    row.detail,
-    row.detail === DOCS_TRY_DETAIL.disabled
-      ? `bun run admin clients enable ${DOCS_TRY_CLIENT_ID}`
-      : undefined,
-  );
-}
-
 /** MCP row: endpoint lock-down (probed here) + staff-only client (from the live Worker's D1). */
 async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promise<SetupCheck> {
   if (workerDown) {
@@ -941,18 +870,8 @@ async function main() {
     return;
   }
 
-  if (sub === "cli") {
-    await setupCli();
-    return;
-  }
-
   if (sub === "email-otp") {
     await setupEmailOtp();
-    return;
-  }
-
-  if (sub === "docs-try") {
-    await restoreServerItem("docs-try");
     return;
   }
 
@@ -963,7 +882,7 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, cli, access, docs-try, alerts, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
+      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
     );
   }
   const target = cliSite().target;
@@ -998,7 +917,6 @@ async function main() {
           ...buildRows(onWorker, live, turnstile.row),
           await checkMcpLive(live, workerDown),
           await accessRow(onWorker),
-          docsTryRow(live, workerDown),
         ]),
         turnstile.keys,
       ),

@@ -102,10 +102,7 @@ export const WALK_STEP_IDS = [
   "google",
   "apple",
   "mcp",
-  "cli",
   "access",
-  "docs-try",
-  "alerts",
   "smoke",
 ] as const;
 export type WalkStepId = (typeof WALK_STEP_IDS)[number];
@@ -498,20 +495,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(10, "command-line sign-in");
-  // The client `bun run admin login` signs staff in with; until it exists the walk's own steps are
-  // signed with BETTER_AUTH_SECRET (cli/_lib.ts adminRpc).
-  if (runStep("setup", ["cli"]) !== 0) {
-    pause(
-      "The command-line client is not registered yet: see above.",
-      targetCmd("bun run setup cli"),
-    );
-  }
-  if (stopsAfter("cli")) {
-    return;
-  }
-
-  heading(11, "Cloudflare Access (optional)");
+  heading(10, "Cloudflare Access (optional)");
   if (await chosen("access", flags.choices)) {
     if (runStep("setup-access") !== 0) {
       pause("Cloudflare Access is not set up yet: see above.", targetCmd("bun run setup access"));
@@ -525,36 +509,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(12, "Try-it page in the docs");
-  if (runStep("setup", ["docs-try"]) !== 0) {
-    pause(
-      "The client /docs/try signs in with is not registered yet: see above.",
-      targetCmd("bun run setup docs-try"),
-    );
-  }
-  if (stopsAfter("docs-try")) {
-    return;
-  }
-
-  heading(13, "alert webhook (optional)");
-  if (await chosen("alerts", flags.choices)) {
-    const args = flags.webhook ? ["--webhook", flags.webhook] : [];
-    if (runStep("setup-alerts", args) !== 0) {
-      pause(
-        "The alert webhook is not set up yet: see above.",
-        targetCmd("bun run setup alerts -- --webhook <url>"),
-      );
-    }
-  } else {
-    say(
-      `--   skipped: health alerts go by email to staff. Later: ${targetCmd("bun run setup alerts -- --webhook <url>")}`,
-    );
-  }
-  if (stopsAfter("alerts")) {
-    return;
-  }
-
-  heading(14, "smoke");
+  heading(11, "smoke");
   if (runStep("check-live") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }

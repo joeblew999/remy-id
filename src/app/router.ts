@@ -7,11 +7,6 @@
 import type { ProviderSetup } from "../contract";
 import { credentialEmail } from "../lib/access";
 import { ACCESS_WORKER_NAMES, accessSwitch } from "../lib/admin-access";
-import {
-  ALERT_WEBHOOK_NAMES,
-  alertWebhookHost,
-  alertWebhookUrlProblem,
-} from "../lib/alert-webhook-spec";
 import { appleSetupFacts, appleSetupHealth } from "../lib/apple-setup";
 import { APP_COMMAND, listApps, registryAppleBundleIds, summarizeApps } from "../lib/app-registry";
 import { adminArea } from "../lib/admin-catalog";
@@ -38,9 +33,7 @@ import { setupRestore } from "./routers/setup-restore";
 import { assemble, nameProcedures, os } from "./rpc";
 import { isEmailOtpEnabled } from "../lib/settings";
 import { MCP_TOOL_NAMES } from "../lib/mcp-tools";
-import { cliClientState } from "../lib/setup-cli";
 import { MCP_CLIENT_DETAIL, mcpClientState } from "../lib/setup-mcp";
-import { docsTryClientState, docsTryExpectedRedirects } from "../lib/docs-try";
 import {
   appleGuide,
   googleGuide,
@@ -49,12 +42,8 @@ import {
   toNumberedSteps,
 } from "../lib/setup-providers";
 import {
-  DOCS_TRY_CLIENT_ID,
-  DOCS_TRY_DETAIL,
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
-  cliClientDetail,
-  cliClientId,
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
@@ -218,43 +207,6 @@ function accessCheck(env: unknown): SetupCheck {
   );
 }
 
-/**
- * The alert webhook's row (src/lib/alert-webhook-spec.ts): its URL and signing secret on the Worker.
- * The receiver's host only in the staff view; the secrets store's copy only `bun run doctor` sees.
- */
-function alertsCheck(env: unknown, staff: boolean): SetupCheck {
-  const [urlName, secretName] = ALERT_WEBHOOK_NAMES;
-  const url = readEnvValue(env, urlName);
-  const pair = pairStatus(ALERT_WEBHOOK_NAMES, [
-    url.length > 0,
-    readEnvValue(env, secretName).length > 0,
-  ]);
-  if (pair.status === "missing") {
-    return setupCheck("alerts", "missing", "Not configured yet: health alerts go by email only");
-  }
-  if (pair.status !== "ok") {
-    return setupCheck(
-      "alerts",
-      "drifted",
-      `Incomplete on Worker: missing ${pair.missing.join(", ")}`,
-    );
-  }
-  const problem = alertWebhookUrlProblem(url);
-  if (problem) {
-    return setupCheck(
-      "alerts",
-      "warn",
-      `Set on Worker, but unusable: ${problem}`,
-      "bun run setup alerts -- --webhook <url>",
-    );
-  }
-  return setupCheck(
-    "alerts",
-    "ok",
-    `Set on Worker · health alerts also go to ${staff ? alertWebhookHost(url) : "the webhook"}, signed`,
-  );
-}
-
 /** A row's commands as a person types them for this site's target (`-- --target staging`). */
 function forSite(site: RemyIdSite, row: SetupCheck): SetupCheck {
   return {
@@ -303,11 +255,9 @@ export const router = nameProcedures(
         // emailOtpEnabled: an admin can switch email codes off (setup.remove) and on (setup.restore).
         // The full (staff) view: setup:read (staff sessions, the signed CLI, MCP tokens with it).
         const staff = context.access.scopes.has("setup:read");
-        const [mcpClient, cliClient, emailOtpEnabled, docsTry] = await Promise.all([
+        const [mcpClient, emailOtpEnabled] = await Promise.all([
           mcpClientState(),
-          cliClientState(site),
           isEmailOtpEnabled(),
-          docsTryClientState(docsTryExpectedRedirects(site, context.request?.url)),
         ]);
         const turnstileEnabled = turnstileSiteKey.length > 0;
         const adminEmail = staff ? credentialEmail(context.credential) : null;
@@ -383,30 +333,7 @@ export const router = nameProcedures(
               ? undefined
               : "bun run admin clients list",
           ),
-          // The command line's sign-in client (`<worker>-cli`): drifted until setup leaves it so.
-          setupCheck(
-            "cli",
-            cliClient === "ok"
-              ? "ok"
-              : cliClient === "missing"
-                ? "missing"
-                : cliClient === "disabled"
-                  ? "warn"
-                  : "drifted",
-            cliClientDetail(cliClientId(site.target), cliClient),
-            cliClient === "disabled" ? "bun run admin clients list" : undefined,
-          ),
           accessCheck(context.env),
-          // The /docs/try page's public client: disabled is a warning (staff's switch).
-          setupCheck(
-            "docs-try",
-            docsTry === "ok" ? "ok" : docsTry === "missing" ? "missing" : "warn",
-            DOCS_TRY_DETAIL[docsTry],
-            docsTry === "disabled"
-              ? `bun run admin clients enable ${DOCS_TRY_CLIENT_ID}`
-              : undefined,
-          ),
-          alertsCheck(context.env, staff),
         ]).map((row) => forSite(site, row));
 
         return {

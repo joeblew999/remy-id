@@ -159,23 +159,6 @@ export const SETUP_ITEMS = [
       "Set it up again from a terminal with `bun run setup mcp`: it registers the client again with the scopes it may grant. Then connect with `bun run mcp:connect`.",
   },
   {
-    // The command line's own sign-in (plans/product.md stage 8): staff sign in as themselves.
-    id: "cli",
-    label: "Command-line sign-in",
-    tier: "optional",
-    command: "bun run setup cli",
-    nextTitle: "Let staff sign in to the command line as themselves (optional)",
-    removeVia: "server",
-    removeKeys: [],
-    removeLabel: "Remove",
-    removeNote:
-      "Deletes the command line's OAuth client with its tokens, so everyone signed in with `bun run admin login` is signed out. Scripts signed with BETTER_AUTH_SECRET keep working.",
-    restoreVia: "server",
-    restoreLabel: "Set up again",
-    restoreNote:
-      "Registers the command line's OAuth client again. The Worker does this itself; staff then sign in with `bun run admin login`.",
-  },
-  {
     // Optional until proven on both targets (plans/admin-access.md), then required.
     id: "access",
     label: "Cloudflare Access in front of Admin",
@@ -193,41 +176,6 @@ export const SETUP_ITEMS = [
     restoreLabel: "Set up again",
     restoreNote:
       "Set it up again from a terminal with `bun run setup access`: it creates the Access application, its policies and a new service token, stores the token in the secrets store, and puts the Access values on the Worker last.",
-  },
-  {
-    // The public client /docs/try signs in with (src/lib/docs-try.ts): no secret, so the Worker
-    // registers and removes it itself.
-    id: "docs-try",
-    label: "Try-it page in the docs",
-    tier: "optional",
-    command: "bun run setup docs-try",
-    nextTitle: "Register the client the docs' try-it page signs in with (optional)",
-    removeVia: "server",
-    removeKeys: [],
-    removeLabel: "Remove",
-    removeNote:
-      "Deletes the public client /docs/try signs in with (remy-id-docs-try), with its consents and tokens. The page then says it isn't set up on this Remy ID.",
-    restoreVia: "server",
-    restoreLabel: "Set up",
-    restoreNote:
-      "Registers the public client /docs/try signs in with again: no secret, not first party, with the consent screen. The Worker does this itself; no terminal is needed.",
-  },
-  {
-    // A second channel for the health job's alerts, beside the staff email (src/lib/alert-webhook-spec.ts).
-    id: "alerts",
-    label: "Alert webhook",
-    tier: "optional",
-    command: "bun run setup alerts",
-    nextTitle: "Send health alerts to a webhook too (optional)",
-    removeVia: "terminal",
-    removeKeys: ["ALERT_WEBHOOK_URL", "ALERT_WEBHOOK_SECRET"],
-    removeLabel: "Remove",
-    removeNote:
-      "Deletes ALERT_WEBHOOK_URL and ALERT_WEBHOOK_SECRET from the Worker and the secrets store. Health alerts then go by email to staff only, and alerts still waiting for a retry are dropped.",
-    restoreVia: "terminal",
-    restoreLabel: "Set up again",
-    restoreNote:
-      "Its URL and signing secret are kept in Worker secrets and the secrets store, so it is set up again from a terminal: run `bun run setup alerts -- --webhook <url>`. It makes a new signing secret unless the secrets store kept the old one (`-- --sync` puts that back).",
   },
 ] as const satisfies ReadonlyArray<SetupItemSpec<string>>;
 

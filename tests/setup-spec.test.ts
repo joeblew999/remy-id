@@ -97,10 +97,7 @@ describe("setup-checklist SSOT (CLI ↔ Web alignment)", () => {
       "google",
       "apple",
       "mcp",
-      "cli",
       "access",
-      "docs-try",
-      "alerts",
     ]);
     const firstOptional = SETUP_ITEMS.findIndex((item) => item.tier === "optional");
     expect(SETUP_ITEMS.slice(firstOptional).every((item) => item.tier === "optional")).toBe(true);
@@ -244,22 +241,14 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       google: "terminal",
       apple: "terminal",
       mcp: "server",
-      cli: "server",
       access: "terminal",
-      "docs-try": "server",
-      alerts: "terminal",
     });
     expect(removeCommand("google")).toBe("bun run setup google -- --remove");
     expect(removeCommand("mcp")).toBe("bun run setup mcp -- --remove");
     expect(removeCommand("email-otp")).toBe("bun run setup email-otp -- --remove");
-    expect(removeCommand("docs-try")).toBe("bun run setup docs-try -- --remove");
     expect(removeCommand("core-secrets")).toBe("bun run setup secrets -- --remove");
     // The Worker never holds a token that could remove its own Access protection.
     expect(removeCommand("access")).toBe("bun run setup access -- --remove");
-    expect(removeCommand("alerts")).toBe("bun run setup alerts -- --remove");
-    // The email-code switch, the command line's client and the try-it page's client (no secret)
-    // come back without a terminal; the rest need the secrets store (or, for mcp, the scopes
-    // `bun run setup mcp` chooses).
     const restore = Object.fromEntries(SETUP_ITEMS.map((item) => [item.id, item.restoreVia]));
     expect(restore).toEqual({
       "email-otp": "server",
@@ -268,10 +257,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       google: "terminal",
       apple: "terminal",
       mcp: "terminal",
-      cli: "server",
       access: "terminal",
-      "docs-try": "server",
-      alerts: "terminal",
     });
     for (const item of SETUP_ITEMS) {
       expect(item.removeNote.length, item.id).toBeGreaterThan(0);

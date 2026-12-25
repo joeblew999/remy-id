@@ -54,7 +54,6 @@ import {
 import { clipboardCommand } from "./terminal";
 import { removeCoreSecrets } from "./core-secrets";
 import { removeAccess } from "./setup-access";
-import { forgetCliSignIns } from "./setup-cli";
 import { workerSecretsOrGone } from "./worker-state";
 
 export interface RemoveOptions {
@@ -406,14 +405,6 @@ function setUpAgain(
       `To set it up again from scratch: ${command} -- --wizard`,
     ];
   }
-  if (id === "alerts") {
-    // A new signing secret is made when the store has none: the receiver needs it again.
-    return [
-      options.keepVault
-        ? `To set it up again: ${command} -- --sync`
-        : `To set it up again: ${command} -- --webhook <url> (a new signing secret for the receiver)`,
-    ];
-  }
   if (id === "turnstile") {
     // setup-turnstile reads the widget's keys back from Cloudflare, or creates a new widget.
     return [`To set it up again: ${command}`];
@@ -487,10 +478,6 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
       say(`ok   deleted ${REMY_ID_MCP_CLIENT_ID} with its consents and tokens`);
     } else {
       say(`${result.outcome === "removed" ? "ok  " : "--  "} ${result.message}`);
-    }
-    if (id === "cli") {
-      // The Worker revoked every sign-in with the client: this computer's file goes too.
-      say(forgetCliSignIns());
     }
   } else {
     if (!keepProvider) {

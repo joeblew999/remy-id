@@ -51,13 +51,7 @@ export type Credential =
       email: string;
       clientId: string;
       scopes: ReadonlyArray<string>;
-    }
-  /**
-   * A person's own command-line sign-in (`bun run admin login`): an access token Remy ID issued to
-   * the target's command-line client (`<worker>-cli`, setup item `cli`), sent as a bearer token on
-   * /api/rpc. It acts as that person, with every admin scope while they are staff.
-   */
-  | { kind: "cli-token"; userId: string; email: string; clientId: string };
+    };
 
 /** The one staff check (src/lib/staff.ts isStaff, bound to the request's env). */
 export type StaffCheck = (email: string | null | undefined) => Promise<boolean>;
@@ -90,8 +84,7 @@ export function credentialEmail(credential: Credential): string | null {
     case "registration": {
       return registrationActor(credential.credentialId);
     }
-    case "user-token":
-    case "cli-token": {
+    case "user-token": {
       return credential.email.trim().toLowerCase();
     }
   }
@@ -133,10 +126,6 @@ export async function effectiveScopes(
       // A token outlives a change to staff: someone removed from staff holds nothing.
       const staff = await isStaff(credential.email);
       return new Set(staff ? tokenScopes(credential.scopes) : []);
-    }
-    case "cli-token": {
-      // The person's own staff scopes, while they are staff: no more than their browser session's.
-      return new Set((await isStaff(credential.email)) ? ADMIN_SCOPES : []);
     }
   }
 }
@@ -180,9 +169,7 @@ export async function meOf(credential: Credential, isStaff: StaffCheck): Promise
     // Who a credential without a browser session acts as (the CLI's `whoami`): only those that
     // carry a person's address say it.
     const actingAs =
-      credential.kind === "cli-token" ||
-      credential.kind === "signed-cli" ||
-      credential.kind === "user-token"
+      credential.kind === "signed-cli" || credential.kind === "user-token"
         ? credentialEmail(credential)
         : null;
     return {

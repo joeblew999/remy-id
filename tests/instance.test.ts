@@ -156,30 +156,12 @@ describe("our instance: every derived name is the live one (a fork puts its own 
     expect(production.target.sender).not.toContain("@id.ubuntusoftware.net");
   });
 
-  it("keeps the rate-limit namespaces live today (1001–1008, staging 2001–2008)", () => {
+  it("keeps the rate-limit namespaces live today (1001–1007, staging 2001–2007)", () => {
     const limits = Object.values(AUTH_LIMITERS);
     const ids = (name: string) =>
       targetRateLimits(deriveTarget(name), limits).map((l) => l.namespace_id);
-    expect(ids("production")).toEqual([
-      "1001",
-      "1002",
-      "1003",
-      "1004",
-      "1005",
-      "1006",
-      "1007",
-      "1008",
-    ]);
-    expect(ids("staging")).toEqual([
-      "2001",
-      "2002",
-      "2003",
-      "2004",
-      "2005",
-      "2006",
-      "2007",
-      "2008",
-    ]);
+    expect(ids("production")).toEqual(["1001", "1002", "1003", "1004", "1005", "1006", "1007"]);
+    expect(ids("staging")).toEqual(["2001", "2002", "2003", "2004", "2005", "2006", "2007"]);
   });
 
   it("keeps the D1 and KV ids Cloudflare gave our names, in our instance's state file", () => {

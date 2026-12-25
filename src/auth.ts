@@ -32,7 +32,6 @@ import { databaseIndexes } from "./lib/db-indexes-plugin";
 import { honestDiscovery } from "./lib/discovery-plugin";
 import { TOKEN_ENDPOINT_AUTH_METHODS } from "./lib/discovery-spec";
 import { SIGNING_JWKS, signingKeyring } from "./lib/jwt-keyring";
-import { countRefusal, grantKindOf, oauthClientOf, reasonOf, recordMetric } from "./lib/metrics";
 import { authRequestLocale } from "./lib/locale";
 import { passkeyRelyingParty } from "./lib/passkey-site";
 import {
@@ -434,12 +433,11 @@ export default defineAuth(({ defaults, env, origin }) => {
           const gateDeps = { env };
           const { enforceIdentityGate } = await import("./lib/identity-lifecycle");
           const { enforceAppResources } = await import("./lib/app-resource-gate");
-          // Each refusal is also counted (src/lib/metrics.ts), by gate.
           return (
-            (await countRefusal("disabled", ctx, () => enforceIdentityGate(ctx, gateDeps))) ??
-            (await countRefusal("app_resource", ctx, () => enforceAppResources(ctx))) ??
-            (await countRefusal("staff_only", ctx, () => enforceStaffOnlyClients(ctx, gateDeps))) ??
-            countRefusal("test_sign_in", ctx, () => enforceTestSignIn(ctx, { ...gateDeps, local }))
+            (await enforceIdentityGate(ctx, gateDeps)) ??
+            (await enforceAppResources(ctx)) ??
+            (await enforceStaffOnlyClients(ctx, gateDeps)) ??
+            enforceTestSignIn(ctx, { ...gateDeps, local })
           );
         }
 
@@ -454,10 +452,6 @@ export default defineAuth(({ defaults, env, origin }) => {
               meta,
             });
           }
-          recordMetric(
-            { event: "refused", kind: "codes_off", outcome: "refused", reason: "EMAIL_OTP_OFF" },
-            ctx.headers ?? null,
-          );
           // In the sign-in page's language; `code` lets the page tell the reason apart.
           const locale = authRequestLocale(ctx.headers);
           throw new APIError("FORBIDDEN", {
@@ -510,15 +504,6 @@ export default defineAuth(({ defaults, env, origin }) => {
         }
         const token = ctx.headers?.get("x-turnstile-token")?.trim() ?? "";
         if (!token) {
-          recordMetric(
-            {
-              event: "refused",
-              kind: "turnstile",
-              outcome: "refused",
-              reason: "TURNSTILE_REQUIRED",
-            },
-            ctx.headers ?? null,
-          );
           throw new APIError("BAD_REQUEST", {
             message: m.turnstile_required({}, { locale: authRequestLocale(ctx.headers) }),
             code: "TURNSTILE_REQUIRED",
@@ -532,10 +517,6 @@ export default defineAuth(({ defaults, env, origin }) => {
             detail: "Blocked OTP request with invalid Turnstile token",
             meta,
           });
-          recordMetric(
-            { event: "refused", kind: "turnstile", outcome: "refused", reason: "TURNSTILE_FAILED" },
-            ctx.headers ?? null,
-          );
           throw new APIError("FORBIDDEN", {
             message: m.turnstile_failed({}, { locale: authRequestLocale(ctx.headers) }),
             code: "TURNSTILE_FAILED",
@@ -544,21 +525,6 @@ export default defineAuth(({ defaults, env, origin }) => {
       }),
       after: createAuthMiddleware(async (ctx) => {
         const meta = extractRequestMeta(ctx.headers ?? null);
-        if (ctx.path === "/oauth2/token") {
-          // Counted only (tokens are not audited): by grant type and app (src/lib/metrics.ts).
-          const failed = failedResult(ctx.context.returned);
-          recordMetric(
-            {
-              event: "token",
-              kind: grantKindOf(ctx.body),
-              outcome: failed ? "failure" : "success",
-              reason: failed ? reasonOf(ctx.context.returned) : null,
-              client: oauthClientOf(ctx),
-            },
-            ctx.headers ?? null,
-          );
-          return;
-        }
         if (ctx.path === "/email-otp/send-verification-otp") {
           const email = requestEmail(ctx.body)?.toLowerCase() ?? null;
           const failed = failedResult(ctx.context.returned);
@@ -580,15 +546,6 @@ export default defineAuth(({ defaults, env, origin }) => {
           const refusal = failed
             ? null
             : codes.codeSendError(outcome, authRequestLocale(ctx.headers));
-          recordMetric(
-            {
-              event: "code_send",
-              kind: usesTestCode(email) ? "test" : "email",
-              outcome: failed || refusal ? "failure" : "success",
-              reason: refusal?.code ?? (failed ? reasonOf(ctx.context.returned) : outcome?.kind),
-            },
-            ctx.headers ?? null,
-          );
           if (refusal) {
             throw new APIError(refusal.status, { message: refusal.message, code: refusal.code });
           }
@@ -600,23 +557,10 @@ export default defineAuth(({ defaults, env, origin }) => {
         }
         if (ctx.path === "/sign-in/email-otp") {
           if (isAccountDisabledRefusal(ctx.context.returned)) {
-            recordMetric(
-              { event: "refused", kind: "disabled", outcome: "refused", reason: "sign_in" },
-              ctx.headers ?? null,
-            );
             return; // audited as auth.sign_in_blocked (a valid code, a disabled Remy ID)
           }
           const email = requestEmail(ctx.body)?.toLowerCase() ?? null;
           const failed = failedResult(ctx.context.returned);
-          recordMetric(
-            {
-              event: "sign_in",
-              kind: usesTestCode(email) ? "test-code" : "email-otp",
-              outcome: failed ? "failure" : "success",
-              reason: failed ? reasonOf(ctx.context.returned) : null,
-            },
-            ctx.headers ?? null,
-          );
           waitUntil(
             logAudit({
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
@@ -656,10 +600,6 @@ export default defineAuth(({ defaults, env, origin }) => {
         // failure names the person whose passkey it was, so it shows in their sign-in history.
         if (ctx.path === PASSKEY_PATHS.signIn) {
           if (isAccountDisabledRefusal(ctx.context.returned)) {
-            recordMetric(
-              { event: "refused", kind: "disabled", outcome: "refused", reason: "sign_in" },
-              ctx.headers ?? null,
-            );
             return; // audited as auth.sign_in_blocked
           }
           const failed = failedResult(ctx.context.returned);
@@ -667,15 +607,6 @@ export default defineAuth(({ defaults, env, origin }) => {
           const email = failed
             ? await passkeyOwnerEmail(requestCredentialId(ctx.body))
             : (ctx.context.newSession?.user?.email?.toLowerCase() ?? null);
-          recordMetric(
-            {
-              event: "sign_in",
-              kind: PASSKEY_METHOD,
-              outcome: failed ? "failure" : "success",
-              reason: failed ? reasonOf(ctx.context.returned) : null,
-            },
-            ctx.headers ?? null,
-          );
           waitUntil(
             logAudit({
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",
@@ -723,10 +654,6 @@ export default defineAuth(({ defaults, env, origin }) => {
             return;
           }
           if (isAccountDisabledRefusal(returned, redirectLocation)) {
-            recordMetric(
-              { event: "refused", kind: "disabled", outcome: "refused", reason: "sign_in" },
-              ctx.headers ?? null,
-            );
             return; // audited as auth.sign_in_blocked
           }
           const redirectHasError = redirectLocation.includes("error=");
@@ -737,15 +664,6 @@ export default defineAuth(({ defaults, env, origin }) => {
             redirectHasError ||
             (isResponse(returned) && returned.status >= 400) ||
             !newSessionEmail;
-          recordMetric(
-            {
-              event: "sign_in",
-              kind: provider,
-              outcome: failed ? "failure" : "success",
-              reason: failed ? (redirectError(redirectLocation) ?? reasonOf(returned)) : null,
-            },
-            ctx.headers ?? null,
-          );
           waitUntil(
             logAudit({
               action: failed ? "auth.sign_in_failed" : "auth.sign_in",

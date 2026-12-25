@@ -86,10 +86,6 @@ export default defineConfig({
       traces: { enabled: true, head_sampling_rate: 0.01, persist: true },
       issues: { enabled: true },
     },
-    // Sign-in, token and staff-change counts (src/lib/metrics.ts; guide/analytics-engine.md):
-    // Cloudflare creates the dataset on the first write. Queries: plans/metrics-and-keys.md.
-    // Each target writes to its own dataset (staging: remy_id_auth_staging).
-    analytics_engine_datasets: [{ binding: "AUTH_EVENTS", dataset: target.dataset }],
     // The Worker's name, custom domain, D1 database and KV namespace, all set here so that
     // void.lock.json, which holds whichever target ran last, can't fill one in from the other.
     ...cloudflareTargetConfig(target, state.cloudflareIds[target.name]),
@@ -119,7 +115,6 @@ export default defineConfig({
       { name: "OAUTH_CLIENT_LIMITER", namespace_id: "1005", simple: { limit: 10_000, period: 60 } },
       { name: "OAUTH_BEARER_LIMITER", namespace_id: "1006", simple: { limit: 300, period: 60 } },
       { name: "OAUTH_REGISTER_LIMITER", namespace_id: "1007", simple: { limit: 5, period: 60 } },
-      { name: "HEALTH_DEEP_LIMITER", namespace_id: "1008", simple: { limit: 10, period: 60 } },
     ]),
   },
 });

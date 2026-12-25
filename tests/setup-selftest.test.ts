@@ -31,7 +31,7 @@ describe("setup selftest plan", () => {
 
   it("locally runs only the server-side items, through the Worker", () => {
     const plan = planSelftest(LOCAL);
-    expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp", "cli", "docs-try"]);
+    expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp"]);
     for (const entry of plan.filter(isSkip)) {
       expect(setupItem(entry.id).removeVia).toBe("terminal");
       expect(entry.skip).toContain("--live");
@@ -61,9 +61,6 @@ describe("setup selftest plan", () => {
       "google",
       "apple",
       "mcp",
-      "cli",
-      "docs-try",
-      "alerts",
     ]);
     const core = planSelftest(PROD).find((entry) => entry.id === "core-secrets");
     expect(core && isSkip(core) && core.skip).toContain("--include-core-secrets");
@@ -81,13 +78,6 @@ describe("setup selftest plan", () => {
     expect(byId.get("email-otp")?.restoreCommand).toBe("bun run setup email-otp");
     expect(byId.get("mcp")?.restore).toEqual({ kind: "mcp" });
     expect(byId.get("mcp")?.restoreCommand).toBe("bun run setup mcp");
-    expect(byId.get("cli")?.restore).toEqual({ kind: "rpc" });
-    expect(byId.get("cli")?.removeCommand).toBe("bun run setup cli -- --remove --yes");
-    expect(byId.get("cli")?.restoreCommand).toBe("bun run setup cli");
-    // The try-it page's client: the Worker registers it again itself, as the Web button does.
-    expect(byId.get("docs-try")?.restore).toEqual({ kind: "rpc" });
-    expect(byId.get("docs-try")?.restoreCommand).toBe("bun run setup docs-try");
-    expect(byId.get("docs-try")?.removeCommand).toBe("bun run setup docs-try -- --remove --yes");
     expect(byId.get("turnstile")?.removeCommand).toBe(
       "bun run setup turnstile -- --remove --yes --keep-provider --keep-vault",
     );
@@ -180,7 +170,7 @@ describe("--from-nothing's walk answers, worked out before anything is removed",
 
   it("with no terminal, refuses an unanswered optional step or a missing staff list", () => {
     const open = fromNothingWalkArgs(["--without", "google,apple"], unattended);
-    expect(open).toEqual({ error: expect.stringContaining("(access, alerts)") });
+    expect(open).toEqual({ error: expect.stringContaining("(access)") });
     expect(open).toEqual({ error: expect.stringContaining("Nothing was removed") });
     expect(fromNothingWalkArgs(["--with", "none"], { adminEmails: " ", terminal: false })).toEqual({
       error: expect.stringContaining("--admin <emails>"),

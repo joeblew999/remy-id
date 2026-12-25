@@ -14,8 +14,7 @@ import { tokenScopes } from "./access";
 import type { Credential } from "./access";
 import { OIDC_SCOPES } from "./scopes";
 import type { Scope } from "./scopes";
-import { REMY_ID_MCP_CLIENT_ID, cliClientId } from "./setup-spec";
-import type { RemyIdSite } from "./setup-spec";
+import { REMY_ID_MCP_CLIENT_ID } from "./setup-spec";
 
 export interface BearerFacts {
   clientId: string;
@@ -97,40 +96,6 @@ export function mcpBearerDecision(
       scopes,
     },
     scopes,
-  };
-}
-
-export type CliBearerDecision =
-  | { ok: true; credential: Extract<Credential, { kind: "cli-token" }> }
-  | { ok: false; description: string };
-
-/**
- * Whether /api/rpc takes this token as a person's command-line sign-in (`bun run admin login`):
- * issued to the target's own command-line client (`<worker>-cli`, src/lib/setup-cli.ts) for no
- * resource (the CLI asks for none, so its access tokens are opaque and name no audience). The
- * person's staff scopes come from the staff check on every request (src/lib/access.ts).
- */
-export function cliBearerDecision(facts: BearerFacts | null, site: RemyIdSite): CliBearerDecision {
-  if (!facts) {
-    return {
-      ok: false,
-      description: "This sign-in has expired or was revoked: sign in again.",
-    };
-  }
-  if (facts.clientId !== cliClientId(site.target)) {
-    return { ok: false, description: "This token was issued to another app." };
-  }
-  if (facts.audiences.length > 0) {
-    return { ok: false, description: "This token is for another resource." };
-  }
-  return {
-    ok: true,
-    credential: {
-      kind: "cli-token",
-      userId: facts.userId,
-      email: facts.email,
-      clientId: facts.clientId,
-    },
   };
 }
 

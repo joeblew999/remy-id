@@ -79,14 +79,13 @@ const SYNC_SCRIPTS: Partial<Record<SetupItemId, CliScript>> = {
   turnstile: "setup-turnstile",
   google: "setup-google",
   apple: "setup-apple",
-  alerts: "setup-alerts",
 };
 
 export const SELFTEST_USAGE =
   "Usage: bun run setup:selftest -- [--live [--yes] [--include-core-secrets]] [--only <items>] [--json] [--target staging]\n       bun run setup:selftest -- --from-nothing --target staging [--yes] [--admin <emails>] [--with <steps> | --without <steps>] [--webhook <url>] [--delete-empty-worker]";
 
 /** The walk's own flags --from-nothing hands it as they are: with a value, and switches. */
-export const WALK_VALUE_FLAGS = ["--admin", "--with", "--without", "--webhook"] as const;
+export const WALK_VALUE_FLAGS = ["--admin", "--with", "--without"] as const;
 export const WALK_SWITCHES = [
   "--delete-empty-worker",
   "--skip-preflight",

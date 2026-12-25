@@ -31,7 +31,6 @@ import type { RequestMeta } from "../lib/audit";
 import { remyIdEnv } from "../lib/env";
 import { logEvent } from "../lib/log";
 import type { LogOutcome } from "../lib/log";
-import { recordMetric } from "../lib/metrics";
 import { SCOPES } from "../lib/scopes";
 import { staffCheck } from "../lib/staff";
 import type { AuthWithContext } from "../lib/security-events";
@@ -150,10 +149,6 @@ function refusal(credential: Credential, scope: Scope): ORPCError<string, unknow
   }
   if (credential.kind === "user-token" && tokenScopes(credential.scopes).includes(scope)) {
     // The token carries the scope but its user is no longer staff.
-    return new ORPCError("FORBIDDEN", { message: ADMIN_MESSAGES.adminRequired });
-  }
-  if (credential.kind === "cli-token") {
-    // A command-line sign-in holds the person's staff scopes, so this person isn't staff.
     return new ORPCError("FORBIDDEN", { message: ADMIN_MESSAGES.adminRequired });
   }
   return new ORPCError("FORBIDDEN", { message: missingScopeMessage(scope) });
@@ -356,16 +351,6 @@ export const auditDoor = implement(contract)
     }
     /** Closing never changes the call's outcome: a row left pending is the sign to look. */
     const close = async (outcome: Omit<Parameters<typeof closeAudit>[1], "procedure" | "note">) => {
-      // Counted too (src/lib/metrics.ts): which staff changes, and how they ended. No actor.
-      recordMetric(
-        {
-          event: "admin_change",
-          kind: name,
-          outcome: outcome.status === "success" ? "success" : "failure",
-          reason: outcome.code ?? null,
-        },
-        context.request ?? null,
-      );
       try {
         await closeAudit(id, { procedure: name, note: audit, ...outcome });
       } catch (error) {

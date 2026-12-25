@@ -84,7 +84,6 @@ describe("docs: the pages", () => {
         "/docs/run-your-own",
         "/docs/security",
         "/docs/staff-guide",
-        "/docs/try",
       ].sort(),
     );
     for (const page of PAGES) {
@@ -269,9 +268,6 @@ describe("docs: as text (/docs/<page>.md and llms-full.txt, made at build time)"
       expect(text, page.name).not.toContain("<script");
       expect(text, page.name).not.toMatch(/^<[A-Z]\w*\s*\/>/m);
     }
-    // The try page's island is gone from its text; its explanation stays.
-    expect(byName.get("docs/try.md")).not.toContain("DocsTry");
-    expect(byName.get("docs/try.md")).toContain("## What happens");
   });
 
   it("put every page in llms-full.txt, in the docs list's order", () => {
@@ -343,16 +339,6 @@ describe("docs: over HTTP", () => {
       expect(res.headers.get("content-type") ?? "", file.fileName).toMatch(/^text\//);
       expect(await res.text(), file.fileName).toBe(file.source);
     }
-  });
-
-  it("/docs/try loads its sign-in island", async () => {
-    const res = await get("/docs/try");
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("<h1");
-    // Void's island marker for the component, and the script that hydrates it on load.
-    expect(html).toMatch(/island="[^"]*\/DocsTry"/);
-    expect(html).toMatch(/<script type="module" src="\/assets\/islands-client-[\w-]+\.js"/);
   });
 
   it("matches what discovery advertises: the issuer, EdDSA only, S256 only, the scopes and claims", async () => {

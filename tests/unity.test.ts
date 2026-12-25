@@ -192,20 +192,6 @@ describe("pages and components", () => {
     ).toEqual(PAGE_REST_CALLS);
   });
 
-  it("let /docs/try sign in as an outside app: the contract for its settings, then only what discovery names", () => {
-    // Stricter than the rule above (which allows /api/auth/… literals for sign-in pages): the
-    // try-it island names no Remy ID path at all, so it proves the sign-in works from discovery.
-    const island = code("src/components/DocsTry.tsx");
-    // Its one call into Remy ID's own API: public.docsTry, through the typed client.
-    expect(island.match(/\brpc\.[\w.]+\(/g)).toEqual(["rpc.public.docsTry("]);
-    // Everything else through the standard OAuth library, to the endpoints discovery names.
-    expect(island).toContain('from "oauth4webapi"');
-    expect(island).toMatch(/\bdiscoveryRequest\(/);
-    expect(island).not.toMatch(/\bfetch\s*\(/);
-    expect(island).not.toMatch(/["'`]\/(?:api|\.well-known|oauth2)\b/);
-    expect(island).not.toMatch(/\bauthClient\b/);
-  });
-
   it("use Better Auth's client only for sign-in, sign-out and consent (ratchet)", () => {
     const files = filesUnder("src", TS).filter(
       (file) => !file.startsWith("src/paraglide/") && file !== "src/lib/auth-client.ts",

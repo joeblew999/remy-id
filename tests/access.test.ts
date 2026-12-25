@@ -20,7 +20,6 @@ import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../src/lib/scopes";
 import type { Scope } from "../src/lib/scopes";
 import {
   asAnonymous,
-  asCliToken,
   asLegacyHmac,
   asRegistration,
   asSession,
@@ -43,7 +42,6 @@ const PLAN_RULES: Record<string, string> = {
   "account.profile.update": "account:write",
   "account.setLocale": "account:write",
   "public.config": "anonymous",
-  "public.docsTry": "anonymous",
   "account.apps": "account:read",
   "account.grants.list": "account:read",
   "account.grants.revoke": "account:write",
@@ -112,7 +110,6 @@ const SAMPLE_INPUT: Record<string, Readonly<Record<string, string | ReadonlyArra
   "account.profile.update": { name: "Somchai" },
   "account.setLocale": { locale: "th" },
   "public.config": {},
-  "public.docsTry": {},
   "account.apps": {},
   "account.grants.list": {},
   "account.grants.revoke": { clientId: "x" },
@@ -274,20 +271,6 @@ const CALLERS: ReadonlyArray<CallerCase> = [
     deniedAdmin: "FORBIDDEN",
     deniedSelf: "UNAUTHORIZED",
   },
-  {
-    name: "command-line sign-in, staff",
-    context: asCliToken(ADMIN, ENV),
-    holds: ADMIN_SCOPES,
-    deniedAdmin: "FORBIDDEN",
-    deniedSelf: "UNAUTHORIZED",
-  },
-  {
-    name: "command-line sign-in, not staff",
-    context: asCliToken(MEMBER, ENV),
-    holds: [],
-    deniedAdmin: "FORBIDDEN",
-    deniedSelf: "UNAUTHORIZED",
-  },
 ];
 
 /** What plans/scopes.md says `caller` gets from a procedure with `rule`. */
@@ -434,10 +417,6 @@ describe("CSRF", () => {
     for (const path of ["setup.remove", "clients.delete", "keys.prune"]) {
       const signed = asSignedCli(ENV, foreign(path));
       expect(await outcome(path, signed), path).toBe("ok");
-      // A command-line sign-in is a bearer token the CLI sends: no browser sends it by itself.
-      expect(await outcome(path, asCliToken(ADMIN, ENV, "remy-id-cli", foreign(path))), path).toBe(
-        "ok",
-      );
       const token = { ...asToken(ADMIN, BEARER_SCOPES, ENV), request: foreign(path) };
       const tokenOutcome = await outcome(path, token);
       const rule = RULES.get(path);

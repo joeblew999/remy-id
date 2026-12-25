@@ -20,9 +20,6 @@ import { logger } from "void/log";
 import type { HealthReport } from "../contract/health";
 import { readAdminEmails } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
-import { alertWebhookDetail, deliverAlertWebhook } from "./alert-webhook";
-import type { AlertDeliveryOptions, AlertWebhookOutcome } from "./alert-webhook";
-import type { AlertPayload } from "./alert-webhook-spec";
 import { logAudit } from "./audit";
 import {
   HEALTH_ALERT_COOLDOWN_MINUTES,
@@ -34,8 +31,6 @@ import {
 import type { HealthCheck, HealthCounts } from "./health-spec";
 import { COUNT_CAP } from "./paging";
 import { CODE_AUDIT } from "./sign-in-code-email";
-import { REMY_ID_VERSION } from "./version";
-import { requestSite } from "./worker-site";
 
 const MINUTE = 60 * 1000;
 
@@ -150,49 +145,19 @@ function alertEmail(checks: Array<HealthCheck>, now: number): { subject: string;
   };
 }
 
-/** The webhook's body for these checks: the email's facts, nothing more (alert-webhook-spec). */
-export function alertPayload(checks: Array<HealthCheck>, now: number): AlertPayload {
-  return {
-    type: "health.alert",
-    id: crypto.randomUUID(),
-    service: "remy-id",
-    site: requestSite(undefined, env).origin,
-    version: REMY_ID_VERSION,
-    at: new Date(now).toISOString(),
-    windowMinutes: HEALTH_WINDOW_MINUTES,
-    checks: checks.map((check) => ({
-      id: check.id,
-      label: check.label,
-      value: check.value,
-      unit: check.unit,
-      threshold: check.threshold,
-      detail: check.detail,
-      advice: HEALTH_RULES[check.id].advice,
-    })),
-  };
-}
-
 export interface HealthRun {
   report: HealthReport;
   /** The checks this run emailed staff about (tripped and not alerted within the cooldown). */
   alerted: Array<string>;
   /** Why no email went out although a check tripped: no ADMIN_EMAILS, or the send failed. */
   unsent: string | null;
-  /** What happened at the alert webhook (`off` while it isn't set up, or nothing was alerted). */
-  webhook: AlertWebhookOutcome;
 }
 
-/**
- * The health job: reads, judges, and alerts staff about checks newly tripped, by email and at the
- * alert webhook when it is set up.
- */
-export async function checkHealthAndAlert(
-  now = Date.now(),
-  webhookOptions: AlertDeliveryOptions = {},
-): Promise<HealthRun> {
+/** The health job: reads, judges, and emails staff about checks newly tripped. */
+export async function checkHealthAndAlert(now = Date.now()): Promise<HealthRun> {
   const report = await readHealth(now);
   const tripped = report.checks.filter((check) => check.tripped);
-  const quiet = { report, alerted: [], unsent: null, webhook: { kind: "off" as const } };
+  const quiet = { report, alerted: [], unsent: null };
   if (tripped.length === 0) {
     return quiet;
   }
@@ -201,8 +166,6 @@ export async function checkHealthAndAlert(
   if (fresh.length === 0) {
     return quiet;
   }
-  const webhook = await deliverAlertWebhook(alertPayload(fresh, now), { now, ...webhookOptions });
-  const webhookWords = alertWebhookDetail(webhook);
   const staff = await readAdminEmails({ ADMIN_EMAILS: env.ADMIN_EMAILS });
   let unsent: string | null = staff.length === 0 ? "no ADMIN_EMAILS" : null;
   if (staff.length > 0) {
@@ -228,15 +191,12 @@ export async function checkHealthAndAlert(
         action: AUDIT_ACTIONS.healthAlert,
         actorEmail: null,
         target: check.id,
-        detail: `${check.label}: ${check.detail}.${unsent ? ` Email not sent: ${unsent}.` : ` Emailed ${staff.length} staff.`}${webhookWords ? ` ${webhookWords}` : ""}`,
+        detail: `${check.label}: ${check.detail}.${unsent ? ` Email not sent: ${unsent}.` : ` Emailed ${staff.length} staff.`}`,
       }),
     ),
   );
   if (unsent) {
     logger.error("remy-id: health alert not emailed", { unsent, checks: fresh.map((c) => c.id) });
   }
-  if (webhook.kind === "failed") {
-    logger.error("remy-id: health alert webhook not sent", { error: webhook.error });
-  }
-  return { report, alerted: fresh.map((check) => check.id), unsent, webhook };
+  return { report, alerted: fresh.map((check) => check.id), unsent };
 }

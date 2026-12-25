@@ -74,15 +74,6 @@ export const AUTH_LIMITERS = {
     namespace_id: "1007",
     simple: { limit: 5, period: 60 },
   },
-  /**
-   * `/health?deep=1` per IP (src/routes/health.ts), not under /api/auth: each call reads D1 and KV,
-   * so a monitor every few seconds is fine and a flood is not. Plain /health has no limit.
-   */
-  healthDeep: {
-    name: "HEALTH_DEEP_LIMITER",
-    namespace_id: "1008",
-    simple: { limit: 10, period: 60 },
-  },
 } as const satisfies Record<string, AuthLimiter>;
 
 export type AuthLimiterRole = keyof typeof AUTH_LIMITERS;

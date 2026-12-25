@@ -5,7 +5,7 @@
 // it. A removed member left in the policy is still refused by Remy ID's own staff check.
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
-import { accessHeaders, adminAuth, adminRpc, remyIdOrigin } from "./_lib";
+import { accessHeaders, remyIdOrigin } from "./_lib";
 import { parseAdminEmails } from "./core-secrets-plan";
 
 /** ADMIN_EMAILS first, then the added staff, lower-cased, each once. */
@@ -28,11 +28,9 @@ export interface StaffEmails {
 function staffReader() {
   const origin = remyIdOrigin();
   const secret = process.env.BETTER_AUTH_SECRET?.trim();
-  // The signed path first here: a sign-in that has ended would stop the run, and doctor never stops.
-  if (secret) {
-    return createRpcClient(origin, { signWith: secret, headers: accessHeaders(origin) });
-  }
-  return adminAuth(origin).kind === "person" ? adminRpc(origin) : null;
+  return secret
+    ? createRpcClient(origin, { signWith: secret, headers: accessHeaders(origin) })
+    : null;
 }
 
 /** Every added staff address, through `users.staff.list` (paged). */

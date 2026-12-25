@@ -7,18 +7,13 @@
 // loaders call the same router in-process with the same context (src/app/page-rpc.ts).
 import { RPCHandler } from "@orpc/server/fetch";
 import { defineHandler } from "void";
-import { getAuth } from "void/auth";
 import { rpcCaller, rpcContext } from "../../../app/callers";
 import { router } from "../../../app/router";
 
 const handler = new RPCHandler(router);
 
 const serve = defineHandler(async (c) => {
-  const caller = await rpcCaller(
-    c.req.raw,
-    c.env,
-    async (token) => (await getAuth(c).api.remyVerifyBearer({ body: { token } })).facts,
-  );
+  const caller = await rpcCaller(c.req.raw, c.env);
   if (!caller.ok) {
     return caller.response;
   }

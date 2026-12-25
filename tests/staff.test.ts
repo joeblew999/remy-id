@@ -7,7 +7,7 @@ import { router } from "../src/app/router";
 import { STAFF_ADDED_MAX, staffBootstrapRefusal, userRole } from "../src/lib/admin-catalog";
 import { STAFF_SELF_REMOVE_MESSAGE, STAFF_TEST_ADDRESS_MESSAGE } from "../src/lib/staff-admin";
 import { isAddedStaff, isStaff, staffKey } from "../src/lib/staff";
-import { asCliToken, asSession, asToken } from "./_callers";
+import { asSession, asToken } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 
 const ADMIN = "admin@remy-id.test";
@@ -71,7 +71,6 @@ describe("users.staff.add / remove", () => {
   it("adds and removes a person, each change audited once, and the scopes follow at once", async () => {
     await addUser(NEW);
     expect(await canListUsers(asSession(NEW, env()))).toBe("FORBIDDEN");
-    expect(await canListUsers(asCliToken(NEW, env()))).toBe("FORBIDDEN");
 
     const added = await call(
       router.users.staff.add,
@@ -82,7 +81,6 @@ describe("users.staff.add / remove", () => {
     );
     expect(added).toEqual({ email: NEW, outcome: "added", accessNote: null });
     expect(await canListUsers(asSession(NEW, env()))).toBe("ok");
-    expect(await canListUsers(asCliToken(NEW, env()))).toBe("ok");
     // Adding again, or an ADMIN_EMAILS address, changes nothing.
     expect((await call(router.users.staff.add, { email: NEW }, { context: admin() })).outcome).toBe(
       "already",
@@ -107,7 +105,6 @@ describe("users.staff.add / remove", () => {
     const removed = await call(router.users.staff.remove, { email: NEW }, { context: admin() });
     expect(removed).toEqual({ email: NEW, outcome: "removed", accessNote: null });
     expect(await canListUsers(asSession(NEW, env()))).toBe("FORBIDDEN");
-    expect(await canListUsers(asCliToken(NEW, env()))).toBe("FORBIDDEN");
     expect(
       (await call(router.users.staff.remove, { email: NEW }, { context: admin() })).outcome,
     ).toBe("absent");

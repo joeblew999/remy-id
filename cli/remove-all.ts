@@ -171,6 +171,13 @@ async function removeOne(
         `${left.join(", ")} to ${cliVault().removedTo}; the client goes with D1`,
       );
     }
+    case "alerts": {
+      if (!anyLeft("alerts", onWorker)) {
+        return gone("alert webhook", `nothing on the Worker or in ${cliVault().name}`);
+      }
+      await removeItem("alerts", options);
+      return done("alert webhook");
+    }
     case "access": {
       const cloud = await accessLeftovers(api, target);
       if (!anyLeft("access", onWorker) && cloud.every((left) => left.expected)) {

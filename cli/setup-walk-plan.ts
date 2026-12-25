@@ -1,10 +1,10 @@
 // The walk's optional steps (cli/setup-walk.ts) and how flags answer them up front, so an unattended
-// run never waits on a question: `--with google,apple,access` sets the named ones up and skips the
+// run never waits on a question: `--with google,apple,access,alerts` sets the named ones up and skips the
 // rest (`all`, `none`), `--without apple` skips the named ones and still asks about the others. A
 // step no flag answers is asked in a terminal; with no terminal the run stops at once and names the
 // flag. No I/O here: tests load it.
 
-export const OPTIONAL_STEPS = ["google", "apple", "access"] as const;
+export const OPTIONAL_STEPS = ["google", "apple", "access", "alerts"] as const;
 export type OptionalStep = (typeof OPTIONAL_STEPS)[number];
 
 /** Each optional step's question, as the walk asks it. */
@@ -12,6 +12,7 @@ export const OPTIONAL_QUESTION: Readonly<Record<OptionalStep, string>> = {
   google: "Set up Sign in with Google now?",
   apple: "Set up Sign in with Apple now?",
   access: "Put Cloudflare Access in front of Admin now?",
+  alerts: "Send health alerts to a webhook too (beside the staff email) now?",
 };
 
 /** What the flags answered: true (set it up), false (skip it); absent steps are asked. */

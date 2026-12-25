@@ -1001,6 +1001,8 @@ export const AUDIT_ACTIONS = {
   keysRevoked: "keys.revoked",
   /** The health job emailed staff (src/lib/health.ts). */
   healthAlert: "health.alert",
+  /** The alert webhook kept failing and an alert was given up (src/lib/alert-webhook.ts). */
+  healthAlertWebhookFailed: "health.alert_webhook_failed",
   auditPruned: "audit.pruned",
   emailOtpDisabled: "setup.email_otp_disabled",
   emailOtpEnabled: "setup.email_otp_enabled",

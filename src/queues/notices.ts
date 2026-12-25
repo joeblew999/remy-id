@@ -6,12 +6,16 @@
 // (`audit notices`); the last one marks it failed and audits it, since Void-managed queues have no
 // dead-letter queue. The 5-minute cron re-sends a message a row lost (sweepNotices).
 //
+// Health alerts the alert webhook didn't take the first time (src/lib/alert-webhook.ts) ride here
+// too, told apart by their `alert` field: the same kind of work (a push to someone else's HTTP
+// endpoint), retried after 1, 5 and 15 minutes and an hour; an alert given up on is audited.
+//
 // Deployed to Cloudflare as `remy-id-notices` (Void's guide/queues.md "Cloudflare queue names").
 // Local dev: `vp dev` runs this consumer; or POST /__void/queue with the x-void-dev-trigger header.
 import { defineQueue } from "void";
 import { logger } from "void/log";
-import { deliverNoticeMessages } from "../lib/security-events";
-import type { NoticeMessage } from "../lib/security-events";
+import { deliverOutbound } from "../lib/notices-batch";
+import type { OutboundMessage } from "../lib/notices-batch";
 
 /** Ten pushes at once per batch, each with a 10-second limit (DELIVERY_TIMEOUT_MS). */
 export const maxBatchSize = 10;
@@ -31,9 +35,12 @@ export const maxRetries = 15;
 /** A batch that throws is retried after the 2-minute claim lease (DELIVERY_LEASE_MS) has expired. */
 export const retryDelay = 150;
 
-export default defineQueue<NoticeMessage>(async (batch) => {
-  const run = await deliverNoticeMessages(batch);
-  if (run.attempted > 0) {
-    logger.info("remy-id: notices", { ...run });
+export default defineQueue<OutboundMessage>(async (batch) => {
+  const { notices, alerts } = await deliverOutbound(batch);
+  if (notices.attempted > 0) {
+    logger.info("remy-id: notices", { ...notices });
+  }
+  if (alerts.sent + alerts.retrying + alerts.failed + alerts.dropped > 0) {
+    logger.info("remy-id: alert webhook retries", { ...alerts });
   }
 });

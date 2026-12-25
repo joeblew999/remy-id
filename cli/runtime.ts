@@ -57,6 +57,7 @@ export const CLI_SCRIPTS = [
   "self-host",
   "setup",
   "setup-access",
+  "setup-alerts",
   "setup-app",
   "setup-apple",
   "setup-google",

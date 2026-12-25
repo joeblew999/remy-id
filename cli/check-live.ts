@@ -1,4 +1,5 @@
-// Live smoke test for remy-id (`bun run smoke`, after every deploy): /health, OIDC discovery, the
+// Live smoke test for remy-id (`bun run smoke`, after every deploy): /health and its deep checks
+// (/health?deep=1: D1, KV, email, queues, signing keys, the installed release), OIDC discovery, the
 // public config, pages, the typed oRPC client, the closed doors (provider ID-token sign-in,
 // Better Auth's own account endpoints, account procedures without a session) and the MCP lock.
 // On the target the runner picked (`bun run smoke -- --target staging`; cli/target.ts); REMY_ID_URL
@@ -9,6 +10,11 @@
 // send it (cli/_lib.ts accessHeaders). `bun run smoke` alone runs without the vault: it then checks
 // that the staff paths are behind Access and skips the checks only staff can make.
 import { z } from "zod";
+import {
+  DEEP_HEALTH_PATH,
+  DeepHealthSchema,
+  deepChecksComplete,
+} from "../src/lib/deep-health-spec";
 import { MCP_TOOL_NAMES } from "../src/lib/mcp-tools";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { accessHeaders, cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
@@ -96,6 +102,31 @@ async function eventually(check: () => Promise<string | null>): Promise<void> {
     await Bun.sleep(5000);
   }
 }
+
+// Each part the Worker needs answers (src/lib/deep-health.ts); a failed part fails smoke, a warning
+// is shown. Limited per IP (10 a minute): a 429 means another check from here used them up.
+await eventually(async () => {
+  const deepRes = await fetch(`${base}${DEEP_HEALTH_PATH}`);
+  if (deepRes.status === 429) {
+    say(`warn ${DEEP_HEALTH_PATH}: rate limited from this address; not checked this time`);
+    return null;
+  }
+  const parsed = DeepHealthSchema.safeParse(await deepRes.json().catch(() => null));
+  if (!parsed.success || !deepChecksComplete(parsed.data.checks)) {
+    return `${DEEP_HEALTH_PATH} must answer every deep check (got HTTP ${deepRes.status}): an older deploy may still be serving`;
+  }
+  const failed = parsed.data.checks.filter((check) => check.status === "fail");
+  if (failed.length > 0) {
+    return `${DEEP_HEALTH_PATH} failed: ${failed.map((check) => `${check.id}: ${check.detail}`).join("; ")}`;
+  }
+  for (const check of parsed.data.checks.filter((c) => c.status === "warn")) {
+    say(`warn ${DEEP_HEALTH_PATH} ${check.id}: ${check.detail}`);
+  }
+  say(
+    `OK ${DEEP_HEALTH_PATH}: ${parsed.data.checks.map((check) => `${check.id} ${check.status} ${check.ms}ms`).join(", ")}`,
+  );
+  return null;
+});
 
 // Signing in with a posted provider ID token skips the nonce, Turnstile and the audit log: closed.
 if (cfg.googleEnabled) {

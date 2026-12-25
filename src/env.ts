@@ -37,4 +37,11 @@ export default defineEnv({
   ACCESS_AUD: string().optional(),
   /** The client id of the target's CLI service token (`<worker>-cli`). */
   ACCESS_CLI_CLIENT_ID: string().optional(),
+  /**
+   * The alert webhook (`bun run setup alerts`, src/lib/alert-webhook-spec.ts): where the health
+   * job's alerts also go (https), beside the staff email.
+   */
+  ALERT_WEBHOOK_URL: string().optional(),
+  /** The HMAC-SHA256 key alerts to ALERT_WEBHOOK_URL are signed with. */
+  ALERT_WEBHOOK_SECRET: string().optional(),
 });

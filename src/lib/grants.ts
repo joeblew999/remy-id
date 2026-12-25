@@ -13,7 +13,6 @@ import { safeParseStringArray } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
-import { primaryDb } from "./primary-db";
 
 export interface GrantItem {
   clientId: string;
@@ -24,7 +23,7 @@ export interface GrantItem {
 
 /** The user's consents, newest first, each with its app's name (the client id when it has none). */
 export async function listGrants(userId: string): Promise<Array<GrantItem>> {
-  const rows = await primaryDb()
+  const rows = await db
     .select({
       clientId: oauthConsentTable.clientId,
       name: oauthClientTable.name,

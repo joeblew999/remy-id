@@ -10,7 +10,6 @@ import { AdminError } from "./admin";
 import { deviceLabel } from "./device";
 import { placeLabel } from "./place";
 import type { SessionPlace } from "./place";
-import { primaryDb } from "./primary-db";
 
 type SessionRow = Pick<
   typeof sessionTable.$inferSelect,
@@ -66,7 +65,7 @@ export async function listOwnSessions(
   now: number = Date.now(),
   limit?: number,
 ): Promise<Array<OwnSession>> {
-  const rows: Array<SessionRow> = await primaryDb()
+  const rows: Array<SessionRow> = await db
     .select({
       id: sessionTable.id,
       userAgent: sessionTable.userAgent,

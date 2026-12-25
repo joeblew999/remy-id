@@ -2,7 +2,6 @@
 // HTML 5xx from Cloudflare's edge or a Worker refusing before the contract runs. A procedure's own
 // failure (JSON) is never sent again.
 import { describe, expect, it } from "vite-plus/test";
-import { memoryBookmarks } from "../src/lib/db-bookmark";
 import { createRpcClient, unansweredByContract } from "../src/lib/rpc-client";
 
 const ORIGIN = "https://remy-id.test";
@@ -27,7 +26,6 @@ const ORPC_FAILED = () =>
 function clientAnswering(answers: Array<() => Response>, signWith?: string) {
   const sent: Array<Headers> = [];
   const client = createRpcClient(ORIGIN, {
-    bookmarks: memoryBookmarks(),
     retryDelaysMs: [0, 0],
     ...(signWith ? { signWith } : null),
     fetch: async (_url, init) => {

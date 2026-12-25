@@ -7,12 +7,11 @@
 // The page acts as an outside app would (src/components/DocsTry.tsx), so the client is registered
 // as one: a native (public, PKCE) client, not first party, open to anyone, with the consent screen.
 import { oauthClientTable } from "@auth-schema";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import { PRODUCTION_REDIRECTS, isLocalRemyId, safeParseStringArray } from "./admin";
 import type { AuditNote, RequestMeta } from "./audit";
 import { deleteClient, registerClient } from "./clients";
 import { isClientStaffOnly, readClientFirstParty } from "./policy";
-import { primaryDb } from "./primary-db";
 import {
   DOCS_TRY_CLIENT_ID,
   DOCS_TRY_CLIENT_NAME,
@@ -43,7 +42,7 @@ export async function docsTryClientState(
   expected: ReadonlyArray<string>,
 ): Promise<DocsTryClientState> {
   try {
-    const row = await primaryDb()
+    const row = await db
       .select({
         disabled: oauthClientTable.disabled,
         redirectUris: oauthClientTable.redirectUris,

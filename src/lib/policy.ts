@@ -6,7 +6,6 @@
 // same /oauth2/authorize and /oauth2/token request and share the row; every write forgets it.
 import { clientPolicy } from "@schema";
 import { db, eq } from "void/db";
-import { primaryDb } from "./primary-db";
 import { requestMemo } from "./request-memo";
 
 interface PolicyRow {
@@ -20,7 +19,7 @@ const policyRows = requestMemo<PolicyRow>();
 /** The client's policy row on the primary, read once per request. A failed read throws. */
 function readPolicyRow(clientId: string): Promise<PolicyRow> {
   return policyRows.get(clientId, async () => {
-    const row = await primaryDb()
+    const row = await db
       .select({
         staffOnly: clientPolicy.staffOnly,
         testSignIn: clientPolicy.testSignIn,

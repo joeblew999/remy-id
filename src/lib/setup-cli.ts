@@ -7,7 +7,7 @@
 // Nothing of it lives in the secrets store: a public client has no secret, and a person's tokens stay
 // on their own machine (cli/sign-in.ts).
 import { oauthClientTable } from "@auth-schema";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import { safeParseStringArray } from "./admin";
 import type { RedirectContext } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
@@ -15,7 +15,6 @@ import { recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
 import { deleteClient, registerClient } from "./clients";
 import { isClientStaffOnly } from "./policy";
-import { primaryDb } from "./primary-db";
 import {
   REMY_ID_CLI_CLIENT_NAME,
   REMY_ID_CLI_REDIRECT_URI,
@@ -26,7 +25,7 @@ import type { CliClientState, RemyIdSite } from "./setup-spec";
 
 /** The client's row, from the D1 primary (Better Auth writes oauthClient on its own session). */
 async function cliClientRow(clientId: string) {
-  const row = await primaryDb()
+  const row = await db
     .select({
       disabled: oauthClientTable.disabled,
       applicationType: oauthClientTable.applicationType,
@@ -127,7 +126,7 @@ export async function ensureCliClient(
     note,
   );
   if (row?.disabled) {
-    await primaryDb()
+    await db
       .update(oauthClientTable)
       .set({ disabled: false, updatedAt: new Date() })
       .where(eq(oauthClientTable.clientId, clientId));

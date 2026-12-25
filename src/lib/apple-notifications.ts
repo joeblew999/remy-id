@@ -37,7 +37,6 @@ import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
 import { disableUser } from "./identity-lifecycle";
 import type { LifecycleDeps } from "./identity-lifecycle";
-import { primaryDb } from "./primary-db";
 import { isStaff } from "./staff";
 
 /** Better Auth path (served at /api/auth/apple/notifications). */
@@ -75,7 +74,7 @@ async function findSubject(
   env: RemyIdEnv | undefined,
   appleSub: string,
 ): Promise<AppleNoticeSubject | null> {
-  const primary = primaryDb();
+  const primary = db;
   const [row] = await primary
     .select({ userId: userTable.id, email: userTable.email })
     .from(accountTable)

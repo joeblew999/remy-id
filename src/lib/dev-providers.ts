@@ -8,9 +8,8 @@
 // server): a deployed Worker ignores it, and setup.status / `bun run doctor` warn if one is there.
 // The row's key and shape live in src/lib/dev-providers-spec.ts (no database code, for the CLI).
 import { runtimeSetting } from "@schema";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import { isLocalRemyId } from "./admin";
-import { primaryDb } from "./primary-db";
 import type { AppleSettings } from "./apple";
 import { DEV_PROVIDERS_KEY, parseDevProviders } from "./dev-providers-spec";
 import type { DevProviders } from "./dev-providers-spec";
@@ -25,7 +24,7 @@ export async function storedDevProviders(): Promise<DevProviders | null> {
     // Its own session, never the request's: Better Auth's plugin init (src/lib/dev-social.ts) runs
     // this during Void's auth step, before src/middleware/00.database.ts picks the request's
     // session, and a read on the shared `db` there would open it first ("cannot strengthen").
-    const row = await primaryDb()
+    const row = await db
       .select({ value: runtimeSetting.value })
       .from(runtimeSetting)
       .where(eq(runtimeSetting.key, DEV_PROVIDERS_KEY))

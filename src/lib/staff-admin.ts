@@ -12,7 +12,7 @@
 // new list (staffAccessNote) while Access is on; `bun run doctor` reports the difference until then.
 import { userTable } from "@auth-schema";
 import { staffMember } from "@schema";
-import { count, eq, sql } from "void/db";
+import { count, db, eq, sql } from "void/db";
 import type { SQL } from "void/db";
 import type { StaffChangeResult, StaffList } from "../contract/admin";
 import { AdminError, readAdminEmails } from "./admin";
@@ -30,7 +30,6 @@ import { recordAudit } from "./audit";
 import type { AuditNote } from "./audit";
 import { isUserDisabled } from "./identity-lifecycle";
 import { keyset, pageLimit } from "./keyset";
-import { primaryDb } from "./primary-db";
 import { siteCommand } from "./setup-spec";
 import type { RemyIdSite } from "./setup-spec";
 import { isTestAddress } from "./sign-in-hints";
@@ -72,7 +71,7 @@ export async function listStaff(
 ): Promise<StaffList> {
   const limit = pageLimit(opts.limit);
   const bootstrap = await readAdminEmails(deps.env);
-  const primary = primaryDb();
+  const primary = db;
   const [rows, [added], accounts] = await primary.batch([
     primary
       .select({
@@ -132,7 +131,7 @@ export async function addStaff(
   if (isTestAddress(email)) {
     throw new AdminError(400, STAFF_TEST_ADDRESS_MESSAGE);
   }
-  const primary = primaryDb();
+  const primary = db;
   const [existing, user, [added]] = await primary.batch([
     primary
       .select({ email: staffMember.email })
@@ -190,7 +189,7 @@ export async function removeStaff(
   if (email === staffKey(input.actorEmail)) {
     throw new AdminError(400, STAFF_SELF_REMOVE_MESSAGE);
   }
-  const removed = await primaryDb()
+  const removed = await db
     .delete(staffMember)
     .where(eq(staffMember.email, email))
     .returning({ email: staffMember.email });

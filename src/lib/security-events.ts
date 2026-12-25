@@ -39,7 +39,6 @@ import { logAudit, recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
 import { toBase64Url } from "./clients";
 import { cappedCount, keyset, pageLimit } from "./keyset";
-import { primaryDb } from "./primary-db";
 import { SEND_BATCH_MAX, delaySecondsUntil, queueProducer } from "./queue-producer";
 import {
   DELIVERY_RETRY_HOURS,
@@ -259,7 +258,7 @@ export interface KnownApp extends AppRef {
  * just issued a token or consent, and an app missed here is never told.
  */
 export async function appsThatKnow(userId: string): Promise<Array<KnownApp>> {
-  const primary = primaryDb();
+  const primary = db;
   const known = primary
     .select({ clientId: userClientLink.clientId })
     .from(userClientLink)

@@ -27,7 +27,6 @@ import {
 import { recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
 import { keyset, pageLimit } from "./keyset";
-import { primaryDb } from "./primary-db";
 import { OIDC_SCOPES } from "./scopes";
 
 /** Every token starts with this, so secret scanners and people can tell what it is. */
@@ -107,7 +106,7 @@ export async function issueRegistrationCredential(
   if (!REGISTRATION_CLIENT_ID_PATTERN.test(clientId)) {
     throw new AdminError(400, "Use 1 to 128 letters, digits, dots, dashes or underscores.");
   }
-  const existing = await primaryDb()
+  const existing = await db
     .select({ scopes: oauthClientTable.scopes })
     .from(oauthClientTable)
     .where(eq(oauthClientTable.clientId, clientId))
@@ -179,7 +178,7 @@ export async function revokeRegistrationCredential(
   meta: RequestMeta,
   note?: AuditNote,
 ): Promise<RegistrationCredential> {
-  const row = await primaryDb()
+  const row = await db
     .select(COLUMNS)
     .from(registrationCredential)
     .where(eq(registrationCredential.id, credentialId))
@@ -217,7 +216,7 @@ export async function verifyRegistrationToken(token: string): Promise<Registrati
     return null;
   }
   const tokenHash = await hashRegistrationToken(token);
-  const row = await primaryDb()
+  const row = await db
     .select({ id: registrationCredential.id, clientId: registrationCredential.clientId })
     .from(registrationCredential)
     .where(

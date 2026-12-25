@@ -28,7 +28,7 @@
 import { userTable } from "@auth-schema";
 import { requestLocal, waitUntil } from "void";
 import type { QueueMessage } from "void";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import { sendEmail } from "void/email";
 import { logger } from "void/log";
 import { m } from "../paraglide/messages.js";
@@ -38,7 +38,6 @@ import { remyIdEnv } from "./env";
 import { intlLocale } from "./i18n";
 import { baseLocale, savedLocale } from "./locale";
 import type { Locale } from "./locale";
-import { primaryDb } from "./primary-db";
 import { queueProducer } from "./queue-producer";
 import { readStringProp } from "./setup-spec";
 import { classifySendResult } from "./sign-in-code-email";
@@ -171,7 +170,7 @@ export function noticeEmail(notice: AccountNotice): { subject: string; text: str
 /** The person's saved language, else English. Never throws: a notice must not fail its change. */
 export async function noticeLocale(userId: string): Promise<Locale> {
   try {
-    const row = await primaryDb()
+    const row = await db
       .select({ locale: userTable.locale })
       .from(userTable)
       .where(eq(userTable.id, userId))
@@ -290,7 +289,7 @@ export async function noticeMethodLinked(
     return;
   }
   try {
-    const user = await primaryDb()
+    const user = await db
       .select({ email: userTable.email, locale: userTable.locale })
       .from(userTable)
       .where(eq(userTable.id, link.userId))

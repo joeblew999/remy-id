@@ -52,7 +52,6 @@ import { recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
 import { TOKEN_EXCHANGE_GRANT, deleteClient, registerClient } from "./clients";
 import { readClientFirstParty, setClientFirstParty } from "./policy";
-import { primaryDb } from "./primary-db";
 import { DOCTOR_COMMAND } from "./setup-checklist";
 import { googleClientsUrl, toNumberedSteps } from "./setup-providers";
 import type { GuideStep } from "./setup-providers";
@@ -271,7 +270,7 @@ export function deriveApp(
 
 /** The Remy ID side of a client, from the primary: registerClient wrote it just before. */
 async function readClientRow(clientId: string) {
-  const [row] = await primaryDb()
+  const [row] = await db
     .select({
       clientId: oauthClientTable.clientId,
       disabled: oauthClientTable.disabled,
@@ -382,7 +381,7 @@ export async function appView(
   const derived = deriveApp(app, googleWebClientId(env));
   const clients = await clientStates(app, derived);
   const resource = appResource(app.id);
-  const [resourceRow] = await primaryDb()
+  const [resourceRow] = await db
     .select({ id: oauthResourceTable.id })
     .from(oauthResourceTable)
     .where(eq(oauthResourceTable.identifier, resource))
@@ -1053,7 +1052,7 @@ async function revokeAppleGrants(
   const settings = deps.appleSettings === undefined ? readAppleSettings(env) : deps.appleSettings;
   const secret = readStringProp(env, "BETTER_AUTH_SECRET");
   for (const bundleId of bundleIds) {
-    const rows = await primaryDb()
+    const rows = await db
       .select({ userId: appleGrant.userId, refreshToken: appleGrant.refreshToken })
       .from(appleGrant)
       .where(eq(appleGrant.appleClientId, bundleId));
@@ -1076,7 +1075,7 @@ async function revokeAppleGrants(
       } catch (error) {
         // Kept for the cron's retries (src/lib/provider-revocations.ts), like a deletion's.
         counts.failed++;
-        const [user] = await primaryDb()
+        const [user] = await db
           .select({ email: userTable.email })
           .from(userTable)
           .where(eq(userTable.id, row.userId))
@@ -1261,7 +1260,7 @@ export async function claimRedemption(
   expiresAt: number,
   now = Date.now(),
 ): Promise<boolean> {
-  const primary = primaryDb();
+  const primary = db;
   const [, inserted] = await primary.batch([
     primary.delete(tokenExchangeRedemption).where(lt(tokenExchangeRedemption.expiresAt, now)),
     primary

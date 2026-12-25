@@ -12,11 +12,10 @@
 // To add one: import its function here and append an entry. A revoke resolves when the provider has
 // been told (or when the person has no tokens with it) and throws on failure.
 import { accountTable } from "@auth-schema";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import type { RemyIdEnv } from "./admin";
 import { revokeAppleForUser } from "./apple";
 import { devProviderFetch, devProviders } from "./dev-providers";
-import { primaryDb } from "./primary-db";
 import { queueProviderRevocation } from "./provider-revocations";
 import { DELIVERY_RETRY_HOURS } from "./security-event-types";
 
@@ -114,7 +113,7 @@ export async function revokeProviders(
   if (revokers.length === 0) {
     return [];
   }
-  const rows = await primaryDb()
+  const rows = await db
     .selectDistinct({ providerId: accountTable.providerId })
     .from(accountTable)
     .where(eq(accountTable.userId, userId));

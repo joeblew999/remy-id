@@ -60,7 +60,6 @@ import {
   setClientTestSignIn,
 } from "./policy";
 import { cappedCount, keyset, pageLimit } from "./keyset";
-import { primaryDb } from "./primary-db";
 import { registrationRule, revokeClientCredentials } from "./registration-credentials";
 import type { RegistrationGrant } from "./registration-credentials";
 
@@ -84,7 +83,7 @@ type OAuthClientRow = Pick<typeof oauthClientTable.$inferSelect, keyof typeof CL
 
 /** One client's row, read from the primary; undefined when there is none. */
 function findClientRow(clientId: string): Promise<OAuthClientRow | undefined> {
-  return primaryDb()
+  return db
     .select(CLIENT_COLUMNS)
     .from(oauthClientTable)
     .where(eq(oauthClientTable.clientId, clientId))
@@ -242,7 +241,7 @@ export async function listClients(opts: ListClientsOptions = {}): Promise<{
   const only = opts.clientId ? eq(oauthClientTable.clientId, opts.clientId) : undefined;
   const after = CLIENT_ORDER.after(opts.cursor);
   const [rows, [[registered], [disabled]], policyMap, testSignIn, firstParty] = await Promise.all([
-    primaryDb()
+    db
       .select(CLIENT_COLUMNS)
       .from(oauthClientTable)
       .where(and(only, after))
@@ -822,7 +821,7 @@ export async function deleteClient(
   detail: string | ((rows: DeletedClientRows) => string),
   note?: AuditNote,
 ): Promise<DeletedClientRows | null> {
-  const existing = await primaryDb()
+  const existing = await db
     .select({ clientId: oauthClientTable.clientId })
     .from(oauthClientTable)
     .where(eq(oauthClientTable.clientId, clientId))

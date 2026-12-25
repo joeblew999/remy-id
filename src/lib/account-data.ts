@@ -13,7 +13,7 @@
 // device just signed in, a method just connected must show.
 import { userTable } from "@auth-schema";
 import { auditLog } from "@schema";
-import { and, desc, eq, inArray } from "void/db";
+import { and, db, desc, eq, inArray } from "void/db";
 import { linksForExport } from "./account-methods";
 import {
   EXPORT_FORMAT,
@@ -31,13 +31,12 @@ import { passkeysForExport } from "./passkeys";
 import type { GrantItem } from "./grants";
 import { keyset, pageLimit, walkOrder } from "./keyset";
 import type { Page } from "./paging";
-import { primaryDb } from "./primary-db";
 import { listOwnSessions } from "./sessions";
 import type { OwnSession } from "./sessions";
 
 /** The caller's current address, as audit rows store it (lower-case), read on the primary. */
 async function ownProfile(userId: string) {
-  const user = await primaryDb()
+  const user = await db
     .select({
       id: userTable.id,
       email: userTable.email,
@@ -86,7 +85,7 @@ const SIGN_IN_ACTIONS = Object.keys(SIGN_IN_ACTION_OUTCOMES);
  * range, the actions filter as the walk goes. Exported for the query-plan test.
  */
 export function signInPageQuery(email: string, cursor: string | null | undefined, limit: number) {
-  return primaryDb()
+  return db
     .select({
       id: auditLog.id,
       action: auditLog.action,
@@ -177,7 +176,7 @@ async function ownProfileForExport(userId: string) {
 
 /** The newest EXPORT_LIMITS.activity + 1 of `email`'s own audit rows. Exported for the plan test. */
 export function activityQuery(email: string) {
-  return primaryDb()
+  return db
     .select({
       id: auditLog.id,
       action: auditLog.action,

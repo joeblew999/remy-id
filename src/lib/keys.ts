@@ -37,7 +37,6 @@ import { SIGNING_JWKS } from "./jwt-keyring";
 import { isEmptyPlan, keyPhase, planKeyRotation, signingKeyOf } from "./key-schedule";
 import type { KeyTimes } from "./key-schedule";
 import { KEY_TIMINGS } from "./key-spec";
-import { primaryDb } from "./primary-db";
 
 const GRACE_PERIOD_MS = KEY_RETIRE_GRACE_HOURS * 60 * 60 * 1000;
 
@@ -90,7 +89,7 @@ export function serializeKeys(rows: Array<JwksRow>, now = Date.now()): Array<Sig
 }
 
 function readKeys(): Promise<Array<JwksRow>> {
-  return primaryDb().select(KEY_COLUMNS).from(jwksTable).orderBy(desc(jwksTable.createdAt));
+  return db.select(KEY_COLUMNS).from(jwksTable).orderBy(desc(jwksTable.createdAt));
 }
 
 export async function listKeys(): Promise<KeyList> {
@@ -267,7 +266,7 @@ export async function retireKey(
   meta?: RequestMeta,
   note?: AuditNote,
 ): Promise<KeyList> {
-  const row = await primaryDb()
+  const row = await db
     .select({ id: jwksTable.id, expiresAt: jwksTable.expiresAt })
     .from(jwksTable)
     .where(eq(jwksTable.id, keyId))

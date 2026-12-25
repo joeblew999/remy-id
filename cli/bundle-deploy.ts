@@ -38,7 +38,6 @@ import {
   applyMigrations,
   deleteWorkerDomain,
   deleteWorkerSecret,
-  enableReadReplication,
   ensureQueues,
   listWorkerSecrets,
   publishConsumers,
@@ -252,7 +251,6 @@ export async function deployBundle(options: BundleDeployOptions): Promise<boolea
       say(`...  ${plan.pending.length} migration(s) to run, before the new Worker goes live`);
       await applyMigrations(api, databaseId, plan.pending, say);
     }
-    await enableReadReplication(api, databaseId);
 
     // Queues, then the Worker that binds them, then what calls it.
     await ensureQueues(api, target.queues, say);

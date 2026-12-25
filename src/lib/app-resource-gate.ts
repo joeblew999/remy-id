@@ -13,9 +13,8 @@
 import { oauthClientResourceTable } from "@auth-schema";
 import type { GenericEndpointContext } from "better-auth";
 import { APIError } from "better-auth/api";
-import { and, eq, inArray } from "void/db";
+import { and, db, eq, inArray } from "void/db";
 import { appIdOfResource } from "./app-resource";
-import { primaryDb } from "./primary-db";
 import { isRegisteredRedirectUri, stringField, wantsJson } from "./staff-gate";
 import type { FetchRedirect } from "./staff-gate";
 
@@ -89,7 +88,7 @@ export async function enforceAppResources(
   }
   const clientId = requestClientId(ctx);
   const linked = clientId
-    ? await primaryDb()
+    ? await db
         .select({ resourceId: oauthClientResourceTable.resourceId })
         .from(oauthClientResourceTable)
         .where(

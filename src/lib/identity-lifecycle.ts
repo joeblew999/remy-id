@@ -40,7 +40,6 @@ import type { RemyIdEnv } from "./admin";
 import { extractRequestMeta, logAudit, recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
 import { cappedCount } from "./keyset";
-import { primaryDb } from "./primary-db";
 import { forgetStaff } from "./staff";
 import {
   appsThatKnow,
@@ -107,7 +106,7 @@ export type DisabledInfo = Pick<
  * disabled identity in). A failed read throws: callers on the sign-in path fail closed.
  */
 export async function isUserDisabled(userId: string): Promise<boolean> {
-  const row = await primaryDb()
+  const row = await db
     .select({ userId: disabledUser.userId })
     .from(disabledUser)
     .where(eq(disabledUser.userId, userId))
@@ -183,7 +182,7 @@ export type UserRow = Pick<typeof userTable.$inferSelect, "id" | "email">;
 
 /** The identity a procedure acts on, read on the primary (Better Auth may have just created it). */
 export async function findUser(userId: string): Promise<UserRow> {
-  const user = await primaryDb()
+  const user = await db
     .select({ id: userTable.id, email: userTable.email })
     .from(userTable)
     .where(eq(userTable.id, userId))
@@ -498,7 +497,7 @@ export async function deleteUserByAdmin(
  * the session, maybe moments ago.
  */
 export async function sessionSignedInAt(userId: string, sessionId: string): Promise<number> {
-  const row = await primaryDb()
+  const row = await db
     .select({ createdAt: sessionTable.createdAt })
     .from(sessionTable)
     .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.userId, userId)))
@@ -531,7 +530,7 @@ export const LAST_STAFF_MESSAGE =
 /** Staff accounts (users whose email is in ADMIN_EMAILS) other than `userId`, on the primary. */
 async function otherStaffAccounts(env: RemyIdEnv | undefined, userId: string): Promise<number> {
   const admins = await readAdminEmails(env);
-  const [row] = await primaryDb()
+  const [row] = await db
     .select({ n: count() })
     .from(userTable)
     // Addresses are stored lower-case, like readAdminEmails' list: user_email_unique answers it.
@@ -594,7 +593,7 @@ export async function refuseDisabledSession(
   deps: IdentityGateDeps & { headers?: Headers | null },
 ): Promise<void> {
   // On the primary: Better Auth may have created the user moments ago, in this same sign-in.
-  const user = await primaryDb()
+  const user = await db
     .select({ email: userTable.email })
     .from(userTable)
     .where(eq(userTable.id, userId))

@@ -69,8 +69,8 @@ export default defineConfig({
   // sending domain must read ready in `bun run email:status` before it deploys: until then
   // `bun run deploy` (--require-email) uploads nothing and the live Worker keeps its sender.
   email: { from: target.sender },
-  // D1 read replicas (plans/typed-data.md): sessions and bookmarks in src/middleware/00.database.ts.
-  database: { readReplication: true },
+  // Strong consistency by default: an identity provider cannot tolerate stale replica reads.
+  database: { readReplication: false },
   cloudflare: {
     // Workers Logs and traces (plans/observability.md; Void hands this to Cloudflare as it is).
     // Logs: only Remy ID's own lines (src/lib/log.ts), every one kept (sampling would drop

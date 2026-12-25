@@ -14,10 +14,9 @@
 //
 // No @auth-schema here: src/auth.ts loads this module at import time (through the staff gate).
 import { staffMember } from "@schema";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import { isBootstrapStaff } from "./admin";
 import type { RemyIdEnv } from "./admin";
-import { primaryDb } from "./primary-db";
 import { requestMemo } from "./request-memo";
 
 /** An address as staff_member keys it (and Better Auth stores it): trimmed, lower-case. */
@@ -31,7 +30,7 @@ const added = requestMemo<boolean>();
 export function isAddedStaff(email: string): Promise<boolean> {
   const key = staffKey(email);
   return added.get(key, async () => {
-    const row = await primaryDb()
+    const row = await db
       .select({ email: staffMember.email })
       .from(staffMember)
       .where(eq(staffMember.email, key))

@@ -41,7 +41,6 @@ import {
   sendNotices,
 } from "./identity-lifecycle";
 import type { LifecycleDeps } from "./identity-lifecycle";
-import { primaryDb } from "./primary-db";
 import { noticeSummary } from "./security-events";
 import type { NoticeSummary } from "./security-events";
 import { takeCodeSend } from "./sign-in-code-email";
@@ -151,7 +150,7 @@ async function limit(deps: EmailChangeDeps, checks: ReadonlyArray<AuthLimitCheck
  * index: Better Auth stores addresses lower-cased, and `address` is.
  */
 async function otherOwner(address: string, userId: string): Promise<string | null> {
-  const row = await primaryDb()
+  const row = await db
     .select({ id: userTable.id })
     .from(userTable)
     .where(and(eq(userTable.email, address), ne(userTable.id, userId)))

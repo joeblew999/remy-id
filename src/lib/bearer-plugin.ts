@@ -8,10 +8,9 @@ import type { OAuthOptions, Scope } from "@better-auth/oauth-provider";
 import { disabledUser } from "@schema";
 import { createAuthEndpoint } from "better-auth/api";
 import type { BetterAuthPlugin } from "better-auth";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import { z } from "zod";
 import { bearerFacts } from "./bearer";
-import { primaryDb } from "./primary-db";
 
 export function remyBearer(providerOptions: OAuthOptions<Array<Scope>>) {
   return {
@@ -27,7 +26,7 @@ export function remyBearer(providerOptions: OAuthOptions<Array<Scope>>) {
             ).requireActiveAccessToken(ctx.body.token);
             const userId = typeof payload.sub === "string" ? payload.sub : null;
             if (userId) {
-              const disabled = await primaryDb()
+              const disabled = await db
                 .select({ userId: disabledUser.userId })
                 .from(disabledUser)
                 .where(eq(disabledUser.userId, userId))

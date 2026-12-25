@@ -39,7 +39,6 @@ import {
   sendNotices,
 } from "./identity-lifecycle";
 import type { LifecycleDeps } from "./identity-lifecycle";
-import { primaryDb } from "./primary-db";
 import { providerRevokeDetail, revokeAppleLink } from "./provider-revokers";
 import {
   CONNECTABLE_PROVIDERS,
@@ -134,7 +133,7 @@ export function alreadyConnectedMessage(provider: string): string {
 // ---------------------------------------------------------------------------------------------
 
 /** A client whose first read goes to the D1 primary; one per call, so its reads stay consistent. */
-type FreshDb = ReturnType<typeof primaryDb>;
+type FreshDb = typeof db;
 
 /** The columns of a link this file reads (Better Auth's `account` row). */
 const LINK_COLUMNS = {
@@ -328,7 +327,7 @@ async function codesContext(user: { id: string; email: string }): Promise<CodesC
   const [codesOn, relayOff, passkeys] = await Promise.all([
     isEmailOtpEnabled(),
     relayForwardingOff(user.id),
-    passkeyCount(primaryDb(), user.id),
+    passkeyCount(db, user.id),
   ]);
   return { email: user.email, codesOn, relayOff, passkeys };
 }
@@ -342,7 +341,7 @@ export interface WaysIn {
 
 /** The ways into this identity right now: its links, its passkeys, and email codes. */
 export async function waysIn(userId: string): Promise<WaysIn> {
-  const fresh = primaryDb();
+  const fresh = db;
   const user = await fresh
     .select({ id: userTable.id, email: userTable.email })
     .from(userTable)
@@ -379,7 +378,7 @@ export async function listMethods(
   input: MethodsInput,
   now: number = Date.now(),
 ): Promise<SignInMethods> {
-  const fresh = primaryDb();
+  const fresh = db;
   const user = await fresh
     .select({ id: userTable.id, email: userTable.email, createdAt: userTable.createdAt })
     .from(userTable)
@@ -433,7 +432,7 @@ export async function linksForExport(userId: string): Promise<
     addressVerified: boolean;
   }>
 > {
-  const links = await readLinks(primaryDb(), userId);
+  const links = await readLinks(db, userId);
   return links.map((link) => ({
     providerId: link.provider,
     accountId: link.accountId,
@@ -472,7 +471,7 @@ export async function startConnect(input: {
   if (!input.offered.includes(input.provider)) {
     throw new AdminError(400, connectRefusal(input.provider));
   }
-  const links = await readLinks(primaryDb(), input.userId);
+  const links = await readLinks(db, input.userId);
   if (links.some((link) => link.provider === input.provider)) {
     throw new AdminError(400, alreadyConnectedMessage(input.provider));
   }
@@ -517,7 +516,7 @@ export async function disconnectMethod(
   deps: MethodDeps,
   input: { userId: string; methodId: string; sessionCreatedAt: number },
 ): Promise<DisconnectResult> {
-  const fresh = primaryDb();
+  const fresh = db;
   const user = await findUser(input.userId);
   const links = await readLinks(fresh, user.id);
   const link = links.find((candidate) => candidate.id === input.methodId);
@@ -598,7 +597,7 @@ export async function useMethodAddress(
   if (!isFreshSignIn(input.sessionCreatedAt, deps.now)) {
     throw new AdminError(403, STALE_ADDRESS_MESSAGE);
   }
-  const fresh = primaryDb();
+  const fresh = db;
   const user = await findUser(input.userId);
   const link = (await readLinks(fresh, user.id)).find(
     (candidate) => candidate.id === input.methodId,
@@ -695,7 +694,7 @@ export async function refuseLinkConflict(
     return undefined;
   }
   const provider = source.oauth.providerId;
-  const fresh = primaryDb();
+  const fresh = db;
   const other = await fresh
     .select({ id: userTable.id, email: userTable.email })
     .from(accountTable)

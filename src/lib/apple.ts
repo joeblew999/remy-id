@@ -7,7 +7,7 @@
 import { accountTable } from "@auth-schema";
 import { appleGrant, appleNotice } from "@schema";
 import { symmetricDecrypt } from "better-auth/crypto";
-import { and, eq, lt } from "void/db";
+import { and, db, eq, lt } from "void/db";
 import {
   APPLE_NOTICE_MAX_AGE_SECONDS,
   APPLE_PROVIDER_ID,
@@ -23,7 +23,6 @@ import type {
   AppleSettings,
   AppleTokenTypeHint,
 } from "./apple-protocol";
-import { primaryDb } from "./primary-db";
 import { readStringProp } from "./setup-spec";
 
 export * from "./apple-protocol";
@@ -108,7 +107,7 @@ export async function revokeAppleForUser(
   env?: unknown,
   deps: AppleRevokeDeps = {},
 ): Promise<AppleRevokeResult> {
-  const rows = await primaryDb()
+  const rows = await db
     .select({
       accessToken: accountTable.accessToken,
       refreshToken: accountTable.refreshToken,
@@ -196,7 +195,7 @@ async function appleGrantRows(
   userId: string,
 ): Promise<Array<{ appleClientId: string; refreshToken: string | null }>> {
   try {
-    return await primaryDb()
+    return await db
       .select({ appleClientId: appleGrant.appleClientId, refreshToken: appleGrant.refreshToken })
       .from(appleGrant)
       .where(eq(appleGrant.userId, userId));
@@ -216,7 +215,6 @@ export function d1AppleReplayStore(now: () => number = Date.now): AppleReplaySto
   return {
     async remember(jti, issuedAt) {
       const at = now();
-      const db = primaryDb();
       const [, inserted] = await db.batch([
         db
           .delete(appleNotice)

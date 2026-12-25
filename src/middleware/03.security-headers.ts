@@ -31,5 +31,7 @@ export default defineMiddleware(async (c, next) => {
   c.header("X-Frame-Options", "DENY");
   if (PRIVATE_PAGE.test(c.req.path)) {
     c.header("Cache-Control", "no-store");
+  } else if (c.req.path.startsWith("/api/rpc")) {
+    c.header("Cache-Control", "private, no-store");
   }
 });

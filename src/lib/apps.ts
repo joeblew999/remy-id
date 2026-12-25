@@ -2,10 +2,9 @@
 // `db`. Better Auth's `oauthClient` is read from the primary: its writes never move the request's
 // bookmark (src/lib/primary-db.ts).
 import { oauthClientTable } from "@auth-schema";
-import { asc, eq, isNull, or } from "void/db";
+import { asc, db, eq, isNull, or } from "void/db";
 import { deriveLaunchUrl, safeParseStringArray } from "./admin";
 import { getClientPolicyMap } from "./policy";
-import { primaryDb } from "./primary-db";
 
 export interface LauncherApp {
   clientId: string;
@@ -27,7 +26,7 @@ export async function listLauncherApps(
   viewer: LauncherViewer = { isStaff: false },
 ): Promise<Array<LauncherApp>> {
   const [rows, policyMap] = await Promise.all([
-    primaryDb()
+    db
       .select({
         clientId: oauthClientTable.clientId,
         name: oauthClientTable.name,

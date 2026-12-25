@@ -28,7 +28,6 @@ import type { AuditNote, RequestMeta } from "./audit";
 import { FRESH_SIGN_IN_HOURS, isFreshSignIn } from "./identity-lifecycle";
 import { PASSKEY_ERROR, PASSKEY_LIMIT, PASSKEYS_READ_MAX } from "./passkey-types";
 import type { PasskeyBlocker } from "./passkey-types";
-import { primaryDb } from "./primary-db";
 
 // ---------------------------------------------------------------------------------------------
 // The server's words (/account words each case in the person's language)
@@ -50,7 +49,7 @@ export const PASSKEY_MESSAGES = {
  * page words its code, PASSKEY_LIMIT, in the person's language).
  */
 export async function refusePasskeyLimit(userId: string): Promise<void> {
-  if ((await passkeyCount(primaryDb(), userId)) < PASSKEY_LIMIT) {
+  if ((await passkeyCount(db, userId)) < PASSKEY_LIMIT) {
     return;
   }
   throw new APIError("BAD_REQUEST", { code: PASSKEY_ERROR.limit, message: PASSKEY_MESSAGES.limit });
@@ -105,7 +104,7 @@ export async function passkeyOwnerId(credentialId: string | null): Promise<strin
     return null;
   }
   try {
-    const row = await primaryDb()
+    const row = await db
       .select({ userId: passkeyTable.userId })
       .from(passkeyTable)
       .where(eq(passkeyTable.credentialID, credentialId))
@@ -157,7 +156,7 @@ type PasskeyRow = Pick<
 >;
 
 async function readPasskeys(userId: string): Promise<Array<PasskeyRow>> {
-  return primaryDb()
+  return db
     .select(PASSKEY_COLUMNS)
     .from(passkeyTable)
     .where(eq(passkeyTable.userId, userId))
@@ -218,7 +217,7 @@ export interface PasskeyDeps {
 }
 
 async function ownPasskey(userId: string, passkeyId: string): Promise<PasskeyRow> {
-  const row = await primaryDb()
+  const row = await db
     .select(PASSKEY_COLUMNS)
     .from(passkeyTable)
     .where(and(eq(passkeyTable.id, passkeyId), eq(passkeyTable.userId, userId)))
@@ -230,7 +229,7 @@ async function ownPasskey(userId: string, passkeyId: string): Promise<PasskeyRow
 }
 
 async function ownerEmail(userId: string): Promise<string> {
-  const row = await primaryDb()
+  const row = await db
     .select({ email: userTable.email })
     .from(userTable)
     .where(eq(userTable.id, userId))

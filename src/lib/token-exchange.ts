@@ -27,7 +27,7 @@ import type { GenericEndpointContext } from "better-auth";
 import { APIError } from "better-auth/api";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { handleOAuthUserInfo } from "better-auth/oauth2";
-import { and, eq } from "void/db";
+import { and, db, eq } from "void/db";
 import {
   APPLE_KEYS_URL,
   APPLE_PROVIDER_ID,
@@ -50,7 +50,6 @@ import { extractRequestMeta, logAudit } from "./audit";
 import { devProviderFetch, devProviders } from "./dev-providers";
 import { ACCOUNT_DISABLED_CODE, ACCOUNT_DISABLED_MESSAGE } from "./identity-lifecycle";
 import { readClientStaffOnly } from "./policy";
-import { primaryDb } from "./primary-db";
 import {
   APPLE_ID_TOKEN_ISSUER,
   GOOGLE_ID_TOKEN_ISSUERS,
@@ -194,7 +193,7 @@ async function identityEmail(
   if (email) {
     return { email, verified: isTrue(identity.claims.email_verified) };
   }
-  const [linked] = await primaryDb()
+  const [linked] = await db
     .select({ email: userTable.email, verified: userTable.emailVerified })
     .from(accountTable)
     .innerJoin(userTable, eq(userTable.id, accountTable.userId))

@@ -6,8 +6,6 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { ContractRouterClient } from "@orpc/contract";
 import type { Contract } from "../contract";
 import { signAdminRequest } from "./admin-signature";
-import { bookmarkFetch, browserBookmarks, memoryBookmarks } from "./db-bookmark";
-import type { BookmarkStore } from "./db-bookmark";
 
 export interface RpcClientOptions {
   /** Extra request headers, e.g. the CLI's session `cookie` (browsers send cookies themselves). */
@@ -25,11 +23,6 @@ export interface RpcClientOptions {
   bearer?: (refresh: boolean) => Promise<string | null>;
   /** Tests: the fetch to send requests with (default: the global fetch). */
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
-  /**
-   * Where the D1 bookmark is kept between calls (src/lib/db-bookmark.ts): this browser's tabs share
-   * one in localStorage; anywhere else (the CLI, tests) it lives as long as the client.
-   */
-  bookmarks?: BookmarkStore;
   /**
    * The waits before a request no procedure answered is sent again (unansweredByContract): twice,
    * after 1 s and 3 s, by default. Tests pass zeros.
@@ -113,10 +106,7 @@ export function createRpcClient(
   // that can't resolve (RFC 2606 .invalid), never a real Remy ID's address.
   const origin =
     baseUrl ?? (typeof window !== "undefined" ? window.location.origin : "https://remy-id.invalid");
-  const bookmarks =
-    options.bookmarks ??
-    (typeof localStorage !== "undefined" ? browserBookmarks(origin) : memoryBookmarks());
-  const send = bookmarkFetch(bookmarks, options.fetch ?? ((url, init) => fetch(url, init)));
+  const send: FetchLike = options.fetch ?? ((url, init) => fetch(url, init));
   const link = new RPCLink({
     origin,
     url: "/api/rpc",

@@ -1,14 +1,13 @@
 // The MCP connector's OAuth client (REMY_ID_MCP_CLIENT_ID): its readiness for setup.status and its
 // removal for setup.remove. Shared by src/app/router.ts (Web + MCP) and, through them, the CLI.
 import { oauthClientTable } from "@auth-schema";
-import { eq } from "void/db";
+import { db, eq } from "void/db";
 import { tokenScopes } from "./access";
 import { safeParseStringArray } from "./admin";
 import type { AuditNote, RequestMeta } from "./audit";
 import { mcpScopesSupported } from "./bearer";
 import { deleteClient } from "./clients";
 import { isClientStaffOnly } from "./policy";
-import { primaryDb } from "./primary-db";
 import { REMY_ID_MCP_CLIENT_ID } from "./setup-spec";
 import type { McpClientState } from "./setup-spec";
 
@@ -17,7 +16,7 @@ import type { McpClientState } from "./setup-spec";
  * which never moves this request's bookmark (plans/typed-data.md, "Sessions").
  */
 async function mcpClientRow() {
-  const row = await primaryDb()
+  const row = await db
     .select({
       disabled: oauthClientTable.disabled,
       scopes: oauthClientTable.scopes,

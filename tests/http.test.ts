@@ -28,7 +28,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp } from "void/testing";
 import { z } from "zod";
 import type { TestApp } from "void/testing";
-import { DB_BOOKMARK_HEADER, memoryBookmarks } from "../src/lib/db-bookmark";
 import {
   DEPLOY_TARGETS,
   WORKER_INSTANCE_VAR,
@@ -164,7 +163,6 @@ function rpcClient(headers: Record<string, string> = {}) {
   const exchanges: Array<Exchange> = [];
   const client = createRpcClient(ORIGIN, {
     headers: { origin: ORIGIN, ...headers },
-    bookmarks: memoryBookmarks(),
     fetch: async (url, init) => {
       const response = await app.fetch(url, { ...init, redirect: "manual" });
       exchanges.push({ sent: new Headers(init.headers), response: response.clone() });
@@ -366,39 +364,14 @@ describe("pages arrive filled in (loaders call the router in-process, src/app/pa
   });
 });
 
-describe("the D1 bookmark (src/middleware/00.database.ts)", () => {
-  it("/api/rpc answers with a bookmark, uncached, and starts from the one sent back", async () => {
-    // A read on the request's D1 session (the launcher reads the app registry through Void's db).
-    // public.config comes from KV, and account.me, sessions, grants and methods read the primary
-    // on their own session (src/lib/primary-db.ts): none of them moves the bookmark.
-    const cookie = await signedIn("bookmark-read@remy-id.test");
+describe("/api/rpc caching", () => {
+  it("signed-in RPC calls stay private and uncached", async () => {
+    const cookie = await signedIn("rpc-cache@remy-id.test");
     const { client, exchanges } = rpcClient({ cookie });
-    await client.account.apps({});
-    const [first] = exchanges;
-    expect(first?.sent.get(DB_BOOKMARK_HEADER) ?? null).toBeNull();
-    const bookmark = first?.response.headers.get(DB_BOOKMARK_HEADER) ?? "";
-    expect(bookmark, errorLogs()).not.toBe("");
-    expect(first?.response.headers.get("cache-control")).toBe("private, no-store");
-
-    // The client sends back the bookmark it kept; the Worker starts the D1 session from it.
-    await client.account.apps({});
-    const second = exchanges[1];
-    expect(second?.sent.get(DB_BOOKMARK_HEADER)).toBe(bookmark);
-    expect(second?.response.status, errorLogs()).toBe(200);
-    const next = second?.response.headers.get(DB_BOOKMARK_HEADER) ?? "";
-    expect(next >= bookmark, `${next} after ${bookmark}`).toBe(true);
-  });
-
-  it("a signed-in call stays private and uncached with its bookmark", async () => {
-    const cookie = await signedIn("bookmark@remy-id.test");
-    const { client, exchanges } = rpcClient({ cookie });
-    await client.account.profile.update({ name: "Bookmark" });
+    await client.account.profile.update({ name: "NoStore" });
     await client.account.me({});
     const [write, read] = exchanges;
-    const bookmark = write?.response.headers.get(DB_BOOKMARK_HEADER) ?? "";
-    expect(bookmark, errorLogs()).not.toBe("");
     expect(write?.response.headers.get("cache-control")).toBe("private, no-store");
-    expect(read?.sent.get(DB_BOOKMARK_HEADER)).toBe(bookmark);
     expect(read?.response.status, errorLogs()).toBe(200);
     expect(read?.response.headers.get("cache-control")).toBe("private, no-store");
   });
@@ -428,8 +401,6 @@ describe("middleware paths", () => {
     // The page gate checks no path itself, so only its `paths` keep it off: had it run, this
     // signed-out request would have gone to /sign-in.
     expect(response.headers.get("location")).toBeNull();
-    // Nor the database middleware's response headers.
-    expect(response.headers.get(DB_BOOKMARK_HEADER)).toBeNull();
     expect(response.headers.get("cache-control")).toContain("immutable");
   });
 });

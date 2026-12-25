@@ -28,7 +28,7 @@ import { verificationTable } from "@auth-schema";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { requestLocal } from "void";
 import type { QueueBatch } from "void";
-import { desc, eq } from "void/db";
+import { db, desc, eq } from "void/db";
 import { sendEmail } from "void/email";
 import type { SendEmailErrorCode, SendEmailResult } from "void/email";
 import { logger } from "void/log";
@@ -37,7 +37,6 @@ import { logAudit } from "./audit";
 import type { RequestMeta } from "./audit";
 import { baseLocale, savedLocale } from "./locale";
 import type { Locale } from "./locale";
-import { primaryDb } from "./primary-db";
 import { queueProducer } from "./queue-producer";
 import { readStringProp } from "./setup-spec";
 
@@ -381,7 +380,7 @@ export async function currentCodeExpiry(
   now: number,
   identifier: string = codeIdentifier({ email }),
 ): Promise<number | null> {
-  const row = await primaryDb()
+  const row = await db
     .select({ value: verificationTable.value, expiresAt: verificationTable.expiresAt })
     .from(verificationTable)
     .where(eq(verificationTable.identifier, identifier))

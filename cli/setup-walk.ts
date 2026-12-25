@@ -12,8 +12,8 @@
 //                    env store the one value the person keeps, handOverAuthSecret) and
 //                    ADMIN_EMAILS (asked, or `--admin a@x,b@y`)
 //    3 email         the sending subdomain ready (`void email status`; else `void email setup`,
-//                    which asks before it changes DNS; outside a checkout, Cloudflare's API, asked
-//                    in a terminal or answered by `--onboard-email`)
+//                    which asks before it changes DNS; outside a checkout or with `--onboard-email`,
+//                    Cloudflare's API, asked in a terminal unless `--onboard-email` answered it)
 //    4 deploy        the first deploy (cli/deploy.ts: ids by name, the gate, `void deploy`; outside
 //                    a checkout or under `remy-id self-host`, the release bundle through
 //                    Cloudflare's API, cli/bundle-deploy.ts)
@@ -244,11 +244,13 @@ async function ensureEmailSendingViaApi(api: CfApi, onboard: boolean | undefined
 /**
  * Step 3 (also `bun run setup email`): the target's address ready for Cloudflare Email Sending,
  * handing over to `void email setup` in a terminal and waiting for Cloudflare to verify it.
- * Outside a checkout, through Cloudflare's API instead (`onboard`: `--onboard-email`).
+ * Outside a checkout, or with `--onboard-email` (`onboard`), through Cloudflare's API instead.
  */
 export async function ensureEmailSending(onboard?: boolean): Promise<void> {
   const target = cliTarget();
-  if (viaCloudflareApi()) {
+  // `--onboard-email` answered the question up front: Cloudflare's API needs no terminal, where
+  // `void email setup` asks in one.
+  if (viaCloudflareApi() || onboard === true) {
     const api = cloudflareApi();
     if (!api) {
       pause("CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set.");

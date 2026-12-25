@@ -69,6 +69,7 @@ import {
   parseSelftestArgs,
   planSelftest,
   targetError,
+  fromNothingWalkArgs,
   walkArgsOf,
 } from "./setup-selftest-plan";
 import type { SelftestEntry, SelftestStep } from "./setup-selftest-plan";
@@ -452,6 +453,14 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   say(`\n=== Remy ID from nothing — ${target.name} (${target.host}) ===`);
   say("     1. remove-all (every item's remove, newest first) and the nothing-left check");
   say(`     2. the walk from nothing (${walkCmd()}), ending with smoke`);
+  // Every answer the walk needs, before anything is removed.
+  const walk = fromNothingWalkArgs(walkArgs, {
+    adminEmails: process.env.ADMIN_EMAILS,
+    terminal: Boolean(process.stdin.isTTY),
+  });
+  if ("error" in walk) {
+    stop(walk.error);
+  }
   if (!flags.yes) {
     const answer = await readLine(
       `Type the environment's address (${target.host}) to remove and rebuild it: `,
@@ -472,7 +481,7 @@ async function fromNothing(flags: { yes: boolean }, walkArgs: ReadonlyArray<stri
   }
   // The target was named (a protected one never gets here) and confirmed above: the walk starts on it.
   fresh[TARGET_NAMED_ENV] = "1";
-  if (runSetup(walkArgs, fresh) !== 0) {
+  if (runSetup(walk.args, fresh) !== 0) {
     stop(`FAIL the walk from nothing stopped (see above): run it again with ${walkCmd()}.`);
   }
   const minutes = Math.round((performance.now() - started) / 6000) / 10;

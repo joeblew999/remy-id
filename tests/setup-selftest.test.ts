@@ -3,11 +3,13 @@
 // back. Plus the Turnstile siteverify verdicts the doctor, removal and selftest rely on.
 import { describe, expect, it } from "vite-plus/test";
 import {
+  fromNothingWalkArgs,
   GENTLE_REMOVE,
   isSkip,
   parseSelftestArgs,
   planSelftest,
   targetError,
+  walkArgsOf,
 } from "../cli/setup-selftest-plan";
 import type { SelftestStep } from "../cli/setup-selftest-plan";
 import { classifyTurnstileSiteverify } from "../cli/turnstile";
@@ -157,5 +159,45 @@ describe("Turnstile siteverify verdicts", () => {
     );
     expect(classifyTurnstileSiteverify(null)).toBe("unknown");
     expect(classifyTurnstileSiteverify({ success: true })).toBe("unknown");
+  });
+});
+
+describe("--from-nothing's walk answers, worked out before anything is removed", () => {
+  const unattended = { adminEmails: "a@example.com,b@example.com", terminal: false };
+
+  it("rebuilds with the staff list the environment had and onboards its email again", () => {
+    expect(fromNothingWalkArgs(["--without", "all"], unattended)).toEqual({
+      args: ["--without", "all", "--admin", "a@example.com,b@example.com", "--onboard-email"],
+    });
+    // --admin names others: the environment's list isn't added.
+    expect(
+      fromNothingWalkArgs(
+        ["--admin", "c@example.com", "--with", "none", "--onboard-email"],
+        unattended,
+      ),
+    ).toEqual({ args: ["--admin", "c@example.com", "--with", "none", "--onboard-email"] });
+  });
+
+  it("with no terminal, refuses an unanswered optional step or a missing staff list", () => {
+    const open = fromNothingWalkArgs(["--without", "google,apple"], unattended);
+    expect(open).toEqual({ error: expect.stringContaining("(access, alerts)") });
+    expect(open).toEqual({ error: expect.stringContaining("Nothing was removed") });
+    expect(fromNothingWalkArgs(["--with", "none"], { adminEmails: " ", terminal: false })).toEqual({
+      error: expect.stringContaining("--admin <emails>"),
+    });
+    expect(fromNothingWalkArgs(["--with", "nope"], unattended)).toEqual({
+      error: expect.stringContaining("--with takes"),
+    });
+  });
+
+  it("in a terminal, leaves the questions to the walk", () => {
+    expect(fromNothingWalkArgs([], { adminEmails: undefined, terminal: true })).toEqual({
+      args: ["--onboard-email"],
+    });
+  });
+
+  it("hands --onboard-email from the selftest's own flags to the walk", () => {
+    expect(parseSelftestArgs(["--from-nothing", "--onboard-email"])).not.toHaveProperty("error");
+    expect(walkArgsOf(["--from-nothing", "--onboard-email", "--yes"])).toEqual(["--onboard-email"]);
   });
 });

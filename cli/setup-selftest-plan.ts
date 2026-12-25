@@ -10,6 +10,7 @@
 import { SETUP_ITEMS, setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId } from "../src/lib/setup-checklist";
 import type { CliScript } from "./runtime";
+import { OPTIONAL_STEPS, parseWalkChoices } from "./setup-walk-plan";
 import type { RemoveOptions } from "./setup-remove";
 
 /** How an item is set up again after removal. */
@@ -86,7 +87,11 @@ export const SELFTEST_USAGE =
 
 /** The walk's own flags --from-nothing hands it as they are: with a value, and switches. */
 export const WALK_VALUE_FLAGS = ["--admin", "--with", "--without", "--webhook"] as const;
-export const WALK_SWITCHES = ["--delete-empty-worker", "--skip-preflight"] as const;
+export const WALK_SWITCHES = [
+  "--delete-empty-worker",
+  "--skip-preflight",
+  "--onboard-email",
+] as const;
 
 /** The walk's flags in `argv`, in order, for --from-nothing to hand to the walk. */
 export function walkArgsOf(argv: ReadonlyArray<string>): Array<string> {
@@ -102,6 +107,51 @@ export function walkArgsOf(argv: ReadonlyArray<string>): Array<string> {
     }
   }
   return out;
+}
+
+/**
+ * What --from-nothing hands the walk, worked out before anything is removed. The walk rebuilds with
+ * the staff list the environment had (its ADMIN_EMAILS, which remove-all takes out of the store),
+ * unless --admin names others, and onboards again the sending subdomain remove-all took away
+ * (--onboard-email). With no terminal every optional step must be answered up front, so the cycle
+ * never stops half-way, with the environment gone, for a question it could have had answered.
+ */
+export function fromNothingWalkArgs(
+  walkArgs: ReadonlyArray<string>,
+  had: { adminEmails: string | undefined; terminal: boolean },
+): { args: Array<string> } | { error: string } {
+  const args = [...walkArgs];
+  const valueOf = (flag: string): string | undefined => {
+    const at = args.indexOf(flag);
+    return at === -1 ? undefined : args[at + 1];
+  };
+  if (valueOf("--admin") === undefined) {
+    const admins = had.adminEmails?.trim();
+    if (admins) {
+      args.push("--admin", admins);
+    } else if (!had.terminal) {
+      return {
+        error:
+          "The environment has no staff list (ADMIN_EMAILS) to rebuild with, and there is no terminal to ask in: pass --admin <emails>. Nothing was removed.",
+      };
+    }
+  }
+  if (!args.includes("--onboard-email")) {
+    args.push("--onboard-email");
+  }
+  if (!had.terminal) {
+    const choices = parseWalkChoices(valueOf("--with"), valueOf("--without"));
+    if ("error" in choices) {
+      return choices;
+    }
+    const open = OPTIONAL_STEPS.filter((step) => choices[step] === undefined);
+    if (open.length > 0) {
+      return {
+        error: `No terminal to answer the walk's optional steps (${open.join(", ")}): answer them up front with --with <steps> or --without <steps>. Nothing was removed.`,
+      };
+    }
+  }
+  return { args };
 }
 
 /** Parses the selftest's flags; unknown flags are an error (a typo must not change the target). */
@@ -164,8 +214,7 @@ export function parseSelftestArgs(argv: ReadonlyArray<string>): SelftestFlags | 
   }
   if (flags.fromNothing && (flags.live || flags.only || flags.includeCoreSecrets || flags.json)) {
     return {
-      error:
-        "--from-nothing runs the whole cycle: it takes only --yes and the walk's --admin, --with, --without and --delete-empty-worker",
+      error: `--from-nothing runs the whole cycle: it takes only --yes and the walk's ${[...WALK_VALUE_FLAGS, ...WALK_SWITCHES].join(", ")}`,
     };
   }
   return flags;

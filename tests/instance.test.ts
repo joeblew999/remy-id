@@ -62,7 +62,7 @@ describe("our instance: every derived name is the live one (a fork puts its own 
         { name: "staging", protected: false },
       ],
       workersDevSubdomain: "gedw99",
-      secretsOrigin: "https://secrets.ubuntusoftware.net",
+      secretsOrigin: "https://remy-secrets.ubuntusoftware.net",
       secretsStore: "sigillo",
       privacyUrl: "https://ubuntusoftware.net/privacy-policy",
       senderName: "remy-id",

@@ -6,7 +6,7 @@
     { "name": "staging", "protected": false }
   ],
   "workersDevSubdomain": "gedw99",
-  "secretsOrigin": "https://secrets.ubuntusoftware.net",
+  "secretsOrigin": "https://remy-secrets.ubuntusoftware.net",
   "secrets": { "store": "sigillo" },
   "privacyUrl": "https://ubuntusoftware.net/privacy-policy",
   "rateLimitOffset": 0

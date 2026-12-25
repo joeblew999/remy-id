@@ -1,14 +1,8 @@
 # Remy ID as a product other people can use
 
-Status: **building** — reviewed 2026-12-24 (install and operate, app developers, people and staff); the open
-client endpoints are closed and deployed; stages 1 (public screens) and 2 (settings, not constants) are in; stage 6's
-docs, README, llms.txt and skill are written (left: `/docs/try`, translation, raw markdown); stage 4's `remy-id` binary, versions and release workflow are built, and the binary reads the operator's own instance file (`remy-id init` writes one; left: the first tag, the owner's); stage 3's secrets store (the env store by default, fnox and Sigillo as options), cross-platform prompts and `register:client`'s output are in (left: Cloudflare credentials from the Void/cf login, Turnstile keys read back, the preflight);
-stage 8's security emails, data export and sign-in history for the person are in (left: email change by code, passkeys);
-stage 7's registration credentials, first-party `staff` claim, honest discovery and runnable examples are in (left:
-retiring the legacy HMAC, consent by default for outside apps, examples in CI, the client library release, RS256);
-stage 5's self-host from a release is built and proven against a fake Cloudflare (`remy-id self-host` from nothing and
-as an update, `backup`, `remove` backing up first; left: the first tag, then a real run on a stranger's account);
-waits on the owner for the three decisions below.
+Status: **building** — reviewed 2026-12-24; stages 0, 1, 2, 4, 5, 6 and 7 are mostly in and live; what's left runs
+in the order under _Next, in order_ (wave 1 the lead, wave 2 four agents in parallel, wave 3 after), and decisions
+1–4 and the first tags wait on the owner.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
 Bun. A product works for someone who has never met us: they find it, install it, set it up, use it, update it and
@@ -41,6 +35,46 @@ tool and service we build, the secrets app included.
    per-tenant brands, pairwise `sub`) is a separate, later plan.
 3. **Their own name.** Recommended: yes, through operator settings (name, logo, colours, support address, privacy
    and terms links). It costs one re-translation of 24 messages.
+4. **Consent for outside apps.** Recommended: an app that isn't first party always shows the consent screen.
+
+## Next, in order (2026-12-25)
+
+Everything below follows AGENTS.md: each step an operator takes is a `package.json` script and, where an operator
+needs it without a checkout, a `remy-id` command; **each proof is a script too**, never commands typed once and
+lost; each setup item round-trips; staging first, then production.
+
+**Wave 1, the lead, in this order (it reaches Cloudflare):**
+
+1. The rate-limit namespaces per instance (stage 2's open box), so a second instance on one Cloudflare account
+   never shares production's sign-in limits.
+2. Remove without a reachable Worker (stage 5's open box), and the remove warning that still describes Void's
+   deploy in the binary.
+3. A checkout's `bun run deploy` records the installed release too, so self-host never needs `--from` on it.
+4. Drop `audit_log_actorEmail_idx` (stage 8's open box; the new index has been live since 2026-12-24).
+5. `bun run self-host:selftest`: a stranger's whole lifecycle as a script, with the compiled binary from an empty
+   folder and no Bun on its PATH: `init`, `self-host` from nothing, smoke, `self-host` again as an update (nothing
+   run twice, the secrets file unchanged), `backup`, `remove`, the nothing-left check. Against the fake Cloudflare
+   by default; `--real` against a throwaway instance (`selfhost-check.<our domain>`) on our account, with our
+   Cloudflare token through the target runner, removed at the end.
+6. Run it for real, fix what differs from the fake, deploy to staging, then production.
+
+**Wave 2, agents in worktrees, in parallel.** They never reach Cloudflare, GitHub or the vault; each proves its
+work against the fakes and in the gate; the lead merges, runs the gate and deploys.
+
+- **A. Operators' setup (stage 3):** the preflight, Cloudflare credentials from the cf/wrangler login, Turnstile's
+  keys read back from Cloudflare.
+- **B. Staff (stage 8):** staff managed in `/admin/users` (`ADMIN_EMAILS` the bootstrap list); per-person CLI
+  sign-in through Remy ID's own OpenID Connect (its public client a setup item that round-trips) instead of the
+  master secret; MCP connect without fnox.
+- **C. People (stage 8):** email change by code, passkeys, an alert webhook, `/health?deep=1`.
+- **D. App developers (stages 6 and 7):** the first-party choice on `apps.add`; the examples run in CI against a
+  local Remy ID; Next.js (Auth.js) and browser-app examples; `/docs/try` (its public client a setup item); the docs'
+  markdown as text and `llms-full.txt`, built at build time; a note on RS256/ES256.
+
+**Wave 3, after wave 2:** the docs in 27 languages; AppAuth examples (iOS, Android); retiring the legacy HMAC once
+the logs show no use for a release cycle.
+
+**Waits on the owner:** decisions 1–4, the `v0.1.0` tag, the client library's tag.
 
 ## Stages
 

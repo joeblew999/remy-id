@@ -158,13 +158,13 @@ session.
 
 ## Scripts (from the repo root)
 
-| Script                                                     | What it does                                                                                                                       |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run client:check`                                     | `cargo fmt --check`, clippy `-D warnings`, TS typecheck, `client:test`, Capacitor checks, and lint                                 |
-| `bun run client:test`                                      | Rust core tests (`remy-id-client`) and TS verifier tests (`clients/js`)                                                            |
-| `bun run client:capacitor:ios`, `client:capacitor:android` | builds the Capacitor example and opens it on a simulator or emulator, registered with the local Remy ID                            |
-| `bun run client:capacitor:prove`                           | the Capacitor example end to end on every running simulator and emulator: sign-in, refresh, restore, sign-out, the plugins, cancel |
-| `bun run client:pack`                                      | builds the `remy-id-verify` TS tarball                                                                                             |
+| Script                                 | What it does                                                                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run client:check`                 | `cargo fmt --check`, clippy `-D warnings`, TS typecheck, `client:test`, Capacitor checks, and lint                                 |
+| `bun run client:test`                  | Rust core tests (`remy-id-client`) and TS verifier tests (`clients/js`)                                                            |
+| `bun run client:ios`, `client:android` | builds the Capacitor example and opens it on a simulator or emulator, registered with the local Remy ID                            |
+| `bun run client:prove`                 | the Capacitor example end to end on every running simulator and emulator: sign-in, refresh, restore, sign-out, the plugins, cancel |
+| `bun run client:pack`                  | builds the `remy-id-verify` TS tarball                                                                                             |
 
 `bun run check` covers the TS parts (lint and format, typecheck, `clients/js` tests). The Rust and
 Capacitor checks run in `client:check`.

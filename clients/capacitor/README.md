@@ -27,9 +27,8 @@ Sign in through Remy ID from a Capacitor 9 app on iPhone and Android: `signIn`, 
 From the repo root, after the main README's "Try it" steps. No secrets needed.
 
 ```sh
-bunx vp dev --port 5174          # Remy ID, in its own terminal
-bun run client:capacitor:ios     # or client:capacitor:android: builds the app and opens it on a phone
-bun run client:capacitor:prove   # taps through sign-in on every simulator and emulator that is running
+bun run client:prove              # starts local Remy ID if needed and taps through sign-in on every booted simulator/emulator
+bun run client:ios                # or client:android: builds the app and opens it on a phone (with `bunx vp dev --port 5174` running)
 ```
 
 iPhone needs a Mac with Xcode. Android needs an emulator; mise installs the SDK's command-line tools, and

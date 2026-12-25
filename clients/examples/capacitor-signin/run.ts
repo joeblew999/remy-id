@@ -1,4 +1,4 @@
-// `bun run client:capacitor:ios` and `client:capacitor:android`: makes sure the local Remy ID is
+// `bun run client:ios` and `client:android`: makes sure the local Remy ID is
 // running and knows this app, builds the page, then `cap run` builds the app and opens it on a
 // phone (it asks which, or `--target <id>`).
 import { EXAMPLE, fail, ORIGIN, readyRemyId, STAGING } from "./local";

@@ -1,14 +1,26 @@
-// `bun run client:capacitor:prove`: the example signs in with the LOCAL Remy ID on every simulator
+// `bun run client:prove`: the example signs in with the LOCAL Remy ID on every simulator
 // and emulator that is running, end to end (flows/*.yaml, played by Maestro). Nothing reaches
 // production, Apple or Google.
 //
-// Needs `bunx vp dev --port 5174`, and a booted iPhone simulator, an Android emulator, or both.
+// Starts `bunx vp dev --port 5174` automatically when not already running (and stops it on exit).
+// Needs a booted iPhone simulator, an Android emulator, or both.
 // It installs the app (unless `--skip-build`), plays the flows on the phones side by side, then
 // deletes the people it made. The app stays installed and registered, so it can be used by hand.
 import { platform as hostPlatform } from "node:os";
 import { join } from "node:path";
 import { TEST_SIGN_IN_CODE } from "../../../src/lib/test-sign-in";
-import { EXAMPLE, fail, ORIGIN, readyRemyId, REPO, run, say, sql, STAGING } from "./local";
+import {
+  EXAMPLE,
+  ORIGIN,
+  REPO,
+  STAGING,
+  ensureLocalRemyId,
+  fail,
+  readyRemyId,
+  run,
+  say,
+  sql,
+} from "./local";
 
 interface Phone {
   platform: "ios" | "android";
@@ -89,7 +101,7 @@ async function prove(phone: Phone): Promise<boolean> {
 async function install(found: Array<Phone>) {
   // One at a time: both builds start by copying the same page into the phone projects.
   for (const phone of found) {
-    const script = `client:capacitor:${phone.platform}`;
+    const script = `client:${phone.platform}`;
     say(`building and installing (bun run ${script})…`);
     const built = await run([
       "bun",
@@ -105,38 +117,43 @@ async function install(found: Array<Phone>) {
   }
 }
 
-await readyRemyId();
-const found = await phones();
-if (found.length === 0) {
-  fail("No phone is running: boot an iPhone simulator or an Android emulator first.");
-}
-if (Bun.argv.includes("--skip-build")) {
-  const bundle = Bun.file(join(EXAMPLE, "dist", "main.js"));
-  if (!(await bundle.exists()) || !(await bundle.text()).includes(ORIGIN)) {
-    fail(
-      `--skip-build cannot be used: dist/main.js was not built for ${ORIGIN}. ` +
-        `Run without --skip-build to rebuild.`,
-    );
-  }
-} else {
-  await install(found);
-}
-if (!STAGING && found.some((phone) => phone.platform === "android")) {
-  await run(["adb", "reverse", "tcp:5174", "tcp:5174"]);
-}
-
-let passed = false;
+const stopServer = await ensureLocalRemyId();
 try {
-  passed = (await Promise.all(found.map(prove))).every(Boolean);
-} finally {
-  // Their sessions and consents go with them (foreign keys).
-  // Staging keeps its two test people: there is no local database to delete them from.
-  if (!STAGING) {
-    const emails = found.map(({ email }) => `'${email}'`).join(", ");
-    await sql(`DELETE FROM user WHERE email IN (${emails})`);
+  await readyRemyId();
+  const found = await phones();
+  if (found.length === 0) {
+    fail("No phone is running: boot an iPhone simulator or an Android emulator first.");
   }
+  if (Bun.argv.includes("--skip-build")) {
+    const bundle = Bun.file(join(EXAMPLE, "dist", "main.js"));
+    if (!(await bundle.exists()) || !(await bundle.text()).includes(ORIGIN)) {
+      fail(
+        `--skip-build cannot be used: dist/main.js was not built for ${ORIGIN}. ` +
+          `Run without --skip-build to rebuild.`,
+      );
+    }
+  } else {
+    await install(found);
+  }
+  if (!STAGING && found.some((phone) => phone.platform === "android")) {
+    await run(["adb", "reverse", "tcp:5174", "tcp:5174"]);
+  }
+
+  let passed = false;
+  try {
+    passed = (await Promise.all(found.map(prove))).every(Boolean);
+  } finally {
+    // Their sessions and consents go with them (foreign keys).
+    // Staging keeps its two test people: there is no local database to delete them from.
+    if (!STAGING) {
+      const emails = found.map(({ email }) => `'${email}'`).join(", ");
+      await sql(`DELETE FROM user WHERE email IN (${emails})`);
+    }
+  }
+  if (!passed) {
+    fail("\nFAILED");
+  }
+  say("\nALL PASS");
+} finally {
+  stopServer();
 }
-if (!passed) {
-  fail("\nFAILED");
-}
-say("\nALL PASS");

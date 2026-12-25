@@ -11,7 +11,7 @@ jq = "latest"
 # The SDK is pinned to Remy Sport's version so both use one folder: a new version is an empty one.
 java = "21"
 "vfox:android-sdk" = "24.0"
-# Taps through the Capacitor example on both phones (`bun run client:capacitor:prove`).
+# Taps through the Capacitor example on both phones (`bun run client:prove`).
 maestro = "latest"
 
 [env]

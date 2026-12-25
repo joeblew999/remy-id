@@ -1,91 +1,98 @@
 # Remy ID
 
-Remy ID is a small, standard OpenID Connect identity provider that runs on Cloudflare. People sign in once, with a
-code sent to their email, with Google or with Apple, and every app connected to it learns who they are: a stable
-ID, a verified email address, a name and a language. It answers only _who is this person?_ Each app keeps its own
-roles, teams and permissions. Any OpenID Connect library works with it; no SDK is needed.
+Shared OpenID Connect / OAuth 2.1 identity provider on Cloudflare Workers. Answers one question — _who is this person?_ — with passwordless sign-in (6-digit email codes, Google, Apple, passkeys) across 27 languages. Roles, teams, and permissions stay in each app, keyed by `sub`.
 
-## What it does
+---
 
-- **No passwords.** Six-digit sign-in codes by email, Sign in with Google, and Sign in with Apple, including native
-  Sign in with Apple on iPhone without a browser.
-- **Standard OpenID Connect and OAuth 2.1:** discovery, authorization code with PKCE, refresh token rotation,
-  short-lived JWT access tokens for an app's own API, sign-out, and EdDSA signing keys that rotate themselves.
-- **Notices to apps:** when a person is disabled, enabled, deleted, merged or changes their email address, Remy ID
-  tells every app they used, with signed Security Event Tokens, retried until they arrive.
-- **27 languages** on the sign-in pages and in emails, including Arabic, Persian and Urdu written right to left.
-- **For staff:** an admin area for apps, accounts, staff, the audit log and signing keys, the same actions from a
-  command line each person signs in to as themselves (`remy-id admin login`), and an MCP server so staff can look
-  after it from an AI assistant, connected with no secret (`remy-id mcp connect`).
-- **Install, update and undo in one command each:** `remy-id self-host` sets a new Remy ID up from a release on
-  your Cloudflare account, the same command updates it, and everything it creates has an equally complete remove.
+## 1. End users
 
-## Try it
+Public screens: `/sign-in`, `/consent`, and `/account` (manage linked sign-in methods, passkeys, active sessions, language, and account deletion).
 
-Run it on your computer. You need [mise](https://mise.jdx.dev) (or Bun and Node.js), and no secrets:
+---
 
-```sh
-git clone https://github.com/joeblew999/remy-id && cd remy-id
-mise install && bun install
-bunx vp dev
-```
+## 2. App developers (connecting your app)
 
-Open the address it prints and sign in with any email address. No email is sent: the code appears in the local inbox,
-whose address the server prints as `Email inbox:`. The docs are at `/docs` and the discovery document at
-`/api/auth/.well-known/openid-configuration`.
+- **Web apps:** use any OIDC library with EdDSA (Ed25519) + PKCE against issuer `https://<host>/api/auth`. Guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
+- **Mobile apps (iOS & Android):** use [`clients/capacitor/`](clients/capacitor/README.md) (`capacitor-remy-id`: system browser + native Google/Apple token exchange + Keychain/Keystore storage). Working example: [`clients/examples/capacitor-signin/`](clients/examples/capacitor-signin).
+- **APIs verifying access tokens:** check JWTs locally against `/api/auth/jwks` using `remy-id-verify` (`clients/js`) or `remy-id-client` (Rust) — see [`clients/README.md`](clients/README.md).
+- **Account lifecycle notices:** receive signed Security Event Tokens (`account-disabled`, `account-enabled`, `account-purged`) — see [`src/pages/docs/notices.md`](src/pages/docs/notices.md).
+- **AI agents:** [`public/llms.txt`](public/llms.txt) and [`skills/remy-id/SKILL.md`](skills/remy-id/SKILL.md).
 
-## Add your app
+---
 
-Read **Add sign-in to your app** at `/docs/add-sign-in` on the Remy ID you use (source:
-[src/pages/docs/add-sign-in.md](src/pages/docs/add-sign-in.md)). In short: ask its staff to register your app, set
-your library's issuer to `https://<the Remy ID's address>/api/auth` exactly, and use the authorization code flow
-with PKCE. An app whose setup script
-registers it gets a registration credential from staff, never Remy ID's own secret. Native apps:
-[src/pages/docs/native-apps.md](src/pages/docs/native-apps.md). Notices:
-[src/pages/docs/notices.md](src/pages/docs/notices.md). AI agents can use [`llms.txt`](public/llms.txt) and the
-[`remy-id` skill](skills/remy-id/SKILL.md).
+## 3. Operators & self-hosters (running your own instance)
 
-## Run your own
-
-Remy ID runs on your own Cloudflare account (Workers Paid plan) and domain, installed from a release with one
-command and updated with the same one. With the `remy-id` program ([below](#install-the-remy-id-command)) and a
-Cloudflare API token (or a `wrangler login` on this computer), in an empty folder:
+Install the standalone `remy-id` binary (no Bun or Node.js required) via `mise use github:joeblew999/remy-id` or from [GitHub Releases](https://github.com/joeblew999/remy-id/releases), then in an empty directory:
 
 ```sh
-remy-id init --domain example.com          # your settings: remy-id.instance.json
-export CLOUDFLARE_API_TOKEN=…
-remy-id preflight --target staging         # can the token do everything? changes nothing
-remy-id self-host --target staging         # from nothing to fully set up; run it again to update
+remy-id init --domain example.com      # writes remy-id.instance.json
+export CLOUDFLARE_API_TOKEN=…          # or use an existing `wrangler login`
+remy-id self-host --target staging     # creates D1, KV, queues, email, Turnstile, Worker & runs smoke
 ```
 
-`preflight` checks the token against everything the setup will do and, when a permission is missing, names it and
-links to Cloudflare's token form with what is needed filled in; `self-host` runs it first too.
+Run `remy-id self-host --target staging` again to update (new migrations only; secrets and data are kept).
 
-`self-host` downloads the release's prebuilt server, checks its checksum, and creates everything on your account:
-the database, cache, queues, the service on `remy-id-staging.example.com`, email sending, the secrets, the bot check
-and, when you choose them, Google, Apple and Cloudflare Access. An update runs only the new database changes and
-never replaces the server's secret. `remy-id backup` exports the database to a file, and `remy-id remove` takes a
-whole environment down again, backing it up first. No secrets vault is needed: what the setup makes is kept in
-`.remy-id/<environment>.env`, readable by you only. Read **Run your own Remy ID** at `/docs/run-your-own`
-([source](src/pages/docs/run-your-own.md)) for what it needs, which steps need a person, and how to restore.
+Common operator commands:
 
-## Install the remy-id command
+| Command                              | Purpose                                                               |
+| ------------------------------------ | --------------------------------------------------------------------- |
+| `remy-id self-host --target <env>`   | Install or update a release from zero config through Cloudflare's API |
+| `remy-id doctor --target <env>`      | Check readiness and drift                                             |
+| `remy-id smoke --target <env>`       | Live external smoke test                                              |
+| `remy-id admin --target <env>`       | Manage apps, OAuth clients, users, audit log, and signing keys        |
+| `remy-id mcp connect --target <env>` | Print or apply Claude Code / MCP client connection (no secret needed) |
+| `remy-id backup --target <env>`      | Export D1 to a timestamped `.sql` file                                |
+| `remy-id remove --target <env>`      | Tear down an unprotected environment (backs up first, verifies clean) |
 
-The operator commands (`preflight`, `self-host`, `setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`, `backup`,
-`remove`, `mcp`) come
-as one `remy-id` program for macOS, Linux and Windows, attached to each
-[GitHub release](https://github.com/joeblew999/remy-id/releases) from 0.1.0 with the server bundle it installs, with
-no Bun or Node.js needed. Install it with `mise use github:joeblew999/remy-id`, or download the file for your system
-and check it against the release's `SHA256SUMS`. Run `remy-id --help` to start; what changed in each release, and how
-to upgrade, is in [CHANGELOG.md](CHANGELOG.md).
+Full self-hosting guide: [`src/pages/docs/run-your-own.md`](src/pages/docs/run-your-own.md).
 
-## For maintainers
+---
 
-How we build, deploy and operate Remy ID (live addresses, every command, setup, staging, upgrades) is in
-[docs/operations.md](docs/operations.md); the repository's rules are in [AGENTS.md](AGENTS.md) and the plans in
-[plans/](plans/README.md).
+## 4. Contributors (developing in this repo)
+
+Prerequisites: [mise](https://mise.jdx.dev) (`mise install && bun install`).
+
+### Daily development & checks
+
+```sh
+bun run dev                            # local server (with target secrets); no secrets needed with `bunx vp dev`
+bun run check                          # format, lint, typecheck, build, and all server/CLI/JS tests
+bun run client:check                   # Rust core + JS verifier + Capacitor checks and lint
+```
+
+### Mobile E2E proof (Capacitor iOS & Android)
+
+Boot an iPhone simulator and/or Android emulator, then run one command:
+
+```sh
+bun run client:prove                   # auto-starts local Remy ID on :5174, builds, installs, runs Maestro E2E, cleans up
+bun run client:prove -- --staging      # run the same E2E flows against staging
+bun run client:ios                     # build & open the example app on iOS simulator
+bun run client:android                 # build & open the example app on Android emulator
+```
+
+### Deploying (always stage before production)
+
+```sh
+bun run deploy -- --target staging     # gate → deploy → auto-sync missing secrets → live smoke
+bun run deploy                         # deploy production (restores production void.lock.json)
+bun run self-host:selftest             # prove full standalone binary + bundle lifecycle on a throwaway Cloudflare instance
+```
+
+### Operator & admin commands in a checkout
+
+```sh
+bun run setup -- --target staging      # walk setup steps idempotently (or `bun run setup <item>`)
+bun run doctor -- --target staging     # readiness report
+bun run smoke -- --target staging      # live smoke check
+bun run admin -- --help                # manage apps, clients, users, keys, audit
+bun run logs -- --target staging       # read Cloudflare Workers Logs
+```
+
+Detailed operations runbook: [`docs/operations.md`](docs/operations.md). Architecture rules: [`AGENTS.md`](AGENTS.md). Active plans: [`plans/README.md`](plans/README.md).
+
+---
 
 ## Licence
 
-The server is licensed under AGPL-3.0-or-later. The app-side client library in [`clients/`](clients/README.md) is
-licensed under MIT.
+Server: AGPL-3.0-or-later. Client libraries in [`clients/`](clients/README.md): MIT.

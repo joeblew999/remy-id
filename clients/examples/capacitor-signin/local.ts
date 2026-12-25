@@ -82,6 +82,38 @@ export async function sql(statement: string): Promise<void> {
   }
 }
 
+/**
+ * Starts `bunx vp dev --port 5174` when local Remy ID is not already listening, and returns a
+ * cleanup function that stops it (no-op if it was already running or `--staging` is set).
+ */
+export async function ensureLocalRemyId(): Promise<() => void> {
+  if (STAGING) {
+    return () => {};
+  }
+  const existing = await fetch(`${ORIGIN}/health`).catch(() => null);
+  if (existing?.ok) {
+    return () => {};
+  }
+  say(`...  starting local Remy ID on ${ORIGIN}`);
+  const child = Bun.spawn(["bunx", "vp", "dev", "--port", "5174"], {
+    cwd: REPO,
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const stop = () => {
+    child.kill();
+  };
+  for (let i = 0; i < 60; i++) {
+    const res = await fetch(`${ORIGIN}/health`).catch(() => null);
+    if (res?.ok) {
+      return stop;
+    }
+    await Bun.sleep(500);
+  }
+  stop();
+  fail(`Local Remy ID did not answer at ${ORIGIN}/health within 30s.`);
+}
+
 /** Remy ID answers on this computer and knows this app: without both, no sign-in works. */
 export async function readyRemyId() {
   const health = await fetch(`${ORIGIN}/health`).catch(() => null);

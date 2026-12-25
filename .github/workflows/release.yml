@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
   id-token: write
   attestations: write
   artifact-metadata: write
@@ -48,6 +49,18 @@ jobs:
           cat build/cli/remy-id-worker.json.gz.sha256 >> build/cli/SHA256SUMS
         env:
           REMY_ID_COMMIT: ${{ github.sha }}
+      - name: Pack @joeblew999/remy-id-client tarball
+        run: |
+          bun run client:pack
+          cp clients/js/*.tgz build/cli/
+          (cd build/cli && sha256sum *.tgz >> SHA256SUMS)
+      - name: Publish @joeblew999/remy-id-client to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" > clients/js/.npmrc
+          npm publish clients/js --registry https://npm.pkg.github.com
+          rm -f clients/js/.npmrc
       - name: Run the Linux binary without Bun, outside the checkout
         run: |
           cd "$RUNNER_TEMP"

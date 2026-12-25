@@ -1,11 +1,11 @@
 {
-  // The TypeScript token-verification package (no DOM). Type-checked by
+  // The unified TypeScript client package (`@joeblew999/remy-id-client`). Type-checked by
   // `bun run typecheck`; built (without the tests) by tsconfig.build.json.
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "DOM"],
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,

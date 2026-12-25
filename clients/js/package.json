@@ -1,7 +1,7 @@
 {
-  "name": "remy-id-verify",
+  "name": "@joeblew999/remy-id-client",
   "version": "0.1.0",
-  "description": "Verify Remy ID JWT access tokens locally against Remy ID's JWKS in TypeScript/JavaScript APIs",
+  "description": "Remy ID client library: Capacitor 9 sign-in for iOS/Android (./capacitor) and local JWT access-token verification for APIs (./verify)",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -19,9 +19,54 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./capacitor": {
+      "types": "./dist/capacitor.d.ts",
+      "import": "./dist/capacitor.js"
+    },
     "./verify": {
       "types": "./dist/verify.d.ts",
       "import": "./dist/verify.js"
+    }
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit && bun test src",
+    "prepack": "bun run build"
+  },
+  "devDependencies": {
+    "@aparajita/capacitor-secure-storage": "^9.0.0",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/browser": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capgo/capacitor-social-login": "^9.0.3",
+    "@types/bun": "latest",
+    "typescript": "latest"
+  },
+  "peerDependencies": {
+    "@aparajita/capacitor-secure-storage": "^9.0.0",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/browser": "^9.0.3",
+    "@capacitor/core": "^9.2.0",
+    "@capgo/capacitor-social-login": "^9.0.3"
+  },
+  "peerDependenciesMeta": {
+    "@aparajita/capacitor-secure-storage": {
+      "optional": true
+    },
+    "@capacitor/app": {
+      "optional": true
+    },
+    "@capacitor/browser": {
+      "optional": true
+    },
+    "@capacitor/core": {
+      "optional": true
+    },
+    "@capgo/capacitor-social-login": {
+      "optional": true
     }
   }
 }

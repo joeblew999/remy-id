@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { RemyIdError } from "../../js/src/index.js";
-import type { Provider } from "../../js/src/index.js";
-import { createClient } from "./core.js";
-import type { Credential, HttpAnswer, Phone, Settings } from "./core.js";
+import { RemyIdError } from "./index.js";
+import type { Provider } from "./index.js";
+import { createClient } from "./capacitor-core.js";
+import type { Credential, HttpAnswer, Phone, Settings } from "./capacitor-core.js";
 
 const ISSUER = "https://id.test/api/auth";
 const REDIRECT = "com.example.notes:/oauth/callback";

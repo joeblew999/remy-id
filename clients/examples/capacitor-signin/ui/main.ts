@@ -7,7 +7,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { Share } from "@capacitor/share";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar } from "@capacitor/status-bar";
-import { RemyIdError, createRemyId } from "../../../capacitor/src/index.js";
+import { RemyIdError, createRemyId } from "@joeblew999/remy-id-client/capacitor";
 
 /** Set by the build (package.json): the local Remy ID, or staging with `--staging`. */
 declare const REMY_ID_ORIGIN: string;

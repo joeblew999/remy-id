@@ -45,13 +45,13 @@
     "prove:native": "bun cli/target.ts bun cli/prove-native.ts",
     "prove:exchange": "bun cli/target.ts bun cli/prove-exchange.ts",
     "fake:providers": "bun cli/fake-providers.ts",
-    "client:typecheck": "tsc --noEmit -p clients/js",
-    "client:test": "bun test clients/js",
-    "client:check": "bun run client:typecheck && bun run client:test && bun install --frozen-lockfile --cwd clients/capacitor && bun install --frozen-lockfile --cwd clients/examples/capacitor-signin && bun run --cwd clients/capacitor check && vp lint clients/capacitor clients/examples/capacitor-signin",
-    "client:ios": "bun install --frozen-lockfile --cwd clients/capacitor && bun install --frozen-lockfile --cwd clients/examples/capacitor-signin && bun clients/examples/capacitor-signin/run.ts ios",
-    "client:android": "bun install --frozen-lockfile --cwd clients/capacitor && bun install --frozen-lockfile --cwd clients/examples/capacitor-signin && bun clients/examples/capacitor-signin/run.ts android",
+    "client:typecheck": "bun install --frozen-lockfile --cwd clients/js && tsc --noEmit -p clients/js",
+    "client:test": "bun test clients/js/src",
+    "client:check": "bun run client:typecheck && bun run client:test && bun run --cwd clients/js build && bun install --frozen-lockfile --cwd clients/examples/capacitor-signin && bun run --cwd clients/examples/capacitor-signin build && vp lint clients/js clients/examples/capacitor-signin",
+    "client:ios": "bun install --frozen-lockfile --cwd clients/js && bun run --cwd clients/js build && bun install --frozen-lockfile --cwd clients/examples/capacitor-signin && bun clients/examples/capacitor-signin/run.ts ios",
+    "client:android": "bun install --frozen-lockfile --cwd clients/js && bun run --cwd clients/js build && bun install --frozen-lockfile --cwd clients/examples/capacitor-signin && bun clients/examples/capacitor-signin/run.ts android",
     "client:prove": "bun clients/examples/capacitor-signin/prove.ts",
-    "client:pack": "rm -rf clients/js/dist && tsc -p clients/js/tsconfig.build.json && cd clients/js && bun pm pack"
+    "client:pack": "bun install --frozen-lockfile --cwd clients/js && bun run --cwd clients/js build && cd clients/js && bun pm pack"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",

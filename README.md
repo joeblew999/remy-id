@@ -12,9 +12,16 @@ Public screens: `/sign-in`, `/consent`, and `/account` (manage linked sign-in me
 
 ## 2. App developers (connecting your app)
 
-- **Web apps:** use any OIDC library with EdDSA (Ed25519) + PKCE against issuer `https://<host>/api/auth`. Guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
-- **Mobile apps (iOS & Android):** use [`clients/capacitor/`](clients/capacitor/README.md) (`capacitor-remy-id`: system browser + native Google/Apple token exchange + Keychain/Keystore storage). Working example: [`clients/examples/capacitor-signin/`](clients/examples/capacitor-signin).
-- **APIs verifying access tokens:** check JWTs locally against `/api/auth/jwks` using `remy-id-verify` (`clients/js`) — see [`clients/README.md`](clients/README.md).
+Install the single client package `@joeblew999/remy-id-client` (published to GitHub Packages and attached as a `.tgz` on every [GitHub Release](https://github.com/joeblew999/remy-id/releases)):
+
+```sh
+# .npmrc: @joeblew999:registry=https://npm.pkg.github.com
+bun add @joeblew999/remy-id-client
+```
+
+- **Mobile apps (Capacitor 9, iOS & Android):** `import { createRemyId } from "@joeblew999/remy-id-client/capacitor"`. Working example: [`clients/examples/capacitor-signin/`](clients/examples/capacitor-signin).
+- **APIs verifying access tokens:** `import { createAccessTokenVerifier } from "@joeblew999/remy-id-client/verify"` (no Capacitor dependencies). Details: [`clients/README.md`](clients/README.md).
+- **Web apps:** use any standard OIDC library with EdDSA (Ed25519) + PKCE against issuer `https://<host>/api/auth`. Guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
 - **Account lifecycle notices:** receive signed Security Event Tokens (`account-disabled`, `account-enabled`, `account-purged`) — see [`src/pages/docs/notices.md`](src/pages/docs/notices.md).
 - **AI agents:** [`public/llms.txt`](public/llms.txt) and [`skills/remy-id/SKILL.md`](skills/remy-id/SKILL.md).
 

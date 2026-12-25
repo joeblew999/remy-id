@@ -28,7 +28,7 @@ export default defineConfig({
       "src/paraglide/**",
       // Their packages are their own (`bun run client:check` installs them, then lints these):
       // without them every Capacitor type is unknown here.
-      ...["clients/capacitor", "clients/examples/capacitor-signin"].flatMap((dir) =>
+      ...["clients/js", "clients/examples/capacitor-signin"].flatMap((dir) =>
         existsSync(join(import.meta.dirname, dir, "node_modules")) ? [] : [`${dir}/**`],
       ),
     ],

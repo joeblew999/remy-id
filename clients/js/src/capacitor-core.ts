@@ -9,8 +9,8 @@
  * The id_token's claims are checked here but not its signature: it always comes straight from Remy
  * ID's token endpoint over TLS, which OpenID Connect Core 3.1.3.7 (6) allows.
  */
-import { RemyIdError } from "../../js/src/index.js";
-import type { JsonObject } from "../../js/src/verify.js";
+import { RemyIdError } from "./index.js";
+import type { JsonObject } from "./verify.js";
 import type {
   AccessTokenOptions,
   Provider,
@@ -18,7 +18,7 @@ import type {
   SignInOptions,
   SignOutResult,
   User,
-} from "../../js/src/index.js";
+} from "./index.js";
 
 const TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange";
 const APPLE_CODE = "https://remy-id.ubuntusoftware.net/token-type/apple-authorization-code";

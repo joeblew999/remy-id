@@ -2,7 +2,7 @@
  * Sign in through Remy ID from a Capacitor app (iPhone and Android):
  *
  * ```ts
- * import { createRemyId } from "capacitor-remy-id";
+ * import { createRemyId } from "@joeblew999/remy-id-client/capacitor";
  *
  * export const remyId = createRemyId({
  *   issuer: "https://id.example.com/api/auth",
@@ -21,12 +21,12 @@ import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import { SocialLogin } from "@capgo/capacitor-social-login";
-import { RemyIdError } from "../../js/src/index.js";
-import type { Provider, RemyId } from "../../js/src/index.js";
-import { createClient } from "./core.js";
-import type { Credential, Phone, Settings } from "./core.js";
+import { RemyIdError } from "./index.js";
+import type { Provider, RemyId } from "./index.js";
+import { createClient } from "./capacitor-core.js";
+import type { Credential, Phone, Settings } from "./capacitor-core.js";
 
-export { RemyIdError, isSignedOut } from "../../js/src/index.js";
+export { RemyIdError, isSignedOut } from "./index.js";
 export type {
   AccessTokenOptions,
   Provider,
@@ -35,7 +35,7 @@ export type {
   SignInOptions,
   SignOutResult,
   User,
-} from "../../js/src/index.js";
+} from "./index.js";
 
 export interface RemyIdSettings extends Settings {
   /** Apple's own sheet on iPhone. Needs the Sign in with Apple capability in Xcode. */

@@ -54,20 +54,14 @@ describe("/health", () => {
     expect(response.status).toBe(report.ok ? 200 : 503);
   });
 
-  it("?deep=1 says 503 on a deployed Worker with a part that fails, naming no id", async () => {
-    // The test build has Email Sending's binding but not the sender a deploy adds (`email.from`),
-    // so on a deployed-looking host the email check fails; locally (above) it only warns.
+  it("?deep=1 on a deployed Worker: Email Sending's binding is enough, and no id or address", async () => {
+    // A deployed-looking host: a missing part fails there (it only warns locally, above). The
+    // test build has Email Sending's binding; the sender is the build's, which app code can't see.
     const response = await get("/health?deep=1", "203.0.113.3");
     const report = DeepHealthSchema.parse(await response.json());
-    expect(response.status).toBe(503);
-    expect(report.ok).toBe(false);
-    expect(report.checks.filter((c) => c.status === "fail")).toEqual([
-      expect.objectContaining({
-        id: "email",
-        detail: "Missing the sender: sign-in codes can't be sent",
-      }),
-    ]);
+    expect(report.checks.find((c) => c.id === "email")).toMatchObject({ status: "ok" });
     expect(report.checks.find((c) => c.id === "queues")?.status).toBe("ok");
+    expect(response.status).toBe(report.ok ? 200 : 503);
     // No D1 or KV id, no key id, no address.
     expect(JSON.stringify(report)).not.toMatch(/[0-9a-f]{32}|@/);
   });

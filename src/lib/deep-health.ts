@@ -3,7 +3,7 @@
 //
 //   database      D1 answers a read (one row of runtime_setting, a table of a few rows)
 //   kv            Workers KV answers a read (a key nobody writes, so it is a miss)
-//   email         the Email Sending binding and the sender are there (nothing is sent)
+//   email         the Email Sending binding is there (nothing is sent; the sender is the build's)
 //   queues        the three queue producers are bound (nothing is sent)
 //   signing-keys  a token signing key signs now (only the keys' times are read, never the keys)
 //   release       the release the database records (self-hosted from a release) is the one running
@@ -27,7 +27,6 @@ import type { DeepCheck, DeepCheckId, DeepHealth, DeepStatus } from "./deep-heal
 export const INSTALLED_RELEASE_KEY = "installed_release";
 /** Void's Email Sending binding and sender var (its email runtime reads them). */
 const SEND_EMAIL_BINDING = "SEND_EMAIL";
-const EMAIL_FROM_VAR = "__VOID_EMAIL_FROM";
 /** Every queue the Worker sends to (src/queues/). */
 const QUEUE_NAMES = ["notices", "sign-in-codes", "provider-revocations"] as const;
 /** A KV key nobody writes: reading it proves KV answers. */
@@ -92,17 +91,14 @@ async function checkKv(): Promise<Outcome> {
 }
 
 async function checkEmail(workerEnv: unknown, local: boolean): Promise<Outcome> {
-  const binding = hasBinding(workerEnv, SEND_EMAIL_BINDING);
-  const sender = readStringProp(workerEnv, EMAIL_FROM_VAR).length > 0;
-  if (binding && sender) {
-    return { status: "ok", detail: "Email Sending and the sender are set" };
+  // Only the binding can be checked here: the sender is the build's `email.from` (void.config.ts,
+  // the target's sender), a var Void keeps from app code and reads itself when it sends.
+  if (hasBinding(workerEnv, SEND_EMAIL_BINDING)) {
+    return { status: "ok", detail: "Email Sending is bound; the sender is set by the build" };
   }
-  const missing = [binding ? null : "the Email Sending binding", sender ? null : "the sender"]
-    .filter(Boolean)
-    .join(" and ");
   return local
-    ? { status: "warn", detail: `Missing ${missing} (a local server captures email)` }
-    : { status: "fail", detail: `Missing ${missing}: sign-in codes can't be sent` };
+    ? { status: "warn", detail: "No Email Sending binding (a local server captures email)" }
+    : { status: "fail", detail: "No Email Sending binding: sign-in codes can't be sent" };
 }
 
 async function checkQueues(): Promise<Outcome> {

@@ -24,9 +24,7 @@ export const GET = defineHandler(async (c) => {
   if (retryAfter !== null) {
     return tooManyRequests(retryAfter);
   }
-  // The Worker's own bindings and vars: `void/env` exposes only the declared ones, and Void's
-  // sender (`__VOID_EMAIL_FROM`) is a var Void's email reads from the raw environment.
-  const report = await readDeepHealth({ local: isLocalRemyId(c.req.url), env: c.env });
+  const report = await readDeepHealth({ local: isLocalRemyId(c.req.url) });
   return Response.json(report, {
     status: report.ok ? 200 : 503,
     headers: { "Cache-Control": "no-store" },

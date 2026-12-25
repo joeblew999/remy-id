@@ -309,7 +309,7 @@ calling Remy ID. Without `resource` the access token stays opaque. Refresh token
   rotates the signing key every 90 days, publishing the next one 48 hours ahead).
 - **From outside:** `GET /health` says the Worker answers and which release it runs (no reads, no limit).
   `GET /health?deep=1` also checks each part, every one with a `status` (`ok`, `warn`, `fail`) and a time in `ms`:
-  `database` (a D1 read), `kv` (a KV read), `email` (Email Sending and the sender are there; nothing is sent),
+  `database` (a D1 read), `kv` (a KV read), `email` (Email Sending is bound; nothing is sent, and the sender is the build's),
   `queues` (all three bound), `signing-keys` (a key signs now; only key times are read) and `release` (the release
   the database records, after a self-host, is the one running). It answers 503 when any part fails, is never cached,
   names no ids or secrets, and is limited to 10 a minute per IP. Point an uptime monitor at it every minute or two;

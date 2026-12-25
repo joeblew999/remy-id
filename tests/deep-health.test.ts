@@ -75,11 +75,12 @@ describe("/health?deep=1's checks", () => {
     expect(missing.ok).toBe(false);
     expect(byId(missing).email).toMatchObject({
       status: "fail",
-      detail: "Missing the Email Sending binding and the sender: sign-in codes can't be sent",
+      detail: "No Email Sending binding: sign-in codes can't be sent",
     });
+    // The sender is never asked for: Void keeps its var from app code (the build sets it).
     const sending = await readDeepHealth({
       local: false,
-      env: { ...fx.env, SEND_EMAIL: { send: async () => undefined }, __VOID_EMAIL_FROM: "x" },
+      env: { ...fx.env, SEND_EMAIL: { send: async () => undefined } },
     });
     expect(byId(sending).email.status).toBe("ok");
   });

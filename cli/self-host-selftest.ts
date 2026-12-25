@@ -20,8 +20,7 @@
 // unprotected staging environment, with the Cloudflare token the runner hands over
 // (`bun run self-host:selftest -- --real --target staging`). The whole walk runs there (Turnstile,
 // MCP, the try-it client, smoke; no Google, Apple, Access or alert webhook). Whatever happens, it
-// ends by removing what it made
-// (`--keep` leaves it, to look at).
+// ends by removing what it made (`--keep` leaves it, to look at).
 //
 // Never this instance's own environments: the binary runs in a temporary folder with its own
 // instance file and HOME, and only the Cloudflare token in its environment.

@@ -1,0 +1,90 @@
+import { Stripe } from "@capacitor-community/stripe";
+import { CapacitorBarcodeScanner } from "@capacitor/barcode-scanner";
+import { Capacitor } from "@capacitor/core";
+import { Geolocation } from "@capacitor/geolocation";
+import { Keyboard } from "@capacitor/keyboard";
+import { PushNotifications } from "@capacitor/push-notifications";
+import { Share } from "@capacitor/share";
+import { SplashScreen } from "@capacitor/splash-screen";
+import { StatusBar } from "@capacitor/status-bar";
+import { RemyIdError, createRemyId } from "../../../capacitor/src/index.js";
+
+/** Set by the build (package.json): the local Remy ID, or staging with `--staging`. */
+declare const REMY_ID_ORIGIN: string;
+
+// An Android emulator reaches the local one after `adb reverse tcp:5174 tcp:5174`.
+const remyId = createRemyId({
+  issuer: `${REMY_ID_ORIGIN}/api/auth`,
+  clientId: "remy-id-example",
+  redirectUri: "net.ubuntusoftware.remyid.example:/oauth/callback",
+  // Native buttons: `apple: true`, and `google: { iosClientId, webClientId }`.
+});
+
+type Work = () => Promise<object>;
+
+function element(id: string): Element {
+  const found = document.querySelector(`#${id}`);
+  if (!found) {
+    throw new Error(`no #${id} on the page`);
+  }
+  return found;
+}
+
+const log = element("log");
+
+async function show(work: Work): Promise<void> {
+  log.textContent = "Working…";
+  try {
+    log.textContent = JSON.stringify(await work(), null, 2);
+  } catch (error) {
+    log.textContent =
+      error instanceof RemyIdError ? `${error.code}: ${error.message}` : String(error);
+  }
+}
+
+function button(id: string, work: Work): void {
+  element(id).addEventListener("click", () => void show(work));
+}
+
+const signedIn = async () => ({ signedIn: await remyId.currentUser() });
+
+button("google", () => remyId.signIn({ provider: "google" }));
+button("apple", () => remyId.signIn({ provider: "apple" }));
+button("email", () => remyId.signIn());
+button("other", () => remyId.signIn({ prompt: "login" }));
+button("token", async () => {
+  await remyId.accessToken({ forceRefresh: true });
+  return { refreshed: true, ...(await signedIn()) };
+});
+button("out", () => remyId.signOut());
+/** Calls into each plugin's native half, without asking the person for a permission. */
+async function checkPlugins(): Promise<Record<string, string>> {
+  const calls: Record<string, () => Promise<object | void>> = {
+    push: () => PushNotifications.checkPermissions(),
+    location: () => Geolocation.checkPermissions(),
+    share: () => Share.canShare(),
+    // A made-up publishable key: this only starts the SDK.
+    stripe: () => Stripe.initialize({ publishableKey: "pk_test_example" }),
+    statusBar: () => StatusBar.getInfo(),
+    splashScreen: () => SplashScreen.hide(),
+    keyboard: () => Keyboard.hide(),
+  };
+  const found: Record<string, string> = {
+    // Its only call opens the camera.
+    scanner:
+      typeof CapacitorBarcodeScanner.scanBarcode === "function" &&
+      Capacitor.isPluginAvailable("CapacitorBarcodeScanner")
+        ? "ok (installed)"
+        : "MISSING",
+  };
+  for (const [name, call] of Object.entries(calls)) {
+    found[name] = await call().then(
+      () => "ok",
+      (error: unknown) => `FAILED ${String(error)}`,
+    );
+  }
+  return found;
+}
+
+button("plugins", checkPlugins);
+void show(signedIn);

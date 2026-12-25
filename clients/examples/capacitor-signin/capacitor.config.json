@@ -1,0 +1,10 @@
+{
+  "appId": "net.ubuntusoftware.remyid.example",
+  "appName": "Remy ID Example",
+  "webDir": "dist",
+  "plugins": {
+    "SocialLogin": {
+      "providers": { "google": true, "apple": true, "facebook": false, "twitter": false }
+    }
+  }
+}

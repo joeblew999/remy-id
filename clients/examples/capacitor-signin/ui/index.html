@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Remy ID Example</title>
+    <style>
+      body {
+        font:
+          17px system-ui,
+          sans-serif;
+        margin: 0;
+        padding: calc(env(safe-area-inset-top) + 2rem) 1.25rem 1.25rem;
+      }
+      button {
+        display: block;
+        width: 100%;
+        min-height: 48px;
+        margin: 0.5rem 0;
+        font: inherit;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font-size: 13px;
+      }
+    </style>
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <h1>Remy ID Example</h1>
+    <button id="google">Sign in with Google</button>
+    <button id="apple">Sign in with Apple</button>
+    <button id="email">Sign in with email</button>
+    <button id="other">Use another account</button>
+    <button id="token">Refresh the access token</button>
+    <button id="plugins">Check the plugins</button>
+    <button id="out">Sign out</button>
+    <pre id="log">Checking…</pre>
+  </body>
+</html>

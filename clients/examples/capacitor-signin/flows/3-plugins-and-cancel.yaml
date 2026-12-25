@@ -1,0 +1,18 @@
+# Every plugin's native half answers, and closing the sign-in page is `cancelled`.
+appId: net.ubuntusoftware.remyid.example
+---
+- tapOn: "Check the plugins"
+- extendedWaitUntil: { visible: '.*"keyboard": "ok".*', timeout: 20000 }
+- assertNotVisible: ".*(FAILED|MISSING).*"
+- tapOn: "Use another account"
+- extendedWaitUntil: { visible: "Send sign-in code", timeout: 25000 }
+- runFlow:
+    when: { platform: Android }
+    commands:
+      - back
+# Safari's sheet: its close button, which has no stable name.
+- runFlow:
+    when: { platform: iOS }
+    commands:
+      - tapOn: { point: "10%,8%" }
+- extendedWaitUntil: { visible: "cancelled:.*", timeout: 15000 }

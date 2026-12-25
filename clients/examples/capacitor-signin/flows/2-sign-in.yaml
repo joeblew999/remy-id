@@ -1,0 +1,18 @@
+# The code, then the session: refreshed, kept over a restart, and gone after signing out.
+appId: net.ubuntusoftware.remyid.example
+---
+- inputText: ${CODE}
+- pressKey: Enter
+# Asked once per person and app.
+- tapOn: { text: "Allow access", optional: true }
+- extendedWaitUntil: { visible: '.*"email": "${EMAIL}".*', timeout: 25000 }
+- tapOn: "Refresh the access token"
+- extendedWaitUntil: { visible: '.*"refreshed": true.*', timeout: 20000 }
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: '.*"email": "${EMAIL}".*', timeout: 25000 }
+- tapOn: "Sign out"
+- extendedWaitUntil: { visible: '.*"revoked": true.*', timeout: 20000 }
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: '.*"signedIn": null.*', timeout: 25000 }

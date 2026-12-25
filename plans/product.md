@@ -1,7 +1,7 @@
 # Remy ID as a product other people can use
 
 Status: **building** — waves 1 and 2 under _Next, in order_ are done, proven and live (2026-12-25); what's left:
-wave 3 (the costs at 1M users, a flaky test, retiring the legacy HMAC; the docs stay in English, no AppAuth examples), wave 2's live proofs that need a
+wave 3 (a flaky test, retiring the legacy HMAC; the docs stay in English, no AppAuth examples), wave 2's live proofs that need a
 person, and decisions 1–4 and the first tags, which wait on the owner.
 
 Today Remy ID is a well-built service that only we can run: from our checkout, with our vault, our domain, our Mac and
@@ -78,7 +78,7 @@ after the Shared token gets Access's permissions.
   local Remy ID; Next.js (Auth.js) and browser-app examples; `/docs/try` (its public client a setup item); the docs'
   markdown as text and `llms-full.txt`, built at build time; a note on RS256/ES256.
 
-**Wave 3, after wave 2:** the costs at 1M users and the flaky gate test (agents); retiring the legacy HMAC once
+**Wave 3, after wave 2:** the flaky gate test (an agent); retiring the legacy HMAC once
 the logs show no use for a release cycle.
 
 **Waits on the owner:** decisions 1–4, the `v0.1.0` tag, the client library's tag.
@@ -321,7 +321,7 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       index answers the admin search's exact actor too (expand/contract; migration `20261225011850`).
 - [x] An alert webhook as a second channel (the `alerts` setup item, round-tripping; signed, retried) and
       `/health?deep=1` (database, KV, email, queues, keys, installed release; smoke checks it).
-- [ ] The Cloudflare plan and costs written down (at 1M users).
+- [x] The Cloudflare plan and costs written down (at 1M users): dropped (the owner decided 2026-12-25).
 
 ### 9. Trust files (after decision 1)
 

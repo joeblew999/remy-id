@@ -24,7 +24,9 @@
 //    9 MCP           the staff-only connector client
 //   10 Access        optional: Cloudflare Access in front of Admin (`bun run setup access`; needs
 //                    Zero Trust on the account, plans/admin-access.md)
-//   11 smoke         the live target answers as it should
+//   11 alerts        optional: the alert webhook (`bun run setup alerts`; its URL asked, or
+//                    `--webhook <url>`)
+//   12 smoke         the live target answers as it should
 //
 // The optional steps are asked, unless `--with` / `--without` answered them (cli/setup-walk-plan.ts);
 // with no terminal an unanswered question stops the walk at once, naming the flag. `--until <step>`
@@ -77,6 +79,8 @@ export interface WalkFlags {
   onboardEmail?: boolean;
   /** `--from <version>`: the release an unrecorded database runs (a release bundle's deploy). */
   from?: string | null;
+  /** `--webhook <url>`: the alert webhook's URL, handed to `bun run setup alerts`. */
+  webhook?: string;
 }
 
 /** The walk's steps, by the names `--until` takes. */
@@ -91,6 +95,7 @@ export const WALK_STEP_IDS = [
   "apple",
   "mcp",
   "access",
+  "alerts",
   "smoke",
 ] as const;
 export type WalkStepId = (typeof WALK_STEP_IDS)[number];
@@ -110,6 +115,7 @@ export function walkFlags(args: ReadonlyArray<string>): WalkFlags {
   if ("error" in choices) {
     stop(choices.error);
   }
+  const webhook = flagValue(args, "--webhook");
   const until = flagValue(args, "--until");
   if (until !== undefined && !isWalkStepId(until)) {
     stop(`--until takes one of the walk's steps: ${WALK_STEP_IDS.join(", ")}.`);
@@ -121,6 +127,7 @@ export function walkFlags(args: ReadonlyArray<string>): WalkFlags {
     showSecret: args.includes("--show-secret"),
     onboardEmail: args.includes("--onboard-email"),
     from: flagValue(args, "--from") ?? null,
+    ...(webhook ? { webhook } : null),
     ...(until ? { until } : null),
   };
 }
@@ -142,7 +149,7 @@ function spawn(cmd: Array<string>): number {
 }
 
 function heading(step: number, title: string) {
-  say(`\n── ${step}/11 ${title} ──`);
+  say(`\n── ${step}/12 ${title} ──`);
 }
 
 function pause(message: string, rerun = walkCmd()): never {
@@ -461,7 +468,25 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(11, "smoke");
+  heading(11, "alert webhook (optional)");
+  if (await chosen("alerts", flags.choices)) {
+    const args = flags.webhook ? ["--webhook", flags.webhook] : [];
+    if (runStep("setup-alerts", args) !== 0) {
+      pause(
+        "The alert webhook is not set up yet: see above.",
+        targetCmd("bun run setup alerts -- --webhook <url>"),
+      );
+    }
+  } else {
+    say(
+      `--   skipped: health alerts go by email to staff. Later: ${targetCmd("bun run setup alerts -- --webhook <url>")}`,
+    );
+  }
+  if (stopsAfter("alerts")) {
+    return;
+  }
+
+  heading(12, "smoke");
   if (runStep("check-live") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }

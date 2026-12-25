@@ -80,6 +80,7 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
     await import("./setup");
   },
   "setup-access": async () => (await import("./setup-access")).setupAccessMain(),
+  "setup-alerts": async () => (await import("./setup-alerts")).setupAlertsMain(),
   "setup-app": async () => {
     await import("./setup-app");
   },

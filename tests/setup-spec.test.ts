@@ -98,6 +98,7 @@ describe("setup-checklist SSOT (CLI ↔ Web alignment)", () => {
       "apple",
       "mcp",
       "access",
+      "alerts",
     ]);
     const firstOptional = SETUP_ITEMS.findIndex((item) => item.tier === "optional");
     expect(SETUP_ITEMS.slice(firstOptional).every((item) => item.tier === "optional")).toBe(true);
@@ -242,6 +243,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       apple: "terminal",
       mcp: "server",
       access: "terminal",
+      alerts: "terminal",
     });
     expect(removeCommand("google")).toBe("bun run setup google -- --remove");
     expect(removeCommand("mcp")).toBe("bun run setup mcp -- --remove");
@@ -249,6 +251,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
     expect(removeCommand("core-secrets")).toBe("bun run setup secrets -- --remove");
     // The Worker never holds a token that could remove its own Access protection.
     expect(removeCommand("access")).toBe("bun run setup access -- --remove");
+    expect(removeCommand("alerts")).toBe("bun run setup alerts -- --remove");
     // Only the email-code switch comes back without a terminal; the rest need the secrets store.
     const restore = Object.fromEntries(SETUP_ITEMS.map((item) => [item.id, item.restoreVia]));
     expect(restore).toEqual({
@@ -259,6 +262,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       apple: "terminal",
       mcp: "terminal",
       access: "terminal",
+      alerts: "terminal",
     });
     for (const item of SETUP_ITEMS) {
       expect(item.removeNote.length, item.id).toBeGreaterThan(0);

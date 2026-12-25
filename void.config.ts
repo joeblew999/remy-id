@@ -119,6 +119,7 @@ export default defineConfig({
       { name: "OAUTH_CLIENT_LIMITER", namespace_id: "1005", simple: { limit: 10_000, period: 60 } },
       { name: "OAUTH_BEARER_LIMITER", namespace_id: "1006", simple: { limit: 300, period: 60 } },
       { name: "OAUTH_REGISTER_LIMITER", namespace_id: "1007", simple: { limit: 5, period: 60 } },
+      { name: "HEALTH_DEEP_LIMITER", namespace_id: "1008", simple: { limit: 10, period: 60 } },
     ]),
   },
 });

@@ -62,5 +62,10 @@ A revoked scope stops working at once; after a new grant, reconnect the assistan
 
 - Remy ID checks itself every 5 minutes and emails staff when sign-ins, code emails or notices go wrong, at most
   once an hour per problem. **Audit log → Health checks** shows the same checks.
+- The same alerts can also go to a webhook, signed, for a chat channel or a pager: run
+  `bun run setup alerts -- --webhook <url>`. **Setup → Alert webhook** shows whether it is set up. An alert the
+  webhook doesn't accept is tried again for about 80 minutes, and the audit log says when it gave up.
+- For an uptime monitor, `/health?deep=1` checks the database, storage, email, queues and signing keys, and answers
+  503 when one of them fails. It allows 10 checks a minute from one address.
 - A daily job removes expired sessions, tokens and codes, and audit entries older than 30 days.
 - Signing keys rotate by themselves every 90 days.

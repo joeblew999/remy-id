@@ -57,7 +57,7 @@ export interface AppleKey {
 }
 
 export interface AppleSettings extends AppleKey {
-  /** The Services ID web sign-in uses as client_id (e.g. net.ubuntusoftware.remy-id). */
+  /** The Services ID web sign-in uses as client_id (e.g. com.example.remyid.web). */
   servicesId: string;
 }
 
@@ -112,7 +112,7 @@ export function appleSettingsProblems(settings: Partial<AppleSettings>): Array<s
     problems.push("Key ID must be the 10 letters and digits from AuthKey_<KEY_ID>.p8.");
   }
   if (settings.servicesId !== undefined && !isAppleIdentifier(settings.servicesId)) {
-    problems.push("Services ID must look like net.ubuntusoftware.remy-id (reverse-DNS).");
+    problems.push("Services ID must look like com.example.remyid.web (reverse-DNS).");
   }
   if (!settings.privateKeyPem || pemToDer(settings.privateKeyPem) === null) {
     problems.push("The key must be the AuthKey_<KEY_ID>.p8 file Apple let you download once.");

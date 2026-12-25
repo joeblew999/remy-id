@@ -16,7 +16,8 @@
 //   {{worker}} {{host}} {{zone}} {{target}} {{sender}} {{dataset}}
 //   {{d1.name}} {{d1.id}} {{kv.title}} {{kv.id}}
 //   {{queue:<name>}}       the target's queue (`<worker>-<name>`)
-//   {{ratelimit:<id>}}     a rate-limit namespace id, offset by the target's position
+//   {{ratelimit:<id>}}     a rate-limit namespace id, offset by the instance's block and the
+//                          target's position
 //   {{instance}}           the operator's instance as JSON (the Worker's WORKER_INSTANCE_VAR)
 //
 // The Worker reads its instance from that var (src/lib/worker-site.ts), so one bundle serves every
@@ -32,6 +33,7 @@ import { gunzipSync } from "node:zlib";
 import { z } from "zod";
 import { REMY_ID_QUEUES, WORKER_INSTANCE_VAR, WORKER_TARGET_VAR } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
+import { derivedRateLimitOffset } from "../src/lib/instance";
 import type { Instance, InstanceSchema } from "../src/lib/instance";
 
 /** A JSON value, as the bundle and Cloudflare's API carry it. */
@@ -215,6 +217,9 @@ export function instanceFileForm(instance: Instance): InstanceFileForm {
     secrets: { store: instance.secretsStore },
     ...(instance.privacyUrl ? { privacyUrl: instance.privacyUrl } : null),
     ...(instance.senderName === instance.service ? null : { senderName: instance.senderName }),
+    ...(instance.rateLimitOffset === derivedRateLimitOffset(instance.service, instance.domain)
+      ? null
+      : { rateLimitOffset: instance.rateLimitOffset }),
   };
 }
 

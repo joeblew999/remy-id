@@ -28,6 +28,7 @@ import {
   cliTarget,
   cliVault,
   readLine,
+  remyIdOrigin,
   requireAnswerable,
   say,
   stop,
@@ -99,6 +100,21 @@ function anyLeft(id: SetupItemId, onWorker: string): boolean {
   );
 }
 
+/**
+ * Does the Worker answer at its address? A Worker can hold its secrets and still not answer: its
+ * domain not live yet, a half-made environment, or the fake Cloudflare. The removes that go
+ * through the Worker (apps, email codes, the MCP client) need it to answer; when it doesn't,
+ * what they would delete goes with the D1 database.
+ */
+async function workerAnswers(): Promise<boolean> {
+  try {
+    const res = await fetch(`${remyIdOrigin()}/health`, { signal: AbortSignal.timeout(10_000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function removeOne(
   id: RemovableStep,
   target: DeployTarget,
@@ -109,14 +125,17 @@ async function removeOne(
   const worker = await findWorker(api, target);
   const listed = worker.kind === "deployed" ? await tryWorkerSecretNames() : { error: "no Worker" };
   const onWorker = "names" in listed ? listed.names : "";
-  const serving = worker.kind === "deployed" && /\bBETTER_AUTH_SECRET\b/.test(onWorker);
+  const serving =
+    worker.kind === "deployed" &&
+    /\bBETTER_AUTH_SECRET\b/.test(onWorker) &&
+    (id === "apps" || id === "email-otp" || id === "mcp" ? await workerAnswers() : true);
   switch (id) {
     case "apps": {
       if (keepData) {
         return [{ what: "apps", outcome: "kept", detail: "--keep-data: kept with the database" }];
       }
       if (!serving) {
-        return gone("apps", "the Worker isn't serving: they go with the D1 database");
+        return gone("apps", "the Worker doesn't answer: they go with the D1 database");
       }
       const rpc = adminRpc();
       const { apps } = await rpc.apps.list({});
@@ -147,7 +166,7 @@ async function removeOne(
       if (!serving) {
         return gone(
           "email codes",
-          "the Worker isn't serving: the switch goes with the D1 database",
+          "the Worker doesn't answer: the switch goes with the D1 database",
         );
       }
       await removeItem("email-otp", options);
@@ -158,10 +177,20 @@ async function removeOne(
         await removeItem("mcp", options);
         return done("MCP client");
       }
+      if (keepData) {
+        return [
+          {
+            what: "MCP client",
+            outcome: "kept",
+            detail:
+              "--keep-data: the Worker doesn't answer, so the client stays in D1 with its keys",
+          },
+        ];
+      }
       // No Worker to delete the client from (it goes with D1): NodeWarden's copies still go.
       const left = setupItem("mcp").removeKeys.filter((name) => process.env[name]?.trim());
       if (left.length === 0) {
-        return gone("MCP client", `no Worker serving and nothing in ${cliVault().name}`);
+        return gone("MCP client", `the Worker doesn't answer and nothing is in ${cliVault().name}`);
       }
       for (const name of left) {
         await vaultRemove(name, target.vaultFolder);

@@ -53,6 +53,9 @@ export const PLACEHOLDER_INSTANCE_SETTINGS = {
   service: "remy-id",
   domain: "example.invalid",
   environments: [{ name: "release", protected: false }],
+  // The build's rate-limit ids stay the plain 1001–1007, so `{{ratelimit:<id>}}` adds only the
+  // install's own block and environment (cli/bundle.ts).
+  rateLimitOffset: 0,
 } as const;
 const PLACEHOLDER_INSTANCE = parseInstance(
   PLACEHOLDER_INSTANCE_SETTINGS,

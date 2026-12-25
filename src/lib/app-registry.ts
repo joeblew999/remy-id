@@ -422,7 +422,7 @@ function normalizeIos(
   if (!isAppleIdentifier(bundleId) || !bundleId.includes(".")) {
     throw new AdminError(
       400,
-      `"${bundleId}" is not a bundle id (reverse-DNS letters, digits, hyphens and dots, e.g. net.ubuntusoftware.remysport).`,
+      `"${bundleId}" is not a bundle id (reverse-DNS letters, digits, hyphens and dots, e.g. com.example.app).`,
     );
   }
   const google = ios.googleIosClientId?.trim() || null;
@@ -445,7 +445,7 @@ function normalizeAndroid(
   if (!ANDROID_PACKAGE.test(packageName)) {
     throw new AdminError(
       400,
-      `"${packageName}" is not an Android package name (e.g. net.ubuntusoftware.remysport).`,
+      `"${packageName}" is not an Android package name (e.g. com.example.app).`,
     );
   }
   const googleClientIds = unique(android.googleClientIds.map((id) => id.trim()));

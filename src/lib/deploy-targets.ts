@@ -103,7 +103,9 @@ export interface DeployTarget {
   readonly queues: ReadonlyArray<string>;
   /**
    * Added to each rate-limit `namespace_id`: the namespaces belong to the Cloudflare account, so
-   * two Workers with the same ids would share counts (staging's tests would use up production's).
+   * two Workers with the same ids would share counts (staging's tests would use up production's,
+   * another instance's sign-ins ours). The instance's block (`rateLimitOffset`) plus 1,000 per
+   * environment.
    */
   readonly rateLimitNamespaceOffset: number;
   /** Its Analytics Engine dataset, so one target's counts stay out of another's. */
@@ -151,7 +153,7 @@ export function deriveTarget(name: DeployTargetName, instance: Instance = INSTAN
     kvTitle: `${worker}-kv`,
     isrCacheTitle: `${worker}-isr-cache`,
     queues: REMY_ID_QUEUES.map((queue) => `${worker}-${queue}`),
-    rateLimitNamespaceOffset: position * RATE_LIMIT_NAMESPACE_STEP,
+    rateLimitNamespaceOffset: instance.rateLimitOffset + position * RATE_LIMIT_NAMESPACE_STEP,
     dataset: `${instance.service.replaceAll("-", "_")}_auth${isDefault ? "" : `_${name.replaceAll("-", "_")}`}`,
     sender: `${instance.senderName} <${instance.service}@${host}>`,
     vaultFolder: `Projects/${worker}`,

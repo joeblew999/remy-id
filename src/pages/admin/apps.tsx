@@ -155,7 +155,7 @@ function AddAppForm({
               className={cn(fieldClass, "font-mono")}
               value={bundleId}
               onChange={(e) => setBundleId(e.target.value)}
-              placeholder="net.ubuntusoftware.remyid.example"
+              placeholder="com.example.app"
             />
           </div>
           <div className="space-y-1.5">
@@ -168,7 +168,7 @@ function AddAppForm({
               className={cn(fieldClass, "font-mono")}
               value={packageName}
               onChange={(e) => setPackageName(e.target.value)}
-              placeholder="net.ubuntusoftware.remyid.example"
+              placeholder="com.example.app"
             />
           </div>
         </div>

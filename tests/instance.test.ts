@@ -11,7 +11,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { readInstanceState } from "../cli/cloudflare-ids";
 import { AUTH_LIMITERS } from "../src/lib/auth-rate-limits";
 import { DEPLOY_TARGETS, deriveTarget, targetRateLimits } from "../src/lib/deploy-targets";
-import { INSTANCE, parseInstance } from "../src/lib/instance";
+import {
+  INSTANCE,
+  RATE_LIMIT_BLOCK,
+  derivedRateLimitOffset,
+  parseInstance,
+} from "../src/lib/instance";
 import { instanceStateFile } from "../src/lib/instance-state";
 import { WORKER_INSTANCE_VAR } from "../src/lib/deploy-targets";
 import { workerInstance } from "../src/lib/worker-site";
@@ -62,6 +67,8 @@ describe("our instance: every derived name is the live one (a fork puts its own 
       secretsStore: "fnox",
       privacyUrl: "https://ubuntusoftware.net/privacy-policy",
       senderName: "remy-id",
+      // Pinned, so production and staging keep counting in the ids they had (1001–1007, 2001–2007).
+      rateLimitOffset: 0,
     });
     expect(REMY_ID_PRIVACY_URL).toBe("https://ubuntusoftware.net/privacy-policy");
   });
@@ -204,7 +211,7 @@ describe("another instance derives every name from its own settings", () => {
       kvTitle: "acme-id-kv",
       isrCacheTitle: "acme-id-isr-cache",
       queues: ["acme-id-notices", "acme-id-provider-revocations", "acme-id-sign-in-codes"],
-      rateLimitNamespaceOffset: 0,
+      rateLimitNamespaceOffset: 683_400_000,
       dataset: "acme_id_auth",
       sender: "Acme ID <acme-id@acme-id.id.example.com>",
       vaultFolder: "Projects/acme-id",
@@ -215,7 +222,7 @@ describe("another instance derives every name from its own settings", () => {
       worker: "acme-id-staging",
       host: "acme-id-staging.id.example.com",
       database: { name: "acme-id-staging-db" },
-      rateLimitNamespaceOffset: 1000,
+      rateLimitNamespaceOffset: 683_401_000,
       dataset: "acme_id_auth_staging",
       protected: false,
     });
@@ -244,7 +251,7 @@ describe("another instance derives every name from its own settings", () => {
       protected: false,
       worker: "odd-production",
       fnoxProfile: "production",
-      rateLimitNamespaceOffset: 1000,
+      rateLimitNamespaceOffset: 131_401_000,
     });
     expect(ODD).toMatchObject({ secretsOrigin: null, privacyUrl: null, workersDevSubdomain: null });
   });
@@ -267,7 +274,30 @@ describe("the settings file is checked", () => {
       senderName: "acme-id",
       // A stranger's instance keeps its secrets in the env store unless it names another.
       secretsStore: "env",
+      rateLimitOffset: 1_989_700_000,
     });
+  });
+
+  it("gives each instance its own rate-limit block, so instances on one account never share counts", () => {
+    // The hash is fixed: these are the blocks instances already count in.
+    expect(derivedRateLimitOffset("acme-id", "id.example.com")).toBe(683_400_000);
+    expect(derivedRateLimitOffset("odd", "odd.test")).toBe(131_400_000);
+    expect(derivedRateLimitOffset("remy-id", "example.com")).toBe(1_443_200_000);
+    // Another instance on our domain lands outside our pinned block, with every id below 2^31.
+    const other = derivedRateLimitOffset("selfhost-check", "ubuntusoftware.net");
+    expect(other).not.toBe(0);
+    expect(other % RATE_LIMIT_BLOCK).toBe(0);
+    expect(other + 99 * 1000 + 1007).toBeLessThan(2 ** 31);
+    // Pinned in the file, it wins; a value off the block grid is refused.
+    expect(parseInstance({ ...base, rateLimitOffset: 0 }).rateLimitOffset).toBe(0);
+    expect(problem({ ...base, rateLimitOffset: 1234 })).toContain("rateLimitOffset");
+    expect(problem({ ...base, rateLimitOffset: -100_000 })).toContain("rateLimitOffset");
+    expect(
+      problem({
+        ...base,
+        environments: Array.from({ length: 100 }, (_, i) => ({ name: `e${i}`, protected: false })),
+      }),
+    ).toContain("environments");
   });
 
   it("refuses what would make a broken or ambiguous instance, naming the field", () => {

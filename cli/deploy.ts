@@ -40,8 +40,10 @@ import { cloudflareApi } from "./cloudflare-api";
 import { findWorkersDevSubdomain, resolveStorage } from "./environment";
 import { FNOX_TOML } from "./fnox-file";
 import { deployBundle } from "./bundle-deploy";
+import { gitCommit } from "./build-stamp";
+import { recordInstalledRelease } from "./cloudflare-deploy";
 import { answerHelpOrVersion } from "./remy-id-commands";
-import { BUNDLE_ENV, scriptCommand, viaCloudflareApi } from "./runtime";
+import { BUNDLE_ENV, checkoutRoot, cliVersion, scriptCommand, viaCloudflareApi } from "./runtime";
 import { fnoxManagedNames, runnerEnv } from "./target-args";
 import { deleteEmptyWorker, workerState } from "./worker-state";
 
@@ -238,7 +240,34 @@ export async function runDeploy(options: DeployOptions): Promise<boolean> {
     }
     return false;
   }
+  await recordCheckoutRelease(target);
   return options.smoke ? runSmoke(target) : true;
+}
+
+/**
+ * Records the release a checkout deployed, as self-host does (cli/bundle-deploy.ts), so a later
+ * `remy-id self-host` knows what the database runs and never needs `--from`. The deploy already
+ * went live: a failure here is a warning, and the next deploy records it.
+ */
+async function recordCheckoutRelease(target: DeployTarget): Promise<void> {
+  const api = cloudflareApi();
+  const databaseId = recordedIds(target.name).database;
+  if (!api || !databaseId) {
+    say(`warn release not recorded in ${target.database.name}: no Cloudflare token or D1 id`);
+    return;
+  }
+  const version = cliVersion();
+  const commit = gitCommit(checkoutRoot() ?? ".");
+  try {
+    await recordInstalledRelease(api, databaseId, { version, commit }, "bun run deploy");
+    say(
+      `ok   recorded release ${version}${commit ? ` (${commit})` : ""} in ${target.database.name}`,
+    );
+  } catch (error) {
+    say(
+      `warn release not recorded in ${target.database.name} (${error instanceof Error ? error.message : String(error)}); the next deploy records it`,
+    );
+  }
 }
 
 /** Smoke (cli/check-live.ts) against the target, as its own process. */

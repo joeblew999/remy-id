@@ -342,12 +342,19 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
       `     ${fromProfile.join(", ")} come from fnox.toml's ${target.fnoxProfile} profile, not ${cliVault().name}.`,
     );
   }
-  say(
-    `     Don't run \`${targetCmd("bun run deploy")}\` before restoring: Void's deploy creates a random`,
-  );
-  say(
-    `     BETTER_AUTH_SECRET when the Worker has none (${cliVault().name}'s would no longer match).`,
-  );
+  if (viaCloudflareApi()) {
+    // The release's deploy (cli/bundle-deploy.ts) keeps the Worker's secrets and makes none.
+    say(
+      `     Until it is set up again the Worker refuses requests; \`${targetCmd("bun run self-host")}\` keeps it that way.`,
+    );
+  } else {
+    say(
+      `     Don't run \`${targetCmd("bun run deploy")}\` before restoring: Void's deploy creates a random`,
+    );
+    say(
+      `     BETTER_AUTH_SECRET when the Worker has none (${cliVault().name}'s would no longer match).`,
+    );
+  }
   if ("gone" in listed) {
     say(`--   ${listed.gone}`);
   } else if (present.length === 0) {

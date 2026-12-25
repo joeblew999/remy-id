@@ -22,7 +22,7 @@ export const AppIdSchema = z
   );
 
 export const AppIosInputSchema = z.object({
-  /** The iPhone/iPad bundle id, e.g. net.ubuntusoftware.remysport (placeholders until final). */
+  /** The iPhone/iPad bundle id, e.g. com.example.app. */
   bundleId: z.string().trim().min(3).max(155),
   /** Native Sign in with Apple (the token-exchange grant). The default for iPhone apps. */
   apple: z.boolean().default(true),

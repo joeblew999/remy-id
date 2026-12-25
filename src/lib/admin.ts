@@ -131,7 +131,7 @@ export function webLoopbackRefusal(uri: string): string {
  * - Web (confidential) clients: https:// only; http loopback only on a local Remy ID, plus Claude
  *   Code's callbacks on remy-id-mcp (`webHttpRedirectAllowed`, the same rule sign-in applies).
  * - Native (public PKCE) clients: also allows lowercase reverse-DNS schemes with a path and no host
- *   (e.g. `net.ubuntusoftware.remysport:/oauth/callback`), and http loopback, where
+ *   (e.g. `com.example.app:/oauth/callback`), and http loopback, where
  *   @better-auth/oauth-provider lets the port vary at /oauth2/authorize; https loopback is refused.
  *   plans/native-apps.md.
  */

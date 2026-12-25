@@ -38,7 +38,8 @@ export function assetName(target: BuildTarget): string {
   return `${BINARY_NAME}-${target.id}${target.exe}`;
 }
 
-function hostId(): string {
+/** This machine's `<os>-<cpu>`, as `--only host` picks it. */
+export function hostId(): string {
   const os = process.platform === "win32" ? "windows" : process.platform;
   const cpu = process.arch === "x64" ? "x64" : process.arch;
   return `${os}-${cpu}`;

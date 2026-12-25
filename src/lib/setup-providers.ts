@@ -158,15 +158,21 @@ export function googleGuide(
  * team). Remy ID's own primary App ID groups everything: the Services ID (web), the key, and later
  * each app's App ID, so no app is special and one notification URL covers them all.
  */
+/** The operator's own reverse-DNS prefix, from its zone (`example.com` → `com.example`). */
+function reverseDns(zone: string): string {
+  return zone.split(".").reverse().join(".");
+}
+
 export function appleGuide(site: RemyIdSite): Array<GuideStep> {
   const [idKey, teamKey, keyIdKey, privateKey] = providerSecretNames("apple");
+  const bundleId = `${reverseDns(site.target.zone)}.remyid`;
   const domains = providerDomains(site);
   const redirects = providerRedirectUris("apple", site);
   return [
     {
       id: "apple-app-id",
       title: "Register Remy ID's primary App ID",
-      description: `On the organisation team only. In Identifiers, add an App ID (type App) for ${REMY_ID_APP_NAME} itself, with an explicit bundle ID such as net.ubuntusoftware.remyid (it ships no app). Tick Sign in with Apple, click Configure, choose Enable as a primary App ID and set the Server-to-Server Notification Endpoint, then Continue and Register.`,
+      description: `On the organisation team only. In Identifiers, add an App ID (type App) for ${REMY_ID_APP_NAME} itself, with an explicit bundle ID such as ${bundleId} (it ships no app). Tick Sign in with Apple, click Configure, choose Enable as a primary App ID and set the Server-to-Server Notification Endpoint, then Continue and Register.`,
       actionLabel: "App IDs",
       actionUrl: APPLE_APP_IDS_URL,
       fields: [
@@ -178,7 +184,7 @@ export function appleGuide(site: RemyIdSite): Array<GuideStep> {
     {
       id: "apple-service-id",
       title: "Register a Services ID",
-      description: `Add a Services ID for ${REMY_ID_APP_NAME} (its identifier must differ from the App ID, for example net.ubuntusoftware.remyid.web) and tick Sign in with Apple. Its identifier becomes ${idKey}.`,
+      description: `Add a Services ID for ${REMY_ID_APP_NAME} (its identifier must differ from the App ID, for example ${bundleId}.web) and tick Sign in with Apple. Its identifier becomes ${idKey}.`,
       actionLabel: "Services IDs",
       actionUrl: APPLE_SERVICES_IDS_URL,
       fields: [{ label: "Description", value: REMY_ID_APP_NAME }],

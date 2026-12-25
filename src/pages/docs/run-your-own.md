@@ -50,6 +50,10 @@ remy-id self-host --target staging
 you choose another) and its environments, `production` (protected: never removed by a script) and `staging`. Each
 environment's hostname follows from them: `remy-id.example.com` and `remy-id-staging.example.com`.
 
+Two installations on one Cloudflare account keep their sign-in rate limits apart: each counts in its own block of
+rate-limit ids, picked from its name and domain. In the rare case two installations land on the same block, set
+`"rateLimitOffset"` in one settings file to another multiple of 100000.
+
 `remy-id self-host` downloads the release that matches the program's version, checks it against the release's
 checksum, and walks the environment from nothing to fully set up ([The walk](#the-walk)). It needs the environment
 named, even the first one, so it never starts by accident. Try it on `staging` first, then run it again with

@@ -10,5 +10,6 @@
   "secretsOrigin": "https://secrets.ubuntusoftware.net",
   "secrets": { "store": "fnox" },
   "privacyUrl": "https://ubuntusoftware.net/privacy-policy",
-  "senderName": "remy-id"
+  "senderName": "remy-id",
+  "rateLimitOffset": 0
 }

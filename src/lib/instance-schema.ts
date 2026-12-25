@@ -37,6 +37,36 @@ const NAME = /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
  */
 const WORKER_MAX = 42;
 
+/**
+ * Rate-limit namespace ids belong to the Cloudflare account: two Workers with the same id share
+ * their counts (developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). Each instance
+ * takes a block of RATE_LIMIT_BLOCK ids, its environments 1,000 apart inside it
+ * (src/lib/deploy-targets.ts), and every id stays below 2^31.
+ */
+export const RATE_LIMIT_BLOCK = 100_000;
+const RATE_LIMIT_BLOCKS = 20_000;
+/** At most this many environments fit one block (1,000 ids each). */
+const ENVIRONMENTS_MAX = RATE_LIMIT_BLOCK / 1000 - 1;
+
+/** 32-bit FNV-1a: a stable, dependency-free hash for picking a block (not for security). */
+function fnv1a32(text: string): number {
+  let hash = 0x81_1c_9d_c5;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01_00_01_93) >>> 0;
+  }
+  return hash;
+}
+
+/**
+ * The block an instance's rate limits count in when its file names none: picked from its service
+ * and domain, so two instances on one account almost never meet (1 in 20,000), never block 0 (an
+ * instance that pins `rateLimitOffset: 0` keeps the plain 1001–1007), and the same every run.
+ */
+export function derivedRateLimitOffset(service: string, domain: string): number {
+  return RATE_LIMIT_BLOCK * (1 + (fnv1a32(`${service}.${domain}`) % RATE_LIMIT_BLOCKS));
+}
+
 const hostname = z
   .string()
   .min(1)
@@ -79,7 +109,7 @@ export const InstanceSchema = z
      * The environments, the default one first: it runs when `--target` is absent, and its Worker is
      * the service's own name.
      */
-    environments: z.array(InstanceEnvironmentSchema).min(1),
+    environments: z.array(InstanceEnvironmentSchema).min(1).max(ENVIRONMENTS_MAX),
     /**
      * The account's workers.dev subdomain (`<worker>.<this>.workers.dev`). When set, each Worker's
      * workers.dev address is registered with Google, Apple and Turnstile next to its custom
@@ -99,6 +129,18 @@ export const InstanceSchema = z
       .optional(),
     /** The privacy policy Google's consent screen links to (`bun run setup google`). */
     privacyUrl: httpsUrl.optional(),
+    /**
+     * Where this instance's rate-limit namespace ids start (RATE_LIMIT_BLOCK): set it only to keep
+     * ids an instance already counts in, or when two instances on one Cloudflare account happen to
+     * meet. Absent: derivedRateLimitOffset(service, domain).
+     */
+    rateLimitOffset: z
+      .number()
+      .int()
+      .min(0)
+      .max(RATE_LIMIT_BLOCK * RATE_LIMIT_BLOCKS)
+      .multipleOf(RATE_LIMIT_BLOCK, `a multiple of ${RATE_LIMIT_BLOCK}`)
+      .optional(),
     /** The display name of every email's sender (`<this> <service@address>`). Defaults to the service. */
     senderName: z
       .string()
@@ -165,6 +207,8 @@ export interface Instance {
   readonly secretsStore: SecretsStoreKind;
   readonly privacyUrl: string | null;
   readonly senderName: string;
+  /** Where its rate-limit namespace ids start (`rateLimitOffset`, else derived). */
+  readonly rateLimitOffset: number;
 }
 
 /** Reads and checks an instance's settings; a mistake stops with the field it is in. */
@@ -187,6 +231,7 @@ export function parseInstance(value: unknown, where = INSTANCE_FILE): Instance {
     secretsStore: data.secrets?.store ?? "env",
     privacyUrl: data.privacyUrl ?? null,
     senderName: data.senderName ?? data.service,
+    rateLimitOffset: data.rateLimitOffset ?? derivedRateLimitOffset(data.service, data.domain),
   };
 }
 

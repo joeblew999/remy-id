@@ -901,7 +901,7 @@ export default function AdminClientsPage({
                     onChange={(e) => setNewRedirectUris(e.target.value)}
                     placeholder={
                       newAppType === "native"
-                        ? "net.ubuntusoftware.remysport:/oauth/callback\nhttp://127.0.0.1/callback"
+                        ? "com.example.app:/oauth/callback\nhttp://127.0.0.1/callback"
                         : "/api/auth/callback/remy-id"
                     }
                   />

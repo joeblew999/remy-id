@@ -25,6 +25,7 @@
     "connect": "bun cli/target.ts void connect --platform cloudflare",
     "deploy": "bun cli/target.ts bun cli/deploy.ts",
     "self-host": "bun cli/target.ts bun cli/self-host.ts",
+    "self-host:selftest": "bun cli/target.ts bun cli/self-host-selftest.ts",
     "backup": "bun cli/target.ts bun cli/backup.ts",
     "remove": "bun cli/target.ts bun cli/setup.ts --remove-all",
     "void": "bun cli/target.ts void",

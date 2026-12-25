@@ -1,7 +1,8 @@
 # The gate on every push and pull request: `bun run check` (format, lint, typecheck, tests), with
 # Bun and Node at the versions mise.toml names (the gate needs both). Then the remy-id binary for
 # this runner, run with no Bun on PATH: it must answer --version and --help, and a bare `setup`
-# must print help, never start the walk.
+# must print help, never start the walk; and a stranger's whole lifecycle with it, against a fake
+# Cloudflare (`bun run self-host:selftest`).
 name: CI
 
 on:
@@ -43,3 +44,14 @@ jobs:
             echo "::error::setup without --target and without a terminal must refuse the walk"
             exit 1
           fi
+      - name: A stranger's whole lifecycle against a fake Cloudflare
+        # bun run self-host:selftest (cli/self-host-selftest.ts) with the binary above, from an
+        # empty folder with no Bun on PATH: init, self-host, update, a later release, a refused
+        # skip past a floor, backup, remove, nothing left. The fake needs no account; the runner's
+        # env store wants a token named, which the fake never sees.
+        env:
+          REMY_ID_VAULT: env
+          CLOUDFLARE_API_TOKEN: unused-by-the-fake
+        run: |
+          bun run build:bundle
+          bun run self-host:selftest -- --bundle build/bundle/remy-id-worker.json.gz --binary build/cli/remy-id-linux-x64

@@ -254,6 +254,7 @@ describe("the CLI runs its own scripts, never `bun` from PATH", () => {
     'cli/deploy.ts → ["bunx", "void", "deploy"', // the deploy itself
     'cli/email-setup.ts → ["bunx", "void", "email"', // void email setup
     'cli/register-client.ts → ["bunx", "void", "secret"', // in another app's checkout
+    'cli/self-host-selftest.ts → ["bun", "run"', // builds the bundle and binary it then proves
   ];
 
   it("spawns bun or bunx only where Void runs from a checkout", () => {

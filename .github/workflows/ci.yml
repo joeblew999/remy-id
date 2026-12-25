@@ -66,5 +66,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: clients -> target
+      - name: Install Linux dbus headers for keyring crate
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - run: bun install --frozen-lockfile
       - run: bun run client:check

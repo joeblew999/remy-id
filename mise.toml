@@ -7,6 +7,7 @@ fnox = "latest"
 bitwarden = "latest"
 cloudflared = "latest"
 jq = "latest"
+java = "21"
 
 [env]
 # Browser the setup wizard (`bun run setup …`) opens console links in: an app name, "none" to only

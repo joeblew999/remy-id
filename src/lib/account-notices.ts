@@ -1,11 +1,14 @@
 // Security notices to the person (plans/product.md stage 8): a plain-text email, in the person's
-// language, when something about their account changes, so a takeover is noticed. Four events:
-//   - email-changed: the address Remy ID uses changed (account.email.use), to the old and the new.
+// language, when something about their account changes, so a takeover is noticed. The events:
+//   - email-changed: the address Remy ID uses changed (account.email.use, or a new address
+//     confirmed by code with account.email.change.confirm), to the old and the new.
 //   - method-connected: Google or Apple was linked: from /account, by implicit linking at sign-in
 //     (src/auth.ts's account create hook, skipped for an account made in the same request), or
 //     moved to the kept identity by a staff merge.
 //   - method-removed: a link went: account.methods.disconnect, or Apple's consent-revoked or
 //     account-delete notice.
+//   - passkey-added / passkey-removed: a passkey was added from /account (Better Auth's ceremony,
+//     src/auth.ts's after hook) or removed (account.passkeys.remove).
 //   - deleted / merged: the identity is gone: account.delete (by the person), users.delete (by
 //     staff), or merged into another by users.merge.
 //
@@ -50,6 +53,7 @@ export const NOTICE_RETRY_DELAYS_S = [60, 300, 900, 3600] as const;
 export type AccountNoticeEvent =
   | { kind: "email-changed"; to: string; email: string; previous: string }
   | { kind: "method-connected" | "method-removed"; to: string; email: string; provider: string }
+  | { kind: "passkey-added" | "passkey-removed"; to: string; email: string }
   | { kind: "deleted"; to: string; email: string; by: "self" | "staff" }
   | { kind: "merged"; to: string; email: string; into: string };
 
@@ -129,6 +133,17 @@ export function noticeEmail(notice: AccountNotice): { subject: string; text: str
       ];
       break;
     }
+    case "passkey-added":
+      subject = m.notice_passkey_added_subject({}, o);
+      paragraphs = [m.notice_passkey_added_body({ email: notice.email, when }, o), ...checkAccount];
+      break;
+    case "passkey-removed":
+      subject = m.notice_passkey_removed_subject({}, o);
+      paragraphs = [
+        m.notice_passkey_removed_body({ email: notice.email, when }, o),
+        ...checkAccount,
+      ];
+      break;
     case "deleted":
       subject = m.notice_deleted_subject({}, o);
       paragraphs =

@@ -19,6 +19,7 @@
 // On Void's `db` (plans/typed-data.md); findUser and isUserDisabled read the D1 primary.
 import {
   accountTable,
+  passkeyTable,
   oauthAccessTokenTable,
   oauthClientTable,
   oauthConsentTable,
@@ -177,7 +178,7 @@ export async function mergeUsers(
   const prepared = await planNotices(deps, merge, "identity-merged", keep.id);
   const now = deps.now ?? Date.now();
 
-  const [links, , , apps] = await db.batch([
+  const [links, , , apps, , passkeys] = await db.batch([
     db
       .update(accountTable)
       // Moving a link isn't an edit of it: keep its updatedAt (Drizzle would set it to now).
@@ -192,6 +193,12 @@ export async function mergeUsers(
       .where(eq(oauthClientTable.userId, merge.id))
       .returning({ id: oauthClientTable.id }),
     rememberApps(keep, merge, now),
+    // The merged person's passkeys sign in to the kept account from now on (src/lib/passkeys.ts).
+    db
+      .update(passkeyTable)
+      .set({ userId: keep.id })
+      .where(eq(passkeyTable.userId, merge.id))
+      .returning({ id: passkeyTable.id }),
   ]);
   await moveRelayState(merge.id, keep.id);
 
@@ -208,22 +215,23 @@ export async function mergeUsers(
   tellPerson({ env: deps.env, now }, mergeLocale, [
     { kind: "merged", to: merge.email, email: merge.email, into: keep.email },
   ]);
-  tellPerson(
-    { env: deps.env, now },
-    keepLocale,
-    [...new Set(links.map((link) => link.providerId))].map((provider) => ({
+  tellPerson({ env: deps.env, now }, keepLocale, [
+    ...[...new Set(links.map((link) => link.providerId))].map((provider) => ({
       kind: "method-connected" as const,
       to: keep.email,
       email: keep.email,
       provider,
     })),
-  );
+    ...(passkeys.length > 0
+      ? [{ kind: "passkey-added" as const, to: keep.email, email: keep.email }]
+      : []),
+  ]);
   const summary = noticeSummary(prepared);
   await recordAudit(deps.audit, {
     action: AUDIT_ACTIONS.userMerged,
     actorEmail: input.actorEmail,
     target: keep.email,
-    detail: `Merged ${merge.email} (id ${merge.id}) into ${keep.email} (id ${keep.id}): moved ${plural(links.length, "sign-in link")}, removed ${plural(removed.sessions, "session")} and ${plural(removed.consents, "consent")}; ${noticeDetail(summary)}`,
+    detail: `Merged ${merge.email} (id ${merge.id}) into ${keep.email} (id ${keep.id}): moved ${plural(links.length, "sign-in link")}${passkeys.length > 0 ? ` and ${plural(passkeys.length, "passkey")}` : ""}, removed ${plural(removed.sessions, "session")} and ${plural(removed.consents, "consent")}; ${noticeDetail(summary)}`,
     meta: deps.meta,
   });
   return {

@@ -18,6 +18,10 @@
 // usable code, as D1 stores it hashed), and the consumer sends only while that code is still the
 // person's current, unexpired one: a newer code, or a used one, drops the retry.
 //
+// The same email and queue carry the code that confirms a new address (account.email.change.start,
+// src/lib/email-change.ts): its purpose line says so, and its Better Auth identifier is
+// `change-email-otp-<user id>:<new address>`, which the message names.
+//
 // src/auth.ts loads this module with `await import()`: it reads @auth-schema, which Void generates
 // from src/auth.ts.
 import { verificationTable } from "@auth-schema";
@@ -146,12 +150,25 @@ export function classifySendResult(result: SendEmailResult): SendFailure | null 
 // Sending
 // ---------------------------------------------------------------------------------------------
 
+/** What a code is for: signing in, or confirming a new address for the account. */
+export type CodePurpose = "sign-in" | "change-email";
+
 /** The email's words, in the language of the screen the code was asked from (plans/languages.md). */
-export function codeEmail(otp: string, locale: Locale): { subject: string; text: string } {
+export function codeEmail(
+  otp: string,
+  locale: Locale,
+  purpose: CodePurpose = "sign-in",
+): { subject: string; text: string } {
   return {
     subject: m.email_otp_subject({ otp }, { locale }),
     text: m.email_otp_body(
-      { otp, purpose: m.email_otp_purpose_sign_in({}, { locale }) },
+      {
+        otp,
+        purpose:
+          purpose === "change-email"
+            ? m.email_otp_purpose_change_email({}, { locale })
+            : m.email_otp_purpose_sign_in({}, { locale }),
+      },
       { locale },
     ),
   };
@@ -162,9 +179,10 @@ async function sendCodeEmail(
   email: string,
   otp: string,
   locale: Locale,
+  purpose: CodePurpose = "sign-in",
 ): Promise<SendFailure | null> {
   try {
-    return classifySendResult(await sendEmail({ to: email, ...codeEmail(otp, locale) }));
+    return classifySendResult(await sendEmail({ to: email, ...codeEmail(otp, locale, purpose) }));
   } catch (error) {
     // sendEmail reports failures in its result; a throw is a bug or the runtime failing.
     return {
@@ -207,6 +225,15 @@ export interface SignInCodeMessage {
   meta: RequestMeta;
   /** Send attempts made before the queue (the request's). */
   attempts: number;
+  /** A code confirming a new address (absent: a sign-in code, as every message before it was). */
+  purpose?: CodePurpose;
+  /** Better Auth's identifier of the code (absent: `sign-in-otp-<email>`). */
+  identifier?: string;
+}
+
+/** The verification row a queued code is checked against (Better Auth's emailOTP identifiers). */
+function codeIdentifier(message: { email: string; identifier?: string }): string {
+  return message.identifier ?? `sign-in-otp-${message.email.toLowerCase()}`;
 }
 
 /**
@@ -220,8 +247,12 @@ export async function sendSignInCode(input: {
   locale: Locale;
   secret: string;
   meta: RequestMeta;
+  /** A code confirming a new address, with its Better Auth identifier. */
+  purpose?: CodePurpose;
+  identifier?: string;
 }): Promise<CodeSendOutcome> {
-  const failure = await sendCodeEmail(input.email, input.otp, input.locale);
+  const purpose = input.purpose ?? "sign-in";
+  const failure = await sendCodeEmail(input.email, input.otp, input.locale, purpose);
   if (!failure) {
     return { kind: "sent" };
   }
@@ -245,7 +276,9 @@ export async function sendSignInCode(input: {
         locale: input.locale,
         meta: input.meta,
         attempts: 1,
-      },
+        ...(purpose === "sign-in" ? null : { purpose }),
+        ...(input.identifier ? { identifier: input.identifier } : null),
+      } satisfies SignInCodeMessage,
       { delaySeconds },
     );
   } catch (error) {
@@ -346,11 +379,12 @@ export async function currentCodeExpiry(
   email: string,
   otp: string,
   now: number,
+  identifier: string = codeIdentifier({ email }),
 ): Promise<number | null> {
   const row = await primaryDb()
     .select({ value: verificationTable.value, expiresAt: verificationTable.expiresAt })
     .from(verificationTable)
-    .where(eq(verificationTable.identifier, `sign-in-otp-${email.toLowerCase()}`))
+    .where(eq(verificationTable.identifier, identifier))
     .orderBy(desc(verificationTable.createdAt))
     .get();
   if (!row) {
@@ -404,17 +438,22 @@ export async function retrySignInCodes(
       continue;
     }
     try {
-      const expiresAt = await currentCodeExpiry(body.email, otp, clock());
+      const expiresAt = await currentCodeExpiry(body.email, otp, clock(), codeIdentifier(body));
       if (expiresAt === null) {
         run.dropped++;
         message.ack();
         continue;
       }
       const locale = savedLocale(body.locale) ?? baseLocale;
-      const failure = await sendCodeEmail(body.email, otp, locale);
+      const failure = await sendCodeEmail(body.email, otp, locale, body.purpose ?? "sign-in");
       if (!failure) {
         run.sent++;
-        await audit(CODE_AUDIT.sent, `Sent 6-digit sign-in code on attempt ${attempt}`);
+        await audit(
+          CODE_AUDIT.sent,
+          body.purpose === "change-email"
+            ? `Sent the 6-digit code confirming a new address on attempt ${attempt}`
+            : `Sent 6-digit sign-in code on attempt ${attempt}`,
+        );
         message.ack();
         continue;
       }

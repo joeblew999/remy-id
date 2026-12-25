@@ -3,8 +3,15 @@
 // (src/lib/staff-claim.ts).
 // Every Remy app keeps its own domain permissions (`remy-sport` keeps ReBAC; `remy-workforce` keeps roles).
 import { oauthProvider } from "@better-auth/oauth-provider";
+import { passkey } from "@better-auth/passkey";
 import type { BetterAuthOptions } from "better-auth";
-import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api";
+import {
+  APIError,
+  createAuthMiddleware,
+  getOAuthState,
+  getSessionFromCtx,
+  isAPIError,
+} from "better-auth/api";
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
@@ -27,6 +34,13 @@ import { TOKEN_ENDPOINT_AUTH_METHODS } from "./lib/discovery-spec";
 import { SIGNING_JWKS, signingKeyring } from "./lib/jwt-keyring";
 import { countRefusal, grantKindOf, oauthClientOf, reasonOf, recordMetric } from "./lib/metrics";
 import { authRequestLocale } from "./lib/locale";
+import { passkeyRelyingParty } from "./lib/passkey-site";
+import {
+  PASSKEY_ERROR,
+  PASSKEY_METHOD,
+  PASSKEY_NAME_MAX,
+  PASSKEY_PATHS,
+} from "./lib/passkey-types";
 import { requestPlace, sessionPlaceHook } from "./lib/place";
 import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
 import { APPLE_TRUSTED_ORIGIN, REMY_ID_MCP_CLIENT_NAME, readStringProp } from "./lib/setup-spec";
@@ -118,6 +132,27 @@ function failedResult(returned: unknown): boolean {
   return isAPIError(returned) || (isResponse(returned) && !returned.ok);
 }
 
+/** The trimmed `name` of a passkey being added (the verify-registration body), if any. */
+function requestPasskeyName(body: unknown): string | null {
+  const name =
+    typeof body === "object" && body !== null && "name" in body && typeof body.name === "string"
+      ? body.name.trim()
+      : "";
+  return name || null;
+}
+
+/** The credential id a passkey sign-in presents (the verify-authentication body), if any. */
+function requestCredentialId(body: unknown): string | null {
+  const response =
+    typeof body === "object" && body !== null && "response" in body ? body.response : null;
+  return typeof response === "object" &&
+    response !== null &&
+    "id" in response &&
+    typeof response.id === "string"
+    ? response.id
+    : null;
+}
+
 /** The `email` field of an auth request body, if it has one. */
 function requestEmail(body: unknown): string | null {
   return typeof body === "object" &&
@@ -152,6 +187,8 @@ export default defineAuth(({ defaults, env, origin }) => {
   // registry (src/lib/app-registry.ts): the token-exchange grant pins each app's own, and Apple's
   // notices may name any of them.
   const appleSettings = readAppleSettings(env);
+  // Passkeys are bound to the address this origin's instance serves (src/lib/passkey-site.ts).
+  const relyingParty = passkeyRelyingParty(origin, env);
   const hasGoogle = Boolean(googleClientId && googleClientSecret);
   const hasApple = appleSettings !== null;
   // `disableIdTokenSignIn`: Better Auth's POST /sign-in/social would otherwise accept a provider ID token
@@ -429,6 +466,29 @@ export default defineAuth(({ defaults, env, origin }) => {
           });
         }
 
+        // Adding a passkey (src/lib/passkeys.ts): at most PASSKEY_LIMIT per person, each name at
+        // most PASSKEY_NAME_MAX characters, checked before Better Auth makes a challenge or a row.
+        // The authenticator files the passkey under the person's address (WebAuthn's user name),
+        // not under the name the page sends, which only labels it on /account.
+        if (ctx.path === PASSKEY_PATHS.registerOptions || ctx.path === PASSKEY_PATHS.register) {
+          const session = await getSessionFromCtx(ctx).catch(() => null);
+          if (!session) {
+            return; // Better Auth refuses it (a session is required)
+          }
+          const passkeys = await import("./lib/passkeys");
+          await passkeys.refusePasskeyLimit(session.user.id);
+          if (ctx.path === PASSKEY_PATHS.register) {
+            if ((requestPasskeyName(ctx.body)?.length ?? 0) > PASSKEY_NAME_MAX) {
+              throw new APIError("BAD_REQUEST", {
+                code: PASSKEY_ERROR.nameTooLong,
+                message: `A passkey's name can be at most ${PASSKEY_NAME_MAX} characters.`,
+              });
+            }
+            return;
+          }
+          return { context: { query: { ...ctx.query, name: session.user.email } } };
+        }
+
         if (ctx.path !== "/email-otp/send-verification-otp") {
           return;
         }
@@ -561,6 +621,61 @@ export default defineAuth(({ defaults, env, origin }) => {
           );
           return;
         }
+        // A passkey was added (from /account): the person is told by email and it is audited.
+        if (ctx.path === PASSKEY_PATHS.register) {
+          if (failedResult(ctx.context.returned)) {
+            return;
+          }
+          const session = await getSessionFromCtx(ctx).catch(() => null);
+          if (!session) {
+            return;
+          }
+          const { noticePasskeyAdded } = await import("./lib/passkeys");
+          waitUntil(
+            noticePasskeyAdded(env, {
+              userId: session.user.id,
+              email: session.user.email,
+              name: requestPasskeyName(ctx.body),
+              meta,
+            }),
+          );
+          return;
+        }
+        // "Sign in with a passkey" on /sign-in: counted and audited like the other ways in; a
+        // failure names the person whose passkey it was, so it shows in their sign-in history.
+        if (ctx.path === PASSKEY_PATHS.signIn) {
+          if (isAccountDisabledRefusal(ctx.context.returned)) {
+            recordMetric(
+              { event: "refused", kind: "disabled", outcome: "refused", reason: "sign_in" },
+              ctx.headers ?? null,
+            );
+            return; // audited as auth.sign_in_blocked
+          }
+          const failed = failedResult(ctx.context.returned);
+          const { passkeyOwnerEmail } = await import("./lib/passkeys");
+          const email = failed
+            ? await passkeyOwnerEmail(requestCredentialId(ctx.body))
+            : (ctx.context.newSession?.user?.email?.toLowerCase() ?? null);
+          recordMetric(
+            {
+              event: "sign_in",
+              kind: PASSKEY_METHOD,
+              outcome: failed ? "failure" : "success",
+              reason: failed ? reasonOf(ctx.context.returned) : null,
+            },
+            ctx.headers ?? null,
+          );
+          waitUntil(
+            logAudit({
+              action: failed ? "auth.sign_in_failed" : "auth.sign_in",
+              actorEmail: email,
+              target: PASSKEY_METHOD,
+              detail: failed ? "Failed to sign in with a passkey" : "Signed in with a passkey",
+              meta,
+            }),
+          );
+          return;
+        }
         if (ctx.path === "/callback/google" || ctx.path.startsWith("/callback/")) {
           // ctx.path is the route ("/callback/:id"); the provider is its parameter.
           const param: unknown = ctx.params?.id;
@@ -645,6 +760,9 @@ export default defineAuth(({ defaults, env, origin }) => {
       "/email-otp/request-password-reset",
       "/forget-password/email-otp",
       "/email-otp/reset-password",
+      // Changing the address by code goes through oRPC `account.email.change.*` (fresh sign-in,
+      // staff addresses, rate limits, the apps told, audit), which calls these two server side
+      // (src/app/account-auth.ts).
       "/email-otp/request-email-change",
       "/email-otp/change-email",
       // /account works through oRPC `account.*` (plans/scopes.md): one way to change the name
@@ -660,6 +778,12 @@ export default defineAuth(({ defaults, env, origin }) => {
       // callback (/callback/<provider>) stays.
       "/link-social",
       "/unlink-account",
+      // Passkeys: the WebAuthn ceremonies (adding one, signing in with one) stay Better Auth's;
+      // listing, naming and removing go through oRPC `account.passkeys.*` (last-way-in rule,
+      // fresh sign-in, the person told, audit).
+      "/passkey/list-user-passkeys",
+      "/passkey/update-passkey",
+      "/passkey/delete-passkey",
       // The oauth-provider's client and consent management (tests/oauth-client-endpoints.test.ts):
       // apps are registered through `clients.register` and managed on /account (`account.apps.*`).
       // The sign-in and consent pages read the app's public fields server side; /oauth2/consent and
@@ -687,13 +811,37 @@ export default defineAuth(({ defaults, env, origin }) => {
         // Test identities on production: the published code (stored hashed like any other).
         generateOTP: ({ email, type }) =>
           type === "sign-in" && usesTestCode(email) ? TEST_SIGN_IN_CODE : undefined,
+        // A new address by code (oRPC account.email.change.*, src/lib/email-change.ts): the code
+        // goes to the new address; an address another Remy ID has gets none, and the same answer.
+        changeEmail: { enabled: true },
         sendVerificationOTP: async ({ email, otp, type }, ctx) => {
+          // Dynamic import: Void also reads src/auth.ts in Node for db:generate, where void/email
+          // fails to load, and the module reads @auth-schema (generated from this file).
+          if (type === "change-email") {
+            const userId = ctx?.context.session?.user.id;
+            if (!userId) {
+              return;
+            }
+            const codes = await import("./lib/sign-in-code-email");
+            const { noticeLocale } = await import("./lib/account-notices");
+            // In the person's own language, through the same mail path and retry queue.
+            codes.rememberCodeSend(
+              await codes.sendSignInCode({
+                email,
+                otp,
+                locale: await noticeLocale(userId),
+                secret: readStringProp(env, "BETTER_AUTH_SECRET"),
+                meta: extractRequestMeta(ctx?.headers ?? null),
+                purpose: "change-email",
+                identifier: `change-email-otp-${userId}:${email.toLowerCase()}`,
+              }),
+            );
+            return;
+          }
           // `.test` mail reaches nobody; a test identity uses the published code instead.
           if (type !== "sign-in" || usesTestCode(email)) {
             return;
           }
-          // Dynamic import: Void also reads src/auth.ts in Node for db:generate, where void/email
-          // fails to load, and the module reads @auth-schema (generated from this file).
           const codes = await import("./lib/sign-in-code-email");
           // Awaited, in the language of the screen the code was asked for (plans/languages.md):
           // sent, queued for retries, or refused; hooks.after audits it and tells the page.
@@ -742,6 +890,15 @@ export default defineAuth(({ defaults, env, origin }) => {
       // Local dev with `bun run fake:providers`: Google and Apple web sign-in against the fakes
       // (src/lib/dev-social.ts). Never on a deployed Remy ID.
       ...(local ? [devSocialSignIn({ requestUrl: origin })] : []),
+      // Passkeys (src/lib/passkeys.ts): a discoverable credential the device verifies the person
+      // for (a PIN, a fingerprint, a face), so "Sign in with a passkey" needs no address and no
+      // code. Bound to this origin's own address, never a constant (src/lib/passkey-site.ts).
+      passkey({
+        rpID: relyingParty.rpID,
+        rpName: relyingParty.rpName,
+        origin: relyingParty.origin,
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      }),
       // Indexes on Better Auth's tables for a million users (src/lib/db-indexes-plugin.ts).
       databaseIndexes(),
     ],

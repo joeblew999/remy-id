@@ -5,8 +5,10 @@ import type { FormEvent, ReactNode } from "react";
 import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
 import { ConfirmAction } from "../components/ConfirmAction";
+import { EmailChangeButton, EmailChangeForm } from "../components/EmailChange";
 import { LanguagePicker } from "../components/LanguagePicker";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
+import { Passkeys } from "../components/Passkeys";
 import { Card } from "../components/ui/card";
 import { DISPLAY_NAME_MAX } from "../lib/sign-in-method-types";
 import type {
@@ -76,10 +78,13 @@ function outcomeText(event: SignInEvent): string {
   }
 }
 
-/** How a sign-in was made: an email code, Google or Apple; null when the row doesn't say. */
+/** How a sign-in was made: an email code, Google, Apple or a passkey; null when the row doesn't say. */
 function signInMethodText(event: SignInEvent): string | null {
   if (event.method === "email-otp") {
     return m.methods_email_code();
+  }
+  if (event.method === "passkey") {
+    return m.passkeys_method();
   }
   return event.method ? providerName(event.method) : null;
 }
@@ -240,6 +245,7 @@ export default function AccountPage({
   grants,
   sessions,
   methods,
+  passkeys,
   signIns,
   loadError: loadProblem,
 }: Props) {
@@ -253,6 +259,7 @@ export default function AccountPage({
   const [deleted, setDeleted] = useState<UserDeleteResult | null>(null);
   const [connecting, setConnecting] = useState<ConnectableProvider | null>(null);
   const [hintClosed, setHintClosed] = useState(false);
+  const [changingEmail, setChangingEmail] = useState(false);
   // The sign-in history: the loader's first page, then what each "Show more" added to that page.
   // A reload of the page's data (a new first page) starts it again.
   const [more, setMore] = useState<{
@@ -351,6 +358,12 @@ export default function AccountPage({
       await reloadMethods();
       feedback.error("methods", failure(error_, m.methods_address_failed()));
     }
+  }
+
+  async function emailChanged(email: string) {
+    setChangingEmail(false);
+    await reloadMethods();
+    feedback.success("methods", m.email_change_done({ email }));
   }
 
   async function saveName(e: FormEvent) {
@@ -596,7 +609,20 @@ export default function AccountPage({
           <FeedbackNotice feedback={feedback.at("methods")} onDismiss={feedback.clear} />
           <Card>
             <ul className="divide-y divide-border">
-              <Row>
+              <Row
+                action={
+                  // A new address by code (src/lib/email-change.ts): after a recent sign-in, and
+                  // never for staff, whose address is how Remy ID knows them.
+                  canWrite && methods.signInFresh && !isAdmin && !changingEmail ? (
+                    <EmailChangeButton
+                      onOpen={() => {
+                        feedback.clear();
+                        setChangingEmail(true);
+                      }}
+                    />
+                  ) : null
+                }
+              >
                 <p className="text-sm font-medium">{m.methods_email_code()}</p>
                 <p dir="ltr" className="text-start text-xs break-all text-muted-foreground">
                   {methods.email}
@@ -661,6 +687,12 @@ export default function AccountPage({
               ))}
             </ul>
           </Card>
+          {changingEmail ? (
+            <EmailChangeForm
+              onClose={() => setChangingEmail(false)}
+              onChanged={(email) => emailChanged(email)}
+            />
+          ) : null}
           {methods.methods.length === 0 ? <Empty>{m.methods_none()}</Empty> : null}
           {canWrite && !methods.signInFresh && methods.methods.some((x) => x.canDisconnect) ? (
             <p className="text-xs text-muted-foreground">{m.methods_stale_sign_in()}</p>
@@ -683,6 +715,18 @@ export default function AccountPage({
               ))}
             </div>
           ) : null}
+        </Section>
+      ) : null}
+
+      {passkeys ? (
+        <Section id="passkeys" title={m.passkeys_title()} hint={m.passkeys_hint()}>
+          <Passkeys
+            list={passkeys}
+            canWrite={canWrite}
+            feedback={feedback}
+            dateTime={dateTime}
+            reload={reload}
+          />
         </Section>
       ) : null}
 

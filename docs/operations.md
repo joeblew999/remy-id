@@ -227,7 +227,11 @@ calling Remy ID. Without `resource` the access token stays opaque. Refresh token
   primary, `/api/rpc` carries the D1 bookmark. Every hot query uses an index; tables change only by expand/contract
   (`tests/migrations.test.ts`). Lists page by key (`cursor`, up to 200 a page) on the Web, the CLI and MCP alike.
 - **Rate limits:** Cloudflare rate-limit bindings per IP, per email address and per OAuth client
-  (`src/lib/auth-rate-limits.ts`); each sign-in code also allows only 3 tries.
+  (`src/lib/auth-rate-limits.ts`); each sign-in code also allows only 3 tries. A code for a new address
+  (`account.email.change.start`) counts against the same per-address and per-IP limits as a sign-in code.
+- **Passkeys:** Better Auth's `passkey` table (`userId` and `credentialID` indexed), at most 20 per person
+  (`src/lib/passkeys.ts`); the relying party is the address the request reached (`src/lib/passkey-site.ts`), so a
+  passkey made on staging or a local dev server never works on production.
 - **Queues:** retries of the emails a person gets, sign-in codes and security emails (`sign-in-codes`), notices
   to apps (`notices`), Apple revokes (`provider-revocations`), each retried on its own (`src/queues/`).
 - **Jobs** (`src/crons/`): `cleanup` (03:17 UTC: expired sessions, tokens and codes; audit rows after 30 days),

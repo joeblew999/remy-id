@@ -4,10 +4,13 @@
 // REAL Better Auth config (tests/auth-harness.ts); Cloudflare's answers are made with what Void's
 // own email path does in Node: no binding (BINDING_MISSING), a binding it can't reach (a passing
 // failure), or void/email/testing's sink (accepted).
+import { call } from "@orpc/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import type { SendEmailErrorCode, SendEmailResult } from "void/email";
+import { accountAuthPort } from "../src/app/account-auth";
+import { router } from "../src/app/router";
 import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
 import { INSTANCE } from "../src/lib/instance";
 import {
@@ -19,7 +22,7 @@ import {
 } from "../src/lib/sign-in-code-email";
 import type { SignInCodeMessage } from "../src/lib/sign-in-code-email";
 import { rows, setupTestEnv } from "./_env";
-import { Browser, Mailbox, authWorld } from "./auth-harness";
+import { BASE, Browser, Mailbox, authWorld } from "./auth-harness";
 import { FakeQueue, batchOf, bindQueue } from "./_fake-queue";
 
 const ADMIN = "admin@remy-id.test";
@@ -261,6 +264,63 @@ describe("asking for a code", () => {
     });
     expect(decisions).toEqual([{ index: 0, ack: true }]);
     expect(mail.sent).toEqual([]);
+  });
+});
+
+describe("a code for a new address (account.email.change.start)", () => {
+  it("goes the same way: on the queue when Cloudflare is busy, retried with its own words and identifier", async () => {
+    const w = await authWorld(fx, ADMIN);
+    const signIn = mailbox();
+    const browser = new Browser(w, signIn);
+    expect((await browser.signIn(PERSON)).status).toBe(200);
+    signIn.dispose();
+    const cloudflareBack = unreachableEmailBinding();
+    const queue = codeQueue();
+    const headers = new Headers({
+      origin: BASE,
+      cookie: [...browser.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+    });
+    const session = await w.auth.api.getSession({ headers });
+    const NEW = "person.new@example.com";
+
+    const started = await fx.run(() =>
+      call(
+        router.account.email.change.start,
+        { email: NEW },
+        {
+          context: {
+            credential: {
+              kind: "session",
+              user: {
+                id: session?.user.id ?? "",
+                email: PERSON,
+                name: null,
+                emailVerified: true,
+              },
+              sessionId: session?.session.id ?? "",
+            },
+            env: w.env,
+            request: new Request(`${BASE}/api/rpc/account`, { method: "POST", headers }),
+            auth: w.auth,
+            account: accountAuthPort(w.auth, headers),
+          },
+        },
+      ),
+    );
+    expect(started).toEqual({ ok: true, sentTo: NEW, delayed: true });
+    const [sent] = queue.take();
+    expect(sent.body).toMatchObject({
+      email: NEW,
+      purpose: "change-email",
+      identifier: `change-email-otp-${session?.user.id}:${NEW}`,
+    });
+
+    cloudflareBack();
+    const mail = mailbox();
+    const { batch } = batchOf("remy-id-sign-in-codes", [sent.body]);
+    expect(await fx.run(() => retrySignInCodes(batch, w.env))).toMatchObject({ sent: 1 });
+    expect(mail.sent[0]).toMatchObject({ to: NEW });
+    expect(mail.sent[0]?.text).toContain("confirm this email address for your Remy ID account");
   });
 });
 

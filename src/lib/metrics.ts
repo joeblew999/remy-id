@@ -22,7 +22,7 @@ export const METRICS_BINDING = "AUTH_EVENTS";
 export const METRICS_DATASET = "remy_id_auth";
 
 export type MetricEvent =
-  /** A sign-in finished (email code, Google, Apple). kind = method. */
+  /** A sign-in finished (email code, Google, Apple, a passkey). kind = method. */
   | "sign_in"
   /** A sign-in code was asked for. kind = "email" or "test" (the published test code). */
   | "code_send"
@@ -271,6 +271,10 @@ const AUTH_ROUTES = new Set([
   "/email-otp/send-verification-otp",
   "/sign-in/email-otp",
   "/sign-in/social",
+  "/passkey/generate-register-options",
+  "/passkey/verify-registration",
+  "/passkey/generate-authenticate-options",
+  "/passkey/verify-authentication",
   "/get-session",
   "/sign-out",
   "/apple/notifications",

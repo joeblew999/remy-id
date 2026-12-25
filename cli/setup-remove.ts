@@ -403,6 +403,14 @@ function setUpAgain(
       `To set it up again from scratch: ${command} -- --wizard`,
     ];
   }
+  if (id === "alerts") {
+    // A new signing secret is made when the store has none: the receiver needs it again.
+    return [
+      options.keepVault
+        ? `To set it up again: ${command} -- --sync`
+        : `To set it up again: ${command} -- --webhook <url> (a new signing secret for the receiver)`,
+    ];
+  }
   if (id === "turnstile") {
     // setup-turnstile reads the widget's keys back from Cloudflare, or creates a new widget.
     return [`To set it up again: ${command}`];

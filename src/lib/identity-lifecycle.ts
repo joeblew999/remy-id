@@ -23,6 +23,7 @@ import {
   oauthClientTable,
   oauthConsentTable,
   oauthRefreshTokenTable,
+  passkeyTable,
   sessionTable,
   userTable,
   verificationTable,
@@ -30,7 +31,7 @@ import {
 import { appleGrant, appleRelayOff, disabledUser, userClientLink } from "@schema";
 import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
-import { and, count, db, eq, inArray, ne, or, sql } from "void/db";
+import { and, count, db, eq, gte, inArray, lt, ne, or, sql } from "void/db";
 import { logger } from "void/log";
 import { noticeLocale, tellPerson } from "./account-notices";
 import { AdminError, isAdminEmail, readAdminEmails } from "./admin";
@@ -373,7 +374,9 @@ export async function purgeIdentity(user: UserRow): Promise<PurgedRows> {
       .delete(accountTable)
       .where(eq(accountTable.userId, user.id))
       .returning({ id: accountTable.id }),
-    // Unused email codes (Better Auth's emailOTP: "<type>-otp-<email>") and unredeemed
+    db.delete(passkeyTable).where(eq(passkeyTable.userId, user.id)),
+    // Unused email codes (Better Auth's emailOTP: "<type>-otp-<email>", and a new address's
+    // "change-email-otp-<user id>:<new address>", a range on the identifier index) and unredeemed
     // authorization codes issued to this person (a JSON value naming their userId).
     db
       .delete(verificationTable)
@@ -383,8 +386,11 @@ export async function purgeIdentity(user: UserRow): Promise<PurgedRows> {
             `sign-in-otp-${email}`,
             `email-verification-otp-${email}`,
             `forget-password-otp-${email}`,
-            `change-email-otp-${email}`,
           ]),
+          and(
+            gte(verificationTable.identifier, `change-email-otp-${user.id}:`),
+            lt(verificationTable.identifier, `change-email-otp-${user.id};`),
+          ),
           sql`(json_valid(${verificationTable.value}) and json_extract(${verificationTable.value}, '$.userId') = ${user.id})`,
         ),
       ),

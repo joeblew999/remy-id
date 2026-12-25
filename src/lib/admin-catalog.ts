@@ -604,6 +604,51 @@ export const SELF_CAPABILITIES = [
     rest: null,
   },
   {
+    id: "account.email.change.start",
+    area: "account",
+    label: "Send a code to a new email address",
+    rpc: "account.email.change.start",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.email.change.confirm",
+    area: "account",
+    label: "Change the email address with its code",
+    rpc: "account.email.change.confirm",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.passkeys.list",
+    area: "account",
+    label: "Passkeys",
+    rpc: "account.passkeys.list",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.passkeys.rename",
+    area: "account",
+    label: "Rename a passkey",
+    rpc: "account.passkeys.rename",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
+    id: "account.passkeys.remove",
+    area: "account",
+    label: "Remove a passkey",
+    rpc: "account.passkeys.remove",
+    cli: null,
+    args: "",
+    rest: null,
+  },
+  {
     id: "account.sign-ins.list",
     area: "account",
     label: "Recent sign-in activity",
@@ -1030,6 +1075,8 @@ export const AUDIT_ACTIONS = {
   keysRevoked: "keys.revoked",
   /** The health job emailed staff (src/lib/health.ts). */
   healthAlert: "health.alert",
+  /** The alert webhook kept failing and an alert was given up (src/lib/alert-webhook.ts). */
+  healthAlertWebhookFailed: "health.alert_webhook_failed",
   auditPruned: "audit.pruned",
   emailOtpDisabled: "setup.email_otp_disabled",
   emailOtpEnabled: "setup.email_otp_enabled",
@@ -1044,6 +1091,12 @@ export const AUDIT_ACTIONS = {
   methodDisconnected: "account.method_disconnected",
   linkConflict: "account.link_conflict",
   emailChanged: "account.email_changed",
+  /** A code was asked for to confirm a new address (src/lib/email-change.ts). */
+  emailChangeStarted: "account.email_change_started",
+  /** Passkeys (src/lib/passkeys.ts). */
+  passkeyAdded: "account.passkey_added",
+  passkeyRenamed: "account.passkey_renamed",
+  passkeyRemoved: "account.passkey_removed",
   userMerged: "user.merged",
   /** A security notice email to the person was given up on (src/lib/account-notices.ts). */
   noticeEmailFailed: "account.notice_email_failed",

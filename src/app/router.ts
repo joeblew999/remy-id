@@ -7,6 +7,11 @@
 import type { ProviderSetup } from "../contract";
 import { credentialEmail } from "../lib/access";
 import { ACCESS_WORKER_NAMES, accessSwitch } from "../lib/admin-access";
+import {
+  ALERT_WEBHOOK_NAMES,
+  alertWebhookHost,
+  alertWebhookUrlProblem,
+} from "../lib/alert-webhook-spec";
 import { appleSetupFacts, appleSetupHealth } from "../lib/apple-setup";
 import { APP_COMMAND, listApps, registryAppleBundleIds, summarizeApps } from "../lib/app-registry";
 import { adminArea } from "../lib/admin-catalog";
@@ -210,6 +215,43 @@ function accessCheck(env: unknown): SetupCheck {
   );
 }
 
+/**
+ * The alert webhook's row (src/lib/alert-webhook-spec.ts): its URL and signing secret on the Worker.
+ * The receiver's host only in the staff view; the secrets store's copy only `bun run doctor` sees.
+ */
+function alertsCheck(env: unknown, staff: boolean): SetupCheck {
+  const [urlName, secretName] = ALERT_WEBHOOK_NAMES;
+  const url = readEnvValue(env, urlName);
+  const pair = pairStatus(ALERT_WEBHOOK_NAMES, [
+    url.length > 0,
+    readEnvValue(env, secretName).length > 0,
+  ]);
+  if (pair.status === "missing") {
+    return setupCheck("alerts", "missing", "Not configured yet: health alerts go by email only");
+  }
+  if (pair.status !== "ok") {
+    return setupCheck(
+      "alerts",
+      "drifted",
+      `Incomplete on Worker: missing ${pair.missing.join(", ")}`,
+    );
+  }
+  const problem = alertWebhookUrlProblem(url);
+  if (problem) {
+    return setupCheck(
+      "alerts",
+      "warn",
+      `Set on Worker, but unusable: ${problem}`,
+      "bun run setup alerts -- --webhook <url>",
+    );
+  }
+  return setupCheck(
+    "alerts",
+    "ok",
+    `Set on Worker · health alerts also go to ${staff ? alertWebhookHost(url) : "the webhook"}, signed`,
+  );
+}
+
 /** A row's commands as a person types them for this site's target (`-- --target staging`). */
 function forSite(site: RemyIdSite, row: SetupCheck): SetupCheck {
   return {
@@ -345,6 +387,7 @@ export const router = nameProcedures(
               ? `bun run admin clients enable ${DOCS_TRY_CLIENT_ID}`
               : undefined,
           ),
+          alertsCheck(context.env, staff),
         ]).map((row) => forSite(site, row));
 
         return {

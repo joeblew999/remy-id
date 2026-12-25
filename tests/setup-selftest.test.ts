@@ -60,6 +60,7 @@ describe("setup selftest plan", () => {
       "apple",
       "mcp",
       "docs-try",
+      "alerts",
     ]);
     const core = planSelftest(PROD).find((entry) => entry.id === "core-secrets");
     expect(core && isSkip(core) && core.skip).toContain("--include-core-secrets");

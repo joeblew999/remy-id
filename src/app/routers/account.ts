@@ -16,16 +16,21 @@ import {
   startConnect,
   useMethodAddress,
 } from "../../lib/account-methods";
+import { isAccountRefusal } from "../../lib/account-refusal";
+import type { AccountRefusalStatus } from "../../lib/account-refusal";
 import { listLauncherApps } from "../../lib/apps";
+import { confirmEmailChange, limiterEnv, startEmailChange } from "../../lib/email-change";
+import type { EmailChangeDeps } from "../../lib/email-change";
 import { remyIdEnv } from "../../lib/env";
 import { listGrants, revokeGrant } from "../../lib/grants";
 import { deleteOwnIdentity, sessionSignedInAt } from "../../lib/identity-lifecycle";
+import { listOwnPasskeys, removeOwnPasskey, renameOwnPasskey } from "../../lib/passkeys";
 import { listOwnSessions, revokeOtherOwnSessions, revokeOwnSession } from "../../lib/sessions";
 import { setUserLocale } from "../../lib/user-locale";
 import type { AccountAuthPort } from "../account-auth";
 import { lifecycleDeps } from "../lifecycle";
 import { os, runAdminAsync, selfOf } from "../rpc";
-import type { RpcContext } from "../rpc";
+import type { RpcContext, SelfScope } from "../rpc";
 
 /** This request's account linking (src/app/account-auth.ts); only /api/rpc sessions have it. */
 function accountPort(context: RpcContext): AccountAuthPort {
@@ -35,6 +40,43 @@ function accountPort(context: RpcContext): AccountAuthPort {
     });
   }
   return context.account;
+}
+
+const REFUSAL_CODE: Record<AccountRefusalStatus, string> = {
+  400: "BAD_REQUEST",
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  429: "TOO_MANY_REQUESTS",
+};
+
+/**
+ * Runs an account change: a refusal the person should read in their language (src/lib/
+ * account-refusal.ts) becomes an oRPC error carrying `data.reason`; AdminError as runAdminAsync.
+ */
+async function runAccountChange<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await runAdminAsync(fn);
+  } catch (error) {
+    if (isAccountRefusal(error)) {
+      throw new ORPCError(REFUSAL_CODE[error.status], {
+        message: error.message,
+        data: { reason: error.reason },
+      });
+    }
+    throw error;
+  }
+}
+
+/** What changing the address by code needs: the lifecycle deps, Better Auth and the limiters. */
+function emailChangeDeps(
+  context: Parameters<typeof lifecycleDeps>[0],
+  self: SelfScope,
+): EmailChangeDeps {
+  return {
+    ...lifecycleDeps(context, self),
+    changer: accountPort(context),
+    limiters: limiterEnv(context.env),
+  };
 }
 
 /** Providers on offer; none when the transport has no linking (the list still shows the links). */
@@ -137,6 +179,64 @@ export const accountRouter = {
           userId: self.caller.userId,
           methodId: input.methodId,
         }),
+      );
+    }),
+    /** A new address by code (src/lib/email-change.ts). */
+    change: {
+      start: os.account.email.change.start.handler(({ context, input }) => {
+        const self = selfOf(context);
+        return runAccountChange(async () =>
+          startEmailChange(emailChangeDeps(context, self), {
+            userId: self.caller.userId,
+            email: input.email,
+            sessionCreatedAt: await sessionSignedInAt(self.caller.userId, self.caller.sessionId),
+          }),
+        );
+      }),
+      confirm: os.account.email.change.confirm.handler(({ context, input }) => {
+        const self = selfOf(context);
+        return runAccountChange(async () =>
+          confirmEmailChange(emailChangeDeps(context, self), {
+            userId: self.caller.userId,
+            email: input.email,
+            code: input.code,
+            sessionCreatedAt: await sessionSignedInAt(self.caller.userId, self.caller.sessionId),
+          }),
+        );
+      }),
+    },
+  },
+  /** The caller's passkeys (src/lib/passkeys.ts); adding one is Better Auth's ceremony. */
+  passkeys: {
+    list: os.account.passkeys.list.handler(({ context }) => {
+      const { caller } = selfOf(context);
+      return runAccountChange(async () =>
+        listOwnPasskeys({
+          userId: caller.userId,
+          sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
+        }),
+      );
+    }),
+    rename: os.account.passkeys.rename.handler(({ context, input }) => {
+      const { caller, meta } = selfOf(context);
+      return runAccountChange(() =>
+        renameOwnPasskey(
+          { env: remyIdEnv(context.env), meta, audit: context.audit },
+          { userId: caller.userId, passkeyId: input.passkeyId, name: input.name },
+        ),
+      );
+    }),
+    remove: os.account.passkeys.remove.handler(({ context, input }) => {
+      const { caller, meta } = selfOf(context);
+      return runAccountChange(async () =>
+        removeOwnPasskey(
+          { env: remyIdEnv(context.env), meta, audit: context.audit },
+          {
+            userId: caller.userId,
+            passkeyId: input.passkeyId,
+            sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
+          },
+        ),
       );
     }),
   },

@@ -73,7 +73,7 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 | `bun run check`                    | Format + lint + typecheck (`src`, `cli`, `tests`) + tests — run before every deploy                                                                                                                                                                                                                                                                  |
 | `bun run deploy`                   | D1/KV ids by name → `check` → migrations → deploy to Cloudflare → `smoke` (`-- --target staging` first: prove it there)                                                                                                                                                                                                                              |
 | `bun run preflight`                | Before the walk, changing nothing: the Cloudflare token reaches every API the walk uses (one read each), the zone is active, Email Sending available; names each missing permission with a pre-filled token link; `--with access`, `--json`; exits 0 ready, 1 not                                                                                    |
-| `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (secrets store and preflight → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → smoke); bare `setup` prints help; `--show-secret`, `--skip-preflight`                                                                                                                        |
+| `bun run setup -- --target <name>` | The walk: the target from nothing to fully set up (secrets store and preflight → email → deploy → secrets → Turnstile → Google → Apple → MCP → Access → try-it page client → alert webhook → smoke); bare `setup` prints help; `--show-secret`, `--skip-preflight`                                                                                   |
 | `bun run setup -- --remove-all`    | Every item's remove, newest first, then a nothing-left check (refuses production; `--keep-data`, `--yes`); backs D1 up first unless `--no-backup`. Also `bun run remove`                                                                                                                                                                             |
 | `bun run self-host`                | The walk with a release bundle through Cloudflare's API (what `remy-id self-host` runs outside a checkout); `-- --bundle <file>`, `--from <version>`, `--until <step>`                                                                                                                                                                               |
 | `bun run backup`                   | Export the target's D1 to `.remy-id/backups/<db>-<time>.sql` (0600) through D1's export API; `-- --out <folder>`                                                                                                                                                                                                                                     |
@@ -81,9 +81,9 @@ Both Remy ID CLIs call the oRPC contract, like the Web pages and MCP. Every othe
 | `bun run fake:cloudflare`          | A fake Cloudflare API on `127.0.0.1:8788` (real SQL for D1), for proving self-host without an account (`REMY_ID_CLOUDFLARE_API`, tests only)                                                                                                                                                                                                         |
 | `bun run self-host:selftest`       | A stranger's whole lifecycle with the compiled binary from an empty folder, no Bun on PATH: init, self-host, update, a later release, a refused floor skip, backup, remove, nothing left. Fake Cloudflare by default (and in CI); `-- --real --target staging` as a throwaway `selfhost-check` instance on our account, removed at the end; `--keep` |
 | `bun run void <args>`              | Any `void` command on the target, with its secrets: `secret list`, `project logs`, `db execute --remote …`                                                                                                                                                                                                                                           |
-| `bun run smoke`                    | Live checks: health, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                                                                                                                                                                                                  |
+| `bun run smoke`                    | Live checks: health and `/health?deep=1`, OIDC, sign-in config, pages, closed doors (ID-token sign-in, account endpoints), MCP lock-down                                                                                                                                                                                                             |
 | `bun run doctor`                   | Setup checklist: the secrets store vs the Worker, live probes (Google, Turnstile, MCP), next action                                                                                                                                                                                                                                                  |
-| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `access`, `email-otp` (`-- --wizard`, `-- --sync`)                                                                                                                                                                                                                                |
+| `bun run setup <item>`             | Set up one item: `secrets`, `turnstile`, `google`, `apple`, `mcp`, `access`, `email-otp`, `docs-try`, `alerts` (`-- --wizard`, `-- --sync`)                                                                                                                                                                                                          |
 | `bun run setup <item> -- --remove` | Remove that item completely (Worker, the secrets store, provider side); `--keep-vault`, `--keep-provider`, `--yes`                                                                                                                                                                                                                                   |
 | `bun run setup:selftest`           | Remove and set up again every ready item (`-- --live`, `--include-core-secrets`, `--json`); `-- --from-nothing`: the whole cycle                                                                                                                                                                                                                     |
 | `bun run admin <area> <action>`    | Admin CLI over the contract: `clients`, `users`, `audit` (incl. `audit health`), `keys` (incl. `keys revoke <id> --yes`); lists take `--limit`, `--cursor`, `--all`                                                                                                                                                                                  |
@@ -164,6 +164,49 @@ The connector sees only the tools its token's scopes unlock. Its redirect URIs i
 CLIs send the target's service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` in the secrets store). It needs Zero
 Trust on the Cloudflare account and the Access permissions on the Shared token; it says which dashboard step is missing.
 Until it is set up the Worker's Access check is off. `-- --remove` takes it all away again, from the terminal only.
+
+**Alert webhook (optional):** `bun run setup alerts -- --webhook <url>` sends the health job's alerts to a webhook
+too, beside the staff email: Slack or Teams through a small relay, a pager, a monitoring service. It makes a signing
+secret, keeps `ALERT_WEBHOOK_URL` and `ALERT_WEBHOOK_SECRET` in the secrets store, puts them on the Worker, and sends a
+signed test alert (`-- --test` sends another; `-- --no-test` skips it). A new secret is shown once, in a terminal
+only, for the receiver's settings (`--show-secret` shows the stored one again). `-- --wizard` makes a new secret;
+`-- --remove` takes both away (email only again), from the terminal; the walk asks for it as an optional step
+(`--with alerts --webhook <url>`). The URL must be https (http only on localhost, for a receiver on your own
+machine).
+
+Each alert is one `POST` of JSON, with the same facts as the staff email and no addresses, secrets or ids:
+
+```json
+{
+  "type": "health.alert",
+  "id": "4b0c…",
+  "service": "remy-id",
+  "site": "https://remy-id.ubuntusoftware.net",
+  "version": "0.1.0",
+  "at": "2026-12-25T08:00:00.000Z",
+  "windowMinutes": 15,
+  "checks": [
+    {
+      "id": "sign_in_failures",
+      "label": "Sign-in failure share",
+      "value": 75,
+      "unit": "percent",
+      "threshold": 50,
+      "detail": "30 of 40 sign-ins failed (75%)",
+      "advice": "…"
+    }
+  ]
+}
+```
+
+`type` is `test` for the setup item's test (with no checks). Headers: `X-Remy-ID-Event` (the type),
+`X-Remy-ID-Delivery` (the `id`, the same on every attempt, so a receiver can drop a repeat) and
+`X-Remy-ID-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is HMAC-SHA256 with the signing secret over
+`<t>.<raw body>`. A receiver computes the same HMAC over the body it received, compares it in constant time, and
+refuses a `t` more than 5 minutes from its own clock. Any 2xx within 10 seconds is accepted; anything else (no answer,
+a redirect, an error) is retried on the `notices` queue after 1, 5 and 15 minutes and an hour, each attempt signed
+afresh. The last failure is audited as `health.alert_webhook_failed` (naming only the receiver's host), and each
+`health.alert` row says how the email and the webhook went. Removing the webhook drops the retries still waiting.
 
 **Google:** `bun run setup google -- --wizard` guides the Google Cloud console (dedicated `remy-id` project, Web
 application client, origins and redirect URIs for both addresses above), imports the downloaded client JSON (then moves
@@ -251,13 +294,26 @@ calling Remy ID. Without `resource` the access token stays opaque. Refresh token
   primary, `/api/rpc` carries the D1 bookmark. Every hot query uses an index; tables change only by expand/contract
   (`tests/migrations.test.ts`). Lists page by key (`cursor`, up to 200 a page) on the Web, the CLI and MCP alike.
 - **Rate limits:** Cloudflare rate-limit bindings per IP, per email address and per OAuth client
-  (`src/lib/auth-rate-limits.ts`); each sign-in code also allows only 3 tries.
+  (`src/lib/auth-rate-limits.ts`); each sign-in code also allows only 3 tries. A code for a new address
+  (`account.email.change.start`) counts against the same per-address and per-IP limits as a sign-in code.
+  `/health?deep=1` has its own, 10 a minute per IP (`HEALTH_DEEP_LIMITER`, namespace 1008, staging 2008).
+- **Passkeys:** Better Auth's `passkey` table (`userId` and `credentialID` indexed), at most 20 per person
+  (`src/lib/passkeys.ts`); the relying party is the address the request reached (`src/lib/passkey-site.ts`), so a
+  passkey made on staging or a local dev server never works on production.
 - **Queues:** retries of the emails a person gets, sign-in codes and security emails (`sign-in-codes`), notices
   to apps (`notices`), Apple revokes (`provider-revocations`), each retried on its own (`src/queues/`).
 - **Jobs** (`src/crons/`): `cleanup` (03:17 UTC: expired sessions, tokens and codes; audit rows after 30 days),
-  `security-events` (every 5 min: re-sends lost notices), `health` (every 5 min: emails staff when sign-ins, code
-  emails or notices go wrong, at most once an hour per check; `bun run admin audit health`), `signing-keys` (hourly:
+  `security-events` (every 5 min: re-sends lost notices), `health` (every 5 min: emails staff, and the alert webhook
+  when set up, when sign-ins, code emails or notices go wrong, at most once an hour per check;
+  `bun run admin audit health`), `signing-keys` (hourly:
   rotates the signing key every 90 days, publishing the next one 48 hours ahead).
+- **From outside:** `GET /health` says the Worker answers and which release it runs (no reads, no limit).
+  `GET /health?deep=1` also checks each part, every one with a `status` (`ok`, `warn`, `fail`) and a time in `ms`:
+  `database` (a D1 read), `kv` (a KV read), `email` (Email Sending and the sender are there; nothing is sent),
+  `queues` (all three bound), `signing-keys` (a key signs now; only key times are read) and `release` (the release
+  the database records, after a self-host, is the one running). It answers 503 when any part fails, is never cached,
+  names no ids or secrets, and is limited to 10 a minute per IP. Point an uptime monitor at it every minute or two;
+  `bun run smoke` checks it after every deploy.
 - **Watching it:** counts go to Analytics Engine (`remy_id_auth`), one log line per change or sign-in event with no
   email, name, IP or token in it (`bun run logs`); Cloudflare's per-request logs are off. See
   [`plans/metrics-and-keys.md`](../plans/metrics-and-keys.md) and [`plans/observability.md`](../plans/observability.md).

@@ -192,6 +192,23 @@ export const SETUP_ITEMS = [
     restoreNote:
       "Registers the public client /docs/try signs in with again: no secret, not first party, with the consent screen. The Worker does this itself; no terminal is needed.",
   },
+  {
+    // A second channel for the health job's alerts, beside the staff email (src/lib/alert-webhook-spec.ts).
+    id: "alerts",
+    label: "Alert webhook",
+    tier: "optional",
+    command: "bun run setup alerts",
+    nextTitle: "Send health alerts to a webhook too (optional)",
+    removeVia: "terminal",
+    removeKeys: ["ALERT_WEBHOOK_URL", "ALERT_WEBHOOK_SECRET"],
+    removeLabel: "Remove",
+    removeNote:
+      "Deletes ALERT_WEBHOOK_URL and ALERT_WEBHOOK_SECRET from the Worker and the secrets store. Health alerts then go by email to staff only, and alerts still waiting for a retry are dropped.",
+    restoreVia: "terminal",
+    restoreLabel: "Set up again",
+    restoreNote:
+      "Its URL and signing secret are kept in Worker secrets and the secrets store, so it is set up again from a terminal: run `bun run setup alerts -- --webhook <url>`. It makes a new signing secret unless the secrets store kept the old one (`-- --sync` puts that back).",
+  },
 ] as const satisfies ReadonlyArray<SetupItemSpec<string>>;
 
 /** One checklist item as declared above. */

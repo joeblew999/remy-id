@@ -20,11 +20,14 @@
 //   bun run setup access    -> delegates to cli/setup-access.ts: Cloudflare Access in front of Admin
 //                              and the staff procedures (one-time PIN for staff, a service token for
 //                              the CLIs; plans/admin-access.md)
+//   bun run setup alerts -- --webhook <url>
+//                           -> delegates to cli/setup-alerts.ts: the alert webhook, a second channel
+//                              for the health job's alerts (URL and signing secret, a signed test)
 //   bun run setup app …     -> delegates to cli/setup-app.ts: the "add app" item, one Remy app at a
 //                              time (list, check, add, update, remove; oRPC apps.*)
 //   bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]
 //                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp, access,
-//                              docs-try) so it
+//                              docs-try, alerts) so it
 //                              can be set up again. email-otp: the Worker turns codes off. secrets:
 //                              typed host confirmation; the Worker refuses every request until
 //                              `bun run setup secrets -- --sync` (with --keep-vault) or
@@ -48,6 +51,11 @@
 // key's public thumbprint.
 import { z } from "zod";
 import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../src/lib/apple-setup";
+import {
+  ALERT_WEBHOOK_NAMES,
+  alertWebhookHost,
+  alertWebhookUrlProblem,
+} from "../src/lib/alert-webhook-spec";
 import {
   parseGcpProjectNumber,
   providerRedirectUris,
@@ -119,6 +127,7 @@ const SCRIPT_MAP: Readonly<Record<string, CliScript>> = {
   secrets: "setup-secrets",
   turnstile: "setup-turnstile",
   access: "setup-access",
+  alerts: "setup-alerts",
   google: "setup-google",
   apple: "setup-apple",
   app: "setup-app",
@@ -332,7 +341,13 @@ function buildRows(
   // Services ID, Team ID, Key ID and key; the probe and key comparison come in withAppleProbe.
   const apple = pairRow("apple", providerSecretNames("apple"), onWorker);
 
-  return [emailOtpRow(live, !authWorker), coreSecrets, turnstile, google, apple];
+  // The alert webhook: its URL (whose host is shown) and signing secret.
+  const alerts = pairRow("alerts", ALERT_WEBHOOK_NAMES, onWorker, ([url = ""]) => {
+    const problem = alertWebhookUrlProblem(url);
+    return problem ? { warn: problem } : { detail: `alerts to ${alertWebhookHost(url)}` };
+  });
+
+  return [emailOtpRow(live, !authWorker), coreSecrets, turnstile, google, apple, alerts];
 }
 
 function badge(status: SetupStatusWord): string {
@@ -343,7 +358,7 @@ function runScript(target: string, extraArgs: Array<string>): number {
   const script = SCRIPT_MAP[target];
   if (!script) {
     stop(
-      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, access, docs-try, smoke, selftest, status`,
+      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, access, docs-try, alerts, smoke, selftest, status`,
     );
   }
   const proc = Bun.spawnSync(scriptCommand(script, extraArgs), {
@@ -899,7 +914,7 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, docs-try, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
+      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, docs-try, alerts, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
     );
   }
   const target = cliSite().target;

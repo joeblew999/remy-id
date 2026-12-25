@@ -66,7 +66,7 @@ work against the fakes and in the gate; the lead merges, runs the gate and deplo
 - **B. Staff (stage 8):** staff managed in `/admin/users` (`ADMIN_EMAILS` the bootstrap list); per-person CLI
   sign-in through Remy ID's own OpenID Connect (its public client a setup item that round-trips) instead of the
   master secret; MCP connect without fnox.
-- **C. People (stage 8):** email change by code, passkeys, an alert webhook, `/health?deep=1`.
+- **C. People (stage 8), merged 2026-12-25:** email change by code, passkeys, an alert webhook, `/health?deep=1`.
 - **D. App developers (stages 6 and 7), merged 2026-12-25:** the first-party choice on `apps.add`; the examples run in CI against a
   local Remy ID; Next.js (Auth.js) and browser-app examples; `/docs/try` (its public client a setup item); the docs'
   markdown as text and `llms-full.txt`, built at build time; a note on RS256/ES256.
@@ -298,11 +298,17 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       paged by keyset on the new `audit_log_actorEmail_createdAt_id_idx` (migration `20261224142742`), checked by
       a query-plan test (`tests/account-data.test.ts`). Both follow the current address: rows under an earlier
       address stay under it.
-- [ ] Email change by code (today `account.email.use` moves only to a linked provider's verified address), then
-      passkeys (Better Auth's passkey plugin).
+- [x] Email change by code (`account.email.change.start` / `.confirm`: Better Auth's emailOTP change-email server
+      side, fresh sign-in, no staff address, a taken address answered the same, the sign-in codes' rate limits, both
+      addresses told, apps get `identifier-changed`), then passkeys (Better Auth's passkey plugin, relying party =
+      the address reached; add and name on `/account`, sign in on `/sign-in`, `account.passkeys.list/rename/remove`,
+      never the last way in, notices on add and remove, moved on merge). Proof: `tests/email-change.test.ts`,
+      `tests/passkeys.test.ts`.
 - [x] Drop `audit_log_actorEmail_idx` one deploy after `audit_log_actorEmail_createdAt_id_idx` is live: the new
       index answers the admin search's exact actor too (expand/contract; migration `20261225011850`).
-- [ ] An alert webhook as a second channel, `/health?deep=1`, and the Cloudflare plan and costs written down.
+- [x] An alert webhook as a second channel (the `alerts` setup item, round-tripping; signed, retried) and
+      `/health?deep=1` (database, KV, email, queues, keys, installed release; smoke checks it).
+- [ ] The Cloudflare plan and costs written down (at 1M users).
 
 ### 9. Trust files (after decision 1)
 

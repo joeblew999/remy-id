@@ -54,6 +54,10 @@ MCP_CLIENT_SECRET = { provider = "project", value = "MCP_CLIENT_SECRET", if_miss
 # sent as CF-Access-Client-Id / CF-Access-Client-Secret once Access is in front of Admin.
 CF_ACCESS_CLIENT_ID = { provider = "project", value = "CF_ACCESS_CLIENT_ID", if_missing = "warn" }
 CF_ACCESS_CLIENT_SECRET = { provider = "project", value = "CF_ACCESS_CLIENT_SECRET", if_missing = "warn" }
+# Optional alert webhook for the health job's alerts (bun run setup alerts): its URL and the
+# HMAC-SHA256 key the alerts are signed with.
+ALERT_WEBHOOK_URL = { provider = "project", value = "ALERT_WEBHOOK_URL", if_missing = "warn" }
+ALERT_WEBHOOK_SECRET = { provider = "project", value = "ALERT_WEBHOOK_SECRET", if_missing = "warn" }
 
 # Which Remy ID a command builds and deploys (void.config.ts, src/lib/deploy-targets.ts). Not a
 # secret: the profile sets it, so production's secrets only ever travel with production.

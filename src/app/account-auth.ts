@@ -12,10 +12,18 @@
 // Better Auth binds the OAuth state to the browser with a signed `state` cookie, set on the
 // linkSocial response; the callback refuses a state without it (state_mismatch). So the port hands
 // those Set-Cookie values to `setCookie`, and /api/rpc puts them on the procedure's response.
+//
+// A new address by code (account.email.change.*, src/lib/email-change.ts) is the emailOTP
+// plugin's own pair, called the same way: `/email-otp/request-email-change` sends a code to the new
+// address (none to an address another Remy ID has, with the same answer), and
+// `/email-otp/change-email` checks it and changes the address, refreshing the session cookie.
 import type { LinkStarter } from "../lib/account-methods";
+import type { EmailChanger } from "../lib/email-change";
 import type { ConnectableProvider } from "../lib/sign-in-method-types";
 
-export interface AccountAuthPort extends LinkStarter {
+const NO_CHANGE_EMAIL = "Better Auth's emailOTP plugin has no change-email endpoints (src/auth.ts)";
+
+export interface AccountAuthPort extends LinkStarter, EmailChanger {
   /** Social providers this Remy ID offers right now (configured, or a local Remy ID's fakes). */
   providers(): Promise<ReadonlyArray<string>>;
 }
@@ -34,6 +42,18 @@ export interface LinkingAuth {
       headers: Headers;
       returnHeaders: true;
     }): Promise<{ headers: Headers | null; response: { url: string; redirect: boolean } }>;
+    // The emailOTP plugin's (src/auth.ts, `changeEmail: { enabled: true }`); optional here because
+    // an instance typed from the bare options (tests/auth-harness.ts) doesn't list plugin endpoints.
+    requestEmailChangeEmailOTP?(input: {
+      body: { newEmail: string };
+      headers: Headers;
+      returnHeaders: true;
+    }): Promise<{ headers: Headers | null; response: { success: boolean } }>;
+    changeEmailEmailOTP?(input: {
+      body: { newEmail: string; otp: string };
+      headers: Headers;
+      returnHeaders: true;
+    }): Promise<{ headers: Headers | null; response: { success: boolean } }>;
   };
 }
 
@@ -46,8 +66,36 @@ export function accountAuthPort(
    */
   setCookie?: (value: string) => void,
 ): AccountAuthPort {
+  /** Hands the Set-Cookie values of a server-side call to `setCookie` (tests; Void forwards its own). */
+  const forward = (headers: Headers | null) => {
+    for (const cookie of setCookie ? (headers?.getSetCookie() ?? []) : []) {
+      setCookie?.(cookie);
+    }
+  };
   return {
     providers: async () => (await auth.$context).socialProviders.map((provider) => provider.id),
+    requestEmailChange: async (newEmail: string) => {
+      if (!auth.api.requestEmailChangeEmailOTP) {
+        throw new Error(NO_CHANGE_EMAIL);
+      }
+      const res = await auth.api.requestEmailChangeEmailOTP({
+        body: { newEmail },
+        headers,
+        returnHeaders: true,
+      });
+      forward(res.headers);
+    },
+    changeEmail: async (newEmail: string, otp: string) => {
+      if (!auth.api.changeEmailEmailOTP) {
+        throw new Error(NO_CHANGE_EMAIL);
+      }
+      const res = await auth.api.changeEmailEmailOTP({
+        body: { newEmail, otp },
+        headers,
+        returnHeaders: true,
+      });
+      forward(res.headers);
+    },
     linkSocial: async (input: {
       provider: ConnectableProvider;
       callbackURL: string;
@@ -58,9 +106,7 @@ export function accountAuthPort(
         headers,
         returnHeaders: true,
       });
-      for (const cookie of setCookie ? (res.headers?.getSetCookie() ?? []) : []) {
-        setCookie?.(cookie);
-      }
+      forward(res.headers);
       return { url: res.response.url };
     },
   };

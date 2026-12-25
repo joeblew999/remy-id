@@ -129,7 +129,9 @@ async function removeOne(
   const serving =
     worker.kind === "deployed" &&
     /\bBETTER_AUTH_SECRET\b/.test(onWorker) &&
-    (id === "apps" || id === "email-otp" || id === "mcp" ? await workerAnswers() : true);
+    (id === "apps" || id === "email-otp" || id === "mcp" || id === "docs-try"
+      ? await workerAnswers()
+      : true);
   switch (id) {
     case "apps": {
       if (keepData) {
@@ -204,10 +206,20 @@ async function removeOne(
     case "docs-try": {
       // In D1 only, no secret anywhere: the Worker deletes it, else it goes with the database.
       if (!serving) {
-        return gone("try-it page client", "the Worker isn't serving: it goes with the D1 database");
+        return gone(
+          "try-it page client",
+          "the Worker doesn't answer: it goes with the D1 database",
+        );
       }
       await removeItem("docs-try", options);
       return done("try-it page client");
+    }
+    case "alerts": {
+      if (!anyLeft("alerts", onWorker)) {
+        return gone("alert webhook", `nothing on the Worker or in ${cliVault().name}`);
+      }
+      await removeItem("alerts", options);
+      return done("alert webhook");
     }
     case "access": {
       const cloud = await accessLeftovers(api, target);

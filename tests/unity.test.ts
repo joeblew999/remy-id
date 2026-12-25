@@ -175,6 +175,10 @@ const PROTOCOL_AUTH_CALLS = new Set([
   "emailOtp.sendVerificationOtp",
   "signOut",
   "oauth2.consent",
+  // Passkeys: the WebAuthn ceremonies (sign in with one, add one) are Better Auth's protocol;
+  // listing, naming and removing them go through account.passkeys.*.
+  "signIn.passkey",
+  "passkey.addPasskey",
 ]);
 
 /** RATCHET: Better Auth client calls that do account work the contract should own (none left). */

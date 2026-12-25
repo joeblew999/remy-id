@@ -9,6 +9,7 @@ import {
   accountTable,
   oauthClientTable,
   oauthConsentTable,
+  passkeyTable,
   sessionTable,
   userTable,
 } from "@auth-schema";
@@ -25,6 +26,7 @@ import {
   DISPLAY_NAME_MAX,
 } from "../lib/sign-in-method-types";
 import { locales } from "../lib/locale";
+import { PASSKEY_BLOCKERS, PASSKEY_NAME_MAX } from "../lib/passkey-types";
 import { anonymous, audits, requires } from "./access";
 import { AccountDeleteInputSchema, ProviderRevokeSchema, UserDeleteResultSchema } from "./identity";
 import { PageInputSchema, pageOf } from "./paging";
@@ -173,6 +175,52 @@ export const SignInEventSchema = createSelectSchema(auditLog)
     device: z.string(),
   });
 
+/**
+ * One of the caller's passkeys: its `passkey` row (from the table, plans/typed-data.md; never the
+ * public key or the credential id), the time in milliseconds, plus what is shown and allowed.
+ */
+export const PasskeySchema = createSelectSchema(passkeyTable, {
+  name: z.string().nullable(),
+  createdAt: z.number().nullable(),
+})
+  .pick({ id: true, name: true, backedUp: true, createdAt: true })
+  .extend({
+    /** The password manager or device that holds it, when its model is known ("iCloud Keychain"). */
+    authenticator: z.string().nullable(),
+    canRemove: z.boolean(),
+    /** Why not: it is the only way in. */
+    blockedReason: z.enum(PASSKEY_BLOCKERS).optional(),
+  });
+
+export const PasskeyListSchema = z.object({
+  passkeys: z.array(PasskeySchema),
+  /** The most a person may have. */
+  limit: z.number().int(),
+  /** This device signed in within 24 hours (adding and removing a passkey need it). */
+  signInFresh: z.boolean(),
+});
+
+/** A passkey in the export: what the list shows, without what it allows. */
+export const ExportPasskeySchema = PasskeySchema.pick({
+  id: true,
+  name: true,
+  authenticator: true,
+  backedUp: true,
+  createdAt: true,
+});
+
+/** A new address as typed (account.email.change.*): an email address, lower-cased. */
+const NewEmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+
+/** What changing the address answers (account.email.use, account.email.change.confirm). */
+const EmailChangedSchema = z.object({
+  ok: z.literal(true),
+  email: z.string(),
+  previousEmail: z.string(),
+  notified: z.array(z.object({ clientId: z.string(), name: z.string() })),
+  noEventsUri: z.array(z.object({ clientId: z.string(), name: z.string() })),
+});
+
 /** A list in the export that can grow: the newest `limit` at most, and whether more were left out. */
 function cappedList<Item extends z.ZodType>(item: Item) {
   return z.object({
@@ -238,6 +286,8 @@ export const AccountExportSchema = z.object({
   exportedAt: z.number(),
   profile: ExportProfileSchema,
   signInMethods: z.array(ExportMethodSchema),
+  /** The caller's passkeys (never the key itself). */
+  passkeys: z.array(ExportPasskeySchema),
   /** The apps the caller allowed to use their account (consents). */
   connectedApps: z.array(GrantSchema),
   sessions: cappedList(AccountSessionSchema),
@@ -338,15 +388,55 @@ export const accountContract = {
     use: oc
       .meta(requires("account:write"), audits({ input: "methodId" }))
       .input(z.object({ methodId: z.string().min(1) }))
-      .output(
+      .output(EmailChangedSchema),
+    /**
+     * A new address by code (src/lib/email-change.ts): `start` sends a 6-digit code to it, `confirm`
+     * checks the code and moves the account there; the caller's apps are told
+     * (`identifier-changed`) and both addresses get a security notice. The session must have signed
+     * in within 24 hours; never a staff address. An address another Remy ID has gets no code and the
+     * same answer. Refusals carry `data.reason` (src/lib/account-refusal.ts).
+     */
+    change: {
+      start: oc
+        .meta(requires("account:write"), audits({ self: true }))
+        .input(z.object({ email: NewEmailSchema }))
+        .output(z.object({ ok: z.literal(true), sentTo: z.string(), delayed: z.boolean() })),
+      confirm: oc
+        .meta(requires("account:write"), audits({ self: true }))
+        .input(
+          z.object({
+            email: NewEmailSchema,
+            code: z
+              .string()
+              .trim()
+              .regex(/^\d{6}$/),
+          }),
+        )
+        .output(EmailChangedSchema),
+    },
+  },
+  /**
+   * The caller's passkeys (src/lib/passkeys.ts). Adding one and signing in with one are Better
+   * Auth's WebAuthn ceremonies under /api/auth; these list, name and remove them. Refusals carry
+   * `data.reason` (src/lib/account-refusal.ts).
+   */
+  passkeys: {
+    list: oc.meta(requires("account:read")).input(z.object({})).output(PasskeyListSchema),
+    /** A new name for one passkey (trimmed, 1–100 characters). */
+    rename: oc
+      .meta(requires("account:write"), audits({ input: "passkeyId" }))
+      .input(
         z.object({
-          ok: z.literal(true),
-          email: z.string(),
-          previousEmail: z.string(),
-          notified: z.array(z.object({ clientId: z.string(), name: z.string() })),
-          noEventsUri: z.array(z.object({ clientId: z.string(), name: z.string() })),
+          passkeyId: z.string().min(1),
+          name: z.string().trim().min(1).max(PASSKEY_NAME_MAX),
         }),
-      ),
+      )
+      .output(z.object({ ok: z.literal(true), passkeyId: z.string(), name: z.string() })),
+    /** Removes one passkey: the session must have signed in within 24 hours, never the last way in. */
+    remove: oc
+      .meta(requires("account:write"), audits({ input: "passkeyId" }))
+      .input(z.object({ passkeyId: z.string().min(1) }))
+      .output(z.object({ ok: z.literal(true), passkeyId: z.string() })),
   },
   /**
    * The caller's recent sign-ins, failed sign-ins and refused ones (a disabled account), newest
@@ -390,5 +480,7 @@ export type SignInMethodItem = z.infer<typeof SignInMethodSchema>;
 export type SignInMethodList = z.infer<typeof SignInMethodsSchema>;
 export type SignInEvent = z.infer<typeof SignInEventSchema>;
 export type AccountExport = z.infer<typeof AccountExportSchema>;
+export type PasskeyItem = z.infer<typeof PasskeySchema>;
+export type PasskeyList = z.infer<typeof PasskeyListSchema>;
 
 export { DISPLAY_NAME_MAX };

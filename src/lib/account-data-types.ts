@@ -13,8 +13,8 @@ export const SIGN_IN_ACTION_OUTCOMES: Readonly<Record<string, SignInOutcome>> = 
   "auth.sign_in_blocked": "refused",
 };
 
-/** How a sign-in was made, as the audit row's target names it ("email-otp", "google", "apple"). */
-export const SIGN_IN_METHODS = ["email-otp", "google", "apple"] as const;
+/** How a sign-in was made, as the audit row's target names it ("email-otp", "google", "apple", "passkey"). */
+export const SIGN_IN_METHODS = ["email-otp", "google", "apple", "passkey"] as const;
 export type SignInMethodName = (typeof SIGN_IN_METHODS)[number];
 
 export function signInMethodOf(target: string | null | undefined): SignInMethodName | null {

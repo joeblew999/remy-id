@@ -1,4 +1,5 @@
 import { useRouter } from "@void/react";
+import { KeyRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { LanguagePicker } from "../components/LanguagePicker";
@@ -20,6 +21,7 @@ import {
   readIdpHint,
   readLoginHint,
 } from "../lib/sign-in-hints";
+import { useHydrated } from "../lib/page-time";
 import type { SignInError } from "../lib/sign-in-errors";
 import { cn } from "../lib/utils";
 import type { Props } from "./sign-in.server";
@@ -105,6 +107,24 @@ function sendWasDelayed(data: unknown): boolean {
 
 const PROVIDER_NAME = { google: "Google", apple: "Apple" } as const;
 
+/**
+ * Why "Sign in with a passkey" didn't sign the person in, in the page's language: Better Auth's
+ * passkey client answers a closed or refused prompt with a WebAuthn code (or AUTH_CANCELLED), and
+ * a passkey the server doesn't know or can't verify with its own code.
+ */
+function passkeyErrorText(error: { code?: string; message?: string; status?: number }): string {
+  switch (error.code) {
+    case "account_disabled":
+      return m.account_disabled();
+    case "AUTH_CANCELLED":
+    case "ERROR_CEREMONY_ABORTED":
+    case "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY":
+      return m.sign_in_passkey_cancelled();
+    default:
+      return error.status === 429 ? m.too_many_requests() : m.sign_in_passkey_failed();
+  }
+}
+
 export default function SignInPage({ config, appName, signInError }: Props) {
   // The OAuth request's query, from the router: the same on the server and in the browser, so the
   // app's hints are in the first HTML. The app's name (`appName`, its registered client_name, for
@@ -115,7 +135,7 @@ export default function SignInPage({ config, appName, signInError }: Props) {
   const [typedEmail, setEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
-  const [socialBusy, setSocialBusy] = useState<"google" | "apple" | null>(null);
+  const [socialBusy, setSocialBusy] = useState<"google" | "apple" | "passkey" | null>(null);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -153,8 +173,12 @@ export default function SignInPage({ config, appName, signInError }: Props) {
   const showGoogle = googleEnabled && (!focus || focus === "google");
   const showApple = appleEnabled && (!focus || focus === "apple");
   const showEmailForm = emailOtpEnabled && (!focus || focus === "email");
-  const hasSocial = googleEnabled || appleEnabled;
-  const showsSocial = showGoogle || showApple;
+  // Passkeys (src/lib/passkeys.ts): WebAuthn is in the browser only, so the button shows once the
+  // page is live and the browser has it; never when the app asked for one method (idp_hint).
+  const hydrated = useHydrated();
+  const showPasskey = hydrated && !focus && typeof window.PublicKeyCredential === "function";
+  const hasSocial = googleEnabled || appleEnabled || showPasskey;
+  const showsSocial = showGoogle || showApple || showPasskey;
 
   useEffect(() => {
     // idp_hint=google|apple: start that provider at once (not when it just sent the person back
@@ -248,6 +272,23 @@ export default function SignInPage({ config, appName, signInError }: Props) {
       setError(
         serverOr(res.error.message, m.social_start_failed({ provider: PROVIDER_NAME[provider] })),
       );
+    }
+  }
+
+  async function signInWithPasskey() {
+    setSocialBusy("passkey");
+    setError(null);
+    setNotice(null);
+    // After a passkey from an app's sign-in, Better Auth continues the app's request (its signed
+    // query travels with the request), as after a code.
+    const res = await authClient.signIn.passkey();
+    if (res?.error) {
+      setSocialBusy(null);
+      setError(passkeyErrorText(res.error));
+      return;
+    }
+    if (window.location.pathname === "/sign-in" && !window.location.search.includes("sig=")) {
+      window.location.assign("/account");
     }
   }
 
@@ -494,6 +535,18 @@ export default function SignInPage({ config, appName, signInError }: Props) {
                   {socialBusy === "apple"
                     ? m.redirecting_to({ provider: "Apple" })
                     : m.continue_with({ provider: "Apple" })}
+                </Button>
+              ) : null}
+              {showPasskey ? (
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full"
+                  disabled={socialBusy !== null}
+                  onClick={() => void signInWithPasskey()}
+                >
+                  <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {socialBusy === "passkey" ? m.sign_in_passkey_busy() : m.sign_in_passkey()}
                 </Button>
               ) : null}
               {showEmailForm ? (

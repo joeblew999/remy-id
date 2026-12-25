@@ -23,6 +23,7 @@ export const ENVIRONMENT_SETUP_ORDER = [
   "mcp",
   "access",
   "docs-try",
+  "alerts",
   "apps",
   "smoke",
 ] as const;
@@ -48,6 +49,7 @@ export function removeAllList(
   const vault = options.vault ?? vaultWords("nodewarden", target);
   const lines: Record<RemovableStep, string> = {
     apps: `apps: every registered app (its OAuth clients and tokens)${options.keepData ? " — kept with the data" : ""}`,
+    alerts: `alert webhook: ALERT_WEBHOOK_URL and ALERT_WEBHOOK_SECRET off the Worker and out of ${vault.place}`,
     access: `Cloudflare Access: ACCESS_* off the Worker, the "${target.worker} staff" application and policies, the ${target.worker}-cli service token, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (${vault.place})`,
     mcp: `MCP: the remy-id-mcp client, MCP_CLIENT_ID and MCP_CLIENT_SECRET (${vault.place})`,
     "docs-try": "try-it page: the remy-id-docs-try client /docs/try signs in with (no secret)",

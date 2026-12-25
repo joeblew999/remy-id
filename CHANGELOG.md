@@ -99,6 +99,17 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   a local Remy ID with Go and Python; `REMY_ID_EXAMPLES_REQUIRE_ALL=1` makes a missing tool fail
   `bun run examples:check` instead of being skipped.
 - **Docs**: which .NET and Spring versions can't verify EdDSA ID tokens, and the workarounds.
+- **Change email address by code**: `/account` sends a 6-digit code to the new address and changes it when the code
+  comes back (within 24 hours of signing in; never a staff address; an address that belongs to another account gets
+  no code and the same answer). Both addresses are told, and apps get `identifier-changed`.
+- **Passkeys**: add, rename and remove them on `/account`, and sign in with one on `/sign-in` (also during an app's
+  sign-in). Bound to the address the request reached; up to 20 per person; the last way in can't be removed; the
+  person is emailed when one is added or removed; included in "Download my data".
+- **Alert webhook**: health alerts can also go to a webhook, signed (`X-Remy-ID-Signature: t=<unix>,v1=<hex
+  HMAC-SHA256 of "<t>.<body>">`), retried for about 80 minutes; `bun run setup alerts -- --webhook <url>` (also an
+  optional step of the walk: `--with alerts --webhook <url>`).
+- **`/health?deep=1`**: checks the database, KV, email, queues, signing keys and installed release, each with a
+  status and time; answers 503 when one fails; limited to 10 a minute per IP. `bun run smoke` checks it.
 
 ### Changed
 
@@ -147,3 +158,13 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 - After deploying, run `bun run setup docs-try -- --target <name>` (or choose Set up on the "Try-it page in the
   docs" row of `/admin/setup`) on each environment; the walk does it for a new one. Until then `/docs/try` says it
   isn't set up. `bun run doctor` shows the row.
+- New migration `20261225015534_lively_thunderbolt_ross` (the `passkey` table); the next deploy, or
+  `remy-id self-host`, runs it. New dependency `@better-auth/passkey` 1.7.31 (`bun install`).
+- Passkeys work only on the address they were made on: moving an instance to another domain leaves people to sign
+  in with a code there.
+- New audit events: `account.email_change_started`, `account.passkey_added`, `account.passkey_renamed`,
+  `account.passkey_removed`, `health.alert_webhook_failed`; passkey sign-ins are `auth.sign_in` /
+  `auth.sign_in_failed` with target `passkey`.
+- New optional Worker secrets `ALERT_WEBHOOK_URL`, `ALERT_WEBHOOK_SECRET` (set by `bun run setup alerts`; without
+  them alerts go by email only, as before).
+- New rate limiter `HEALTH_DEEP_LIMITER` (the eighth id of the installation's block); the next deploy adds it.

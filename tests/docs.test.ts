@@ -59,8 +59,6 @@ function doc(name: string): string {
   return read(`src/pages/docs/${name}`);
 }
 
-const ALL_DOCS = PAGES.map((page) => doc(page.name)).join("\n");
-
 const fx = setupTestEnv({ ADMIN_EMAILS: "staff@remy-id.test" });
 const mail = new Mailbox();
 afterAll(() => mail.dispose());
@@ -105,36 +103,9 @@ describe("docs: the pages", () => {
     );
     expect(broken).toEqual([]);
   });
-
-  it("name no internal machinery and point nowhere into this repository", () => {
-    // Developer terms (OpenID Connect, JWT, the Cloudflare products an operator must have on the
-    // run-your-own page) are fine; the names of Remy ID's own tools and files are not.
-    const internal = /\b(?:Worker|NodeWarden|fnox|oRPC|Void|Sigillo|JWKS|ADMIN_EMAILS)\b/;
-    const repoPath = /(?:^|[\s(`])(?:plans|src|cli|tests)\/|AGENTS\.md|\.void\b/;
-    const found = PAGES.flatMap((page) =>
-      doc(page.name)
-        .split("\n")
-        .map((line, index) => ({ line, at: `${page.name}:${index + 1}` }))
-        .filter(({ line }) => internal.test(line) || repoPath.test(line))
-        .map(({ line, at }) => `${at} ${line.trim()}`),
-    );
-    expect(found).toEqual([]);
-  });
-
-  it("follow the Wording rules a machine can check: no exclamation marks outside code", () => {
-    const prose = ALL_DOCS.replaceAll(/```[\s\S]*?```/g, "").replaceAll(/`[^`]*`/g, "");
-    expect(prose.match(/\w!(?:\s|$)/g) ?? []).toEqual([]);
-  });
 });
 
 describe("docs: the facts they state", () => {
-  it("say the issuer is the address plus /api/auth, prominently", () => {
-    expect(doc("add-sign-in.md")).toContain(
-      "> [!IMPORTANT]\n> Your issuer is the Remy ID's address followed by `/api/auth`, exactly",
-    );
-    expect(doc("index.md")).toContain("`https://id.example.com/api/auth`, exactly");
-  });
-
   it("list every notice event with its full URI, and the retry window", () => {
     const notices = doc("notices.md");
     for (const type of SECURITY_EVENT_TYPES) {

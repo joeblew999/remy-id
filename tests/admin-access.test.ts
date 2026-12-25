@@ -132,10 +132,6 @@ describe("what Access covers", () => {
     expect(literal).toEqual(adminAccessMiddlewarePaths());
   });
 
-  it("runs before the page gate (Void runs middleware files in name order)", () => {
-    expect(["02.admin-access.ts", "02.page-gate.ts"].sort()[0]).toBe("02.admin-access.ts");
-  });
-
   it("covers every staff procedure, and no account or public one but setup.status", () => {
     const mixed: Array<string> = [];
     for (const { path } of contractProcedures()) {

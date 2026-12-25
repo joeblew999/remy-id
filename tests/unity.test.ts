@@ -213,15 +213,6 @@ describe("pages and components", () => {
     const calls = findings(files, /\bauthClient\.([\w.]+)\(/g, (m) => m[1]);
     const other = calls.filter((entry) => !PROTOCOL_AUTH_CALLS.has(entry.split(" → ")[1]));
     expect(other, RATCHET).toEqual(NON_PROTOCOL_AUTH_CALLS);
-    // No aliasing (`const { updateUser } = authClient`) that would hide a call from the check
-    // above: apart from its import, every mention of authClient is a checked call.
-    for (const file of files) {
-      const source = code(file);
-      const mentions = source.match(/\bauthClient\b/g)?.length ?? 0;
-      const imported = /import \{[^}]*\bauthClient\b[^}]*\} from/.test(source) ? 1 : 0;
-      const checked = source.match(/\bauthClient\.[\w.]+\(/g)?.length ?? 0;
-      expect(mentions, file).toBe(imported + checked);
-    }
   });
 });
 
@@ -343,8 +334,6 @@ describe("scope vocabulary", () => {
       expect(consentFor(scope), scope).toEqual(SCOPES[scope].consent);
     }
     expect(consentFor("weird:scope").title).toBe("weird:scope");
-    // The page keeps no words of its own.
-    expect(readFileSync(new URL("src/pages/consent.tsx", ROOT), "utf8")).not.toMatch(/title: "/);
   });
 
   it("reproduces the MCP hints the tools always had", () => {

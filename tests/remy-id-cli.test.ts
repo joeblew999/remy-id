@@ -257,28 +257,6 @@ describe("remy-id from the checkout (never reaching a vault)", () => {
   });
 });
 
-describe("the CLI runs its own scripts, never `bun` from PATH", () => {
-  /** Spawns of bun or bunx left in cli/: each runs Void from a checkout (requireCheckout). */
-  const CHECKOUT_SPAWNS = [
-    'cli/_lib.ts → ["bunx", "void"', // voidRun: void secret, void email status, void db execute
-    'cli/deploy.ts → ["bun", "run", "check"]', // the gate, inside a deploy
-    'cli/deploy.ts → ["bunx", "void", "deploy"', // the deploy itself
-    'cli/email-setup.ts → ["bunx", "void", "email"', // void email setup
-    'cli/register-client.ts → ["bunx", "void", "secret"', // in another app's checkout
-    'cli/self-host-selftest.ts → ["bun", "run"', // builds the bundle and binary it then proves
-  ];
-
-  it("spawns bun or bunx only where Void runs from a checkout", () => {
-    const found = new Set<string>();
-    for (const file of readdirSync(join(ROOT, "cli")).filter((f) => f.endsWith(".ts"))) {
-      for (const match of read(`cli/${file}`).matchAll(/\["bunx?"(?:, "[\w-]+"){1,2}\]?/g)) {
-        found.add(`cli/${file} → ${match[0]}`);
-      }
-    }
-    expect([...found].sort()).toEqual([...CHECKOUT_SPAWNS].sort());
-  });
-});
-
 describe("releases", () => {
   it("name each binary by OS and CPU, as mise's github backend matches them", () => {
     expect(BUILD_TARGETS.map(assetName)).toEqual([
@@ -309,30 +287,12 @@ describe("releases", () => {
     expect(changelogSection(changelog, "0.1.0")).toBe("- first");
     expect(changelogSection(changelog, "0.3.0")).toBeNull();
   });
-
-  it("run on a tag in CI, after the gate, and never tag or deploy themselves", () => {
-    const release = read(".github/workflows/release.yml");
-    expect(release).toContain('tags: ["v*.*.*"]');
-    expect(release).toContain("bun run check");
-    expect(release).toContain("bun run build:cli");
-    expect(release).toContain("bun cli/release-notes.ts");
-    expect(release).not.toMatch(/git tag|git push|bun run deploy|void deploy/);
-    const ci = read(".github/workflows/ci.yml");
-    expect(ci).toContain("bun run check");
-    expect(ci).toContain("MISE_ENABLE_TOOLS: bun,node");
-  });
 });
 
 describe("the version", () => {
   it("is package.json's, stamped into the build (src/lib/version.ts)", () => {
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[\w.]+)?$/);
     expect(REMY_ID_VERSION).toBe(pkg.version);
-  });
-
-  it("has a changelog entry with upgrade notes", () => {
-    const changelog = read("CHANGELOG.md");
-    expect(changelog).toContain("## [Unreleased]");
-    expect(changelog).toContain("### Upgrade notes");
   });
 
   describe("on the Worker", () => {

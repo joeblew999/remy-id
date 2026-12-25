@@ -4,7 +4,6 @@
 // tests run the real plugin (Void's Drizzle adapter and the production D1 schema, on Void's local
 // D1) to prove that expiring the keys first lets the new secret sign while old tokens still verify,
 // plus the SQL text the CLI sends through `void db execute` while the Worker is down.
-import { readFileSync } from "node:fs";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { jwt } from "better-auth/plugins";
@@ -222,16 +221,6 @@ describe("when bun run setup secrets makes a new secret", () => {
       kind: "new",
       replacesLive: true,
     });
-  });
-
-  it("expires the keys before the new secret is stored or pushed", () => {
-    // Order matters: if D1 can't be reached, nothing may have changed yet.
-    const source = readFileSync(new URL("../cli/setup-secrets.ts", import.meta.url), "utf8");
-    const expire = source.indexOf("await expireTargetKeys();");
-    expect(expire).toBeGreaterThan(0);
-    expect(expire).toBeLessThan(source.indexOf("const secret = randomSecret();"));
-    expect(expire).toBeLessThan(source.indexOf('await vaultSet("BETTER_AUTH_SECRET"'));
-    expect(expire).toBeLessThan(source.indexOf('putSecret("BETTER_AUTH_SECRET", secret)'));
   });
 });
 

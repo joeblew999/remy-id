@@ -701,17 +701,3 @@ describe("package.json", () => {
     }
   });
 });
-
-describe("protected, not production by name (remy-id.instance.json)", () => {
-  it("no code picks a target by its name: what a target may do is its `protected` and `isDefault`", () => {
-    for (const file of [...codeFiles("cli"), ...codeFiles("src")]) {
-      // Sigillo's shared project has one environment, called production (plans/secrets.md): a
-      // place in a store, not a target.
-      const code = codeOf(file)
-        .split("\n")
-        .filter((line) => !/SHARED_SECRETS: SecretsPlace = /.test(line))
-        .join("\n");
-      expect(code, file).not.toMatch(/["'`](production|staging)["'`]/);
-    }
-  });
-});

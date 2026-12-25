@@ -26,7 +26,7 @@ const ORPC_FAILED = () =>
 function clientAnswering(answers: Array<() => Response>, signWith?: string) {
   const sent: Array<Headers> = [];
   const client = createRpcClient(ORIGIN, {
-    retryDelaysMs: [0, 0],
+    retryDelaysMs: [5, 5],
     ...(signWith ? { signWith } : null),
     fetch: async (_url, init) => {
       sent.push(new Headers(init.headers));

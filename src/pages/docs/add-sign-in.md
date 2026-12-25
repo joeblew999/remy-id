@@ -321,10 +321,8 @@ names a key (`kid`) you don't have.
 
 ## Examples
 
-The short examples below show the calls that matter. Complete apps you can run, set by environment variables and
-checked against Remy ID, are in the `examples/` folder of Remy ID's source: a Node.js web app (openid-client), a
-Next.js app (Auth.js), a browser app with a backend for frontend, an API that checks access tokens (jose), Python
-(Authlib) and Go (go-oidc). To see the sign-in work before you write code, [try it](/docs/try) on this site.
+The short examples below show the calls that matter. To see the sign-in work before you write code,
+[try it](/docs/try) on this site.
 
 ### Node.js with openid-client
 
@@ -471,9 +469,8 @@ Authlib authenticates with HTTP Basic by default, which is what Remy ID expects.
 
 The token endpoint doesn't answer cross-origin requests from browsers, so a single-page app can't exchange the code
 itself. Do the exchange on a server (a "backend for frontend") and keep the tokens there: the browser holds only a
-session cookie, and its script calls only its own backend. The `browser-bff` example in the `examples/` folder is
-one, on openid-client. (The [try-it page](/docs/try) runs the whole sign-in in the browser only because it is
-served from the Remy ID's own address.)
+session cookie, and its script calls only its own backend. (The [try-it page](/docs/try) runs the whole sign-in in
+the browser only because it is served from the Remy ID's own address.)
 
 ## Errors
 

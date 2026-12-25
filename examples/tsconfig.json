@@ -1,5 +1,0 @@
-{
-  // examples/check.test.ts and its config, typechecked as the tests are (`bun run examples:check`).
-  "extends": "../tests/tsconfig.json",
-  "include": ["./*.ts"]
-}

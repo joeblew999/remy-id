@@ -39,7 +39,7 @@ whose address the server prints as `Email inbox:`. The docs are at `/docs` and t
 Read **Add sign-in to your app** at `/docs/add-sign-in` on the Remy ID you use (source:
 [src/pages/docs/add-sign-in.md](src/pages/docs/add-sign-in.md)). In short: ask its staff to register your app, set
 your library's issuer to `https://<the Remy ID's address>/api/auth` exactly, and use the authorization code flow
-with PKCE. Runnable apps for Node.js, Python and Go are in [examples/](examples/). An app whose setup script
+with PKCE. An app whose setup script
 registers it gets a registration credential from staff, never Remy ID's own secret. Native apps:
 [src/pages/docs/native-apps.md](src/pages/docs/native-apps.md). Notices:
 [src/pages/docs/notices.md](src/pages/docs/notices.md). AI agents can use [`llms.txt`](public/llms.txt) and the

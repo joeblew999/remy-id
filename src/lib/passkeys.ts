@@ -99,6 +99,24 @@ export async function passkeyOwnerEmail(credentialId: string | null): Promise<st
   }
 }
 
+/** The userId owning a passkey credential id, or null. */
+export async function passkeyOwnerId(credentialId: string | null): Promise<string | null> {
+  if (!credentialId) {
+    return null;
+  }
+  try {
+    const row = await primaryDb()
+      .select({ userId: passkeyTable.userId })
+      .from(passkeyTable)
+      .where(eq(passkeyTable.credentialID, credentialId))
+      .limit(1)
+      .get();
+    return row?.userId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // account.passkeys.*
 // ---------------------------------------------------------------------------------------------

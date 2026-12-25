@@ -53,49 +53,28 @@ const WEB = { redirectUris: ["https://golden.example.test/cb"] };
 
 const SCENARIOS: Array<Scenario> = [
   {
-    name: "clients POST admin from another site",
-    who: "admin",
-    origin: "foreign",
-    body: { clientId: "golden-web", name: "Golden Web", ...WEB },
-  },
-  {
     name: "clients POST anonymous",
     body: { clientId: "golden-web", name: "Golden Web", ...WEB },
   },
   {
-    name: "clients POST member",
-    who: "member",
-    body: { clientId: "golden-web", name: "Golden Web", ...WEB },
-  },
-  {
-    name: "clients POST admin bad JSON",
-    who: "admin",
-    body: "{",
-  },
-  {
-    name: "clients POST admin bad payload",
-    who: "admin",
-    body: { name: "" },
-  },
-  {
-    name: "clients POST admin creates",
+    name: "clients POST session cookie refused",
     who: "admin",
     body: { clientId: "golden-web", name: "Golden Web", ...WEB },
-  },
-  {
-    name: "clients POST admin again (already exists)",
-    who: "admin",
-    body: { clientId: "golden-web", name: "Golden Web", ...WEB },
-  },
-  {
-    name: "clients POST admin rotate",
-    who: "admin",
-    body: { clientId: "golden-web", name: "Golden Web", ...WEB, rotate: true },
   },
   {
     name: "clients POST HMAC creates",
     hmac: "valid",
     body: { clientId: "golden-cli", name: "Golden CLI", ...WEB },
+  },
+  {
+    name: "clients POST HMAC again (already exists)",
+    hmac: "valid",
+    body: { clientId: "golden-cli", name: "Golden CLI", ...WEB },
+  },
+  {
+    name: "clients POST HMAC rotate",
+    hmac: "valid",
+    body: { clientId: "golden-cli", name: "Golden CLI", ...WEB, rotate: true },
   },
   {
     name: "clients POST HMAC wrong secret",

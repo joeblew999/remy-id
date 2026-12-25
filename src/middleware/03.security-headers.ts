@@ -13,6 +13,9 @@ export const paths = [
   "/consent",
   "/account",
   "/admin/**",
+  "/docs",
+  "/docs/**",
+  "/health",
   "/api/**",
   "/.well-known/**",
 ];

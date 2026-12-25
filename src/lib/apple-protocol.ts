@@ -758,9 +758,8 @@ export function appleJwks(
   const fetchImpl: AppleFetch = opts.fetch ?? ((input, init) => fetch(input, init));
   const now = opts.now ?? Date.now;
   const ttl = opts.ttlMs ?? APPLE_JWKS_TTL_MS;
-  let keys = new Map<string, Promise<CryptoKey>>();
+  let keys = new Map<string, CryptoKey>();
   let fetchedAt = Number.NEGATIVE_INFINITY;
-  let loading: Promise<void> | null = null;
 
   async function load(): Promise<void> {
     const res = await fetchImpl(APPLE_KEYS_URL, { headers: { accept: "application/json" } });
@@ -768,36 +767,35 @@ export function appleJwks(
     if (!parsed.success) {
       throw new Error(`Apple's key set could not be read (HTTP ${res.status})`);
     }
-    const next = new Map<string, Promise<CryptoKey>>();
+    const next = new Map<string, CryptoKey>();
     for (const jwk of parsed.data.keys) {
       if (jwk.kty === "RSA" && jwk.n && jwk.e && (jwk.alg ?? "RS256") === "RS256") {
-        next.set(
-          jwk.kid,
-          crypto.subtle.importKey("jwk", { kty: "RSA", n: jwk.n, e: jwk.e }, RS256, false, [
-            "verify",
-          ]),
-        );
+        try {
+          const imported = await crypto.subtle.importKey(
+            "jwk",
+            { kty: "RSA", n: jwk.n, e: jwk.e },
+            RS256,
+            false,
+            ["verify"],
+          );
+          next.set(jwk.kid, imported);
+        } catch {
+          // Skip malformed key entries without failing the whole key set.
+        }
       }
     }
     keys = next;
     fetchedAt = now();
   }
 
-  async function refresh(): Promise<void> {
-    loading ??= load().finally(() => {
-      loading = null;
-    });
-    await loading;
-  }
-
   return {
     async key(kid) {
       const age = now() - fetchedAt;
       if (age > ttl || (!keys.has(kid) && age > APPLE_JWKS_REFETCH_MS)) {
-        await refresh();
+        // Run fetch in the current request's I/O context (never share in-flight fetch promises across Worker requests).
+        await load();
       }
-      const key = keys.get(kid);
-      return key ? key.catch(() => null) : null;
+      return keys.get(kid) ?? null;
     },
   };
 }

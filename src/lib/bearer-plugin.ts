@@ -5,10 +5,13 @@
 // options, so token hashing and audiences match what the provider issued.
 import { getOAuthProviderApi } from "@better-auth/oauth-provider";
 import type { OAuthOptions, Scope } from "@better-auth/oauth-provider";
+import { disabledUser } from "@schema";
 import { createAuthEndpoint } from "better-auth/api";
 import type { BetterAuthPlugin } from "better-auth";
+import { eq } from "void/db";
 import { z } from "zod";
 import { bearerFacts } from "./bearer";
+import { primaryDb } from "./primary-db";
 
 export function remyBearer(providerOptions: OAuthOptions<Array<Scope>>) {
   return {
@@ -23,6 +26,16 @@ export function remyBearer(providerOptions: OAuthOptions<Array<Scope>>) {
               providerOptions,
             ).requireActiveAccessToken(ctx.body.token);
             const userId = typeof payload.sub === "string" ? payload.sub : null;
+            if (userId) {
+              const disabled = await primaryDb()
+                .select({ userId: disabledUser.userId })
+                .from(disabledUser)
+                .where(eq(disabledUser.userId, userId))
+                .get();
+              if (disabled) {
+                return { facts: null };
+              }
+            }
             const user = userId ? await ctx.context.internalAdapter.findUserById(userId) : null;
             return { facts: bearerFacts(payload, user?.email) };
           } catch {

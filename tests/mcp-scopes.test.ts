@@ -5,7 +5,6 @@
 // and no account/public procedure is ever a tool.
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { serveMcp } from "../src/app/mcp-door";
-import type { Credential } from "../src/lib/access";
 import type { D1DatabaseLike } from "../cli/d1";
 import { bearerFacts, mcpBearerDecision, mcpScopesSupported } from "../src/lib/bearer";
 import type { BearerFacts } from "../src/lib/bearer";
@@ -35,7 +34,6 @@ vi.mock("void/auth", () => ({ getSession: () => null }));
 const STAFF = "staff@example.test";
 const MEMBER = "member@example.test";
 const META = { ip: null, country: null, userAgent: null };
-const ANONYMOUS: Credential = { kind: "anonymous" };
 
 const fx = setupTestEnv({ ADMIN_EMAILS: STAFF });
 
@@ -280,26 +278,25 @@ describe("the MCP client in the database", () => {
   });
 });
 
-describe("the /api/mcp door", () => {
-  let session: Credential;
+async function postMcp(method: string, params: object, token?: BearerFacts | null) {
+  const req = new Request("http://localhost/api/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(token !== undefined ? { authorization: "Bearer test-token" } : null),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  return serveMcp(req, fx.env, { verify: async () => token ?? null });
+}
 
+describe("the /api/mcp door", () => {
   beforeEach(async () => {
-    session = ANONYMOUS;
     await fx.run(() => registerMcp(fx.db, [...OIDC_SCOPES, ...DEFAULT_CONNECTOR_SCOPES]));
   });
 
-  async function post(method: string, params: object, token?: BearerFacts | null) {
-    const req = new Request("http://localhost/api/mcp", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...(token !== undefined ? { authorization: "Bearer test-token" } : null),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    });
-    return serveMcp(req, fx.env, { verify: async () => token ?? null, session: () => session });
-  }
+  const post = postMcp;
 
   interface ListedTool {
     name: string;
@@ -376,15 +373,7 @@ describe("the /api/mcp door", () => {
     expect(body.error?.message).toContain("not found");
   });
 
-  it("gives a staff session every tool, and never an account or public procedure", async () => {
-    session = {
-      kind: "session",
-      user: { id: "user-staff", email: STAFF, name: null, emailVerified: true },
-      sessionId: "s1",
-    };
-    const names = await toolNames();
-    expect(names.sort()).toEqual(MCP_TOOLS.map((tool) => tool.name).sort());
-    expect(names.some((name) => /^(account|public)/.test(name))).toBe(false);
+  it("never exposes account or public procedures as MCP tools", () => {
     expect(MCP_TOOLS.every((tool) => !/^(account|public)\./.test(tool.path))).toBe(true);
   });
 });

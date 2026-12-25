@@ -28,7 +28,7 @@ import {
   userTable,
   verificationTable,
 } from "@auth-schema";
-import { appleGrant, appleRelayOff, disabledUser, userClientLink } from "@schema";
+import { appleGrant, appleRelayOff, disabledUser, staffMember, userClientLink } from "@schema";
 import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
 import { and, count, db, eq, gte, inArray, lt, ne, or, sql } from "void/db";
@@ -41,6 +41,7 @@ import { extractRequestMeta, logAudit, recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
 import { cappedCount } from "./keyset";
 import { primaryDb } from "./primary-db";
+import { forgetStaff } from "./staff";
 import {
   appsThatKnow,
   deliverSecurityEvents,
@@ -273,9 +274,13 @@ export async function disableUser(
   const prepared = await planNotices(deps, user, "account-disabled");
   const disabledAt = deps.now ?? Date.now();
   const reason = input.reason?.trim() || null;
-  await db
-    .insert(disabledUser)
-    .values({ userId: user.id, disabledAt, disabledBy: input.actorEmail, reason });
+  await db.batch([
+    db
+      .insert(disabledUser)
+      .values({ userId: user.id, disabledAt, disabledBy: input.actorEmail, reason }),
+    db.delete(staffMember).where(eq(staffMember.email, user.email.toLowerCase())),
+  ]);
+  forgetStaff(user.email);
   const revoked = await revokeUserSessions(user.id, input.actorEmail, deps.meta, deps.audit);
   await sendNotices(deps, prepared);
   const summary = noticeSummary(prepared);
@@ -396,6 +401,7 @@ export async function purgeIdentity(user: UserRow): Promise<PurgedRows> {
       ),
     db.delete(userClientLink).where(eq(userClientLink.userId, user.id)),
     db.delete(disabledUser).where(eq(disabledUser.userId, user.id)),
+    db.delete(staffMember).where(eq(staffMember.email, email)),
     // The per-app Apple refresh tokens (src/lib/token-exchange.ts): revoked (or queued for a retry,
     // src/lib/provider-revocations.ts) before this runs.
     db.delete(appleGrant).where(eq(appleGrant.userId, user.id)),
@@ -404,6 +410,7 @@ export async function purgeIdentity(user: UserRow): Promise<PurgedRows> {
     db.update(oauthClientTable).set({ userId: null }).where(eq(oauthClientTable.userId, user.id)),
     db.delete(userTable).where(eq(userTable.id, user.id)),
   ]);
+  forgetStaff(email);
   return {
     sessions: sessions.length,
     accounts: accounts.length,

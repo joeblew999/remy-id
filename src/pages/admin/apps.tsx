@@ -100,7 +100,7 @@ function AddAppForm({
           ...(packageName.trim() ? { android: { packageName: packageName.trim() } } : null),
           desktop: { loopback },
         },
-        firstParty,
+        ...(firstParty ? { firstParty: true } : null),
       });
       onAdded({
         appId: result.app.id,

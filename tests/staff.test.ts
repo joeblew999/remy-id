@@ -211,4 +211,13 @@ describe("users.staff.add / remove", () => {
       call(router.users.staff.remove, { email: NEW }, { context: token }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+
+  it("removes staff_member when an added staff user is disabled or purged (no privilege resurrection)", async () => {
+    const id = await addUser(NEW);
+    await call(router.users.staff.add, { email: NEW }, { context: admin() });
+    expect(await fx.run(() => isStaff(NEW, env()))).toBe(true);
+    await call(router.users.disable, { userId: id, reason: "offboarded" }, { context: admin() });
+    expect(await fx.run(() => isStaff(NEW, env()))).toBe(false);
+    expect(await rows(fx.db, "SELECT email FROM staff_member WHERE email = ?", NEW)).toEqual([]);
+  });
 });

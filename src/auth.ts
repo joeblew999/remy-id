@@ -489,6 +489,17 @@ export default defineAuth(({ defaults, env, origin }) => {
           return { context: { query: { ...ctx.query, name: session.user.email } } };
         }
 
+        // Block disabled users before Better Auth's passkey verification mutates passkey.counter.
+        if (ctx.path === PASSKEY_PATHS.signIn) {
+          const { passkeyOwnerId } = await import("./lib/passkeys");
+          const ownerId = await passkeyOwnerId(requestCredentialId(ctx.body));
+          if (ownerId) {
+            const { refuseDisabledSession } = await import("./lib/identity-lifecycle");
+            await refuseDisabledSession(ownerId, { env, headers: ctx.headers ?? null });
+          }
+          return;
+        }
+
         if (ctx.path !== "/email-otp/send-verification-otp") {
           return;
         }

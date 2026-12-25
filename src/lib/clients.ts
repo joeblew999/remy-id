@@ -733,32 +733,38 @@ export async function updateClient(
       .update(oauthClientTable)
       .set({ ...fieldValues, clientSecret: secretHash })
       .where(eq(oauthClientTable.clientId, clientId));
-    await recordAudit(note, {
-      action: AUDIT_ACTIONS.clientSecretRotated,
-      actorEmail,
-      target: clientId,
-      detail: `Rotated secret for ${nextName}${scopeNote}`,
-      meta,
-    });
   } else {
     await db
       .update(oauthClientTable)
       .set(fieldValues)
       .where(eq(oauthClientTable.clientId, clientId));
-    if (staffOnly !== undefined && applicationType !== "service") {
-      await setClientStaffOnly(clientId, nextStaffOnly);
-    }
-    if (testSignIn !== undefined && applicationType !== "service") {
-      await setClientTestSignIn(clientId, nextTestSignIn);
-    }
-    if (firstParty !== undefined && applicationType !== "service") {
-      await setClientFirstParty(clientId, nextFirstParty);
-    }
-    const policyNotes = [
-      staffOnly !== undefined ? `set to ${nextStaffOnly ? "staff only" : "open to all"}` : null,
-      testSignIn !== undefined ? `test sign-in ${nextTestSignIn ? "on" : "off"}` : null,
-      firstParty !== undefined ? `first party ${nextFirstParty ? "on" : "off"}` : null,
-    ].filter((note) => note !== null);
+  }
+
+  if (staffOnly !== undefined && applicationType !== "service") {
+    await setClientStaffOnly(clientId, nextStaffOnly);
+  }
+  if (testSignIn !== undefined && applicationType !== "service") {
+    await setClientTestSignIn(clientId, nextTestSignIn);
+  }
+  if (firstParty !== undefined && applicationType !== "service") {
+    await setClientFirstParty(clientId, nextFirstParty);
+  }
+
+  const policyNotes = [
+    staffOnly !== undefined ? `set to ${nextStaffOnly ? "staff only" : "open to all"}` : null,
+    testSignIn !== undefined ? `test sign-in ${nextTestSignIn ? "on" : "off"}` : null,
+    firstParty !== undefined ? `first party ${nextFirstParty ? "on" : "off"}` : null,
+  ].filter((entry) => entry !== null);
+
+  if (rotate) {
+    await recordAudit(note, {
+      action: AUDIT_ACTIONS.clientSecretRotated,
+      actorEmail,
+      target: clientId,
+      detail: `Rotated secret for ${nextName}${policyNotes.length > 0 ? ` (${policyNotes.join(", ")})` : ""}${scopeNote}`,
+      meta,
+    });
+  } else {
     await recordAudit(note, {
       action:
         disabled !== undefined

@@ -192,7 +192,10 @@ function refusalOf(error: unknown): AccountRefusal | null {
     case "EMAIL_OTP_OFF":
       return refuse("codes_off", 403);
     default:
-      return known.message === "Email already in use" ? refuse("taken") : null;
+      return known.message === "Email already in use" ||
+        /UNIQUE constraint failed|SQLITE_CONSTRAINT/i.test(known.message)
+        ? refuse("taken")
+        : null;
   }
 }
 
@@ -217,7 +220,8 @@ export async function startEmailChange(
   const address = normalize(input.email);
   await checkChange(deps, user, address, input.sessionCreatedAt);
   await limit(deps, [
-    { role: "codeSendEmail", key: `email:${address}` },
+    { role: "codeSendEmail", key: `change-email-user:${user.id}` },
+    { role: "codeSendEmail", key: `change-email-target:${address}` },
     { role: "codeSendIp", key: `ip:${deps.meta.ip ?? "unknown"}` },
   ]);
   const owner = await otherOwner(address, user.id);
@@ -256,7 +260,7 @@ export async function confirmEmailChange(
   const user = await findUser(input.userId);
   const address = normalize(input.email);
   await checkChange(deps, user, address, input.sessionCreatedAt);
-  await limit(deps, [{ role: "codeCheckEmail", key: `email:${address}` }]);
+  await limit(deps, [{ role: "codeCheckEmail", key: `change-email-check:${user.id}:${address}` }]);
   // Signed first: a signing failure changes nothing.
   const prepared = await planNotices(deps, user, "identifier-changed");
   try {

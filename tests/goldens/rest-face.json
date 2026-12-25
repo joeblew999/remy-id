@@ -1,65 +1,14 @@
 {
-  "clients POST admin from another site": {
-    "status": 403,
-    "body": {
-      "error": "Invalid origin"
-    }
-  },
   "clients POST anonymous": {
     "status": 401,
     "body": {
       "error": "Sign in required"
     }
   },
-  "clients POST member": {
-    "status": 403,
+  "clients POST session cookie refused": {
+    "status": 401,
     "body": {
-      "error": "Admin access required"
-    }
-  },
-  "clients POST admin bad JSON": {
-    "status": 400,
-    "body": {
-      "error": "Invalid JSON"
-    }
-  },
-  "clients POST admin bad payload": {
-    "status": 400,
-    "body": {
-      "error": "Invalid payload",
-      "issues": [
-        {
-          "origin": "string",
-          "code": "too_small",
-          "minimum": 1,
-          "inclusive": true,
-          "path": ["name"],
-          "message": "Too small: expected string to have >=1 characters"
-        }
-      ]
-    }
-  },
-  "clients POST admin creates": {
-    "status": 201,
-    "body": {
-      "client_id": "golden-web",
-      "client_secret": "<secret>"
-    }
-  },
-  "clients POST admin again (already exists)": {
-    "status": 200,
-    "body": {
-      "client_id": "golden-web",
-      "client_secret": null,
-      "already_exists": true
-    }
-  },
-  "clients POST admin rotate": {
-    "status": 200,
-    "body": {
-      "client_id": "golden-web",
-      "client_secret": "<secret>",
-      "rotated": true
+      "error": "Sign in required"
     }
   },
   "clients POST HMAC creates": {
@@ -67,6 +16,22 @@
     "body": {
       "client_id": "golden-cli",
       "client_secret": "<secret>"
+    }
+  },
+  "clients POST HMAC again (already exists)": {
+    "status": 200,
+    "body": {
+      "client_id": "golden-cli",
+      "client_secret": null,
+      "already_exists": true
+    }
+  },
+  "clients POST HMAC rotate": {
+    "status": 200,
+    "body": {
+      "client_id": "golden-cli",
+      "client_secret": "<secret>",
+      "rotated": true
     }
   },
   "clients POST HMAC wrong secret": {

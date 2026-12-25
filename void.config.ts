@@ -93,8 +93,8 @@ export default defineConfig({
     // The Worker's name, custom domain, D1 database and KV namespace, all set here so that
     // void.lock.json, which holds whichever target ran last, can't fill one in from the other.
     ...cloudflareTargetConfig(target, state.cloudflareIds[target.name]),
-    workers_dev: true,
-    preview_urls: true,
+    workers_dev: false,
+    preview_urls: false,
     // Rate limits on /api/auth/* (src/middleware/00.auth-rate-limit.ts), keyed by client id, email
     // address, access token or IP. The same list, with the reasons, is AUTH_LIMITERS in
     // src/lib/auth-rate-limits.ts (tests/auth-rate-limits.test.ts fails on drift). Staging counts in

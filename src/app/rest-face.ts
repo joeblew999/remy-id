@@ -18,6 +18,7 @@ import { COMMON_ERROR_STATUSES, createRouterClient } from "@orpc/server";
 import { defineHandler } from "void";
 import { RegisterClientInputSchema } from "../contract/admin";
 import type { RegisterClientInput, RegisterClientResult } from "../contract/admin";
+import { ANONYMOUS } from "../lib/access";
 import type { Credential } from "../lib/access";
 import { ADMIN_MESSAGES } from "../lib/admin";
 import { hasAdminSignature, verifyLegacyBodySignature } from "../lib/admin-signature";
@@ -28,7 +29,7 @@ import { logEvent } from "../lib/log";
 import { verifyRegistrationToken } from "../lib/registration-credentials";
 import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { readStringProp } from "../lib/setup-spec";
-import { invalidSignatureResponse, sessionCredential } from "./callers";
+import { invalidSignatureResponse } from "./callers";
 import { router } from "./router";
 import { grantAccess } from "./rpc";
 import type { RpcContext } from "./rpc";
@@ -130,7 +131,7 @@ async function callerOf(req: Request, env: unknown): Promise<Caller> {
   if (!hasAdminSignature(req.headers)) {
     const bearer = bearerOf(req.headers);
     if (bearer === null) {
-      return { ok: true, credential: sessionCredential(), request: req };
+      return { ok: true, credential: ANONYMOUS, request: req };
     }
     const grant = await verifyRegistrationToken(bearer);
     if (!grant) {

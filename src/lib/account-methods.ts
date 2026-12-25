@@ -104,7 +104,9 @@ export interface SignInMethods {
 // Messages (the server's words; /account shows its own translation of each case)
 // ---------------------------------------------------------------------------------------------
 
+export const STALE_CONNECT_MESSAGE = `For your safety, sign in again before connecting a sign-in method: this device signed in more than ${FRESH_SIGN_IN_HOURS} hours ago.`;
 export const STALE_DISCONNECT_MESSAGE = `For your safety, sign in again before disconnecting a sign-in method: this device signed in more than ${FRESH_SIGN_IN_HOURS} hours ago.`;
+export const STALE_ADDRESS_MESSAGE = `For your safety, sign in again before changing your email address: this device signed in more than ${FRESH_SIGN_IN_HOURS} hours ago.`;
 export const LAST_WAY_IN_MESSAGE =
   "This is your last way into your Remy ID: connect another sign-in method first.";
 export const RELAY_NEEDS_APPLE_MESSAGE =
@@ -461,7 +463,12 @@ export async function startConnect(input: {
   provider: ConnectableProvider;
   offered: ReadonlyArray<string>;
   starter: LinkStarter;
+  sessionCreatedAt: number;
+  now?: number;
 }): Promise<{ url: string }> {
+  if (!isFreshSignIn(input.sessionCreatedAt, input.now)) {
+    throw new AdminError(403, STALE_CONNECT_MESSAGE);
+  }
   if (!input.offered.includes(input.provider)) {
     throw new AdminError(400, connectRefusal(input.provider));
   }
@@ -586,8 +593,11 @@ export interface UseAddressResult extends NoticeSummary {
  */
 export async function useMethodAddress(
   deps: LifecycleDeps,
-  input: { userId: string; methodId: string },
+  input: { userId: string; methodId: string; sessionCreatedAt: number },
 ): Promise<UseAddressResult> {
+  if (!isFreshSignIn(input.sessionCreatedAt, deps.now)) {
+    throw new AdminError(403, STALE_ADDRESS_MESSAGE);
+  }
   const fresh = primaryDb();
   const user = await findUser(input.userId);
   const link = (await readLinks(fresh, user.id)).find(

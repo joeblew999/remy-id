@@ -80,8 +80,6 @@ async function bearerDoor(
 export interface McpDoorDeps {
   /** Better Auth's token check (the server-only remyVerifyBearer endpoint). */
   verify: (token: string) => Promise<BearerFacts | null>;
-  /** The browser session's credential (anonymous without one). */
-  session: () => Credential;
 }
 
 export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps) {
@@ -90,17 +88,15 @@ export async function serveMcp(req: Request, rawEnv: unknown, deps: McpDoorDeps)
   const scopesSupported = await mcpRegisteredScopes();
   const authHeader = req.headers.get("authorization")?.trim() ?? "";
   const bearer = /^bearer\s+(.+)$/i.exec(authHeader)?.[1]?.trim();
-  const door: Door = bearer
-    ? await bearerDoor(site, bearer, scopesSupported, deps.verify)
-    : { ok: true, credential: deps.session() };
+  if (!bearer) {
+    return unauthorized(site, scopesSupported);
+  }
+  const door: Door = await bearerDoor(site, bearer, scopesSupported, deps.verify);
 
   if (!door.ok) {
     return unauthorized(site, scopesSupported, door.description);
   }
   const { credential } = door;
-  if (credential.kind === "anonymous") {
-    return unauthorized(site, scopesSupported);
-  }
   const isStaff = staffCheck(env);
   if (!(await isStaff(credentialEmail(credential)))) {
     return Response.json(

@@ -151,6 +151,7 @@ export const accountRouter = {
           provider: input.provider,
           offered: await port.providers(),
           starter: port,
+          sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
         }),
       );
     }),
@@ -176,10 +177,11 @@ export const accountRouter = {
   email: {
     use: os.account.email.use.handler(({ context, input }) => {
       const self = selfOf(context);
-      return runAdminAsync(() =>
+      return runAdminAsync(async () =>
         useMethodAddress(lifecycleDeps(context, self), {
           userId: self.caller.userId,
           methodId: input.methodId,
+          sessionCreatedAt: await sessionSignedInAt(self.caller.userId, self.caller.sessionId),
         }),
       );
     }),

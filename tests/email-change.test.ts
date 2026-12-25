@@ -313,7 +313,8 @@ describe("account.email.change", () => {
       reason: "rate_limited",
       code: "TOO_MANY_REQUESTS",
     });
-    expect(keys).toEqual([`email:${NEW}`]);
+    expect(keys).toContain(`change-email-target:${NEW}`);
+    expect(keys).not.toContain(`email:${NEW}`);
 
     await setEmailOtpEnabled(false, ADMIN, { ip: null, country: null, userAgent: null });
     expect(await refusal(start(w, browser, NEW))).toEqual({

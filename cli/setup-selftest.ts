@@ -400,7 +400,7 @@ function printTable(results: ReadonlyArray<SelftestResult>) {
 /** `bun run prove:exchange` against the local server: passed when every check passed. */
 function appsRoundTrip(origin: string): { outcome: "passed" | "failed"; detail: string } {
   say("\napps: adding a throwaway app, signing in through the token exchange, removing it…");
-  const done = Bun.spawnSync(scriptCommand("prove-exchange", ["--url", origin]), {
+  const done = Bun.spawnSync(["bun", "cli/prove-exchange.ts", "--url", origin], {
     cwd: repoRoot,
     env: process.env,
     stdout: "pipe",

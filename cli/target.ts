@@ -47,21 +47,18 @@ import { SECRETS_ORIGIN, SHARED_SECRETS, targetCommand } from "../src/lib/deploy
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { INSTANCE } from "../src/lib/instance";
 import { pickAccount, tokenAccounts } from "./cloudflare-api";
-import { LOGIN_WORDS, cloudflareLogin, shownLoginPath, thisPlace } from "./cloudflare-login";
-import type { LoginRead } from "./cloudflare-login";
 import { permissionsFor, tokenAdvice } from "./cloudflare-permissions";
 import { envStoreEnv, envStoreFiles, readEnvFile, shownPath } from "./env-store";
 import { FNOX_TOML } from "./fnox-file";
 import { instanceHome, installInstance } from "./instance-file";
 import { macKeychain } from "./keychain";
 import { alignLockSender } from "./lock-sender";
-import { checkoutRoot, cliCommand, interactive } from "./runtime";
+import { COMPILED, checkoutRoot, cliCommand, interactive } from "./runtime";
 import { pickStore, storeOverride } from "./secret-store";
 import { SigilloError, sigilloClient, sigilloToken } from "./sigillo";
 import { PromptCancelledError, ask } from "./terminal";
 import {
   ACCOUNT_FLAG,
-  CF_LOGIN_ENV,
   TARGET_NAMED_ENV,
   VAULT_ENV,
   asksForHelp,
@@ -82,26 +79,23 @@ interface Refused {
 }
 
 /** Values only the runner sets for a command: never taken from a store's file or the shell. */
-const RUNNER_OWNED = ["REMY_ID_TARGET", "FNOX_PROFILE", VAULT_ENV, TARGET_NAMED_ENV, CF_LOGIN_ENV];
+const RUNNER_OWNED = [
+  "REMY_ID_TARGET",
+  "FNOX_PROFILE",
+  VAULT_ENV,
+  TARGET_NAMED_ENV,
+  ...(COMPILED ? ["REMY_ID_CLOUDFLARE_API", "REMY_ID_RELEASES_URL"] : []),
+];
 
-/**
- * Why there are no Cloudflare credentials, and how to get them: a CLI login Remy ID can read, or a
- * token from the link with every permission the walk needs filled in (cli/cloudflare-permissions.ts).
- */
+/** Why there is no Cloudflare API token, and how to create one with the walk's permissions. */
 function noCredentials(
-  login: Extract<LoginRead, { kind: "none" }>,
   where: string,
   target: DeployTarget,
   env: Record<string, string | undefined>,
-  home: string,
 ): string {
-  const shown = (path: string) => shownLoginPath(path, home);
   return [
-    `CLOUDFLARE_API_TOKEN is not set, and there is no Cloudflare login on this computer that Remy ID can use. Nothing ran.`,
-    `  Looked for a login in: ${login.looked.map(shown).join(", ")}`,
-    ...login.problems.map((p) => `  ${shown(p.file)}: ${p.problem}`),
-    `Log in with \`${LOGIN_WORDS.wrangler.login}\` (Remy ID reads that login), or:`,
-    ...tokenAdvice(permissionsFor({ access: false }), {
+    "CLOUDFLARE_API_TOKEN is not set. Nothing ran.",
+    ...tokenAdvice(permissionsFor(), {
       account: env.CLOUDFLARE_ACCOUNT_ID?.trim() || null,
       worker: target.worker,
       zone: target.zone,
@@ -111,10 +105,8 @@ function noCredentials(
 }
 
 /**
- * CLOUDFLARE_API_TOKEN for the env store: the shell's or the target's file, else the token of a
- * `wrangler login` or `cf auth login` on this computer (renewed when it has expired; never
- * printed). Then CLOUDFLARE_ACCOUNT_ID: `--account`, else the shell or the target's file, else the
- * one account the token can use (asked of Cloudflare), else a question in a terminal.
+ * CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID for the env store: the shell's or the target's
+ * file; when CLOUDFLARE_ACCOUNT_ID is absent, look it up from the token.
  */
 async function resolveAccount(
   env: Record<string, string | undefined>,
@@ -122,30 +114,14 @@ async function resolveAccount(
   where: string,
   target: DeployTarget,
 ): Promise<Refused | null> {
-  let token = env.CLOUDFLARE_API_TOKEN?.trim();
-  let from = "CLOUDFLARE_API_TOKEN";
+  const token = env.CLOUDFLARE_API_TOKEN?.trim();
   if (!token) {
-    const place = thisPlace(env);
-    const login = await cloudflareLogin(place);
-    if (login.kind !== "token") {
-      return { refused: noCredentials(login, where, target, env, place.home) };
-    }
-    token = login.token;
-    from = `the token of your ${LOGIN_WORDS[login.source].name}`;
-    env.CLOUDFLARE_API_TOKEN = login.token;
-    env[CF_LOGIN_ENV] = login.source;
-    const until =
-      login.expiresAt === null
-        ? ""
-        : `, until ${new Date(login.expiresAt).toISOString().slice(11, 16)} UTC`;
-    process.stderr.write(
-      `note Cloudflare token from your ${LOGIN_WORDS[login.source].name} (${shownLoginPath(login.file, place.home)}${login.renewed ? ", renewed just now" : ""}${until}); set CLOUDFLARE_API_TOKEN to use an API token instead\n`,
-    );
+    return { refused: noCredentials(where, target, env) };
   }
   if (!named && env.CLOUDFLARE_ACCOUNT_ID?.trim()) {
     return null;
   }
-  const listed = await tokenAccounts(token, fetch, from);
+  const listed = await tokenAccounts(token, fetch, "CLOUDFLARE_API_TOKEN");
   if ("error" in listed) {
     return {
       refused: `${listed.error}. Check the token (Cloudflare dashboard → My Profile → API Tokens), or set CLOUDFLARE_ACCOUNT_ID. Nothing ran.`,
@@ -218,6 +194,13 @@ async function envStoreRun(
     process.stderr.write(
       `warn ${differs.join(", ")}: your shell's value is used, not the one in ${shown}\n`,
     );
+  }
+  // Never allow a stray shell TEST_SIGN_IN to leak onto a protected environment (e.g. production).
+  if (target.protected && env.TEST_SIGN_IN?.trim()) {
+    process.stderr.write(
+      `warn ignoring TEST_SIGN_IN=${env.TEST_SIGN_IN} on protected target ${target.name}\n`,
+    );
+    delete env.TEST_SIGN_IN;
   }
   const problem = await resolveAccount(env, account, shown, target);
   if (problem) {
@@ -305,9 +288,14 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
     );
   }
 
-  // void.lock.json carries the sender of whichever target ran last (cli/lock-sender.ts).
+  // Only commands that invoke Void in a checkout need void.lock.json aligned (read-only commands
+  // like smoke, logs, admin, and doctor must not dirty tracked git files).
   const root = checkoutRoot();
-  if (root) {
+  const touchesVoid =
+    program === "void" ||
+    program === "vp" ||
+    rest.some((arg) => /(?:^|\/)(?:deploy|email-setup|setup|setup-secrets)\.ts$/.test(arg));
+  if (root && touchesVoid) {
     alignLockSender(root, target);
   }
 
@@ -353,7 +341,10 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
     if (values.warned.length > 0) {
       process.stderr.write(`warn not in ${at}: ${values.warned.join(", ")}\n`);
     }
-    Object.assign(env, values.env, { [VAULT_ENV]: "sigillo" });
+    Object.assign(env, values.env, {
+      [VAULT_ENV]: "sigillo",
+      REMY_ID_TARGET: target.name,
+    });
     if (accountFlag.account) {
       env.CLOUDFLARE_ACCOUNT_ID = accountFlag.account;
     }

@@ -10,12 +10,56 @@
 // send it (cli/_lib.ts accessHeaders). `bun run smoke` alone runs without the vault: it then checks
 // that the staff paths are behind Access and skips the checks only staff can make.
 import { z } from "zod";
+import { ADMIN_ACCESS_PREFIXES } from "../src/lib/admin-access";
 import { MCP_TOOL_NAMES } from "../src/lib/mcp-tools";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { accessHeaders, cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
 import { readLiveConfig } from "./live-config";
-import { askEdge, askStaffCall } from "./admin-access";
 import { answerHelpOrVersion } from "./remy-id-commands";
+
+type EdgeAnswer = "access" | "refused" | "open" | "unreachable";
+
+function classifyEdgeResponse(res: Response): EdgeAnswer {
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.get("location") ?? "";
+    try {
+      if (new URL(location).hostname.endsWith(".cloudflareaccess.com")) {
+        return "access";
+      }
+    } catch {
+      // relative redirect
+    }
+    return "open";
+  }
+  return res.status === 401 || res.status === 403 ? "refused" : "open";
+}
+
+async function askEdge(url: string): Promise<EdgeAnswer> {
+  try {
+    return classifyEdgeResponse(
+      await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000) }),
+    );
+  } catch {
+    return "unreachable";
+  }
+}
+
+async function askStaffCall(origin: string): Promise<EdgeAnswer> {
+  const setupPrefix = ADMIN_ACCESS_PREFIXES.find((p) => p.endsWith("/setup")) ?? "/admin";
+  try {
+    return classifyEdgeResponse(
+      await fetch(`${origin}${setupPrefix}/status`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ json: {} }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      }),
+    );
+  } catch {
+    return "unreachable";
+  }
+}
 
 if (answerHelpOrVersion("smoke", process.argv.slice(2))) {
   process.exit(0);

@@ -20,16 +20,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp } from "void/testing";
 import type { TestApp } from "void/testing";
 import {
-  ACCESS_DASHBOARD_STEPS,
-  accessCloudReport,
-  accessLeftovers,
-  edgeAnswer,
-  ensureAccess,
-  findAccessPieces,
-  removeAccessPieces,
-} from "../cli/admin-access";
-import { cloudflareApi } from "../cli/cloudflare-api";
-import {
   ACCESS_REFUSALS,
   ADMIN_ACCESS_PREFIXES,
   accessSwitch,
@@ -43,8 +33,6 @@ import type { AccessConfig } from "../src/lib/admin-access";
 import { procedureAccess } from "../src/lib/capability-access";
 import { contractProcedures } from "../src/lib/mcp-tools";
 import { scopeInfo } from "../src/lib/scopes";
-import { accessFetch, accessWorld } from "./_fake-access";
-import type { AccessWorld } from "./_fake-access";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -121,8 +109,6 @@ function covered(path: string): boolean {
     `/api/rpc/${path.replaceAll(".", "/")}`.startsWith(`${prefix}/`),
   );
 }
-
-function quiet() {}
 
 describe("what Access covers", () => {
   it("the middleware's literal paths are the shared list", () => {
@@ -377,193 +363,5 @@ describe("the built Worker with Access on", () => {
     expect((await call("public/config")).status).toBe(200);
     // /account still goes to the page gate (sign in), not to Access.
     expect((await get("/account")).status).toBe(302);
-  });
-});
-
-describe("the setup item's Cloudflare side (cli/admin-access.ts)", () => {
-  const ACCOUNT = "acct";
-  const admins = [STAFF, "second@remy-id.test"];
-
-  function api(world: AccessWorld, calls: Array<string> = []) {
-    const client = cloudflareApi(
-      { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: ACCOUNT },
-      accessFetch(world, ACCOUNT, calls),
-    );
-    if (!client) {
-      throw new Error("no client");
-    }
-    return client;
-  }
-
-  it("sets everything up from nothing, by name, on the target's host", async () => {
-    const world = accessWorld();
-    const result = await ensureAccess(api(world), STAGING, {
-      adminEmails: admins,
-      vault: { clientId: "", clientSecret: "" },
-      say: quiet,
-    });
-    expect(result).toMatchObject({ ok: true, teamDomain: TEAM, changed: true });
-    if (!result.ok) {
-      return;
-    }
-    expect(world.idps.map((idp) => idp.type)).toEqual(["onetimepin"]);
-    expect(world.tokens.map((t) => t.name)).toEqual(["acme-id-staging-cli"]);
-    expect(result.clientId).toBe(world.tokens[0]?.client_id);
-    expect(result.newSecret).toBe(world.tokens[0]?.client_secret);
-    const [app] = world.apps;
-    expect(app?.name).toBe("acme-id-staging staff");
-    expect(result.aud).toBe(app?.aud);
-    expect(app?.session_duration).toBe("24h");
-    expect(app?.allowed_idps).toEqual([world.idps[0]?.id]);
-    expect(app?.destinations.map((d) => d.uri)).toEqual(
-      adminAccessDestinations(STAGING).map((d) => d.uri),
-    );
-    const staff = world.policies.find((p) => p.name === "acme-id-staging staff");
-    const cli = world.policies.find((p) => p.name === "acme-id-staging cli");
-    expect(staff).toMatchObject({
-      decision: "allow",
-      include: admins.map((email) => ({ email: { email } })),
-      require: [{ login_method: { id: world.idps[0]?.id } }],
-    });
-    expect(cli).toMatchObject({
-      decision: "non_identity",
-      include: [{ service_token: { token_id: world.tokens[0]?.id } }],
-    });
-    expect(app?.policies).toEqual([
-      { id: staff?.id, precedence: 1 },
-      { id: cli?.id, precedence: 2 },
-    ]);
-    const pieces = await findAccessPieces(api(world), STAGING);
-    expect(accessCloudReport(pieces, STAGING, admins).problems).toEqual([]);
-  });
-
-  it("runs again without making anything new, keeping the token the vault holds", async () => {
-    const world = accessWorld();
-    const first = await ensureAccess(api(world), STAGING, {
-      adminEmails: admins,
-      vault: { clientId: "", clientSecret: "" },
-      say: quiet,
-    });
-    if (!first.ok || !first.newSecret) {
-      throw new Error("first run failed");
-    }
-    const calls: Array<string> = [];
-    const again = await ensureAccess(api(world, calls), STAGING, {
-      adminEmails: admins,
-      vault: { clientId: first.clientId, clientSecret: first.newSecret },
-      say: quiet,
-    });
-    expect(again).toMatchObject({ ok: true, newSecret: null, changed: false, aud: first.aud });
-    expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
-    expect(world.apps).toHaveLength(1);
-    expect(world.policies).toHaveLength(2);
-    expect(world.tokens).toHaveLength(1);
-  });
-
-  it("rotates the token when the vault lost its secret, and renews one about to end", async () => {
-    const world = accessWorld();
-    await ensureAccess(api(world), STAGING, {
-      adminEmails: admins,
-      vault: { clientId: "", clientSecret: "" },
-      say: quiet,
-    });
-    const token = world.tokens[0];
-    if (!token) {
-      throw new Error("no token");
-    }
-    token.expires_at = new Date(Date.now() + 5 * 86_400_000).toISOString();
-    const calls: Array<string> = [];
-    const result = await ensureAccess(api(world, calls), STAGING, {
-      adminEmails: admins,
-      vault: { clientId: token.client_id, clientSecret: "" },
-      say: quiet,
-    });
-    expect(result).toMatchObject({ ok: true, clientId: token.client_id });
-    expect(result.ok && result.newSecret).toBe(world.tokens[0]?.client_secret);
-    expect(calls.some((c) => c.endsWith("/rotate"))).toBe(true);
-    expect(calls.some((c) => c.endsWith("/refresh"))).toBe(true);
-    expect(world.tokens).toHaveLength(1);
-  });
-
-  it("names the dashboard step when Zero Trust is off or the token has no Access permissions", async () => {
-    const input = { adminEmails: admins, vault: { clientId: "", clientSecret: "" }, say: quiet };
-    const off = await ensureAccess(api(accessWorld({ org: "off" })), STAGING, input);
-    expect(off).toMatchObject({ ok: false });
-    expect(!off.ok && off.problem).toContain(ACCESS_DASHBOARD_STEPS.zeroTrust);
-
-    const forbidden = await ensureAccess(api(accessWorld({ org: "forbidden" })), STAGING, input);
-    expect(!forbidden.ok && forbidden.problem).toContain(ACCESS_DASHBOARD_STEPS.permissions);
-
-    const readOnly = accessWorld({ readOnly: true });
-    const refused = await ensureAccess(api(readOnly), STAGING, input);
-    expect(!refused.ok && refused.problem).toContain(ACCESS_DASHBOARD_STEPS.oneTimePin);
-    expect(readOnly.apps).toEqual([]);
-
-    const empty = await ensureAccess(api(accessWorld()), STAGING, { ...input, adminEmails: [] });
-    expect(!empty.ok && empty.problem).toMatch(/ADMIN_EMAILS/);
-  });
-
-  it("removes the application, then the policies, then the token, and leaves nothing", async () => {
-    const world = accessWorld();
-    const input = { adminEmails: admins, vault: { clientId: "", clientSecret: "" }, say: quiet };
-    await ensureAccess(api(world), STAGING, input);
-    // Production's pieces in the same account stay untouched.
-    await ensureAccess(api(world), PRODUCTION, input);
-    expect((await accessLeftovers(api(world), STAGING)).length).toBe(4);
-
-    const calls: Array<string> = [];
-    const steps = await removeAccessPieces(api(world, calls), STAGING, quiet);
-    expect(steps.map((s) => s.outcome)).toEqual(["removed", "removed", "removed", "removed"]);
-    const deletes = calls.filter((c) => c.startsWith("DELETE"));
-    expect(deletes.map((c) => c.split("/").at(-2))).toEqual([
-      "apps",
-      "policies",
-      "policies",
-      "service_tokens",
-    ]);
-    expect(await accessLeftovers(api(world), STAGING)).toEqual([]);
-    expect(world.apps.map((a) => a.name)).toEqual([`${PRODUCTION.worker} staff`]);
-    expect(world.tokens.map((t) => t.name)).toEqual([`${PRODUCTION.worker}-cli`]);
-    // The login method is the account's: it stays.
-    expect(world.idps).toHaveLength(1);
-
-    const again = await removeAccessPieces(api(world), STAGING, quiet);
-    expect(again.every((s) => s.outcome === "gone")).toBe(true);
-  });
-
-  it("counts nothing as left where Zero Trust is off, and says when it couldn't look", async () => {
-    expect(await accessLeftovers(api(accessWorld({ org: "off" })), STAGING)).toEqual([]);
-    const forbidden = await accessLeftovers(api(accessWorld({ org: "forbidden" })), STAGING);
-    expect(forbidden).toHaveLength(1);
-    expect(forbidden[0]).toMatchObject({ expected: true });
-    expect(forbidden[0]?.what).toMatch(/couldn't check/);
-  });
-
-  it("warns (doctor) about a token near its end and a staff list that changed", async () => {
-    const world = accessWorld();
-    await ensureAccess(api(world), STAGING, {
-      adminEmails: admins,
-      vault: { clientId: "", clientSecret: "" },
-      say: quiet,
-    });
-    const token = world.tokens[0];
-    if (token) {
-      token.expires_at = new Date(Date.now() + 10 * 86_400_000).toISOString();
-    }
-    const report = accessCloudReport(await findAccessPieces(api(world), STAGING), STAGING, [STAFF]);
-    expect(report.problems.join("\n")).toMatch(/service token ends on .* \(in (9|10) days\)/);
-    expect(report.problems.join("\n")).toMatch(/emails differ from Remy ID's staff/);
-  });
-});
-
-describe("reading the edge's answer (the setup item's proof, smoke)", () => {
-  it("tells Access's sign-in from a refusal and an open door", () => {
-    expect(edgeAnswer(302, "https://remy.cloudflareaccess.com/cdn-cgi/access/login/x")).toBe(
-      "access",
-    );
-    expect(edgeAnswer(302, "/sign-in")).toBe("open");
-    expect(edgeAnswer(403, null)).toBe("refused");
-    expect(edgeAnswer(401, null)).toBe("refused");
-    expect(edgeAnswer(200, null)).toBe("open");
   });
 });

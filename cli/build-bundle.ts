@@ -417,7 +417,7 @@ async function main() {
   // 1. A copy of the sources, without the instance, its state or the lock.
   rmSync(scratch, { recursive: true, force: true });
   mkdirSync(scratch, { recursive: true });
-  const listed = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], {
+  const listed = execFileSync("git", ["ls-files", "-c"], {
     cwd: root,
     encoding: "utf8",
   })

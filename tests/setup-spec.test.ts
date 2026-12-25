@@ -241,14 +241,13 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       google: "terminal",
       apple: "terminal",
       mcp: "server",
-      access: "terminal",
+      access: "none",
     });
     expect(removeCommand("google")).toBe("bun run setup google -- --remove");
     expect(removeCommand("mcp")).toBe("bun run setup mcp -- --remove");
     expect(removeCommand("email-otp")).toBe("bun run setup email-otp -- --remove");
     expect(removeCommand("core-secrets")).toBe("bun run setup secrets -- --remove");
-    // The Worker never holds a token that could remove its own Access protection.
-    expect(removeCommand("access")).toBe("bun run setup access -- --remove");
+    expect(removeCommand("access")).toBeNull();
     const restore = Object.fromEntries(SETUP_ITEMS.map((item) => [item.id, item.restoreVia]));
     expect(restore).toEqual({
       "email-otp": "server",
@@ -262,9 +261,11 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
     for (const item of SETUP_ITEMS) {
       expect(item.removeNote.length, item.id).toBeGreaterThan(0);
       expect(item.restoreNote.length, item.id).toBeGreaterThan(0);
-      expect(item.command, item.id).toMatch(/^bun run setup /);
+      if (item.command !== null) {
+        expect(item.command, item.id).toMatch(/^bun run setup /);
+      }
       if (item.removeVia === "terminal") {
-        const keys: Record<string, number> = { apple: 4, access: 3 };
+        const keys: Record<string, number> = { apple: 4 };
         expect(item.removeKeys.length, item.id).toBe(keys[item.id] ?? 2);
       }
     }

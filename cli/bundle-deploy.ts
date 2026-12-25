@@ -51,7 +51,7 @@ import { findDatabases, findDomains } from "./environment";
 import type { VoidResult } from "./environment";
 import { ENV_STORE_DIR } from "./env-store";
 import { instanceHome } from "./instance-file";
-import { BUNDLE_ENV, cliVersion } from "./runtime";
+import { BUNDLE_ENV, COMPILED, cliVersion } from "./runtime";
 
 /** Where releases are downloaded from: `<this>/v<version>/<asset>`. */
 export const RELEASES_URL = "https://github.com/joeblew999/remy-id/releases/download";
@@ -89,7 +89,10 @@ export async function downloadReleaseBundle(
   dir: string,
   fetchImpl: FetchLike = fetch,
 ): Promise<string> {
-  const base = (process.env[RELEASES_URL_ENV]?.trim() || RELEASES_URL).replace(/\/$/, "");
+  const base = ((COMPILED ? "" : process.env[RELEASES_URL_ENV]?.trim()) || RELEASES_URL).replace(
+    /\/$/,
+    "",
+  );
   const url = `${base}/v${version}/${BUNDLE_FILE}`;
   const get = async (from: string) => {
     const res = await fetchImpl(from, { redirect: "follow", signal: AbortSignal.timeout(120_000) });

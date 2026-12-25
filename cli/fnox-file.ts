@@ -1,6 +1,16 @@
-// fnox.toml, the list of every name a target's secrets carry (cli/target-args.ts reads it), embedded
-// at build time: the remy-id binary has no checkout to read it from, and the checkout reads the file
-// as it is now. Bun-only (an import attribute Vite doesn't take): tests read the file themselves.
-import fnoxToml from "../fnox.toml" with { type: "text" };
+// fnox.toml, read from the checkout at runtime when running inside a checkout. Never embedded
+// into the compiled remy-id binary (external operators use the env store, not our fnox.toml).
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkoutRoot } from "./runtime";
 
-export const FNOX_TOML: string = typeof fnoxToml === "string" ? fnoxToml : "";
+function loadFnoxToml(): string {
+  const root = checkoutRoot();
+  if (!root) {
+    return "";
+  }
+  const path = join(root, "fnox.toml");
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
+export const FNOX_TOML: string = loadFnoxToml();

@@ -57,6 +57,9 @@ export const macKeychain: Keychain = {
     return value === "" ? null : value;
   },
   write(service, account, value) {
+    if (process.platform !== "darwin") {
+      throw new Error("macOS keychain is only available on macOS");
+    }
     // -U replaces an existing item. The value is base64 (cli/sigillo.ts), so it has no space.
     const line = `add-generic-password -U -s ${plain(service, "service")} -a ${plain(account, "account")} -w ${plain(value, "value")}\n`;
     const done = Bun.spawnSync(["security", "-i"], {
@@ -71,6 +74,9 @@ export const macKeychain: Keychain = {
     }
   },
   remove(service, account) {
+    if (process.platform !== "darwin") {
+      return false;
+    }
     const done = Bun.spawnSync(
       ["security", "delete-generic-password", "-s", service, "-a", account],
       {

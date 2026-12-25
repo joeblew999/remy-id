@@ -7,7 +7,7 @@
 // Removing an unprotected environment's data backs it up first (cli/remove-all.ts), unless
 // `--no-backup` says not to. Restoring is in docs/operations.md: D1 Time Travel to a minute in the
 // last 30 days, or this file into an empty database.
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { cliTarget, say, stop } from "./_lib";
@@ -51,6 +51,7 @@ export async function backupDatabase(
   options: { now?: Date; fetchImpl?: FetchLike; pollMs?: number } = {},
 ): Promise<BackupResult> {
   let databaseId = recordedIds(target.name).database ?? null;
+  const fromRecorded = databaseId !== null;
   if (!databaseId) {
     const found = await findDatabases(api, target);
     if (found.error) {
@@ -61,14 +62,39 @@ export async function backupDatabase(
   if (!databaseId) {
     return { kind: "none", detail: `no D1 database ${target.database.name} on Cloudflare` };
   }
-  const { sql } = await exportD1(api, databaseId, {
+  const exportOpts = {
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : null),
     ...(options.pollMs === undefined ? null : { pollMs: options.pollMs }),
-  });
+  };
+  let sql: string;
+  try {
+    ({ sql } = await exportD1(api, databaseId, exportOpts));
+  } catch (error) {
+    if (!fromRecorded) {
+      throw error;
+    }
+    // Recorded ID may be stale if the database was recreated; fall back to looking it up by name.
+    const found = await findDatabases(api, target);
+    const lookedUp = found.items[0]?.id ?? null;
+    if (!lookedUp || lookedUp === databaseId) {
+      throw error;
+    }
+    ({ sql } = await exportD1(api, lookedUp, exportOpts));
+  }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, backupFileName(target, options.now ?? new Date()));
-  writeFileSync(path, sql, { mode: 0o600 });
-  chmodSync(path, 0o600);
+  const baseName = backupFileName(target, options.now ?? new Date());
+  let path = join(dir, baseName);
+  for (let suffix = 2; existsSync(path); suffix++) {
+    path = join(dir, baseName.replace(/\.sql$/, `-${suffix}.sql`));
+  }
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, sql, { mode: 0o600 });
+  try {
+    chmodSync(tmp, 0o600);
+  } catch {
+    // Windows keeps its own permissions.
+  }
+  renameSync(tmp, path);
   return { kind: "saved", path, bytes: Buffer.byteLength(sql) };
 }
 

@@ -42,6 +42,7 @@ import { FNOX_TOML } from "./fnox-file";
 import { deployBundle } from "./bundle-deploy";
 import { gitCommit } from "./build-stamp";
 import { recordInstalledRelease } from "./cloudflare-deploy";
+import { alignLockSender } from "./lock-sender";
 import { answerHelpOrVersion } from "./remy-id-commands";
 import { BUNDLE_ENV, checkoutRoot, cliVersion, scriptCommand, viaCloudflareApi } from "./runtime";
 import { fnoxManagedNames, runnerEnv } from "./target-args";
@@ -229,6 +230,12 @@ export async function runDeploy(options: DeployOptions): Promise<boolean> {
     if (runInherit(["bun", "run", "check"], withoutFnox()) !== 0) {
       say("\nThe gate failed: nothing was deployed.");
       return false;
+    }
+    // `bun run check` ran `cli/lock-sender.ts` for production; re-align void.lock.json to the
+    // target we are actually deploying before invoking Void.
+    const root = checkoutRoot();
+    if (root) {
+      alignLockSender(root, target);
     }
   }
   say(`\n...  void deploy --platform cloudflare --require-email (${target.name})`);

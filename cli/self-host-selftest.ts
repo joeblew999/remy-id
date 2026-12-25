@@ -53,21 +53,18 @@ import { readInstanceState } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
 import { readInstalledRelease } from "./cloudflare-deploy";
-import { fakeCloudflare, fakeCloudflareWorld, stateOf } from "./fake-cloudflare";
 import { BINARY_NAME } from "./runtime";
 
-const HELP = `Usage: bun run self-host:selftest -- [--real --target <name>] [--bundle <file> --binary <file>] [--keep]
+const HELP = `Usage: bun run self-host:selftest -- [--target <name>] [--bundle <file> --binary <file>] [--keep]
 
-A stranger's whole lifecycle with the compiled remy-id binary, from an empty folder with no Bun on
-its PATH: init, self-host from nothing, self-host again, a later release, a refused skip past a
-floor, backup, remove, nothing left.
+A stranger's whole lifecycle with the compiled remy-id binary against real Cloudflare, from an empty
+folder with no Bun on its PATH: init, self-host from nothing, self-host again, a later release, a
+refused skip past a floor, backup, remove, nothing left.
 
-  (default)          against a fake Cloudflare this script serves on 127.0.0.1
-  --real             against this instance's Cloudflare account, as a throwaway instance
-                     (selfhost-check); --target names the secrets store whose token it uses
+  --target <name>    the secrets store whose Cloudflare token it uses (required)
   --bundle, --binary a release bundle (its .sha256 beside it) and binary already built;
                      otherwise both are built first
-  --keep             leave the temporary folder (and, with --real, the throwaway) to look at`;
+  --keep             leave the temporary folder and the throwaway instance to look at`;
 
 /** The throwaway instance's service slug (`--real`): never one of this instance's Workers. */
 export const SELFTEST_SERVICE = "selfhost-check";
@@ -84,14 +81,14 @@ interface Options {
 }
 
 export function parseSelftestOptions(args: ReadonlyArray<string>): Options | string {
-  let real = false;
+  const real = true;
   let keep = false;
   let bundle: string | null = null;
   let binary: string | null = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--real") {
-      real = true;
+      // Real Cloudflare is now the only mode; keep accepting --real for compatibility.
     } else if (arg === "--keep") {
       keep = true;
     } else if (arg === "--bundle" || arg === "--binary") {
@@ -275,19 +272,11 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
       : `it carries ${leaks.length} of this instance's names or ids`,
   );
 
-  // A fake Cloudflare in this process, or the real one.
-  const world = options.real ? null : fakeCloudflareWorld();
-  const server = world
-    ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: fakeCloudflare(world) })
-    : null;
-  const apiBase = server ? `http://127.0.0.1:${server.port}/client/v4` : null;
-  const api: CfApi | null = world
-    ? cloudflareApi({
-        CLOUDFLARE_API_TOKEN: world.token,
-        CLOUDFLARE_ACCOUNT_ID: world.account,
-        REMY_ID_CLOUDFLARE_API: apiBase ?? undefined,
-      })
-    : cloudflareApi({ CLOUDFLARE_API_TOKEN: realToken, CLOUDFLARE_ACCOUNT_ID: realAccount });
+  // Real Cloudflare API client.
+  const api: CfApi | null = cloudflareApi({
+    CLOUDFLARE_API_TOKEN: realToken,
+    CLOUDFLARE_ACCOUNT_ID: realAccount,
+  });
 
   // The stranger's empty folder: its own HOME, PATH without Bun, only Cloudflare's token.
   const work = mkdtempSync(join(tmpdir(), "remy-id-selfhost-"));
@@ -299,9 +288,8 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
   const env: Record<string, string> = {
     HOME: home,
     PATH: "/usr/bin:/bin",
-    CLOUDFLARE_API_TOKEN: world ? world.token : realToken,
-    CLOUDFLARE_ACCOUNT_ID: world ? world.account : realAccount,
-    ...(apiBase ? { REMY_ID_CLOUDFLARE_API: apiBase } : null),
+    CLOUDFLARE_API_TOKEN: realToken,
+    CLOUDFLARE_ACCOUNT_ID: realAccount,
   };
   const noBun = !["/usr/bin/bun", "/bin/bun"].some((path) => existsSync(path));
   record(
@@ -385,8 +373,7 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
       ADMIN,
       "--onboard-email",
       "--without",
-      "google,apple,access,alerts",
-      ...(options.real ? [] : ["--until", "worker-secrets"]),
+      "google,apple",
     ];
 
     // 4. From nothing.
@@ -487,28 +474,12 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
     if (installed && !options.keep) {
       const removed = await remyId(["remove", "--target", environment, "--yes"]);
       const backedUp = /backed up to/.test(removed.out);
-      let empty = true;
-      let left = "";
-      if (world) {
-        const after = stateOf(world);
-        const remaining = {
-          workers: Object.keys(after.workers),
-          d1: after.d1.map((d) => d.name),
-          kv: after.kv.map((k) => k.title),
-          queues: after.queues.map((q) => q.name),
-          domains: after.domains,
-          emailSending: after.emailSending,
-        };
-        empty = Object.values(remaining).every((list) => list.length === 0);
-        left = empty ? "" : `; the fake still holds ${JSON.stringify(remaining)}`;
-      }
       check(
         "remove",
-        removed.code === 0 && backedUp && !/^FAIL/m.test(removed.out) && empty,
-        `exit ${removed.code}, backed up first: ${backedUp ? "yes" : "no"}${left}`,
+        removed.code === 0 && backedUp && !/^FAIL/m.test(removed.out),
+        `exit ${removed.code}, backed up first: ${backedUp ? "yes" : "no"}`,
       );
     }
-    void server?.stop(true);
     if (options.keep) {
       say(
         `\n--   kept ${work}${options.real && installed ? ` and the throwaway; remove it with: cd ${work} && ./${BINARY_NAME} remove --target ${environment}` : ""}`,

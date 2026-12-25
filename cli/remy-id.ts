@@ -73,9 +73,6 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
     await import("./mcp");
   },
   preflight: async () => (await import("./preflight")).preflightMain(),
-  "prove-exchange": async () => {
-    await import("./prove-exchange");
-  },
   "secrets-restore": async () => {
     await import("./secrets-restore");
   },
@@ -83,7 +80,6 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   setup: async () => {
     await import("./setup");
   },
-  "setup-access": async () => (await import("./setup-access")).setupAccessMain(),
   "setup-app": async () => {
     await import("./setup-app");
   },

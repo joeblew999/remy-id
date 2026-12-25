@@ -13,7 +13,7 @@
 // under it: a value in the shell wins, as with any .env file, and a different one in the file is
 // named in a warning (never its value). Nothing here prints a value. No Bun-only APIs: tests load
 // it with a temporary folder.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 /** The folder beside the instance file that holds every target's env store files. */
@@ -64,8 +64,10 @@ export function parseEnvFile(text: string): Record<string, string> {
     }
     const rest = body.slice(eq + 1);
     if (rest.startsWith('"')) {
+      const end = closingQuote(rest);
+      const literal = end > 0 ? rest.slice(0, end + 1) : rest;
       try {
-        const parsed: unknown = JSON.parse(rest);
+        const parsed: unknown = JSON.parse(literal);
         if (typeof parsed === "string") {
           values[name] = parsed;
         }
@@ -79,6 +81,23 @@ export function parseEnvFile(text: string): Record<string, string> {
     }
   }
   return values;
+}
+
+/** Index of the closing unescaped double quote in a quoted env value, or -1 if malformed. */
+function closingQuote(text: string): number {
+  let escaped = false;
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) {
+      escaped = false;
+    } else if (ch === "\\") {
+      escaped = true;
+    } else if (ch === '"') {
+      const trailing = text.slice(i + 1).trim();
+      return trailing === "" || trailing.startsWith("#") ? i : -1;
+    }
+  }
+  return -1;
 }
 
 /** The file's whole text: a header, then one NAME=value line per value, sorted by name. */
@@ -110,14 +129,16 @@ function ensureDir(dir: string) {
   }
 }
 
-/** Writes a file readable by its owner only (0600, also when it already existed). */
+/** Atomically writes a file readable by its owner only (0600, also when it already existed). */
 function writePrivate(path: string, text: string) {
-  writeFileSync(path, text, { mode: 0o600 });
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, text, { mode: 0o600 });
   try {
-    chmodSync(path, 0o600);
+    chmodSync(tmp, 0o600);
   } catch {
     // Windows keeps its own permissions: the folder is the user's.
   }
+  renameSync(tmp, path);
 }
 
 const VALUES_HEADER =

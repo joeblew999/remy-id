@@ -158,27 +158,23 @@ describe("unattended runs", () => {
     expect(parseWalkChoices("google", undefined)).toEqual({
       google: true,
       apple: false,
-      access: false,
     });
     expect(parseWalkChoices("all", undefined)).toEqual({
       google: true,
       apple: true,
-      access: true,
     });
     expect(parseWalkChoices("none", undefined)).toEqual({
       google: false,
       apple: false,
-      access: false,
     });
     expect(parseWalkChoices(undefined, "apple")).toEqual({ apple: false });
-    expect(parseWalkChoices("google", "apple,access")).toEqual({
+    expect(parseWalkChoices("google", "apple")).toEqual({
       google: true,
       apple: false,
-      access: false,
     });
     expect(parseWalkChoices("gogle", undefined)).toHaveProperty("error");
     expect(parseWalkChoices("google", "google")).toHaveProperty("error");
-    expect(OPTIONAL_STEPS).toEqual(["google", "apple", "access"]);
+    expect(OPTIONAL_STEPS).toEqual(["google", "apple"]);
   });
 
   it("hand the walk's flags through --from-nothing, in any order", () => {

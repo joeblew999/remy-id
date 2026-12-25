@@ -40,6 +40,7 @@ import {
   waitForHealth,
 } from "./core-secrets";
 import { authSecretStep, parseAdminEmails } from "./core-secrets-plan";
+import { checkoutRoot, viaCloudflareApi } from "./runtime";
 import { requireWorkerSecretNames } from "./worker-state";
 
 function flagValue(flag: string): string | undefined {
@@ -130,10 +131,12 @@ async function main() {
     await putSecret("BETTER_AUTH_SECRET", secret);
     changedCore = true;
     // `bun run dev` signs with NodeWarden's secret through fnox, so local keys are dead too.
-    await expireLocalKeys();
-    say(
-      `     Other checkouts that run bun run dev: run ${targetCmd(`${EXPIRE_KEYS_COMMAND} --local`)} there.`,
-    );
+    if (!viaCloudflareApi() && checkoutRoot() !== null) {
+      await expireLocalKeys();
+      say(
+        `     Other checkouts that run bun run dev: run ${targetCmd(`${EXPIRE_KEYS_COMMAND} --local`)} there.`,
+      );
+    }
   }
 
   // 2. ADMIN_EMAILS — from `--admin <emails>`, NodeWarden, or a prompt when it's nowhere yet.
@@ -170,6 +173,9 @@ async function main() {
 
   // 3. Values the target's fnox profile sets (staging: TEST_SIGN_IN=on), not NodeWarden's.
   for (const name of profileWorkerValues()) {
+    if (name === "TEST_SIGN_IN" && cliSite().target.protected) {
+      continue;
+    }
     const value = process.env[name]?.trim() ?? "";
     if (!new RegExp(`\\b${name}\\b`).test(onWorker) || forceSync) {
       await putSecret(name, value);

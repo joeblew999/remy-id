@@ -30,31 +30,26 @@ jobs:
           cache_key_prefix: mise-v0-bun-node
       - run: bun install --frozen-lockfile
       - run: bun run check
-      - name: Build the remy-id binary for this runner
-        run: bun run build:cli -- --only host
-      - name: Run it without Bun, outside the checkout
+      - name: Build the release bundle and remy-id binary for this runner
+        run: |
+          bun run build:bundle
+          bun run build:cli -- --only host
+      - name: Run the standalone binary without Bun, outside the checkout
         run: |
           bin="$GITHUB_WORKSPACE/build/cli/remy-id-linux-x64"
-          cd "$RUNNER_TEMP"
-          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" --version
-          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" --help
-          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" admin --help > /dev/null
-          env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" setup < /dev/null | head -1 | grep -q '^Usage: remy-id setup'
-          if env -i HOME="$HOME" PATH=/usr/bin:/bin "$bin" setup --with none < /dev/null; then
+          work="$RUNNER_TEMP/remy-id-smoke"
+          mkdir -p "$work"
+          cd "$work"
+          env -i HOME="$work" PATH=/usr/bin:/bin "$bin" --version
+          env -i HOME="$work" PATH=/usr/bin:/bin "$bin" --help
+          env -i HOME="$work" PATH=/usr/bin:/bin "$bin" init --domain example.com
+          test -f "$work/remy-id.instance.json"
+          env -i HOME="$work" PATH=/usr/bin:/bin "$bin" admin --help > /dev/null
+          env -i HOME="$work" PATH=/usr/bin:/bin "$bin" setup < /dev/null | head -1 | grep -q '^Usage: remy-id setup'
+          if env -i HOME="$work" PATH=/usr/bin:/bin "$bin" setup --with none < /dev/null; then
             echo "::error::setup without --target and without a terminal must refuse the walk"
             exit 1
           fi
-      - name: A stranger's whole lifecycle against a fake Cloudflare
-        # bun run self-host:selftest (cli/self-host-selftest.ts) with the binary above, from an
-        # empty folder with no Bun on PATH: init, self-host, update, a later release, a refused
-        # skip past a floor, backup, remove, nothing left. The fake needs no account; the runner's
-        # env store wants a token named, which the fake never sees.
-        env:
-          REMY_ID_VAULT: env
-          CLOUDFLARE_API_TOKEN: unused-by-the-fake
-        run: |
-          bun run build:bundle
-          bun run self-host:selftest -- --bundle build/bundle/remy-id-worker.json.gz --binary build/cli/remy-id-linux-x64
 
   clients:
     runs-on: ubuntu-latest

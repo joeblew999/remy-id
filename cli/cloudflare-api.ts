@@ -5,16 +5,20 @@
 // domain delete`); outside one (the remy-id binary deploying a release bundle), everything Void
 // would do goes through here (cli/cloudflare-deploy.ts), JSON bodies and multipart uploads alike.
 import { z } from "zod";
+import { COMPILED } from "./runtime";
 
 export const CF_API = "https://api.cloudflare.com/client/v4";
 /**
- * Points every Cloudflare API call at another server: for tests and the fake Cloudflare
- * (cli/fake-cloudflare.ts) only, never for a real deployment.
+ * Points every Cloudflare API call at another server: for local tests only, ignored in compiled
+ * release binaries.
  */
 export const CF_API_OVERRIDE_ENV = "REMY_ID_CLOUDFLARE_API";
 
-/** Cloudflare's API, or the fake one CF_API_OVERRIDE_ENV names (tests only). */
+/** Cloudflare's API, or the test override when running from source. */
 export function cfApiBase(env: Record<string, string | undefined> = process.env): string {
+  if (COMPILED) {
+    return CF_API;
+  }
   return env[CF_API_OVERRIDE_ENV]?.trim().replace(/\/$/, "") || CF_API;
 }
 

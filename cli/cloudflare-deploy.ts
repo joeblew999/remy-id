@@ -150,7 +150,9 @@ export async function applyMigrations(
 ): Promise<Array<string>> {
   const ran: Array<string> = [];
   for (const migration of pending) {
-    const sql = `${migration.sql.replaceAll("\r\n", "\n")}\nINSERT INTO "d1_migrations" (name)\nvalues ('${migration.name.replaceAll("'", "''")}');`;
+    const body = migration.sql.replaceAll("\r\n", "\n").trimEnd();
+    const terminated = body === "" || body.endsWith(";") ? body : `${body};`;
+    const sql = `${terminated}\nINSERT INTO "d1_migrations" (name)\nvalues ('${migration.name.replaceAll("'", "''")}');`;
     try {
       await d1Query(api, databaseId, sql);
     } catch (error) {
@@ -162,16 +164,6 @@ export async function applyMigrations(
     say(`ok   migration ${migration.name}`);
   }
   return ran;
-}
-
-/** D1 read replicas on, as void.config.ts `database.readReplication` asks Void for. */
-export async function enableReadReplication(api: CfApi, databaseId: string): Promise<void> {
-  must(
-    await api.request("PUT", accountPath(api, `/d1/database/${enc(databaseId)}`), {
-      body: { read_replication: { mode: "auto" } },
-    }),
-    "D1 read replication",
-  );
 }
 
 /** The release the database records (null for a fresh one, or one deployed before it recorded). */

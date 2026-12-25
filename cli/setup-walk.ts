@@ -63,11 +63,12 @@ import type { CfApi } from "./cloudflare-api";
 import { emailSendingState, onboardEmailSending } from "./cloudflare-deploy";
 import { runDeploy } from "./deploy";
 import { findDatabases, findEmailDns, findWorker } from "./environment";
+import { envStoreFiles, readEnvFile } from "./env-store";
+import { instanceHome } from "./instance-file";
 import { printPreflight, runPreflight } from "./preflight";
 import { BUNDLE_ENV, scriptCommand, viaCloudflareApi } from "./runtime";
 import type { CliScript } from "./runtime";
 import { OPTIONAL_QUESTION, choiceFlags, parseWalkChoices } from "./setup-walk-plan";
-import { CF_LOGIN_ENV } from "./target-args";
 import type { OptionalStep, WalkChoices } from "./setup-walk-plan";
 
 export interface WalkFlags {
@@ -102,7 +103,6 @@ export const WALK_STEP_IDS = [
   "google",
   "apple",
   "mcp",
-  "access",
   "smoke",
 ] as const;
 export type WalkStepId = (typeof WALK_STEP_IDS)[number];
@@ -157,7 +157,7 @@ function spawn(cmd: Array<string>): number {
 }
 
 function heading(step: number, title: string) {
-  say(`\n── ${step}/14 ${title} ──`);
+  say(`\n── ${step}/10 ${title} ──`);
 }
 
 function pause(message: string, rerun = walkCmd()): never {
@@ -295,22 +295,19 @@ export async function preflightStep(flags: WalkFlags, rerun = walkCmd()): Promis
     );
     return;
   }
-  const access = flags.choices?.access === true;
-  const report = await runPreflight({ access });
+  const report = await runPreflight();
   if ("error" in report) {
     pause(report.error, rerun);
   }
   if (!report.ready) {
     say("!!   preflight: the Cloudflare token is not ready for the walk");
-    printPreflight(report, access, false);
+    printPreflight(report, false);
     pause(
       "The walk stopped before changing anything. Fix the token, or skip this check with --skip-preflight.",
       rerun,
     );
   }
-  say(
-    `ok   preflight: the token reaches everything the walk uses${access ? "" : " (Access is checked if you choose it)"}`,
-  );
+  say("ok   preflight: the token reaches everything the walk uses");
 }
 
 /** The walk; stops (with what to do) where a person must act, returns when the target is set up. */
@@ -347,7 +344,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
   say(
     cliVault().kind === "env"
-      ? `ok   ${cliVault().place}, with a Cloudflare token${process.env[CF_LOGIN_ENV] ? ` (your ${process.env[CF_LOGIN_ENV]} login's)` : ""}`
+      ? `ok   ${cliVault().place}, with a Cloudflare token`
       : `ok   ${cliVault().place} answers, with the shared Cloudflare token`,
   );
   await preflightStep(flags);
@@ -368,6 +365,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     // Brand new: no Worker and no database, so no signing key a new secret could orphan.
     const secret = randomSecret();
     await vaultSet("BETTER_AUTH_SECRET", secret);
+    process.env.BETTER_AUTH_SECRET = secret;
     say(`ok   made a new BETTER_AUTH_SECRET and stored it in ${cliVault().place}`);
     handOverAuthSecret(secret, flags.showSecret === true);
   } else {
@@ -390,6 +388,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
       );
     }
     await vaultSet("ADMIN_EMAILS", admins);
+    process.env.ADMIN_EMAILS = admins;
     say(`ok   stored ADMIN_EMAILS in ${cliVault().place}`);
   }
 
@@ -446,6 +445,16 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   ) {
     pause("Core secrets are not on the Worker yet: see above.");
   }
+  // Propagate secrets written by the child `setup-secrets` step into this process's env so later
+  // steps (Turnstile, MCP, smoke) see the newly generated BETTER_AUTH_SECRET / ADMIN_EMAILS.
+  if (cliVault().kind === "env") {
+    const updated = readEnvFile(envStoreFiles(instanceHome() ?? process.cwd(), target.name).values);
+    for (const [k, v] of Object.entries(updated)) {
+      if (v) {
+        process.env[k] = v;
+      }
+    }
+  }
   if (replacesVoids && runStep("setup-secrets", ["--expire-keys", "--yes"]) !== 0) {
     say("warn could not expire the signing keys made before the sync: see above");
   }
@@ -495,21 +504,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(10, "Cloudflare Access (optional)");
-  if (await chosen("access", flags.choices)) {
-    if (runStep("setup-access") !== 0) {
-      pause("Cloudflare Access is not set up yet: see above.", targetCmd("bun run setup access"));
-    }
-  } else {
-    say(
-      `--   skipped: later, ${targetCmd("bun run setup access")} (needs Zero Trust on the Cloudflare account)`,
-    );
-  }
-  if (stopsAfter("access")) {
-    return;
-  }
-
-  heading(11, "smoke");
+  heading(10, "smoke");
   if (runStep("check-live") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }

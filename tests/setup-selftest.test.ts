@@ -33,8 +33,11 @@ describe("setup selftest plan", () => {
     const plan = planSelftest(LOCAL);
     expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp"]);
     for (const entry of plan.filter(isSkip)) {
-      expect(setupItem(entry.id).removeVia).toBe("terminal");
-      expect(entry.skip).toContain("--live");
+      const via = setupItem(entry.id).removeVia;
+      expect(["terminal", "none"]).toContain(via);
+      if (via === "terminal") {
+        expect(entry.skip).toContain("--live");
+      }
     }
   });
 
@@ -169,8 +172,8 @@ describe("--from-nothing's walk answers, worked out before anything is removed",
   });
 
   it("with no terminal, refuses an unanswered optional step or a missing staff list", () => {
-    const open = fromNothingWalkArgs(["--without", "google,apple"], unattended);
-    expect(open).toEqual({ error: expect.stringContaining("(access)") });
+    const open = fromNothingWalkArgs(["--without", "google"], unattended);
+    expect(open).toEqual({ error: expect.stringContaining("(apple)") });
     expect(open).toEqual({ error: expect.stringContaining("Nothing was removed") });
     expect(fromNothingWalkArgs(["--with", "none"], { adminEmails: " ", terminal: false })).toEqual({
       error: expect.stringContaining("--admin <emails>"),

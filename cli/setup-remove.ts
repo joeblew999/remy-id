@@ -53,7 +53,6 @@ import {
 } from "./_lib";
 import { clipboardCommand } from "./terminal";
 import { removeCoreSecrets } from "./core-secrets";
-import { removeAccess } from "./setup-access";
 import { workerSecretsOrGone } from "./worker-state";
 
 export interface RemoveOptions {
@@ -420,11 +419,6 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   if (id === "core-secrets") {
     // Takes the whole Worker (and this CLI's signed door) down: its own confirmation and checks.
     await removeCoreSecrets(options);
-    return;
-  }
-  if (id === "access") {
-    // Its Worker values, Cloudflare pieces and vault names differ: its own order and checks.
-    await removeAccess(options);
     return;
   }
   const deployed = isDeployedTarget();

@@ -29,9 +29,6 @@ export const PERMISSION_IDS = [
   "dns",
   "workers-routes",
   "email-sending",
-  "access-apps",
-  "access-service-tokens",
-  "access-organizations",
 ] as const;
 export type PermissionId = (typeof PERMISSION_IDS)[number];
 
@@ -46,8 +43,6 @@ export interface CloudflarePermission {
   readonly templateKey: string | null;
   /** What the walk does with it. */
   readonly why: string;
-  /** Needed only when the walk sets up Cloudflare Access (`--with access`). */
-  readonly accessOnly: boolean;
 }
 
 const P = (
@@ -57,8 +52,7 @@ const P = (
   level: CloudflarePermission["level"],
   templateKey: string | null,
   why: string,
-  accessOnly = false,
-): CloudflarePermission => ({ id, scope, label, level, templateKey, why, accessOnly });
+): CloudflarePermission => ({ id, scope, label, level, templateKey, why });
 
 export const PERMISSIONS: Readonly<Record<PermissionId, CloudflarePermission>> = {
   "workers-scripts": P(
@@ -98,40 +92,11 @@ export const PERMISSIONS: Readonly<Record<PermissionId, CloudflarePermission>> =
     "email_sending",
     "sending sign-in codes from the hostname",
   ),
-  "access-apps": P(
-    "access-apps",
-    "account",
-    "Access: Apps and Policies",
-    "edit",
-    "access",
-    "the Access application in front of the admin area",
-    true,
-  ),
-  "access-service-tokens": P(
-    "access-service-tokens",
-    "account",
-    "Access: Service Tokens",
-    "edit",
-    "access_service_token",
-    "the command-line tools' service token",
-    true,
-  ),
-  "access-organizations": P(
-    "access-organizations",
-    "account",
-    "Access: Organizations, Identity Providers, and Groups",
-    "edit",
-    "access_acct",
-    "the team domain and the one-time PIN login method",
-    true,
-  ),
 };
 
-/** The permissions the walk needs: Access's only when it sets Access up. */
-export function permissionsFor(options: { readonly access: boolean }): Array<CloudflarePermission> {
-  return PERMISSION_IDS.flatMap((id) =>
-    options.access || !PERMISSIONS[id].accessOnly ? [PERMISSIONS[id]] : [],
-  );
+/** The permissions the walk needs. */
+export function permissionsFor(): Array<CloudflarePermission> {
+  return PERMISSION_IDS.map((id) => PERMISSIONS[id]);
 }
 
 /** "Account → Workers Scripts → Edit", as the dashboard's token form shows it. */

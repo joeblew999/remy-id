@@ -20,7 +20,7 @@
 // can be run again.
 // `bun run setup deploy -- --remove` and `bun run setup email -- --remove` run one of the two new
 // items alone.
-import { setupItem } from "../src/lib/setup-checklist";
+import { SETUP_ITEMS, setupItem } from "../src/lib/setup-checklist";
 import type { SetupItemId } from "../src/lib/setup-checklist";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
@@ -43,7 +43,6 @@ import {
 import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
 import { cloudflareApi } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
-import { accessLeftovers } from "./admin-access";
 import { removeCoreSecrets } from "./core-secrets";
 import {
   cloudflareLeftovers,
@@ -58,7 +57,8 @@ import type { RemovableStep } from "./environment-plan";
 import { FNOX_TOML } from "./fnox-file";
 import { backupDatabase, backupsDir } from "./backup";
 import { apiVoidCommands } from "./bundle-deploy";
-import { shownPath } from "./env-store";
+import { envStoreFiles, readEnvFile, shownPath } from "./env-store";
+import { instanceHome } from "./instance-file";
 import { viaCloudflareApi } from "./runtime";
 import { removeItem } from "./setup-remove";
 import { fnoxProjectNames } from "./target-args";
@@ -81,9 +81,24 @@ function environmentEffects(api: CfApi): EnvironmentEffects {
   };
 }
 
-/** The names the target's NodeWarden folder holds for Remy ID (fnox.toml's `project` secrets). */
+/** The secret names a target's store may hold for Remy ID. */
 function projectNames(): Array<string> {
-  return fnoxProjectNames(FNOX_TOML);
+  const fromFnox = fnoxProjectNames(FNOX_TOML);
+  if (fromFnox.length > 0) {
+    return fromFnox;
+  }
+  const names = new Set<string>();
+  for (const item of SETUP_ITEMS) {
+    for (const key of item.removeKeys) {
+      names.add(key);
+    }
+    if ("optionalKeys" in item) {
+      for (const key of item.optionalKeys) {
+        names.add(key);
+      }
+    }
+  }
+  return [...names];
 }
 
 const done = (what: string, detail = "see above"): Array<StepReport> => [
@@ -204,17 +219,6 @@ async function removeOne(
         `${left.join(", ")} to ${cliVault().removedTo}; the client goes with D1`,
       );
     }
-    case "access": {
-      const cloud = await accessLeftovers(api, target);
-      if (!anyLeft("access", onWorker) && cloud.every((left) => left.expected)) {
-        return gone(
-          "Cloudflare Access",
-          `nothing on the Worker, in ${cliVault().name} or in Cloudflare`,
-        );
-      }
-      await removeItem("access", options);
-      return done("Cloudflare Access");
-    }
     case "turnstile": {
       const widgets = await findWidgets(api, target);
       if (!anyLeft("turnstile", onWorker) && !widgets.error && widgets.items.length === 0) {
@@ -267,8 +271,15 @@ export async function environmentLeftovers(
   keepData: boolean,
 ): Promise<Array<Leftover>> {
   const left = await cloudflareLeftovers(api, target, { keepData });
+  const envFileValues =
+    cliVault().kind === "env"
+      ? readEnvFile(envStoreFiles(instanceHome() ?? process.cwd(), target.name).values)
+      : null;
   for (const name of projectNames()) {
-    if (process.env[name]?.trim()) {
+    const present = envFileValues
+      ? Boolean(envFileValues[name]?.trim())
+      : Boolean(process.env[name]?.trim());
+    if (present) {
       left.push({ where: "vault", what: `${name} in ${cliVault().place}` });
     }
   }

@@ -21,7 +21,6 @@ export const ENVIRONMENT_SETUP_ORDER = [
   "google",
   "apple",
   "mcp",
-  "access",
   "apps",
   "smoke",
 ] as const;
@@ -47,7 +46,6 @@ export function removeAllList(
   const vault = options.vault ?? vaultWords("nodewarden", target);
   const lines: Record<RemovableStep, string> = {
     apps: `apps: every registered app (its OAuth clients and tokens)${options.keepData ? " — kept with the data" : ""}`,
-    access: `Cloudflare Access: ACCESS_* off the Worker, the "${target.worker} staff" application and policies, the ${target.worker}-cli service token, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (${vault.place})`,
     mcp: `MCP: the remy-id-mcp client (and MCP_CLIENT_ID, MCP_CLIENT_SECRET if an older setup left them in ${vault.place})`,
     apple: `Apple: the Worker's Apple values, ${vault.name}'s copies, then the Services ID and key in Apple's console (walked)`,
     google: `Google: the ${target.worker} OAuth client (walked in Google Cloud), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET`,
@@ -106,7 +104,7 @@ export async function removeAll(
     effects.say(`  ${String(index + 1).padStart(2)}. ${entry.line}`);
   }
   effects.say(
-    `  Left as they are: the Analytics Engine dataset (can't be deleted; counts only, kept 3 months), Workers Logs (kept 7 days), the removed vault values in ${vault.removedTo}.`,
+    `  Left as they are: Workers Logs (kept 7 days), the removed vault values in ${vault.removedTo}.`,
   );
   if (!options.yes) {
     const answer = await effects.ask(

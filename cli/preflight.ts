@@ -14,25 +14,16 @@ import { permissionsFor, tokenAdvice } from "./cloudflare-permissions";
 import { checkCloudflare, preflightLines } from "./preflight-checks";
 import type { PreflightReport } from "./preflight-checks";
 import { answerHelpOrVersion } from "./remy-id-commands";
-import { parseWalkChoices } from "./setup-walk-plan";
-import { CF_LOGIN_ENV } from "./target-args";
-
-function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
-  const index = args.indexOf(name);
-  return index >= 0 ? args[index + 1] : undefined;
-}
 
 /** The preflight for this command's target, or why it couldn't run (no token or account). */
-export async function runPreflight(options: {
-  readonly access: boolean;
-}): Promise<PreflightReport | { readonly error: string }> {
+export async function runPreflight(): Promise<PreflightReport | { readonly error: string }> {
   const target = cliTarget();
   const api = cloudflareApi();
   if (!api) {
     return {
       error: [
         `CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set (${cliVault().place}).`,
-        ...tokenAdvice(permissionsFor(options), {
+        ...tokenAdvice(permissionsFor(), {
           account: process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || null,
           worker: target.worker,
           zone: target.zone,
@@ -40,22 +31,17 @@ export async function runPreflight(options: {
       ].join("\n"),
     };
   }
-  const login = process.env[CF_LOGIN_ENV]?.trim();
-  return checkCloudflare(api, {
-    target,
-    access: options.access,
-    credential: login ? { kind: "login", source: login } : { kind: "api-token" },
-  });
+  return checkCloudflare(api, { target });
 }
 
 /**
  * The report's lines, with this command's words (the rerun command, the env store's file).
  * `rerun: false` when the caller (the walk) says what to run next itself.
  */
-export function printPreflight(report: PreflightReport, access: boolean, rerun = true) {
+export function printPreflight(report: PreflightReport, rerun = true) {
   const vault = cliVault();
   for (const line of preflightLines(report, {
-    rerun: rerun ? targetCmd(`bun run preflight${access ? " -- --with access" : ""}`) : null,
+    rerun: rerun ? targetCmd("bun run preflight") : null,
     tokenPlace: vault.kind === "env" ? vault.place : null,
   })) {
     say(line);
@@ -71,15 +57,9 @@ export async function preflightMain(args: ReadonlyArray<string> = process.argv.s
   if (json) {
     humanOutputToStderr();
   }
-  const choices = parseWalkChoices(flagValue(args, "--with"), flagValue(args, "--without"));
-  if ("error" in choices) {
-    process.stderr.write(`\n${choices.error}\n`);
-    process.exit(2);
-  }
-  const access = choices.access === true;
   const target = cliTarget();
   say(`\n=== Preflight: ${target.name} (https://${target.host}) ===`);
-  const report = await runPreflight({ access });
+  const report = await runPreflight();
   if ("error" in report) {
     if (json) {
       process.stdout.write(`${JSON.stringify({ ready: false, error: report.error }, null, 2)}\n`);
@@ -90,7 +70,7 @@ export async function preflightMain(args: ReadonlyArray<string> = process.argv.s
   if (json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   }
-  printPreflight(report, access);
+  printPreflight(report);
   process.exit(report.ready ? 0 : 1);
 }
 

@@ -317,7 +317,6 @@ export function runnerEnv(
   delete out.FNOX_PROFILE;
   delete out[VAULT_ENV];
   delete out[TARGET_NAMED_ENV];
-  delete out[CF_LOGIN_ENV];
   if (!vault) {
     out.REMY_ID_TARGET = target.name;
   }
@@ -346,13 +345,6 @@ export function asksForHelp(args: ReadonlyArray<string>): boolean {
  * storeOverride), and is then dropped like every other value the runner owns.
  */
 export const VAULT_ENV = "REMY_ID_VAULT";
-
-/**
- * Set by the env store's runner when CLOUDFLARE_API_TOKEN came from a CLI's login on this machine
- * (cli/cloudflare-login.ts): `wrangler` or `cf`, never the token. The preflight then checks an OAuth
- * token rather than an API token, and messages say where the token came from. Never from the shell.
- */
-export const CF_LOGIN_ENV = "REMY_ID_CLOUDFLARE_LOGIN";
 
 /**
  * The command line: under the target's fnox profile, always named (`-P default` for the default

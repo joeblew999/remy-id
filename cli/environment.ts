@@ -14,7 +14,6 @@
 // Every function takes its effects (API, Void runner, output) so the tests run it against fakes.
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import type { CloudflareIds } from "../src/lib/instance-state";
-import { accessLeftovers } from "./admin-access";
 import { arr, listAll, str } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
 
@@ -717,11 +716,6 @@ export async function cloudflareLeftovers(
       add(`DNS record ${record.type} ${record.name}`);
     }
   }
-  left.push(...(await accessLeftovers(api, target)));
-  add(
-    `Analytics Engine dataset ${target.dataset} (can't be deleted: counts only, kept 3 months)`,
-    true,
-  );
   add(`Workers Logs of ${target.worker} (can't be deleted: kept 7 days)`, true);
   return left;
 }

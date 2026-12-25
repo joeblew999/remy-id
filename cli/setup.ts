@@ -81,7 +81,7 @@ import {
 } from "../src/lib/setup-providers";
 import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
 import type { GoogleProbeResult } from "../src/lib/setup-providers";
-import { ACCESS_VAULT_NAMES, ACCESS_WORKER_NAMES } from "../src/lib/admin-access";
+import { ACCESS_WORKER_NAMES } from "../src/lib/admin-access";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import {
@@ -98,7 +98,6 @@ import {
   tryWorkerSecretNames,
   walkCmd,
 } from "./_lib";
-import { accessCloudReport, findAccessPieces } from "./admin-access";
 import { answerHelpOrVersion, isWalk, walkGate } from "./remy-id-commands";
 import { interactive, scriptCommand } from "./runtime";
 import type { CliScript } from "./runtime";
@@ -107,7 +106,6 @@ import { cloudflareApi } from "./cloudflare-api";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
 import { runDeploy } from "./deploy";
 import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
-import { remyIdStaffEmails } from "./staff-emails";
 import { setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import { ensureEmailSending, runWalk, walkFlags } from "./setup-walk";
@@ -123,7 +121,6 @@ import { workerProblem, workerState } from "./worker-state";
 const SCRIPT_MAP: Readonly<Record<string, CliScript>> = {
   secrets: "setup-secrets",
   turnstile: "setup-turnstile",
-  access: "setup-access",
   google: "setup-google",
   apple: "setup-apple",
   app: "setup-app",
@@ -686,53 +683,21 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
   }
 }
 
-/**
- * Cloudflare Access's row: the Worker's three values, the service token in NodeWarden, and what
- * only Cloudflare's API can see (the application, both policies, the token and its end date, the
- * staff policy's emails against Remy ID's staff: ADMIN_EMAILS plus those added in /admin/users),
- * asked with the Shared Cloudflare token.
- */
-async function accessRow(onWorker: string): Promise<SetupCheck> {
-  const target = cliSite().target;
+/** Cloudflare Access's row: whether the Worker holds ACCESS_AUD, ACCESS_TEAM_DOMAIN, and ACCESS_CLI_CLIENT_ID. */
+function accessRow(onWorker: string): SetupCheck {
   const onWorkerNames = ACCESS_WORKER_NAMES.filter((name) => hasWorkerKey(onWorker, name));
-  const inVault = ACCESS_VAULT_NAMES.filter((name) => Boolean(process.env[name]?.trim()));
-  const api = cloudflareApi();
-  // Remy ID's staff: ADMIN_EMAILS plus those added in /admin/users (read only when Access is there).
-  const staff = api ? await remyIdStaffEmails() : { emails: [], warning: null };
-  const cloud = api
-    ? accessCloudReport(await findAccessPieces(api, target), target, staff.emails)
-    : {
-        problems: ["Cloudflare's side not checked (no CLOUDFLARE_API_TOKEN)"],
-        facts: [],
-        present: false,
-      };
-  if (onWorkerNames.length === 0 && inVault.length === 0 && !cloud.present) {
-    const off = cloud.facts.includes("Zero Trust is not on") ? " (Zero Trust is not on yet)" : "";
+  if (onWorkerNames.length === 0) {
     return setupCheck(
       "access",
       "missing",
-      `Not configured yet${off}: staff pages rely on Remy ID's sign-in alone`,
+      "Not configured yet: staff pages rely on Remy ID's sign-in alone",
     );
   }
-  const gaps = [
-    ...ACCESS_WORKER_NAMES.filter((name) => !onWorkerNames.includes(name)).map(
-      (name) => `${name} not on the Worker`,
-    ),
-    ...ACCESS_VAULT_NAMES.filter((name) => !inVault.includes(name)).map(
-      (name) => `${name} not in ${cliVault().place}`,
-    ),
-    ...cloud.problems,
-  ];
-  if (gaps.length === 0) {
-    return setupCheck(
-      "access",
-      "ok",
-      [`Worker, ${cliVault().name} and Cloudflare in sync`, ...cloud.facts].join(" · "),
-    );
+  const missing = ACCESS_WORKER_NAMES.filter((name) => !onWorkerNames.includes(name));
+  if (missing.length > 0) {
+    return setupCheck("access", "drifted", `Incomplete on Worker: missing ${missing.join(", ")}`);
   }
-  // An ending token or a changed staff list still works today: it needs attention, not a repair.
-  const attention = gaps.every((gap) => /^the service token ends|staff policy's emails/.test(gap));
-  return setupCheck("access", attention ? "warn" : "drifted", gaps.join("; "));
+  return setupCheck("access", "ok", "Configured on Worker");
 }
 
 /**
@@ -882,7 +847,7 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
+      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
     );
   }
   const target = cliSite().target;
@@ -916,7 +881,7 @@ async function main() {
         await withGoogleProbe([
           ...buildRows(onWorker, live, turnstile.row),
           await checkMcpLive(live, workerDown),
-          await accessRow(onWorker),
+          accessRow(onWorker),
         ]),
         turnstile.keys,
       ),

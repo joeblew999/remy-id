@@ -159,23 +159,20 @@ export const SETUP_ITEMS = [
       "Set it up again from a terminal with `bun run setup mcp`: it registers the client again with the scopes it may grant. Then connect with `bun run mcp:connect`.",
   },
   {
-    // Optional until proven on both targets (plans/admin-access.md), then required.
     id: "access",
     label: "Cloudflare Access in front of Admin",
     tier: "optional",
-    command: "bun run setup access",
-    nextTitle: "Put Cloudflare Access in front of the staff pages (optional)",
-    removeVia: "terminal",
-    // The Worker values (the check is off without them); the service token's copy in the secrets store goes too.
-    removeKeys: ["ACCESS_CLI_CLIENT_ID", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD"],
-    optionalKeys: ["CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"],
+    command: null,
+    nextTitle: null,
+    removeVia: "none",
+    removeKeys: [],
     removeLabel: "Remove",
     removeNote:
-      "Takes ACCESS_AUD, ACCESS_TEAM_DOMAIN and ACCESS_CLI_CLIENT_ID off the Worker first, so it stops checking Access tokens, then deletes the Access application, its two policies and the CLI's service token in Cloudflare, and the token's copy in the secrets store. The staff pages are then protected by Remy ID's own sign-in alone. Only a terminal can do this: the Worker holds no token that could change its own protection.",
+      "Manage Cloudflare Access directly in the Cloudflare Zero Trust dashboard and Worker secrets (ACCESS_AUD, ACCESS_TEAM_DOMAIN, ACCESS_CLI_CLIENT_ID).",
     restoreVia: "terminal",
-    restoreLabel: "Set up again",
+    restoreLabel: "Configure",
     restoreNote:
-      "Set it up again from a terminal with `bun run setup access`: it creates the Access application, its policies and a new service token, stores the token in the secrets store, and puts the Access values on the Worker last.",
+      "Configure a Cloudflare Access application in Zero Trust and set ACCESS_AUD, ACCESS_TEAM_DOMAIN, and ACCESS_CLI_CLIENT_ID on the Worker.",
   },
 ] as const satisfies ReadonlyArray<SetupItemSpec<string>>;
 

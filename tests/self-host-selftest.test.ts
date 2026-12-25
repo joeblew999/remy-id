@@ -55,9 +55,9 @@ function bundleWith(moduleText: string, assetText = "<html></html>") {
 }
 
 describe("the self-host selftest", () => {
-  it("takes the fake by default, --real on purpose, and a bundle only with its binary", () => {
+  it("runs against real Cloudflare and accepts a bundle only with its binary", () => {
     expect(parseSelftestOptions([])).toEqual({
-      real: false,
+      real: true,
       keep: false,
       bundle: null,
       binary: null,

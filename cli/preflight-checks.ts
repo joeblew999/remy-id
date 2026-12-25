@@ -18,7 +18,6 @@
 // that step, which is why the link gives Edit where the walk writes. No Bun-only APIs and no
 // output: the script (cli/preflight.ts) prints, and tests run this against the fake Cloudflare.
 import type { DeployTarget } from "../src/lib/deploy-targets";
-import { ACCESS_DASHBOARD_STEPS, readOrganization } from "./admin-access";
 import { str } from "./cloudflare-api";
 import type { CfApi, CfResult } from "./cloudflare-api";
 import {
@@ -34,16 +33,8 @@ import {
 import type { CloudflarePermission, PermissionId } from "./cloudflare-permissions";
 import { z } from "zod";
 
-/** Where the token came from: the environment (an API token) or a CLI's OAuth login. */
-export type PreflightCredential =
-  | { readonly kind: "api-token" }
-  | { readonly kind: "login"; readonly source: string };
-
 export interface PreflightOptions {
   readonly target: DeployTarget;
-  /** Check Cloudflare Access's permissions too (the walk sets Access up). */
-  readonly access: boolean;
-  readonly credential: PreflightCredential;
 }
 
 /** ok; missing: the token lacks a permission; problem: something else is in the way. */
@@ -73,9 +64,8 @@ export interface PreflightReport {
   readonly worker: string;
   readonly account: string;
   readonly zone: string;
-  readonly credential: PreflightCredential;
   readonly checks: ReadonlyArray<PreflightCheck>;
-  /** What the walk needs (Access's only when it sets Access up). */
+  /** What the walk needs. */
   readonly needed: ReadonlyArray<PermissionView>;
   /** What Cloudflare refused. */
   readonly missing: ReadonlyArray<PermissionView>;
@@ -125,15 +115,7 @@ function probeCheck(id: PermissionId, res: CfResult): PreflightCheck {
 const VerifySchema = z.object({ status: z.string(), expires_on: z.string().nullish() });
 
 /** The API token: a user's or an account's, and active. */
-async function tokenCheck(api: CfApi, credential: PreflightCredential): Promise<PreflightCheck> {
-  if (credential.kind === "login") {
-    return {
-      id: "token",
-      label: "Cloudflare token",
-      status: "ok",
-      detail: `from your ${credential.source} login (an OAuth token: the reads below are its check)`,
-    };
-  }
+async function tokenCheck(api: CfApi): Promise<PreflightCheck> {
   const user = await api.request("GET", "/user/tokens/verify");
   const account = user.ok
     ? null
@@ -289,54 +271,15 @@ const ZONE_PROBES: ReadonlyArray<[PermissionId, string]> = [
   ["email-sending", "/email/sending/subdomains"],
 ];
 
-/** Access's three: the organization (Zero Trust on), the applications, the service tokens. */
-async function accessChecks(api: CfApi): Promise<Array<PreflightCheck>> {
-  const base = `/accounts/${encodeURIComponent(api.account)}/access`;
-  const [org, apps, tokens] = await Promise.all([
-    readOrganization(api),
-    api.request("GET", `${base}/apps`, { query: { per_page: 5 } }),
-    api.request("GET", `${base}/service_tokens`, { query: { per_page: 5 } }),
-  ]);
-  const permission = PERMISSIONS["access-organizations"];
-  const orgCheck: PreflightCheck =
-    org.kind === "on"
-      ? {
-          id: "access-organizations",
-          label: permission.label,
-          status: "ok",
-          detail: `Zero Trust is on (${org.teamDomain})`,
-          permission: "access-organizations",
-        }
-      : org.kind === "no-permission"
-        ? {
-            id: "access-organizations",
-            label: permission.label,
-            status: "missing",
-            detail: `refused (${org.detail}): needs ${permissionLabel(permission)}`,
-            permission: "access-organizations",
-          }
-        : {
-            id: "access-organizations",
-            label: permission.label,
-            status: "problem",
-            detail:
-              org.kind === "off"
-                ? `Zero Trust is not on for this account (${org.detail}). ${ACCESS_DASHBOARD_STEPS.zeroTrust}`
-                : `Cloudflare answered ${org.detail}`,
-            permission: "access-organizations",
-          };
-  return [orgCheck, probeCheck("access-apps", apps), probeCheck("access-service-tokens", tokens)];
-}
-
 /** Every check, in order, and whether the walk can start. */
 export async function checkCloudflare(
   api: CfApi,
   options: PreflightOptions,
 ): Promise<PreflightReport> {
   const { target } = options;
-  const needed = permissionsFor({ access: options.access });
+  const needed = permissionsFor();
   const checks: Array<PreflightCheck> = [];
-  const token = await tokenCheck(api, options.credential);
+  const token = await tokenCheck(api);
   checks.push(token);
   // A token Cloudflare doesn't accept fails every read: nothing more to learn.
   if (token.status === "ok") {
@@ -387,16 +330,6 @@ export async function checkCloudflare(
         });
       }
     }
-    if (options.access) {
-      checks.push(...(await accessChecks(api)));
-    } else {
-      checks.push({
-        id: "access",
-        label: "Cloudflare Access",
-        status: "skipped",
-        detail: "not checked: the walk sets it up only when chosen (--with access)",
-      });
-    }
   }
   const refused = new Set(
     checks.flatMap((check) =>
@@ -412,7 +345,6 @@ export async function checkCloudflare(
     worker: target.worker,
     account: api.account,
     zone: target.zone,
-    credential: options.credential,
     checks,
     needed: needed.map(view),
     missing: missing.map(view),
@@ -446,12 +378,10 @@ export function preflightLines(
   if (report.ready) {
     return [...lines, "", "Ready: the token reaches everything the walk uses."];
   }
-  const login = report.credential.kind === "login" ? report.credential.source : null;
-  const fromLogin = login !== null;
   const out = [...lines, "", "Not ready. Nothing was changed."];
   if (report.missing.length > 0) {
     out.push(
-      `${login ? `Your ${login} login` : "The token"} is missing ${report.missing.length === 1 ? "this permission" : `these ${report.missing.length} permissions`}: ${report.missing.map((p) => p.label).join(", ")}.`,
+      `The token is missing ${report.missing.length === 1 ? "this permission" : `these ${report.missing.length} permissions`}: ${report.missing.map((p) => p.label).join(", ")}.`,
     );
   }
   if (report.tokenUrl) {
@@ -460,7 +390,7 @@ export function preflightLines(
         report.needed.map((p) => PERMISSIONS[p.id]),
         { account: report.account, worker: report.worker, zone: report.zone },
       ),
-      `Then set CLOUDFLARE_API_TOKEN to it${options.tokenPlace ? `, or put CLOUDFLARE_API_TOKEN=… in ${options.tokenPlace}` : ""}${fromLogin ? " (an API token is used instead of the login)" : ""}.`,
+      `Then set CLOUDFLARE_API_TOKEN to it${options.tokenPlace ? `, or put CLOUDFLARE_API_TOKEN=… in ${options.tokenPlace}` : ""}.`,
     );
   }
   if (options.rerun) {

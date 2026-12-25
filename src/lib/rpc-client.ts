@@ -30,7 +30,15 @@ export interface RpcClientOptions {
    * one in localStorage; anywhere else (the CLI, tests) it lives as long as the client.
    */
   bookmarks?: BookmarkStore;
+  /**
+   * The waits before a request no procedure answered is sent again (unansweredByContract): twice,
+   * after 1 s and 3 s, by default. Tests pass zeros.
+   */
+  retryDelaysMs?: ReadonlyArray<number>;
 }
+
+/** Sends again after 1 s, then 3 s. */
+const RETRY_DELAYS_MS = [1000, 3000] as const;
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -66,6 +74,36 @@ function bearerFetch(token: (refresh: boolean) => Promise<string | null>, send: 
   };
 }
 
+/**
+ * An answer no procedure gave: a 5xx that isn't oRPC's JSON. Cloudflare's edge in the first minutes
+ * of a new Worker or domain, or the Worker refusing before the contract runs (no BETTER_AUTH_SECRET
+ * yet), answers with an HTML page; a procedure that fails answers JSON. Nothing ran, so the request
+ * can be sent again, signed again, whatever it was.
+ */
+export function unansweredByContract(res: Response): boolean {
+  return res.status >= 500 && !(res.headers.get("content-type") ?? "").includes("json");
+}
+
+function retryUnanswered(send: FetchLike, delays: ReadonlyArray<number>): FetchLike {
+  return async (url: string, init: RequestInit): Promise<Response> => {
+    // Only a body that can be sent twice (oRPC sends JSON text).
+    const resendable =
+      init.body === undefined || init.body === null || typeof init.body === "string";
+    const attempt = async (left: ReadonlyArray<number>): Promise<Response> => {
+      const res = await send(url, init);
+      const [wait, ...rest] = left;
+      if (wait === undefined || !resendable || !unansweredByContract(res)) {
+        return res;
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, wait);
+      });
+      return attempt(rest);
+    };
+    return attempt(delays);
+  };
+}
+
 export function createRpcClient(
   baseUrl?: string,
   options: RpcClientOptions = {},
@@ -83,11 +121,15 @@ export function createRpcClient(
     origin,
     url: "/api/rpc",
     ...(options.headers ? { headers: options.headers } : null),
-    fetch: options.signWith
-      ? signingFetch(options.signWith, send)
-      : options.bearer
-        ? bearerFetch(options.bearer, send)
-        : send,
+    // Outermost, so a request sent again is signed again (and carries a fresh token).
+    fetch: retryUnanswered(
+      options.signWith
+        ? signingFetch(options.signWith, send)
+        : options.bearer
+          ? bearerFetch(options.bearer, send)
+          : send,
+      options.retryDelaysMs ?? RETRY_DELAYS_MS,
+    ),
   });
   return createORPCClient(link);
 }

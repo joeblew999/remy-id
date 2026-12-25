@@ -124,6 +124,12 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 
 ### Changed
 
+- The CLIs and pages send a request again (twice, after 1 s and 3 s) when no procedure answered it: an HTML 5xx
+  from Cloudflare's edge in a new Worker's first minutes, or from a Worker refusing before the contract runs. A
+  procedure's own failure is never sent again.
+- `bun run setup:selftest -- --from-nothing` works out every answer the walk needs before it removes anything (the
+  environment's staff list, the email onboarding, and with no terminal each optional step), so it runs unattended;
+  in a checkout `--onboard-email` onboards through Cloudflare's API, as self-host does.
 - The MCP connector `remy-id-mcp` is a public client (PKCE, no secret).
 - Cloudflare Access's staff policy is made from Remy ID's staff (`ADMIN_EMAILS` plus added staff); `bun run doctor`
   reports the difference.

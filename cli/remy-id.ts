@@ -178,6 +178,28 @@ function helpWithoutInstance(missing: string): string {
   ].join("\n");
 }
 
+/** Splits init-only flags (`--domain`, `--service`, `--zone`) out of `self-host` arguments. */
+function splitSelfHostInitArgs(args: ReadonlyArray<string>): {
+  initArgs: Array<string>;
+  restArgs: Array<string>;
+} {
+  const INIT_FLAGS = new Set(["--domain", "--service", "--zone"]);
+  const initArgs: Array<string> = [];
+  const restArgs: Array<string> = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (INIT_FLAGS.has(arg) && i + 1 < args.length) {
+      initArgs.push(arg, args[i + 1] ?? "");
+      i++;
+    } else if ([...INIT_FLAGS].some((flag) => arg.startsWith(`${flag}=`))) {
+      initArgs.push(arg);
+    } else {
+      restArgs.push(arg);
+    }
+  }
+  return { initArgs, restArgs };
+}
+
 async function main() {
   const [first, ...given] = process.argv.slice(2);
   if (first === "--version" || first === "-v" || first === "version") {
@@ -189,7 +211,7 @@ async function main() {
     process.exit(await initMain(given));
   }
   // The instance, before any module reads it (cli/instance-file.ts).
-  const installed = installInstance(given);
+  let installed = installInstance(given);
   if ("error" in installed) {
     fail(installed.error);
   }
@@ -199,11 +221,28 @@ async function main() {
       out(helpWithoutInstance(installed.missing));
       return;
     }
-    if (first !== INTERNAL_COMMAND && !(COMMAND_NAMES as ReadonlyArray<string>).includes(first)) {
-      process.stderr.write(`${helpWithoutInstance(installed.missing)}\n`);
-      fail(`Unknown command: ${first}.`);
+    // `remy-id self-host [--domain example.com]` works in one step with no separate `init`.
+    if (first === "self-host") {
+      const { initArgs, restArgs } = splitSelfHostInitArgs(given);
+      const { initMain } = await import("./instance-init");
+      const code = await initMain(initArgs);
+      if (code !== 0) {
+        process.exit(code);
+      }
+      installed = installInstance(restArgs);
+      if ("error" in installed) {
+        fail(installed.error);
+      }
+      if ("missing" in installed) {
+        fail(installed.missing);
+      }
+    } else {
+      if (first !== INTERNAL_COMMAND && !(COMMAND_NAMES as ReadonlyArray<string>).includes(first)) {
+        process.stderr.write(`${helpWithoutInstance(installed.missing)}\n`);
+        fail(`Unknown command: ${first}.`);
+      }
+      fail(installed.missing);
     }
-    fail(installed.missing);
   }
   const rest = installed.rest;
   if (first === INTERNAL_COMMAND) {

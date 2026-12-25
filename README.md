@@ -22,15 +22,13 @@ Public screens: `/sign-in`, `/consent`, and `/account` (manage linked sign-in me
 
 ## 3. Operators & self-hosters (running your own instance)
 
-Install the standalone `remy-id` binary (no Bun or Node.js required) via `mise use github:joeblew999/remy-id` or from [GitHub Releases](https://github.com/joeblew999/remy-id/releases), then in an empty directory:
+Install the standalone `remy-id` binary (no Bun or Node.js required) via `mise use github:joeblew999/remy-id` or from [GitHub Releases](https://github.com/joeblew999/remy-id/releases), then run **one command**:
 
 ```sh
-remy-id init --domain example.com      # writes remy-id.instance.json
-export CLOUDFLARE_API_TOKEN=…          # or use an existing `wrangler login`
-remy-id self-host --target staging     # creates D1, KV, queues, email, Turnstile, Worker & runs smoke
+remy-id self-host --domain example.com
 ```
 
-Run `remy-id self-host --target staging` again to update (new migrations only; secrets and data are kept).
+It writes `remy-id.instance.json` automatically if missing, uses your `wrangler login` (or `CLOUDFLARE_API_TOKEN`), creates D1, KV, queues, email sending, Turnstile, and the Worker, and runs a live smoke test. Run the same command again to update (new migrations only; secrets and data are kept).
 
 Common operator commands:
 

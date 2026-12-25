@@ -1,5 +1,5 @@
-// The `staff` claim (plans/product.md stage 7): whether the person is on this Remy ID's staff list
-// (ADMIN_EMAILS). Only first-party clients get it (client_policy.firstParty, src/lib/policy.ts): an
+// The `staff` claim (plans/product.md stage 7): whether the person is on this Remy ID's staff
+// (src/lib/staff.ts isStaff: ADMIN_EMAILS or added in /admin/users). Only first-party clients get it (client_policy.firstParty, src/lib/policy.ts): an
 // outside app should not learn who administers Remy ID. Clients registered before the flag were
 // marked first party by its migration, so no existing app changed; new ones start without it.
 //
@@ -8,9 +8,9 @@
 // Fail closed: a policy that can't be read sends no claim.
 import type { OAuthProviderExtension } from "@better-auth/oauth-provider";
 import type { JWTPayload } from "jose";
-import { isAdminEmail } from "./admin";
 import type { RemyIdEnv } from "./admin";
 import { readClientFirstParty } from "./policy";
+import { isStaff } from "./staff";
 
 /** `{ staff }` for a first-party client, else nothing at all. */
 export async function staffClaimFor(
@@ -21,7 +21,7 @@ export async function staffClaimFor(
   if (!(await readClientFirstParty(clientId))) {
     return {};
   }
-  return { staff: await isAdminEmail(email, env) };
+  return { staff: await isStaff(email, env) };
 }
 
 /** The client id an access token was issued to (userinfo's `jwt`: introspected or verified). */

@@ -24,12 +24,13 @@
 //    7 Google        optional (the console steps are walked)
 //    8 Apple         optional (needs the organisation's Apple Developer account)
 //    9 MCP           the staff-only connector client
-//   10 Access        optional: Cloudflare Access in front of Admin (`bun run setup access`; needs
+//   10 cli           the command-line client `bun run admin login` signs staff in with
+//   11 Access        optional: Cloudflare Access in front of Admin (`bun run setup access`; needs
 //                    Zero Trust on the account, plans/admin-access.md)
-//   11 docs-try      the public client the docs' try-it page signs in with (no secret)
-//   12 alerts        optional: the alert webhook (`bun run setup alerts`; its URL asked, or
+//   12 docs-try      the public client the docs' try-it page signs in with (no secret)
+//   13 alerts        optional: the alert webhook (`bun run setup alerts`; its URL asked, or
 //                    `--webhook <url>`)
-//   13 smoke         the live target answers as it should
+//   14 smoke         the live target answers as it should
 //
 // The optional steps are asked, unless `--with` / `--without` answered them (cli/setup-walk-plan.ts);
 // with no terminal an unanswered question stops the walk at once, naming the flag. `--until <step>`
@@ -101,6 +102,7 @@ export const WALK_STEP_IDS = [
   "google",
   "apple",
   "mcp",
+  "cli",
   "access",
   "docs-try",
   "alerts",
@@ -158,7 +160,7 @@ function spawn(cmd: Array<string>): number {
 }
 
 function heading(step: number, title: string) {
-  say(`\n── ${step}/13 ${title} ──`);
+  say(`\n── ${step}/14 ${title} ──`);
 }
 
 function pause(message: string, rerun = walkCmd()): never {
@@ -494,7 +496,20 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(10, "Cloudflare Access (optional)");
+  heading(10, "command-line sign-in");
+  // The client `bun run admin login` signs staff in with; until it exists the walk's own steps are
+  // signed with BETTER_AUTH_SECRET (cli/_lib.ts adminRpc).
+  if (runStep("setup", ["cli"]) !== 0) {
+    pause(
+      "The command-line client is not registered yet: see above.",
+      targetCmd("bun run setup cli"),
+    );
+  }
+  if (stopsAfter("cli")) {
+    return;
+  }
+
+  heading(11, "Cloudflare Access (optional)");
   if (await chosen("access", flags.choices)) {
     if (runStep("setup-access") !== 0) {
       pause("Cloudflare Access is not set up yet: see above.", targetCmd("bun run setup access"));
@@ -508,7 +523,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(11, "Try-it page in the docs");
+  heading(12, "Try-it page in the docs");
   if (runStep("setup", ["docs-try"]) !== 0) {
     pause(
       "The client /docs/try signs in with is not registered yet: see above.",
@@ -519,7 +534,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(12, "alert webhook (optional)");
+  heading(13, "alert webhook (optional)");
   if (await chosen("alerts", flags.choices)) {
     const args = flags.webhook ? ["--webhook", flags.webhook] : [];
     if (runStep("setup-alerts", args) !== 0) {
@@ -537,7 +552,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(13, "smoke");
+  heading(14, "smoke");
   if (runStep("check-live") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }

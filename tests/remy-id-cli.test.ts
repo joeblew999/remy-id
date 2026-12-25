@@ -93,8 +93,11 @@ describe("binaryCommand", () => {
     expect(
       binaryCommand("Then run it again: bun run setup -- --target trial (done steps are skipped)."),
     ).toBe("Then run it again: remy-id setup --target trial (done steps are skipped).");
-    expect(binaryCommand("Run `bun run admin login --email <you@example.com>` first")).toBe(
-      "Run `remy-id admin login --email <you@example.com>` first",
+    expect(binaryCommand("Run `bun run admin login --no-browser` first")).toBe(
+      "Run `remy-id admin login --no-browser` first",
+    );
+    expect(binaryCommand("bun run mcp:connect -- --apply --target trial")).toBe(
+      "remy-id mcp connect --apply --target trial",
     );
     expect(binaryCommand("bun run setup:selftest -- --from-nothing")).toBe(
       "remy-id setup selftest --from-nothing",
@@ -208,7 +211,7 @@ describe("unattended runs", () => {
     const login = remyId(["internal", "admin", "login"]);
     expect(login.code).toBe(1);
     expect(login.out).toContain("No terminal to answer");
-    expect(login.out).toContain("--email <you@example.com>");
+    expect(login.out).toContain("--no-browser");
   });
 });
 

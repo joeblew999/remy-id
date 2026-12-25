@@ -596,9 +596,16 @@ export function accessCloudReport(
     problems.push(`no Access policy "${names.staffPolicy}"`);
   } else {
     const want = [...new Set(adminEmails.map((e) => e.toLowerCase()))].sort();
-    const have = [...new Set(staff.emails)].sort();
+    const have = [...new Set(staff.emails.map((e) => e.toLowerCase()))].sort();
     if (want.join(",") !== have.join(",")) {
-      problems.push("the staff policy's emails differ from ADMIN_EMAILS");
+      // Remy ID's staff: ADMIN_EMAILS plus the staff added in /admin/users (cli/staff-emails.ts).
+      const missing = want.filter((e) => !have.includes(e));
+      const extra = have.filter((e) => !want.includes(e));
+      const detail = [
+        ...(missing.length > 0 ? [`not let in: ${missing.join(", ")}`] : []),
+        ...(extra.length > 0 ? [`no longer staff: ${extra.join(", ")}`] : []),
+      ].join("; ");
+      problems.push(`the staff policy's emails differ from Remy ID's staff (${detail})`);
     }
   }
   if (!cli) {

@@ -235,7 +235,10 @@ describe("the naming convention", () => {
       expect(site.mcpUrl).toBe(`https://${target.host}/api/mcp`);
       expect(site.vaultFolder).toBe(target.vaultFolder);
       expect(site.clientName).toBe(target.worker);
-      expect(site.mcpClaudeCodeCommand).toContain(`fnox -P ${target.fnoxProfile} exec`);
+      // A public client: nothing from the secrets store, so no fnox and no --client-secret.
+      expect(site.mcpClaudeCodeCommand).toBe(
+        `claude mcp add --transport http --client-id remy-id-mcp --callback-port 33418 ${target.worker} ${site.mcpUrl}`,
+      );
     }
     expect(remyIdSite(ACME_STAGING).origins).toEqual([
       "https://acme-id-staging.id.example.com",

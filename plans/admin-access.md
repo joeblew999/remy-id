@@ -5,7 +5,8 @@ Shared Cloudflare token the Access permissions, then the live proof on staging (
 staging`), then production, then the row becomes required.
 
 A second, independent lock on what staff use. Cloudflare checks who is asking at its edge, before the request reaches
-the Worker. Remy ID's own staff check (`ADMIN_EMAILS`, the contract's scopes) stays exactly as it is.
+the Worker. Remy ID's own staff check (`isStaff`: `ADMIN_EMAILS` plus the staff added in `/admin/users`, and the contract's
+scopes) stays exactly as it is.
 
 ## The recommendation
 
@@ -60,7 +61,8 @@ leaves two.
 | Google                                      | Yes                    | Good, if staff use Google accounts         | A second Google OAuth client   |
 | Remy ID itself, as generic OIDC             | **No**                 | Adds nothing against a Remy ID compromise  | An OAuth client in Remy ID     |
 
-**Decided (the owner, 2026-12-24): one-time PIN.** The Allow policy lists the target's `ADMIN_EMAILS` and requires the
+**Decided (the owner, 2026-12-24): one-time PIN.** The Allow policy lists the target's staff (`ADMIN_EMAILS` plus
+added staff, read through `users.staff.list`) and requires the
 One-time PIN login method; the application allows only that method and goes straight to it. Cloudflare sends the code,
 so it opens when Remy ID is down. The factor is the same mailbox as Remy ID's email codes, but the two sign-ins are
 separate systems: a Remy ID compromise does not open Access. The earlier recommendation (Cloudflare account sign-in)
@@ -159,7 +161,9 @@ always); the single-item remove works on production too, as the last resort abov
 - `setup.remove({ id: "access" })` and `setup.restore` answer `terminal` with the command.
 - The walk asks for it after MCP, before the smoke (or `--with access`); remove-all removes it early (newest first),
   and the nothing-left check (`cloudflareLeftovers`) names any Access piece of the target still there.
-- A change to `ADMIN_EMAILS` means running `bun run setup access` again; `doctor` reports the drift until then.
+- A change to the staff (`ADMIN_EMAILS`, or staff added or removed in `/admin/users`) means running `bun run setup
+  access` again: the Worker holds no Cloudflare token, so staff answers carry an `accessNote` naming it, and `doctor`
+  reports the drift until then. Someone removed but still in Access's list is still refused by Remy ID's own check.
 
 **Why from the terminal (D3):** for the Worker to remove it, the Worker would need a Cloudflare token able to remove its
 own guard. A restore makes a new token secret that must go to the vault, which only the terminal reaches.

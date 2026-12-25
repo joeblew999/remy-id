@@ -48,12 +48,13 @@ import {
   say,
   stop,
   targetCmd,
-  vaultSet,
+  targetRpc,
   waitEnter,
 } from "./_lib";
 import { clipboardCommand } from "./terminal";
 import { removeCoreSecrets } from "./core-secrets";
 import { removeAccess } from "./setup-access";
+import { forgetCliSignIns } from "./setup-cli";
 import { workerSecretsOrGone } from "./worker-state";
 
 export interface RemoveOptions {
@@ -67,7 +68,9 @@ export interface RemoveOptions {
 
 /** Polls the live checklist until the item no longer reads ok (secret changes take a few seconds). */
 async function waitForRow(id: SetupItemId, wantStatus: (status: string) => boolean) {
-  const rpc = adminRpc();
+  // The readiness rows are in setup.status's short view too: asked without a sign-in, so a remove
+  // that ends this person's own sign-in (`cli`) can still watch the Worker catch up.
+  const rpc = targetRpc(remyIdOrigin());
   for (let attempt = 0; attempt < 10; attempt++) {
     const status = await rpc.setup.status({});
     const row = status.readiness.find((r) => r.id === id);
@@ -485,6 +488,10 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
     } else {
       say(`${result.outcome === "removed" ? "ok  " : "--  "} ${result.message}`);
     }
+    if (id === "cli") {
+      // The Worker revoked every sign-in with the client: this computer's file goes too.
+      say(forgetCliSignIns());
+    }
   } else {
     if (!keepProvider) {
       if (id === "google") {
@@ -527,10 +534,6 @@ export async function removeItem(id: SetupItemId, options: RemoveOptions) {
   }
 }
 
-/**
- * `bun run setup mcp`: registers (or repairs) the staff-only MCP client, keeps its ID and secret
- * in NodeWarden, and prints how to connect Claude and Claude Code.
- */
 /** `--grant <scope>` / `--revoke <scope>` values (repeatable). */
 function flagValues(args: ReadonlyArray<string>, flag: string): Array<string> {
   return args.flatMap((arg, i) => (arg === flag && args[i + 1] ? [args[i + 1] ?? ""] : []));
@@ -542,12 +545,16 @@ function flagValues(args: ReadonlyArray<string>, flag: string): Array<string> {
  * included, for a new client; the ones it has otherwise), staff-only, with a consent screen that
  * lists what the connector may do. /api/mcp honours a token's scopes only while the client is
  * still registered for them, so a --revoke takes effect at once; new scopes need a reconnect.
+ *
+ * A public client (native: PKCE, no secret; plans/product.md stage 8), so nothing goes in the
+ * secrets store and connecting needs nothing from it (`bun run mcp:connect`). A client an older
+ * setup registered with a secret is registered again as a public one (connected clients sign in
+ * again), and the old ID and secret it left in the store are removed.
  */
 export async function setupMcp(args: ReadonlyArray<string> = []) {
   const rpc = adminRpc();
   const before = await rpc.setup.status({});
   const state = before.mcp.clientState;
-  const vaultHasSecret = Boolean(process.env.MCP_CLIENT_SECRET?.trim());
   say(`\nMCP connector client ${REMY_ID_MCP_CLIENT_ID} on ${remyIdOrigin()}: ${state}`);
 
   const existing = (await rpc.clients.list({ clientId: REMY_ID_MCP_CLIENT_ID })).items[0];
@@ -563,27 +570,29 @@ export async function setupMcp(args: ReadonlyArray<string> = []) {
     existing !== undefined &&
     (had.size !== wanted.scopes.length || wanted.scopes.some((scope) => !had.has(scope)));
 
-  // New client, or an existing one whose secret NodeWarden lost: issue a secret (shown once, stored).
-  // Otherwise just re-sync its redirect URIs, scopes and staff-only policy.
-  const rotate = state !== "missing" && !vaultHasSecret && isDeployedTarget();
+  if (existing && existing.applicationType !== "native") {
+    // A client with a secret can't become a public one in place: setup.remove deletes it (audited),
+    // with its consents and tokens, so connected MCP clients sign in again.
+    await rpc.setup.remove({ id: "mcp" });
+    say(
+      `ok   removed the old ${REMY_ID_MCP_CLIENT_ID} (it needed a secret): connected MCP clients sign in again`,
+    );
+  }
   const result = await rpc.clients.register({
     clientId: REMY_ID_MCP_CLIENT_ID,
     name: REMY_ID_MCP_CLIENT_NAME,
-    applicationType: "web",
+    applicationType: "native",
     redirectUris: [...REMY_ID_MCP_REDIRECT_URIS],
     scopes: wanted.scopes,
     staffOnly: true,
     // The person sees what the connector may do (setup:remove can't be undone) before allowing it.
     skipConsent: false,
-    rotate,
   });
-  if (result.outcome === "updated") {
-    say("ok   client already registered: redirect URIs, scopes and staff-only policy re-synced");
-  } else {
-    say(
-      `ok   client ${result.outcome}${rotate ? ` (new secret: ${cliVault().name} had none)` : ""}`,
-    );
-  }
+  say(
+    result.outcome === "updated"
+      ? "ok   client already registered: redirect URIs, scopes and staff-only policy re-synced"
+      : `ok   client ${result.outcome} (public: no secret)`,
+  );
   say(`ok   Remy ID scopes: ${wanted.remy.join(" ") || "(none)"}`);
   const notGranted = BEARER_SCOPES.filter((scope) => !wanted.remy.includes(scope));
   if (notGranted.length > 0) {
@@ -594,22 +603,21 @@ export async function setupMcp(args: ReadonlyArray<string> = []) {
       "!!   scopes changed: removed ones stop working at once; for added ones, disconnect and reconnect the connector",
     );
   }
-  const site = cliSite();
-  if (result.clientSecret && !isDeployedTarget()) {
-    say(
-      `--   local dev server: secret not stored (${cliVault().name} holds ${site.target.name}'s MCP client)`,
-    );
-  } else if (result.clientSecret) {
-    await vaultSet(REMY_ID_MCP_SECRET_NAMES[0], result.clientId);
-    await vaultSet(REMY_ID_MCP_SECRET_NAMES[1], result.clientSecret);
-    say(`ok   stored ${REMY_ID_MCP_SECRET_NAMES.join(" and ")} in ${cliVault().place}`);
+  // The secret an older setup kept is no use now: remove it (kept for secrets:restore, as any remove).
+  const legacy = REMY_ID_MCP_SECRET_NAMES.filter((name) => Boolean(process.env[name]?.trim()));
+  if (legacy.length > 0 && isDeployedTarget()) {
+    await removeFromVault([...legacy]);
   }
   await waitForRow("mcp", (status) => status === "ok");
 
-  say("\nConnect an MCP client (sign in with an email in ADMIN_EMAILS):");
-  say(`  Claude (claude.ai / desktop): Settings → Connectors → Add custom connector`);
-  say(`     URL ${site.mcpUrl}, Advanced: client ID ${REMY_ID_MCP_CLIENT_ID},`);
-  say(`     client secret = MCP_CLIENT_SECRET from ${cliVault().place}`);
-  say(`  Claude Code: ${site.mcpClaudeCodeCommand}`);
+  const site = cliSite();
+  say("\nConnect an MCP client (staff sign in; nothing from the secrets store is needed):");
+  say(`  Claude Code: ${targetCmd("bun run mcp:connect -- --apply")}`);
+  say(`     (or run it yourself: ${site.mcpClaudeCodeCommand})`);
+  say("  Claude (claude.ai / desktop): Settings → Connectors → Add custom connector");
+  say(
+    `     URL ${site.mcpUrl}, Advanced: client ID ${REMY_ID_MCP_CLIENT_ID}, client secret left blank`,
+  );
+  say(`  Any other client: ${targetCmd("bun run mcp:connect")} prints what it needs`);
   say(`\nRemove it again with: ${targetCmd(removeCommand("mcp") ?? "")}`);
 }

@@ -72,6 +72,20 @@ export function asToken(
   };
 }
 
+/** A person's command-line sign-in (`bun run admin login`): a token for the target's CLI client. */
+export function asCliToken(
+  email: string,
+  env: unknown = {},
+  clientId: string = "remy-id-cli",
+  request?: Request,
+): RpcContext {
+  return {
+    credential: { kind: "cli-token", userId: `user-${email}`, email, clientId },
+    env,
+    ...(request ? { request } : null),
+  };
+}
+
 /** The historical `${ts}.${body}` HMAC on POST /api/clients. */
 export function asLegacyHmac(env: unknown = {}): RpcContext {
   return { credential: { kind: "legacy-hmac" }, env };

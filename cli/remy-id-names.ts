@@ -13,6 +13,7 @@ export const COMMAND_NAMES = [
   "deploy",
   "backup",
   "remove",
+  "mcp",
 ] as const;
 export type CommandName = (typeof COMMAND_NAMES)[number];
 
@@ -28,6 +29,7 @@ export const COMMAND_SUMMARIES: Readonly<Record<CommandName, string>> = {
   deploy: "Deploy the Worker: a release bundle, or from source after the gate (in a checkout)",
   backup: "Export the target's D1 database to a timestamped .sql file",
   remove: "Remove a whole unprotected environment, backing its data up first",
+  mcp: "Connect an MCP client (Claude Code, Claude) to a target, with no secret",
 };
 
 /** `remy-id init`: it needs no instance (it writes one) and no target. */

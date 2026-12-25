@@ -27,7 +27,7 @@ import { and, db, eq, ne } from "void/db";
 import { AccountRefusal } from "./account-refusal";
 import type { AccountRefusalReason } from "./account-refusal";
 import { noticeLocale, tellPerson } from "./account-notices";
-import { isAdminEmail } from "./admin";
+import { isStaff } from "./staff";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { recordAudit } from "./audit";
 import { refusedFor } from "./auth-rate-limits";
@@ -135,7 +135,7 @@ async function checkChange(
   if (address === normalize(user.email)) {
     throw refuse("current");
   }
-  if ((await isAdminEmail(user.email, deps.env)) || (await isAdminEmail(address, deps.env))) {
+  if ((await isStaff(user.email, deps.env)) || (await isStaff(address, deps.env))) {
     throw refuse("staff");
   }
 }

@@ -97,6 +97,7 @@ describe("setup-checklist SSOT (CLI ↔ Web alignment)", () => {
       "google",
       "apple",
       "mcp",
+      "cli",
       "access",
       "docs-try",
       "alerts",
@@ -243,6 +244,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       google: "terminal",
       apple: "terminal",
       mcp: "server",
+      cli: "server",
       access: "terminal",
       "docs-try": "server",
       alerts: "terminal",
@@ -255,8 +257,9 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
     // The Worker never holds a token that could remove its own Access protection.
     expect(removeCommand("access")).toBe("bun run setup access -- --remove");
     expect(removeCommand("alerts")).toBe("bun run setup alerts -- --remove");
-    // The email-code switch and the try-it page's client (no secret) come back without a terminal;
-    // the rest need the secrets store.
+    // The email-code switch, the command line's client and the try-it page's client (no secret)
+    // come back without a terminal; the rest need the secrets store (or, for mcp, the scopes
+    // `bun run setup mcp` chooses).
     const restore = Object.fromEntries(SETUP_ITEMS.map((item) => [item.id, item.restoreVia]));
     expect(restore).toEqual({
       "email-otp": "server",
@@ -265,6 +268,7 @@ describe("setup remove rules (CLI ↔ Web ↔ MCP)", () => {
       google: "terminal",
       apple: "terminal",
       mcp: "terminal",
+      cli: "server",
       access: "terminal",
       "docs-try": "server",
       alerts: "terminal",

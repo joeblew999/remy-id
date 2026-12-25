@@ -20,16 +20,22 @@ import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../src/lib/scopes";
 import type { Scope } from "../src/lib/scopes";
 import {
   asAnonymous,
+  asCliToken,
   asLegacyHmac,
   asRegistration,
   asSession,
   asSignedCli,
   asToken,
 } from "./_callers";
+import { setupTestEnv } from "./_env";
 
 const ADMIN = "admin@remy-id.test";
 const MEMBER = "member@example.test";
 const ENV = { ADMIN_EMAILS: ADMIN, BETTER_AUTH_SECRET: "test-only" };
+
+// The staff check reads staff_member for anyone not in ADMIN_EMAILS: a local D1 (empty here, so
+// MEMBER is not staff), every test inside a request scope.
+setupTestEnv({ ADMIN_EMAILS: ADMIN });
 
 /** plans/scopes.md's table, pinned: a rule that changes must change here too. */
 const PLAN_RULES: Record<string, string> = {
@@ -72,6 +78,9 @@ const PLAN_RULES: Record<string, string> = {
   "users.enable": "users:disable",
   "users.delete": "users:delete",
   "users.merge": "users:merge",
+  "users.staff.list": "users:read",
+  "users.staff.add": "staff:write",
+  "users.staff.remove": "staff:remove",
   "audit.list": "audit:read",
   "audit.prune": "audit:prune",
   "audit.notices": "audit:read",
@@ -138,6 +147,9 @@ const SAMPLE_INPUT: Record<string, Readonly<Record<string, string | ReadonlyArra
   "users.enable": { userId: "u" },
   "users.delete": { userId: "u" },
   "users.merge": { keepUserId: "u", mergeUserId: "v" },
+  "users.staff.list": {},
+  "users.staff.add": { email: "new-staff@example.test" },
+  "users.staff.remove": { email: "new-staff@example.test" },
   "audit.list": {},
   "audit.prune": {},
   "audit.notices": {},
@@ -258,6 +270,20 @@ const CALLERS: ReadonlyArray<CallerCase> = [
   {
     name: "MCP token, user no longer staff",
     context: asToken(MEMBER, ["openid", ...BEARER_SCOPES], ENV),
+    holds: [],
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "UNAUTHORIZED",
+  },
+  {
+    name: "command-line sign-in, staff",
+    context: asCliToken(ADMIN, ENV),
+    holds: ADMIN_SCOPES,
+    deniedAdmin: "FORBIDDEN",
+    deniedSelf: "UNAUTHORIZED",
+  },
+  {
+    name: "command-line sign-in, not staff",
+    context: asCliToken(MEMBER, ENV),
     holds: [],
     deniedAdmin: "FORBIDDEN",
     deniedSelf: "UNAUTHORIZED",
@@ -408,6 +434,10 @@ describe("CSRF", () => {
     for (const path of ["setup.remove", "clients.delete", "keys.prune"]) {
       const signed = asSignedCli(ENV, foreign(path));
       expect(await outcome(path, signed), path).toBe("ok");
+      // A command-line sign-in is a bearer token the CLI sends: no browser sends it by itself.
+      expect(await outcome(path, asCliToken(ADMIN, ENV, "remy-id-cli", foreign(path))), path).toBe(
+        "ok",
+      );
       const token = { ...asToken(ADMIN, BEARER_SCOPES, ENV), request: foreign(path) };
       const tokenOutcome = await outcome(path, token);
       const rule = RULES.get(path);

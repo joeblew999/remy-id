@@ -63,7 +63,7 @@ work against the fakes and in the gate; the lead merges, runs the gate and deplo
 
 - **A. Operators' setup (stage 3), merged 2026-12-25:** the preflight, Cloudflare credentials from the cf/wrangler login, Turnstile's
   keys read back from Cloudflare.
-- **B. Staff (stage 8):** staff managed in `/admin/users` (`ADMIN_EMAILS` the bootstrap list); per-person CLI
+- **B. Staff (stage 8), merged 2026-12-25:** staff managed in `/admin/users` (`ADMIN_EMAILS` the bootstrap list); per-person CLI
   sign-in through Remy ID's own OpenID Connect (its public client a setup item that round-trips) instead of the
   master secret; MCP connect without fnox.
 - **C. People (stage 8), merged 2026-12-25:** email change by code, passkeys, an alert webhook, `/health?deep=1`.
@@ -284,8 +284,13 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       `runtime_setting`, through `public.config` and an audited admin procedure; "contact an administrator" names
       the support address (the security emails' help line too: `notice_help`, its own message for this); privacy
       and terms on `/sign-in`, `/consent`, the footer and discovery.
-- [ ] Staff managed from `/admin/users` (`ADMIN_EMAILS` as the bootstrap list), per-person CLI sign-in through
-      Remy ID's own OpenID Connect instead of signing with the master secret, an MCP connect command without fnox.
+- [x] Staff managed from `/admin/users` (`ADMIN_EMAILS` the bootstrap list; `users.staff.*`, table `staff_member`,
+      migration `20261225021947`; one staff check, `isStaff` in `src/lib/staff.ts`, on the D1 primary), per-person
+      CLI sign-in through Remy ID's own OpenID Connect (setup item `cli`: the public client `<worker>-cli`, loopback
+      and PKCE, `bun run admin login`, tokens in `.remy-id/<target>.sign-in.json`; signing with the master secret
+      stays for automation), an MCP connect command without fnox (`bun run mcp:connect`; `remy-id-mcp` a public
+      client). Access's staff policy follows Remy ID's staff through `bun run setup access` (the Worker holds no
+      Cloudflare token). Tested in `tests/staff.test.ts`, `tests/cli-sign-in.test.ts`, `tests/mcp-connect.test.ts`.
 - [x] Security emails to the person (`src/lib/account-notices.ts`): the address changed (to the old and the new
       address), Google or Apple connected (from `/account`, linked at sign-in, or moved by a staff merge) or
       removed (`/account`, or Apple's notices), the account deleted (by the person or staff) or merged. In the

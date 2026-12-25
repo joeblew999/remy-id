@@ -60,6 +60,7 @@ import { backupDatabase, backupsDir } from "./backup";
 import { apiVoidCommands } from "./bundle-deploy";
 import { shownPath } from "./env-store";
 import { viaCloudflareApi } from "./runtime";
+import { cliSignInLeft, forgetCliSignIns } from "./setup-cli";
 import { removeItem } from "./setup-remove";
 import { fnoxProjectNames } from "./target-args";
 
@@ -129,7 +130,7 @@ async function removeOne(
   const serving =
     worker.kind === "deployed" &&
     /\bBETTER_AUTH_SECRET\b/.test(onWorker) &&
-    (id === "apps" || id === "email-otp" || id === "mcp" || id === "docs-try"
+    (id === "apps" || id === "email-otp" || id === "mcp" || id === "cli" || id === "docs-try"
       ? await workerAnswers()
       : true);
   switch (id) {
@@ -190,8 +191,11 @@ async function removeOne(
           },
         ];
       }
-      // No Worker to delete the client from (it goes with D1): NodeWarden's copies still go.
-      const left = setupItem("mcp").removeKeys.filter((name) => process.env[name]?.trim());
+      // No Worker to delete the client from (it goes with D1): an older setup's copies still go.
+      const mcpItem = setupItem("mcp");
+      const left = [...mcpItem.removeKeys, ...(mcpItem.optionalKeys ?? [])].filter((name) =>
+        process.env[name]?.trim(),
+      );
       if (left.length === 0) {
         return gone("MCP client", `the Worker doesn't answer and nothing is in ${cliVault().name}`);
       }
@@ -202,6 +206,17 @@ async function removeOne(
         "MCP client",
         `${left.join(", ")} to ${cliVault().removedTo}; the client goes with D1`,
       );
+    }
+    case "cli": {
+      if (serving) {
+        await removeItem("cli", options);
+        return done("command-line sign-in");
+      }
+      // No Worker to delete the client from (it goes with D1): this computer's sign-in still goes.
+      const local = forgetCliSignIns();
+      return local.startsWith("ok")
+        ? done("command-line sign-in", "this computer's sign-in file; the client goes with D1")
+        : gone("command-line sign-in", "no Worker serving and no sign-in on this computer");
     }
     case "docs-try": {
       // In D1 only, no secret anywhere: the Worker deletes it, else it goes with the database.
@@ -288,6 +303,11 @@ export async function environmentLeftovers(
     if (process.env[name]?.trim()) {
       left.push({ where: "vault", what: `${name} in ${cliVault().place}` });
     }
+  }
+  // The command-line sign-in kept beside the instance file (setup item `cli`).
+  const signIn = cliSignInLeft();
+  if (signIn) {
+    left.push({ where: "vault", what: signIn });
   }
   left.push({
     where: "provider",

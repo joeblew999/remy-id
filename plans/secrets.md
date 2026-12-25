@@ -70,8 +70,7 @@ Remy ID is identity only, and Remy ID's own secrets live in Sigillo, so Sigillo 
    - [ ] Cut-over: our instance file's store changes from `fnox` to `sigillo` (`"secrets": {"store": "sigillo"}`),
          not code paths: stores have kinds now (env, fnox, sigillo; plans/product.md stage 3), and the staff screens
          already say "the secrets store" and name the instance's (`RemyIdSite.secretsStore`). The Claude Code connect
-         command (`mcpClaudeCodeCommand`) follows the store: `fnox -P … exec --` only on a fnox instance, so on
-         Sigillo the person sets MCP_CLIENT_SECRET from the store first. Then the names move from `fnox.toml` into
+         command needs no secret at all now (`bun run mcp:connect`; `remy-id-mcp` is a public client). Then the names move from `fnox.toml` into
          Remy ID's own list, and what only the move needed (`secrets:move`, the `--fnox` runner option) goes; the
          fnox kind and its helpers stay while anyone uses it. `register:client` copies to other apps' NodeWarden
          folders only when asked (`--target-folder`) and moves with step 7.

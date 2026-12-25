@@ -9,7 +9,8 @@ import {
   sessionTable,
   userTable,
 } from "@auth-schema";
-import { and, count, db, eq, gt, gte, isNull, lt, max, sql } from "void/db";
+import { staffMember } from "@schema";
+import { and, count, db, eq, gt, gte, isNull, lt, max, or, sql } from "void/db";
 import type { SQL, SQLWrapper } from "void/db";
 import type { RevokeSessionsResult, UserList } from "../contract/admin";
 import { AdminError, readAdminEmails } from "./admin";
@@ -87,8 +88,17 @@ export async function listUsers(
 
   const [[totalUsers], [adminUsers], [activeSessions], [searched], byId, rows] = await db.batch([
     cappedCount(userTable),
-    // Exact: one index lookup per ADMIN_EMAILS address (addresses are stored lower-case).
-    db.select({ n: count() }).from(userTable).where(inJsonList(userTable.email, adminEmails)),
+    // Exact: one index lookup per staff address (ADMIN_EMAILS and staff_member, at most
+    // STAFF_ADDED_MAX rows; addresses are stored lower-case).
+    db
+      .select({ n: count() })
+      .from(userTable)
+      .where(
+        or(
+          inJsonList(userTable.email, adminEmails),
+          sql`${userTable.email} IN (SELECT ${staffMember.email} FROM ${staffMember})`,
+        ),
+      ),
     cappedCount(sessionTable, gt(sessionTable.expiresAt, now)),
     // Without a search every user matches: `WHERE 0` reads nothing and totalUsers is used.
     cappedCount(userTable, byEmail ?? sql`0`),
@@ -119,7 +129,8 @@ export async function listUsers(
       .from(table)
       .where(and(gt(table.expiresAt, now), isNull(table.revoked), inJsonList(table.userId, ids)))
       .groupBy(table.userId);
-  const [sessions, accessTokens, refreshTokens] = await db.batch([
+  const emails = page.items.map((u) => u.email.toLowerCase());
+  const [sessions, accessTokens, refreshTokens, addedStaff] = await db.batch([
     db
       .select({
         userId: sessionTable.userId,
@@ -137,6 +148,11 @@ export async function listUsers(
       .groupBy(sessionTable.userId),
     liveToken(oauthAccessTokenTable),
     liveToken(oauthRefreshTokenTable),
+    // Staff added in /admin/users among this page (the primary key answers each address).
+    db
+      .select({ email: staffMember.email })
+      .from(staffMember)
+      .where(inJsonList(staffMember.email, emails)),
   ]);
 
   const sessionMap = new Map(sessions.map((s) => [s.userId, s]));
@@ -147,6 +163,7 @@ export async function listUsers(
     }
   }
   const adminSet = new Set(adminEmails);
+  const addedSet = new Set(addedStaff.map((s) => s.email));
 
   return {
     items: page.items.map((u) => {
@@ -158,6 +175,7 @@ export async function listUsers(
         email: u.email,
         emailVerified: u.emailVerified,
         isAdmin,
+        staff: isAdmin || addedSet.has(u.email.toLowerCase()),
         testIdentity: !isAdmin && isTestAddress(u.email),
         activeSessions: sess?.activeSessions ?? 0,
         appTokens: tokenMap.get(u.id) ?? 0,

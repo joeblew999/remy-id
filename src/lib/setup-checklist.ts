@@ -146,14 +146,34 @@ export const SETUP_ITEMS = [
     command: "bun run setup mcp",
     nextTitle: "Register a staff-only MCP client (optional)",
     removeVia: "server",
-    removeKeys: ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"],
+    // A public client since stage 8: nothing in the secrets store. A target set up before keeps
+    // these two (the old client's ID and secret) until `bun run setup mcp` or its remove deletes them.
+    removeKeys: [],
+    optionalKeys: ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"],
     removeLabel: "Remove",
     removeNote:
-      "Deletes the MCP connector's OAuth client with its consents and tokens, so connected MCP clients are signed out. Removing it from the terminal also deletes its copy in the secrets store.",
+      "Deletes the MCP connector's OAuth client with its consents and tokens, so connected MCP clients are signed out.",
     restoreVia: "terminal",
     restoreLabel: "Set up again",
     restoreNote:
-      "Set it up again from a terminal with `bun run setup mcp`: it registers the client again and stores its new secret in the secrets store.",
+      "Set it up again from a terminal with `bun run setup mcp`: it registers the client again with the scopes it may grant. Then connect with `bun run mcp:connect`.",
+  },
+  {
+    // The command line's own sign-in (plans/product.md stage 8): staff sign in as themselves.
+    id: "cli",
+    label: "Command-line sign-in",
+    tier: "optional",
+    command: "bun run setup cli",
+    nextTitle: "Let staff sign in to the command line as themselves (optional)",
+    removeVia: "server",
+    removeKeys: [],
+    removeLabel: "Remove",
+    removeNote:
+      "Deletes the command line's OAuth client with its tokens, so everyone signed in with `bun run admin login` is signed out. Scripts signed with BETTER_AUTH_SECRET keep working.",
+    restoreVia: "server",
+    restoreLabel: "Set up again",
+    restoreNote:
+      "Registers the command line's OAuth client again. The Worker does this itself; staff then sign in with `bun run admin login`.",
   },
   {
     // Optional until proven on both targets (plans/admin-access.md), then required.

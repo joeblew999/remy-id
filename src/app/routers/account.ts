@@ -7,7 +7,6 @@
 // launcher rule and the grant audit live in the lib functions (src/lib/apps.ts, src/lib/grants.ts).
 import { ORPCError } from "@orpc/server";
 import { meOf } from "../../lib/access";
-import { isAdminEmail } from "../../lib/admin";
 import { updateOwnName } from "../../lib/account";
 import { exportOwnData, listOwnSignIns } from "../../lib/account-data";
 import {
@@ -26,6 +25,7 @@ import { listGrants, revokeGrant } from "../../lib/grants";
 import { deleteOwnIdentity, sessionSignedInAt } from "../../lib/identity-lifecycle";
 import { listOwnPasskeys, removeOwnPasskey, renameOwnPasskey } from "../../lib/passkeys";
 import { listOwnSessions, revokeOtherOwnSessions, revokeOwnSession } from "../../lib/sessions";
+import { staffCheck } from "../../lib/staff";
 import { setUserLocale } from "../../lib/user-locale";
 import type { AccountAuthPort } from "../account-auth";
 import { lifecycleDeps } from "../lifecycle";
@@ -85,7 +85,9 @@ async function offered(context: RpcContext): Promise<ReadonlyArray<string>> {
 }
 
 export const accountRouter = {
-  me: os.account.me.handler(({ context }) => meOf(context.credential, remyIdEnv(context.env))),
+  me: os.account.me.handler(({ context }) =>
+    meOf(context.credential, staffCheck(remyIdEnv(context.env))),
+  ),
   profile: {
     update: os.account.profile.update.handler(({ context, input }) => {
       const { caller } = selfOf(context);
@@ -100,7 +102,7 @@ export const accountRouter = {
   }),
   apps: os.account.apps.handler(async ({ context }) => {
     const { caller } = selfOf(context);
-    const isStaff = await isAdminEmail(caller.email, remyIdEnv(context.env));
+    const isStaff = await staffCheck(remyIdEnv(context.env))(caller.email);
     return { apps: await listLauncherApps({ isStaff }) };
   }),
   grants: {

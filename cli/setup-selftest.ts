@@ -61,6 +61,7 @@ import { waitForHealth } from "./core-secrets";
 import { FNOX_TOML } from "./fnox-file";
 import { scriptCommand } from "./runtime";
 import type { CliScript } from "./runtime";
+import { setupCli } from "./setup-cli";
 import { restoreServerItem } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import {
@@ -179,7 +180,9 @@ async function runSync(script: CliScript) {
 /** Sets the item up again, the way its restoreCommand does. */
 async function restore(step: SelftestStep) {
   if (step.restore.kind === "rpc") {
-    await restoreServerItem(step.id);
+    // The Worker sets these up itself (setup.restore); the command-line client also names the
+    // sign-in command.
+    await (step.id === "cli" ? setupCli() : restoreServerItem(step.id));
   } else if (step.restore.kind === "mcp") {
     await setupMcp();
   } else {
@@ -535,8 +538,11 @@ export async function selftestMain(argv: ReadonlyArray<string> = process.argv.sl
       `\n${target.name}: each item is briefly off while it is tested (sign-in keeps working by email).`,
     );
     if (plan.some((entry) => entry.id === "mcp" && !isSkip(entry))) {
+      say("The MCP client is registered again: connected MCP clients sign in again.");
+    }
+    if (plan.some((entry) => entry.id === "cli" && !isSkip(entry))) {
       say(
-        `The MCP client gets a new secret (${cliVault().name} keeps it): connected MCP clients reconnect.`,
+        `The command-line client is registered again: everyone signed in with ${targetCmd("bun run admin login")} signs in again.`,
       );
     }
     const answer = await readLine(

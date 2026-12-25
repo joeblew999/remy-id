@@ -1,5 +1,5 @@
-// Staff-only OAuth clients (client_policy.staffOnly, set in /admin/clients): only people in
-// ADMIN_EMAILS get an authorization code or tokens for them. src/auth.ts runs this gate first in
+// Staff-only OAuth clients (client_policy.staffOnly, set in /admin/clients): only staff (src/lib/staff.ts
+// isStaff: ADMIN_EMAILS or added in /admin/users) get an authorization code or tokens for them. src/auth.ts runs this gate first in
 // hooks.before, at the two places every user token passes through:
 // - /oauth2/authorize. Every path that issues a code goes through it: a request that already has a
 //   session (prompt=none too), the resume right after sign-in, /oauth2/consent and /oauth2/continue
@@ -15,11 +15,12 @@
 import type { GenericEndpointContext } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
 import { z } from "zod";
-import { isAdminEmail, safeParseStringArray } from "./admin";
+import { isLocalRemyId, safeParseStringArray } from "./admin";
 import type { RemyIdEnv } from "./admin";
 import { extractRequestMeta, logAudit } from "./audit";
 import { readClientStaffOnly } from "./policy";
 import { requestMemo } from "./request-memo";
+import { isStaff } from "./staff";
 
 export const STAFF_ONLY_MESSAGE = "This application is restricted to Remy staff accounts.";
 /** Audit action for every refusal (an existing action name: audit history and filters keep matching). */
@@ -97,17 +98,39 @@ async function audit(
   });
 }
 
-/** Only a redirect_uri registered for the client gets the error (else it would be an open redirect). */
+/** An http loopback URL without its port (RFC 8252 §7.3: a native app's port varies), else null. */
+function loopbackWithoutPort(uri: string): string | null {
+  if (!isLocalRemyId(uri)) {
+    return null;
+  }
+  const parsed = new URL(uri);
+  parsed.port = "";
+  return parsed.toString();
+}
+
+/**
+ * Only a redirect_uri registered for the client gets the error (else it would be an open redirect).
+ * A native client's http loopback redirect matches on any port, as @better-auth/oauth-provider
+ * matches it at sign-in (the command line's `http://127.0.0.1/callback`, src/lib/setup-cli.ts).
+ */
 export async function isRegisteredRedirectUri(
   ctx: GenericEndpointContext,
   clientId: string,
   redirectUri: string,
 ): Promise<boolean> {
-  const client = await ctx.context.adapter.findOne<{ redirectUris?: unknown }>({
+  const client = await ctx.context.adapter.findOne<{
+    redirectUris?: unknown;
+    applicationType?: unknown;
+  }>({
     model: "oauthClient",
     where: [{ field: "clientId", value: clientId }],
   });
-  return safeParseStringArray(client?.redirectUris).includes(redirectUri);
+  const registered = safeParseStringArray(client?.redirectUris);
+  if (registered.includes(redirectUri)) {
+    return true;
+  }
+  const bare = client?.applicationType === "native" ? loopbackWithoutPort(redirectUri) : null;
+  return bare !== null && registered.some((uri) => loopbackWithoutPort(uri) === bare);
 }
 
 /** Same test as oauth-provider's handleRedirect: a browser fetch gets JSON, a navigation a 302. */
@@ -134,7 +157,7 @@ async function authorizeGate(
     return undefined;
   }
   const email = session.user.email.toLowerCase();
-  if (await isAdminEmail(email, deps.env)) {
+  if (await isStaff(email, deps.env)) {
     return undefined;
   }
   await audit(ctx, email, clientId, "Blocked non-staff access to staff-only OAuth client");
@@ -247,7 +270,7 @@ async function tokenGate(ctx: GenericEndpointContext, deps: StaffGateDeps): Prom
     return;
   }
   const email = await grantOwnerEmail(ctx, owner.userId);
-  if (await isAdminEmail(email, deps.env)) {
+  if (await isStaff(email, deps.env)) {
     return;
   }
   await audit(

@@ -28,7 +28,6 @@ import { APIError } from "better-auth/api";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { handleOAuthUserInfo } from "better-auth/oauth2";
 import { and, eq } from "void/db";
-import { isAdminEmail } from "./admin";
 import {
   APPLE_KEYS_URL,
   APPLE_PROVIDER_ID,
@@ -67,6 +66,7 @@ import type { IdTokenClaims, ProviderFetch, ProviderJwks } from "./provider-id-t
 import { remyIdEnv } from "./env";
 import { recordClientUse } from "./security-events";
 import { readStringProp } from "./setup-spec";
+import { isStaff } from "./staff";
 import { STAFF_ONLY_DENIED_ACTION, STAFF_ONLY_MESSAGE } from "./staff-gate";
 
 /** The only token type the grant issues (and the only `requested_token_type` it accepts). */
@@ -491,7 +491,7 @@ export function tokenExchange(deps: TokenExchangeDeps): OAuthProviderExtension {
       // 9. Staff-only clients (the /oauth2/token gate can't tell who this is before the grant).
       if (
         (await readClientStaffOnly(clientId)) &&
-        !(await isAdminEmail(user.email, remyIdEnv(deps.env)))
+        !(await isStaff(user.email, remyIdEnv(deps.env)))
       ) {
         await ctx.context.internalAdapter.deleteSession(session.token);
         await audit(ctx, {

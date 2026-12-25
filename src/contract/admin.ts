@@ -7,7 +7,7 @@
 // Names and labels come from src/lib/admin-catalog.ts.
 import { jwksTable, oauthClientTable, userTable } from "@auth-schema";
 import { oc } from "@orpc/contract";
-import { auditLog, registrationCredential } from "@schema";
+import { auditLog, registrationCredential, staffMember } from "@schema";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
 import {
@@ -25,6 +25,7 @@ import {
   REGISTRATION_CLIENT_ID_PATTERN,
   REGISTRATION_CREDENTIAL_STATUSES,
   REGISTRATION_LABEL_MAX,
+  STAFF_CHANGE_OUTCOMES,
 } from "../lib/admin-catalog";
 import { audits, requires } from "./access";
 import { HealthReportSchema } from "./health";
@@ -285,8 +286,16 @@ export const UserListInputSchema = PageInputSchema.extend({
  */
 export const AdminUserSchema = createSelectSchema(userTable, { createdAt: z.number() })
   .extend({
-    /** Email is in ADMIN_EMAILS (labelled "Staff", see USER_ROLE_LABEL). */
+    /**
+     * Email is in ADMIN_EMAILS, the bootstrap list: always staff, and it can't be disabled, deleted
+     * or merged away here.
+     */
     isAdmin: z.boolean(),
+    /**
+     * Staff: in ADMIN_EMAILS or added in /admin/users (labelled "Staff", see USER_ROLE_LABEL); set
+     * by users.list.
+     */
+    staff: z.boolean().optional(),
     activeSessions: z.number(),
     /** Unexpired OAuth access + refresh tokens held by apps for this user (revoked with sessions). */
     appTokens: z.number(),
@@ -308,6 +317,7 @@ export const AdminUserSchema = createSelectSchema(userTable, { createdAt: z.numb
     email: true,
     emailVerified: true,
     isAdmin: true,
+    staff: true,
     activeSessions: true,
     appTokens: true,
     lastSessionAt: true,
@@ -328,12 +338,51 @@ export const UserListSchema = pageOf(AdminUserSchema).extend({
   /** Counts over the whole user table. */
   summary: z.object({
     totalUsers: CappedCountSchema,
-    /** Exact: at most the ADMIN_EMAILS list. */
+    /** Exact: accounts of staff (ADMIN_EMAILS and the staff added in /admin/users). */
     adminUsers: z.number(),
     activeSessions: CappedCountSchema,
     /** Disabled identities (set by users.list). */
     disabledUsers: CappedCountSchema.optional(),
   }),
+});
+
+// ---------------------------------------------------------------------------------------------
+// Staff (plans/product.md stage 8): ADMIN_EMAILS, the bootstrap list, plus the people staff add.
+// ---------------------------------------------------------------------------------------------
+
+/** An address staff add or remove: trimmed and lower-cased, as staff_member and Better Auth keep it. */
+export const StaffEmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+
+/**
+ * A `staff_member` row (from the table, plans/typed-data.md), the time in milliseconds, plus
+ * whether that address has a Remy ID yet (a person can be added before they first sign in).
+ */
+export const StaffMemberSchema = createSelectSchema(staffMember, { addedAt: z.number() })
+  .pick({ email: true, addedBy: true, addedAt: true })
+  .extend({ hasAccount: z.boolean() });
+
+/**
+ * `users.staff.list`: a page of the staff added in /admin/users, in address order, plus the whole
+ * bootstrap list (ADMIN_EMAILS: a handful of addresses, never paged) and how many were added.
+ */
+export const StaffListSchema = pageOf(StaffMemberSchema).extend({
+  bootstrap: z.array(z.object({ email: z.string(), hasAccount: z.boolean() })),
+  /** Staff added in /admin/users (at most STAFF_ADDED_MAX). */
+  added: z.number(),
+  /**
+   * Set when Cloudflare Access is in front of Admin: it lets in only the staff it was given, so a
+   * change here needs the command named in it (staffAccessNote).
+   */
+  accessNote: z.string().nullable(),
+});
+
+export const StaffChangeInputSchema = z.object({ email: StaffEmailSchema });
+
+/** What `users.staff.add` / `users.staff.remove` did; `accessNote` as in StaffListSchema. */
+export const StaffChangeResultSchema = z.object({
+  email: z.string(),
+  outcome: z.enum(STAFF_CHANGE_OUTCOMES),
+  accessNote: z.string().nullable(),
 });
 
 export const RevokeSessionsInputSchema = z.object({ userId: z.string().min(1) });
@@ -556,6 +605,39 @@ export const adminContract = {
       .meta(requires("users:merge"), audits({ input: "keepUserId" }))
       .input(UserMergeInputSchema)
       .output(UserMergeResultSchema),
+    /**
+     * Staff (plans/product.md stage 8): ADMIN_EMAILS is the bootstrap list (always staff, never
+     * changed here); staff add and remove other staff by address.
+     */
+    staff: {
+      list: oc
+        .meta(
+          requires(
+            "users:read",
+            pagedTool({
+              name: "users_staff_list",
+              title: "Remy ID staff",
+              description:
+                "List Remy ID's staff: the bootstrap list (ADMIN_EMAILS, always staff, changed only in the Worker's secrets) and a page of the people staff added, in address order, with who added them, when, and whether the address has a Remy ID yet.",
+            }),
+          ),
+        )
+        .input(PageInputSchema)
+        .output(StaffListSchema),
+      /**
+       * Adds an address to staff (it need not have a Remy ID yet). An ADMIN_EMAILS address is
+       * already staff; a `.test` address and a disabled identity are refused.
+       */
+      add: oc
+        .meta(requires("staff:write"), audits({ input: "email" }))
+        .input(StaffChangeInputSchema)
+        .output(StaffChangeResultSchema),
+      /** Removes an added address from staff; never an ADMIN_EMAILS address, never your own. */
+      remove: oc
+        .meta(requires("staff:remove"), audits({ input: "email" }))
+        .input(StaffChangeInputSchema)
+        .output(StaffChangeResultSchema),
+    },
   },
   audit: {
     list: oc
@@ -657,3 +739,6 @@ export type SigningKey = z.infer<typeof SigningKeySchema>;
 export type KeyList = z.infer<typeof KeyListSchema>;
 export type KeyPruneResult = z.infer<typeof KeyPruneResultSchema>;
 export type RevokeSessionsResult = z.infer<typeof RevokeSessionsResultSchema>;
+export type StaffMember = z.infer<typeof StaffMemberSchema>;
+export type StaffList = z.infer<typeof StaffListSchema>;
+export type StaffChangeResult = z.infer<typeof StaffChangeResultSchema>;

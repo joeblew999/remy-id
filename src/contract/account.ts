@@ -44,7 +44,7 @@ export const MeUserSchema = createSelectSchema(userTable, {
 export const MeResponseSchema = z.object({
   /** A browser session (the signed CLI and MCP tokens are not "signed in": no session). */
   signedIn: z.boolean(),
-  /** The session's email is in ADMIN_EMAILS (labelled "Staff"). */
+  /** The session's person is staff: in ADMIN_EMAILS or added in /admin/users (labelled "Staff"). */
   isAdmin: z.boolean(),
   user: MeUserSchema.nullable(),
 });
@@ -53,6 +53,11 @@ export const MeResponseSchema = z.object({
 export const AccountMeSchema = MeResponseSchema.extend({
   /** Remy ID scopes (src/lib/scopes.ts), e.g. ["account:read", "account:write", "clients:read", …]. */
   scopes: z.array(z.string()),
+  /**
+   * Who a caller without a browser session acts as: the person behind a command-line sign-in or a
+   * token, or the address the signed CLI acts as. Absent or null for a session and for anonymous.
+   */
+  actingAs: z.string().nullable().optional(),
 });
 
 /**

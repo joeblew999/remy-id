@@ -29,7 +29,7 @@ describe("setup selftest plan", () => {
 
   it("locally runs only the server-side items, through the Worker", () => {
     const plan = planSelftest(LOCAL);
-    expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp", "docs-try"]);
+    expect(steps(plan).map((s) => s.id)).toEqual(["email-otp", "mcp", "cli", "docs-try"]);
     for (const entry of plan.filter(isSkip)) {
       expect(setupItem(entry.id).removeVia).toBe("terminal");
       expect(entry.skip).toContain("--live");
@@ -59,6 +59,7 @@ describe("setup selftest plan", () => {
       "google",
       "apple",
       "mcp",
+      "cli",
       "docs-try",
       "alerts",
     ]);
@@ -78,6 +79,9 @@ describe("setup selftest plan", () => {
     expect(byId.get("email-otp")?.restoreCommand).toBe("bun run setup email-otp");
     expect(byId.get("mcp")?.restore).toEqual({ kind: "mcp" });
     expect(byId.get("mcp")?.restoreCommand).toBe("bun run setup mcp");
+    expect(byId.get("cli")?.restore).toEqual({ kind: "rpc" });
+    expect(byId.get("cli")?.removeCommand).toBe("bun run setup cli -- --remove --yes");
+    expect(byId.get("cli")?.restoreCommand).toBe("bun run setup cli");
     // The try-it page's client: the Worker registers it again itself, as the Web button does.
     expect(byId.get("docs-try")?.restore).toEqual({ kind: "rpc" });
     expect(byId.get("docs-try")?.restoreCommand).toBe("bun run setup docs-try");

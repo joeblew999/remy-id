@@ -13,7 +13,13 @@ export async function readAdminEmails(fallbackEnv?: RemyIdEnv): Promise<Array<st
     .filter(Boolean);
 }
 
-export async function isAdminEmail(
+/**
+ * Whether `email` is in ADMIN_EMAILS, the bootstrap list. Not the staff check: every "is staff"
+ * decision asks isStaff (src/lib/staff.ts), which also knows the staff added in /admin/users. This
+ * answers only what the bootstrap list alone decides: who can't be disabled, deleted, merged or
+ * removed from staff, and who gets past a disabled mark (lockout protection).
+ */
+export async function isBootstrapStaff(
   email: string | null | undefined,
   fallbackEnv?: RemyIdEnv,
 ): Promise<boolean> {

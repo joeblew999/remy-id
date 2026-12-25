@@ -6,9 +6,12 @@ import { ANONYMOUS, firstAdminEmail } from "../lib/access";
 import type { Credential } from "../lib/access";
 import { hasAdminSignature, verifyAdminRequest } from "../lib/admin-signature";
 import type { AdminSignatureCheck } from "../lib/admin-signature";
+import { cliBearerDecision } from "../lib/bearer";
+import type { BearerFacts } from "../lib/bearer";
 import { remyIdEnv } from "../lib/env";
 import { NO_STORE_HEADERS } from "../lib/rest-admin";
 import { readStringProp } from "../lib/setup-spec";
+import { requestSite } from "../lib/worker-site";
 import { accountAuthPort } from "./account-auth";
 import type { RpcContext } from "./rpc";
 
@@ -44,13 +47,44 @@ export function invalidSignatureResponse(
   );
 }
 
+/** 401 for a bearer token /api/rpc doesn't take (RFC 6750 invalid_token). */
+export function invalidTokenResponse(description: string): Response {
+  return Response.json(
+    { error: "invalid_token", error_description: description },
+    {
+      status: 401,
+      headers: {
+        ...NO_STORE_HEADERS,
+        "www-authenticate": `Bearer error="invalid_token", error_description="${description.replaceAll('"', "'")}"`,
+      },
+    },
+  );
+}
+
+/** Checks an access token with Better Auth's own validator (src/lib/bearer-plugin.ts). */
+export type BearerVerifier = (token: string) => Promise<BearerFacts | null>;
+
 /**
  * A request to /api/rpc: signed by the CLI (BETTER_AUTH_SECRET over method, path and body; acts
- * as the first ADMIN_EMAILS entry; a bad signature is refused outright), else the browser
- * session, else anonymous. The body is read for the check, so `request` is a fresh copy.
+ * as the first ADMIN_EMAILS entry; a bad signature is refused outright, for automation: the walk
+ * before the command line's client exists, CI), else a person's command-line sign-in (a bearer
+ * token for the target's `<worker>-cli` client, checked by `verify`; a token it doesn't take is
+ * refused outright), else the browser session, else anonymous. The body is read for the signature
+ * check, so `request` is then a fresh copy.
  */
-export async function rpcCaller(req: Request, env: unknown): Promise<CallerResult> {
+export async function rpcCaller(
+  req: Request,
+  env: unknown,
+  verify?: BearerVerifier,
+): Promise<CallerResult> {
   if (!hasAdminSignature(req.headers)) {
+    const bearer = /^bearer\s+(.+)$/i.exec(req.headers.get("authorization")?.trim() ?? "")?.[1];
+    if (bearer?.trim() && verify) {
+      const decision = cliBearerDecision(await verify(bearer.trim()), requestSite(req.url, env));
+      return decision.ok
+        ? { ok: true, credential: decision.credential, request: req }
+        : { ok: false, response: invalidTokenResponse(decision.description) };
+    }
     return { ok: true, credential: sessionCredential(), request: req };
   }
   const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();

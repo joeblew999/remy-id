@@ -16,7 +16,9 @@
 //   bun run setup turnstile -> delegates to cli/setup-turnstile.ts
 //   bun run setup google    -> delegates to cli/setup-google.ts
 //   bun run setup apple     -> delegates to cli/setup-apple.ts
-//   bun run setup mcp       -> registers/repairs the staff-only MCP client, stores it in NodeWarden, prints connect steps
+//   bun run setup mcp       -> registers/repairs the staff-only MCP client (public: no secret), prints connect steps
+//   bun run setup cli       -> registers/repairs the command-line client `bun run admin login` signs in with
+//                              (oRPC setup.restore; cli/setup-cli.ts)
 //   bun run setup access    -> delegates to cli/setup-access.ts: Cloudflare Access in front of Admin
 //                              and the staff procedures (one-time PIN for staff, a service token for
 //                              the CLIs; plans/admin-access.md)
@@ -26,8 +28,8 @@
 //   bun run setup app …     -> delegates to cli/setup-app.ts: the "add app" item, one Remy app at a
 //                              time (list, check, add, update, remove; oRPC apps.*)
 //   bun run setup <item> -- --remove [--yes] [--keep-vault] [--keep-provider]
-//                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp, access,
-//                              docs-try, alerts) so it
+//                           -> undo one item (email-otp, secrets, turnstile, google, apple, mcp, cli,
+//                              access, docs-try, alerts) so it
 //                              can be set up again. email-otp: the Worker turns codes off. secrets:
 //                              typed host confirmation; the Worker refuses every request until
 //                              `bun run setup secrets -- --sync` (with --keep-vault) or
@@ -89,6 +91,7 @@ import { createRpcClient } from "../src/lib/rpc-client";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import {
   accessHeaders,
+  adminAuth,
   cliSite,
   cliVault,
   readLine,
@@ -108,9 +111,10 @@ import type { CliScript } from "./runtime";
 import { TARGET_NAMED_ENV } from "./target-args";
 import { cloudflareApi } from "./cloudflare-api";
 import { CORE_SYNC_COMMAND } from "./core-secrets";
-import { parseAdminEmails } from "./core-secrets-plan";
 import { runDeploy } from "./deploy";
 import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
+import { setupCli } from "./setup-cli";
+import { remyIdStaffEmails } from "./staff-emails";
 import { restoreServerItem, setupEmailOtp } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import { ensureEmailSending, runWalk, walkFlags } from "./setup-walk";
@@ -287,6 +291,30 @@ async function turnstileRow(
   };
 }
 
+/** The command-line client's row: the live Worker's own, plus this computer's sign-in. */
+function cliRow(live: LiveStatus | null, workerDown: boolean): SetupCheck {
+  const row = live?.rows?.get("cli");
+  if (!row) {
+    return setupCheck(
+      "cli",
+      "warn",
+      workerDown ? `Unknown: ${WORKER_DOWN}` : "Unknown: could not read the live Worker",
+      null,
+    );
+  }
+  const auth = adminAuth();
+  const here =
+    auth.kind === "person"
+      ? `this computer is signed in as ${auth.email || "a person"}`
+      : "this computer is not signed in";
+  return setupCheck(
+    "cli",
+    row.status,
+    row.status === "ok" ? `${row.detail} · ${here}` : row.detail,
+    row.command ?? undefined,
+  );
+}
+
 function buildRows(
   onWorker: string,
   live: LiveStatus | null,
@@ -347,7 +375,15 @@ function buildRows(
     return problem ? { warn: problem } : { detail: `alerts to ${alertWebhookHost(url)}` };
   });
 
-  return [emailOtpRow(live, !authWorker), coreSecrets, turnstile, google, apple, alerts];
+  return [
+    emailOtpRow(live, !authWorker),
+    coreSecrets,
+    turnstile,
+    google,
+    apple,
+    cliRow(live, !authWorker),
+    alerts,
+  ];
 }
 
 function badge(status: SetupStatusWord): string {
@@ -358,7 +394,7 @@ function runScript(target: string, extraArgs: Array<string>): number {
   const script = SCRIPT_MAP[target];
   if (!script) {
     stop(
-      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, access, docs-try, alerts, smoke, selftest, status`,
+      `Unknown setup target: ${target}. Use: email-otp, secrets, turnstile, google, apple, mcp, cli, access, docs-try, alerts, smoke, selftest, status`,
     );
   }
   const proc = Bun.spawnSync(scriptCommand(script, extraArgs), {
@@ -384,12 +420,17 @@ interface LiveStatus {
   /** The Apple card's hint ("key a1B2c3D4e5F6… · 1 app"): which key the live Worker holds. */
   appleHint?: string;
   /** The live checklist's rows the Worker alone can see (its D1), by id. */
-  rows?: ReadonlyMap<string, { status: SetupStatusWord; detail: string }>;
+  rows?: ReadonlyMap<string, { status: SetupStatusWord; detail: string; command: string | null }>;
 }
 
 const LiveRowsSchema = z.object({
   readiness: z.array(
-    z.object({ id: z.string(), status: z.enum(SETUP_STATUSES), detail: z.string() }),
+    z.object({
+      id: z.string(),
+      status: z.enum(SETUP_STATUSES),
+      detail: z.string(),
+      command: z.string().nullable().optional(),
+    }),
   ),
 });
 
@@ -398,7 +439,10 @@ function liveRowsOf(json: unknown): LiveStatus["rows"] {
   const parsed = LiveRowsSchema.safeParse(json);
   return parsed.success
     ? new Map(
-        parsed.data.readiness.map((row) => [row.id, { status: row.status, detail: row.detail }]),
+        parsed.data.readiness.map((row) => [
+          row.id,
+          { status: row.status, detail: row.detail, command: row.command ?? null },
+        ]),
       )
     : undefined;
 }
@@ -697,7 +741,7 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
     if (state === "missing" || (!state && live?.mcp?.clientRegistered === false)) {
       return setupCheck("mcp", "missing", `Endpoint locked down · ${MCP_CLIENT_DETAIL.missing}`);
     }
-    if (state === "open" || state === "disabled" || state === "stale") {
+    if (state === "open" || state === "disabled" || state === "stale" || state === "confidential") {
       return setupCheck("mcp", "warn", MCP_CLIENT_DETAIL[state], "bun run setup mcp");
     }
     return setupCheck(
@@ -716,18 +760,18 @@ async function checkMcpLive(live: LiveStatus | null, workerDown: boolean): Promi
 /**
  * Cloudflare Access's row: the Worker's three values, the service token in NodeWarden, and what
  * only Cloudflare's API can see (the application, both policies, the token and its end date, the
- * staff policy's emails against ADMIN_EMAILS), asked with the Shared Cloudflare token.
+ * staff policy's emails against Remy ID's staff: ADMIN_EMAILS plus those added in /admin/users),
+ * asked with the Shared Cloudflare token.
  */
 async function accessRow(onWorker: string): Promise<SetupCheck> {
   const target = cliSite().target;
   const onWorkerNames = ACCESS_WORKER_NAMES.filter((name) => hasWorkerKey(onWorker, name));
   const inVault = ACCESS_VAULT_NAMES.filter((name) => Boolean(process.env[name]?.trim()));
   const api = cloudflareApi();
-  const admins = (parseAdminEmails(process.env.ADMIN_EMAILS ?? "") ?? "")
-    .split(",")
-    .filter(Boolean);
+  // Remy ID's staff: ADMIN_EMAILS plus those added in /admin/users (read only when Access is there).
+  const staff = api ? await remyIdStaffEmails() : { emails: [], warning: null };
   const cloud = api
-    ? accessCloudReport(await findAccessPieces(api, target), target, admins)
+    ? accessCloudReport(await findAccessPieces(api, target), target, staff.emails)
     : {
         problems: ["Cloudflare's side not checked (no CLOUDFLARE_API_TOKEN)"],
         facts: [],
@@ -794,7 +838,7 @@ function printMcpGuide() {
   say("\n=== Remy ID — MCP Connector Setup ===");
   say(`MCP Server URL:       ${site.mcpUrl}`);
   say(`OAuth Discovery URL:  ${site.mcpMetadataUrl}`);
-  say(`Auth mode:            OAuth 2.1 (ADMIN_EMAILS only)`);
+  say(`Auth mode:            OAuth 2.1 (staff only; a public client, no secret)`);
 }
 
 /**
@@ -897,6 +941,11 @@ async function main() {
     return;
   }
 
+  if (sub === "cli") {
+    await setupCli();
+    return;
+  }
+
   if (sub === "email-otp") {
     await setupEmailOtp();
     return;
@@ -914,7 +963,7 @@ async function main() {
 
   if (sub !== "status" && sub !== "doctor" && sub !== "check") {
     stop(
-      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, access, docs-try, alerts, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
+      `Unknown setup step: ${sub}. Use: status, email, deploy, secrets, email-otp, turnstile, google, apple, mcp, cli, access, docs-try, alerts, app, smoke, selftest, restore-secrets; -- --target <name> for the walk; -- --remove-all. See: bun run setup -- --help`,
     );
   }
   const target = cliSite().target;

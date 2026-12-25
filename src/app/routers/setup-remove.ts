@@ -2,8 +2,8 @@
 // Also the MCP `setup_remove` tool. Same rules as `bun run setup <item> -- --remove` (cli/setup.ts),
 // all read from src/lib/setup-checklist.ts:
 //   server   → the Worker removes it here: email codes off (a D1 switch; setup.restore turns them
-//              back on), the MCP connector client in D1, or the /docs/try page's public client
-//              (setup.restore registers it again);
+//              back on), the MCP connector client or the command line's sign-in client in D1, or
+//              the /docs/try page's public client (setup.restore registers it again);
 //   terminal → Worker secrets + the secrets store: only an admin's terminal can change them, so this
 //              returns the command for a person (or an agent with a terminal) to run, plus the
 //              provider-console steps (src/lib/setup-providers.ts removalGuide) for google/apple;
@@ -11,12 +11,14 @@
 import { deleteDocsTryClient } from "../../lib/docs-try";
 import { setupItem, removeCommand } from "../../lib/setup-checklist";
 import { setEmailOtpEnabled } from "../../lib/settings";
+import { deleteCliClient } from "../../lib/setup-cli";
 import { deleteMcpClient } from "../../lib/setup-mcp";
 import { removalGuide, toNumberedSteps } from "../../lib/setup-providers";
 import {
   DOCS_TRY_CLIENT_ID,
   DOCS_TRY_PATH,
   REMY_ID_MCP_CLIENT_ID,
+  cliClientId,
   readStringProp,
   siteCommand,
 } from "../../lib/setup-spec";
@@ -86,12 +88,25 @@ export const setupRemove = os.setup.remove.handler(({ context, input }) =>
         steps: [],
       };
     }
+    if (input.id === "cli") {
+      const clientId = cliClientId(site.target);
+      const removed = await deleteCliClient(site, admin.email, admin.meta, context.audit);
+      return {
+        id: input.id,
+        outcome: removed ? ("removed" as const) : ("absent" as const),
+        message: removed
+          ? `Deleted ${clientId} with its consents and tokens: everyone signed in with \`${siteCommand(site, "bun run admin login")}\` is signed out. Set it up again with setup.restore (Web: ${item.restoreLabel} · terminal: ${itemCommand} · MCP: setup_restore).`
+          : `${clientId} is not registered: nothing to remove.`,
+        command,
+        steps: [],
+      };
+    }
     const removed = await deleteMcpClient(admin.email, admin.meta, context.audit);
     return {
       id: input.id,
       outcome: removed ? ("removed" as const) : ("absent" as const),
       message: removed
-        ? `Deleted ${REMY_ID_MCP_CLIENT_ID} with its consents and tokens. Its copy in the secrets store (MCP_CLIENT_ID, MCP_CLIENT_SECRET) stays until \`${command}\` runs in a terminal.`
+        ? `Deleted ${REMY_ID_MCP_CLIENT_ID} with its consents and tokens. A copy of its old ID and secret in the secrets store (MCP_CLIENT_ID, MCP_CLIENT_SECRET), if an older setup left one, stays until \`${command}\` runs in a terminal.`
         : `${REMY_ID_MCP_CLIENT_ID} is not registered: nothing to remove.`,
       command,
       steps: [],

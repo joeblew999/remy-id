@@ -16,7 +16,7 @@ import { accountTable, sessionTable, userTable } from "@auth-schema";
 import { and, count, db, eq, ne } from "void/db";
 import { logger } from "void/log";
 import { noticeLocale, tellPerson } from "./account-notices";
-import { isAdminEmail, isAdminError } from "./admin";
+import { isAdminError } from "./admin";
 import type { RemyIdEnv } from "./admin";
 import {
   APPLE_PROVIDER_ID,
@@ -38,6 +38,7 @@ import type { RequestMeta } from "./audit";
 import { disableUser } from "./identity-lifecycle";
 import type { LifecycleDeps } from "./identity-lifecycle";
 import { primaryDb } from "./primary-db";
+import { isStaff } from "./staff";
 
 /** Better Auth path (served at /api/auth/apple/notifications). */
 export { APPLE_NOTIFICATIONS_PATH } from "./apple-notifications-path";
@@ -96,7 +97,7 @@ async function findSubject(
   return {
     userId: row.userId,
     email: row.email,
-    isAdmin: await isAdminEmail(row.email, env),
+    isAdmin: await isStaff(row.email, env),
     otherProviders: Number(others?.n ?? 0),
   };
 }

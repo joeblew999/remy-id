@@ -16,6 +16,7 @@ import { env } from "void/env";
 import { ACCESS_REFUSALS, accessCerts, accessSwitch, checkAccess } from "../lib/admin-access";
 import type { AccessVerdict } from "../lib/admin-access";
 import { logEvent } from "../lib/log";
+import { isStaff } from "../lib/staff";
 
 // Literal, as Void reads `paths` without running the file; they are adminAccessMiddlewarePaths()
 // (tests/admin-access.test.ts compares them). Without `satisfies MiddlewarePaths`: the procedure
@@ -48,7 +49,7 @@ export default defineMiddleware(async (c, next) => {
           headers: c.req.raw.headers,
           config: access.config,
           keys: accessCerts(access.config.teamDomain),
-          adminEmails: env.ADMIN_EMAILS,
+          isStaff: (email) => isStaff(email, { ADMIN_EMAILS: env.ADMIN_EMAILS }),
           sessionEmail: getSession()?.user.email ?? null,
         });
   if (verdict.ok) {

@@ -17,6 +17,12 @@ export interface RpcClientOptions {
    * (src/lib/admin-signature.ts) and runs as the first ADMIN_EMAILS entry.
    */
   signWith?: string;
+  /**
+   * CLI only: a person's command-line sign-in (`bun run admin login`, cli/sign-in-store.ts). Gives
+   * the access token each request carries as a bearer token; asked again with `refresh` true once
+   * after Remy ID refuses one (it expired or was revoked), and that request is sent again.
+   */
+  bearer?: (refresh: boolean) => Promise<string | null>;
   /** Tests: the fetch to send requests with (default: the global fetch). */
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /**
@@ -41,6 +47,25 @@ function signingFetch(secret: string, send: FetchLike) {
   };
 }
 
+function bearerFetch(token: (refresh: boolean) => Promise<string | null>, send: FetchLike) {
+  return async (url: string, init: RequestInit): Promise<Response> => {
+    const attempt = (value: string | null) => {
+      const headers = new Headers(init.headers);
+      if (value) {
+        headers.set("authorization", `Bearer ${value}`);
+      }
+      return send(url, { ...init, headers });
+    };
+    const first = await token(false);
+    const res = await attempt(first);
+    if (res.status !== 401 || !first) {
+      return res;
+    }
+    const again = await token(true);
+    return again && again !== first ? attempt(again) : res;
+  };
+}
+
 export function createRpcClient(
   baseUrl?: string,
   options: RpcClientOptions = {},
@@ -58,7 +83,11 @@ export function createRpcClient(
     origin,
     url: "/api/rpc",
     ...(options.headers ? { headers: options.headers } : null),
-    fetch: options.signWith ? signingFetch(options.signWith, send) : send,
+    fetch: options.signWith
+      ? signingFetch(options.signWith, send)
+      : options.bearer
+        ? bearerFetch(options.bearer, send)
+        : send,
   });
   return createORPCClient(link);
 }

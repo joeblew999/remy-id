@@ -14,8 +14,9 @@ roles, teams and permissions. Any OpenID Connect library works with it; no SDK i
 - **Notices to apps:** when a person is disabled, enabled, deleted, merged or changes their email address, Remy ID
   tells every app they used, with signed Security Event Tokens, retried until they arrive.
 - **27 languages** on the sign-in pages and in emails, including Arabic, Persian and Urdu written right to left.
-- **For staff:** an admin area for apps, accounts, the audit log and signing keys, the same actions from a command
-  line, and an MCP server so staff can look after it from an AI assistant.
+- **For staff:** an admin area for apps, accounts, staff, the audit log and signing keys, the same actions from a
+  command line each person signs in to as themselves (`remy-id admin login`), and an MCP server so staff can look
+  after it from an AI assistant, connected with no secret (`remy-id mcp connect`).
 - **Install, update and undo in one command each:** `remy-id self-host` sets a new Remy ID up from a release on
   your Cloudflare account, the same command updates it, and everything it creates has an equally complete remove.
 
@@ -71,7 +72,7 @@ whole environment down again, backing it up first. No secrets vault is needed: w
 ## Install the remy-id command
 
 The operator commands (`preflight`, `self-host`, `setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`, `backup`,
-`remove`) come
+`remove`, `mcp`) come
 as one `remy-id` program for macOS, Linux and Windows, attached to each
 [GitHub release](https://github.com/joeblew999/remy-id/releases) from 0.1.0 with the server bundle it installs, with
 no Bun or Node.js needed. Install it with `mise use github:joeblew999/remy-id`, or download the file for your system

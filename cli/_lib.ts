@@ -21,12 +21,13 @@ import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../src/lib/admin-acce
 import { deployTarget, targetCommand } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { createRpcClient } from "../src/lib/rpc-client";
-import { remyIdSite } from "../src/lib/setup-spec";
+import { cliClientId, remyIdSite } from "../src/lib/setup-spec";
 import type { RemyIdSite } from "../src/lib/setup-spec";
 import { join } from "node:path";
 import { INSTANCE_FILE } from "../src/lib/instance";
 import { cloudflareApi } from "./cloudflare-api";
 import { envStoreFiles, shownPath } from "./env-store";
+import { freshAccessToken, readSignIn, signInFile } from "./sign-in-store";
 import type { EnvStoreFiles } from "./env-store";
 import { instanceFilePath, instanceHome } from "./instance-file";
 import { macKeychain } from "./keychain";
@@ -538,19 +539,60 @@ export function targetRpc(origin = remyIdOrigin()) {
   return createRpcClient(origin, { headers: accessHeaders(origin) });
 }
 
+/** The command to sign in to the command line as yourself (cli/admin.ts). */
+export const LOGIN_COMMAND = "bun run admin login";
+
+/** This run's sign-in file: `.remy-id/<target>.sign-in.json` beside the instance file. */
+export function cliSignInFile(): string {
+  return signInFile(instanceHome() ?? process.cwd(), cliTarget().name);
+}
+
 /**
- * Typed admin oRPC client for CLI commands run through fnox: requests are signed with
- * BETTER_AUTH_SECRET (src/lib/admin-signature.ts), the same procedures the Web and MCP call, and
- * carry the target's Access service token when the vault has it.
+ * Who adminRpc() acts as on `origin`: the person signed in with `bun run admin login` (their own
+ * access token, so they act as themselves with their own staff scopes and the audit names them),
+ * else the signed master secret (BETTER_AUTH_SECRET; automation: the walk and setup steps before
+ * the command line's client exists or anyone can sign in, CI), else nobody.
+ */
+export function adminAuth(
+  origin = remyIdOrigin(),
+): { kind: "person"; email: string } | { kind: "signed" } | { kind: "none" } {
+  const signIn = readSignIn(cliSignInFile(), origin);
+  if (signIn && signIn.clientId === cliClientId(cliTarget())) {
+    return { kind: "person", email: signIn.email };
+  }
+  return process.env.BETTER_AUTH_SECRET?.trim() ? { kind: "signed" } : { kind: "none" };
+}
+
+/**
+ * Typed admin oRPC client for CLI commands: the same procedures the Web and MCP call, as whoever
+ * adminAuth() names, with the target's Access service token when the store has it. A person's
+ * access token is refreshed shortly before it expires, and once more if Remy ID refuses it.
  */
 export function adminRpc(origin = remyIdOrigin()) {
+  const auth = adminAuth(origin);
+  const headers = accessHeaders(origin);
+  if (auth.kind === "person") {
+    const file = cliSignInFile();
+    return createRpcClient(origin, {
+      headers,
+      bearer: async (refresh) => {
+        const fresh = await freshAccessToken(file, origin, fetch, { force: refresh });
+        if (!fresh.ok) {
+          stop(
+            `Your command-line sign-in to ${origin} as ${auth.email} has ended (${fresh.message}). Sign in again with: ${targetCmd(LOGIN_COMMAND)}`,
+          );
+        }
+        return fresh.accessToken;
+      },
+    });
+  }
   const secret = process.env.BETTER_AUTH_SECRET?.trim();
   if (!secret) {
     stop(
-      `BETTER_AUTH_SECRET is not in the environment: run this through the target runner (${cliCommand("bun run admin")} reads it from the target's secrets store).`,
+      `Not signed in to ${origin}. Sign in as yourself with ${targetCmd(LOGIN_COMMAND)}, or run this through the target runner with BETTER_AUTH_SECRET in the target's secrets store (automation).`,
     );
   }
-  return createRpcClient(origin, { signWith: secret, headers: accessHeaders(origin) });
+  return createRpcClient(origin, { signWith: secret, headers });
 }
 
 /**

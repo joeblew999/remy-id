@@ -110,9 +110,28 @@ The first versioned release, 0.1.0. Everything below is what exists today.
   optional step of the walk: `--with alerts --webhook <url>`).
 - **`/health?deep=1`**: checks the database, KV, email, queues, signing keys and installed release, each with a
   status and time; answers 503 when one fails; limited to 10 a minute per IP. `bun run smoke` checks it.
+- **Staff managed in Admin**: staff add and remove other staff by email under Users → Staff, with
+  `remy-id admin staff list|add|remove`, or through the contract (`users.staff.*`; MCP may read the list, never change
+  it). `ADMIN_EMAILS` stays the bootstrap list: always staff, never removable from a screen. Each change is audited;
+  someone removed loses staff on their next request.
+- **Command-line sign-in as yourself**: `remy-id admin login` signs a person in through Remy ID's own OpenID Connect
+  in the browser (loopback and PKCE; `--no-browser` prints the address), with the target's command-line client
+  `<worker>-cli`, a new setup item `cli` (`bun run setup cli`, its remove, the walk, remove-all). The CLIs then act as
+  that person with their own staff permissions, named in the audit log; `whoami`, `logout`. Tokens are kept in
+  `.remy-id/<target>.sign-in.json` (0600) and refreshed. Signing with `BETTER_AUTH_SECRET` stays for automation.
+- **MCP connect without a secret**: `remy-id mcp connect` (`bun run mcp:connect`) prints Claude Code's
+  `claude mcp add …` and what any other MCP client needs, or runs it with `--apply`.
 
 ### Changed
 
+- The MCP connector `remy-id-mcp` is a public client (PKCE, no secret).
+- Cloudflare Access's staff policy is made from Remy ID's staff (`ADMIN_EMAILS` plus added staff); `bun run doctor`
+  reports the difference.
+- Staff-only clients send a non-staff person back to a native app's loopback redirect on any port with
+  `access_denied`, as sign-in matches it.
+- `bun run admin login` no longer uses an email code and a cookie file.
+- Email change refuses any staff address, added staff included.
+- `/health?deep=1` checks Email Sending's binding only: the sender is the build's, which Void keeps from app code.
 - A bare `setup` prints its help. The walk starts only on a target named with `--target` (the
   default environment too: `bun run setup -- --target <name>`), or after a person types the
   target's name in a terminal.
@@ -168,3 +187,10 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 - New optional Worker secrets `ALERT_WEBHOOK_URL`, `ALERT_WEBHOOK_SECRET` (set by `bun run setup alerts`; without
   them alerts go by email only, as before).
 - New rate limiter `HEALTH_DEEP_LIMITER` (the eighth id of the installation's block); the next deploy adds it.
+- The deploy runs migration `20261225021947_misty_hemingway` (adds the `staff_member` table).
+- On each target, run `bun run setup mcp -- --target <name>`: it registers `remy-id-mcp` again as a public client and
+  removes `MCP_CLIENT_ID` and `MCP_CLIENT_SECRET` from the secrets store (kept for `secrets:restore`). Connected MCP
+  clients sign in again; reconnect Claude Code with `bun run mcp:connect -- --apply --replace`.
+- On each target, run `bun run setup cli -- --target <name>`, then `bun run admin login`. Delete
+  `~/.config/remy-id/cli-sessions.json`; `REMY_ID_SESSION_COOKIE` and `REMY_ID_SESSION_FILE` are gone.
+- With Cloudflare Access on, run `bun run setup access` after staff change, so Access lets them in.

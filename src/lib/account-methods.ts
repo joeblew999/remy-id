@@ -23,7 +23,7 @@ import { appleGrant } from "@schema";
 import { and, asc, count, db, eq, ne, sql } from "void/db";
 import { z } from "zod";
 import { tellPerson, noticeLocale } from "./account-notices";
-import { AdminError, isAdminEmail } from "./admin";
+import { AdminError } from "./admin";
 import type { RemyIdEnv } from "./admin";
 import { AUDIT_ACTIONS } from "./admin-catalog";
 import { APPLE_PROVIDER_ID, isApplePrivateRelayEmail } from "./apple";
@@ -58,6 +58,7 @@ import type { ProviderRevokeOutcome } from "./provider-revokers";
 import { noticeSummary } from "./security-events";
 import type { NoticeSummary } from "./security-events";
 import { isEmailOtpEnabled } from "./settings";
+import { isStaff } from "./staff";
 
 /** Provider names (English; /account shows them in its own language). */
 /** An Apple link whose address is a private relay. */
@@ -295,7 +296,7 @@ async function addressBlocker(
   if (same(link.address, user.email)) {
     return "current";
   }
-  if ((await isAdminEmail(user.email, env)) || (await isAdminEmail(link.address, env))) {
+  if ((await isStaff(user.email, env)) || (await isStaff(link.address, env))) {
     return "staff";
   }
   if (await addressOwner(fresh, link.address, user.id)) {

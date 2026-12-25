@@ -38,6 +38,7 @@ import { setupRestore } from "./routers/setup-restore";
 import { assemble, nameProcedures, os } from "./rpc";
 import { isEmailOtpEnabled } from "../lib/settings";
 import { MCP_TOOL_NAMES } from "../lib/mcp-tools";
+import { cliClientState } from "../lib/setup-cli";
 import { MCP_CLIENT_DETAIL, mcpClientState } from "../lib/setup-mcp";
 import { docsTryClientState, docsTryExpectedRedirects } from "../lib/docs-try";
 import {
@@ -52,6 +53,8 @@ import {
   DOCS_TRY_DETAIL,
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
+  cliClientDetail,
+  cliClientId,
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
@@ -300,8 +303,9 @@ export const router = nameProcedures(
         // emailOtpEnabled: an admin can switch email codes off (setup.remove) and on (setup.restore).
         // The full (staff) view: setup:read (staff sessions, the signed CLI, MCP tokens with it).
         const staff = context.access.scopes.has("setup:read");
-        const [mcpClient, emailOtpEnabled, docsTry] = await Promise.all([
+        const [mcpClient, cliClient, emailOtpEnabled, docsTry] = await Promise.all([
           mcpClientState(),
+          cliClientState(site),
           isEmailOtpEnabled(),
           docsTryClientState(docsTryExpectedRedirects(site, context.request?.url)),
         ]);
@@ -375,7 +379,22 @@ export const router = nameProcedures(
             "mcp",
             mcpClient === "ok" ? "ok" : mcpClient === "missing" ? "missing" : "warn",
             MCP_CLIENT_DETAIL[mcpClient],
-            mcpClient === "missing" ? undefined : "bun run admin clients list",
+            mcpClient === "missing" || mcpClient === "confidential"
+              ? undefined
+              : "bun run admin clients list",
+          ),
+          // The command line's sign-in client (`<worker>-cli`): drifted until setup leaves it so.
+          setupCheck(
+            "cli",
+            cliClient === "ok"
+              ? "ok"
+              : cliClient === "missing"
+                ? "missing"
+                : cliClient === "disabled"
+                  ? "warn"
+                  : "drifted",
+            cliClientDetail(cliClientId(site.target), cliClient),
+            cliClient === "disabled" ? "bun run admin clients list" : undefined,
           ),
           accessCheck(context.env),
           // The /docs/try page's public client: disabled is a warning (staff's switch).

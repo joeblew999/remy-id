@@ -69,6 +69,9 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   logs: async () => {
     await import("./logs");
   },
+  mcp: async () => {
+    await import("./mcp");
+  },
   preflight: async () => (await import("./preflight")).preflightMain(),
   "prove-exchange": async () => {
     await import("./prove-exchange");

@@ -20,18 +20,19 @@ export const REMY_ID_APP_NAME = "Remy ID";
 export const REMY_ID_PRIVACY_URL: string | null = INSTANCE.privacyUrl;
 /**
  * The one OAuth client MCP connectors sign in with (Remy ID has no dynamic client registration).
- * Staff-only: only ADMIN_EMAILS can finish its sign-in. `bun run setup mcp` registers it and keeps
- * its ID and secret in the target's secrets store as MCP_CLIENT_ID / MCP_CLIENT_SECRET (the env var
- * Claude Code reads).
+ * Staff-only: only staff can finish its sign-in. A public client (native: PKCE, no secret, since
+ * plans/product.md stage 8), so connecting an MCP client needs nothing from the secrets store:
+ * `bun run setup mcp` registers it, `bun run mcp:connect` prints the client's own add command.
  */
 export const REMY_ID_MCP_CLIENT_ID = "remy-id-mcp";
 export const REMY_ID_MCP_CLIENT_NAME = "Remy ID MCP";
 /** Fixed loopback port for Claude Code: `claude mcp add --callback-port`. */
 export const REMY_ID_MCP_CALLBACK_PORT = 33_418;
 /**
- * claude.ai and Claude Desktop, then Claude Code's loopback callback in both spellings. The http
- * ones are the only http redirects a web client may use on a deployed Remy ID, and only this client
- * (src/lib/admin.ts webHttpRedirectAllowed); its secret is still required at /oauth2/token.
+ * claude.ai and Claude Desktop, then Claude Code's loopback callback in both spellings. As a native
+ * client the loopback ones match on any port (RFC 8252 §7.3). While a target still has the older
+ * web (confidential) registration, they are the only http redirects a web client may use there
+ * (src/lib/admin.ts webHttpRedirectAllowed).
  */
 export const REMY_ID_MCP_REDIRECT_URIS = [
   "https://claude.ai/api/mcp/auth_callback",
@@ -43,9 +44,40 @@ export const REMY_ID_MCP_REDIRECT_URIS = [
  * missing: not registered · ok: registered, enabled, staff-only, with Remy ID scopes · open: any user can finish its
  * sign-in · disabled · stale: registered for no Remy ID scope, so its tokens can do nothing (`bun run setup mcp`).
  */
-export const MCP_CLIENT_STATES = ["missing", "ok", "open", "disabled", "stale"] as const;
+export const MCP_CLIENT_STATES = [
+  "missing",
+  "ok",
+  "open",
+  "disabled",
+  "stale",
+  "confidential",
+] as const;
 export type McpClientState = (typeof MCP_CLIENT_STATES)[number];
+/**
+ * Where the MCP client's ID and secret were kept while it was a confidential client (before stage 8).
+ * `bun run setup mcp` removes these copies when it re-registers the client as a public one.
+ */
 export const REMY_ID_MCP_SECRET_NAMES = ["MCP_CLIENT_ID", "MCP_CLIENT_SECRET"] as const;
+
+/**
+ * The command line's own OAuth client (setup item `cli`; plans/product.md stage 8): one per target,
+ * `<worker>-cli`, a public (native) client with a loopback redirect and PKCE (RFC 8252), staff-only.
+ * `bun run admin login` signs a person in with it, so the CLI acts as that person.
+ */
+export function cliClientId(target: DeployTarget): string {
+  return `${target.worker}-cli`;
+}
+export const REMY_ID_CLI_CLIENT_NAME = "Remy ID command line";
+/** The loopback redirect it registers: any port matches (RFC 8252 §7.3), the CLI picks a free one. */
+export const REMY_ID_CLI_REDIRECT_URI = "http://127.0.0.1/callback";
+/** What `bun run admin login` asks for: who the person is, and a refresh token to stay signed in. */
+export const REMY_ID_CLI_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
+/**
+ * missing: not registered · ok: registered, enabled, staff-only, as it should be · open: any user can
+ * finish its sign-in · disabled · drifted: its type, redirect or scopes differ (`bun run setup cli`).
+ */
+export const CLI_CLIENT_STATES = ["missing", "ok", "open", "disabled", "drifted"] as const;
+export type CliClientState = (typeof CLI_CLIENT_STATES)[number];
 
 /**
  * Where the Setup CLI keeps a target's secrets, as staff read it: the instance's configured store
@@ -84,17 +116,37 @@ export function secretsStoreFacts(
 
 /**
  * How Claude Code connects to a target's MCP endpoint, with a server name per target so both can be
- * connected side by side. Claude Code reads MCP_CLIENT_SECRET from the environment: on a fnox
- * instance the command runs under the target's fnox profile, which provides it; with the env store
- * or Sigillo the person sets it from the store first.
+ * connected side by side. remy-id-mcp is a public client, so it takes only `--client-id` (no
+ * secret, nothing from the secrets store); `bun run mcp:connect` prints it, or runs it with --apply.
  */
-export function claudeCodeCommand(
+export function claudeCodeCommand(target: DeployTarget): string {
+  return claudeCodeArgs(target).join(" ");
+}
+
+/**
+ * claudeCodeCommand's words, for running it (`bun run mcp:connect -- --apply`): `name` is the
+ * server's name in Claude Code (the Worker's by default), `scope` Claude Code's `--scope` (local,
+ * user or project; Claude Code's default when absent).
+ */
+export function claudeCodeArgs(
   target: DeployTarget,
-  kind: SecretsStoreKind = INSTANCE.secretsStore,
-): string {
+  options: { name?: string; scope?: string } = {},
+): Array<string> {
   const mcpUrl = `${targetOrigins(target)[0]}/api/mcp`;
-  const runner = kind === "fnox" ? `fnox -P ${target.fnoxProfile} exec -- ` : "";
-  return `${runner}claude mcp add --transport http --client-id ${REMY_ID_MCP_CLIENT_ID} --client-secret --callback-port ${REMY_ID_MCP_CALLBACK_PORT} ${target.worker} ${mcpUrl}`;
+  return [
+    "claude",
+    "mcp",
+    "add",
+    "--transport",
+    "http",
+    ...(options.scope ? ["--scope", options.scope] : []),
+    "--client-id",
+    REMY_ID_MCP_CLIENT_ID,
+    "--callback-port",
+    String(REMY_ID_MCP_CALLBACK_PORT),
+    options.name ?? target.worker,
+    mcpUrl,
+  ];
 }
 
 /** One target's public facts: where it answers, its issuer and MCP endpoint, its secrets store. */
@@ -140,7 +192,7 @@ export function remyIdSite(target: DeployTarget, instance: Instance = INSTANCE):
     appleNotificationsUrl: `${issuer}/apple/notifications`,
     mcpUrl,
     mcpMetadataUrl: `${origin}/.well-known/oauth-protected-resource`,
-    mcpClaudeCodeCommand: claudeCodeCommand(target, instance.secretsStore),
+    mcpClaudeCodeCommand: claudeCodeCommand(target),
     vaultFolder: target.vaultFolder,
     secretsStore: secretsStoreFacts(target, instance.secretsStore, instance.secretsOrigin),
     clientName: target.worker,
@@ -258,6 +310,7 @@ export const MCP_CLIENT_DETAIL: Record<McpClientState, string> = {
   open: `${REMY_ID_MCP_CLIENT_ID} is open to every user: make it staff-only in /admin/clients`,
   disabled: `${REMY_ID_MCP_CLIENT_ID} is disabled: enable it in /admin/clients`,
   stale: `${REMY_ID_MCP_CLIENT_ID} has no Remy ID scopes yet: bun run setup mcp grants them (then reconnect)`,
+  confidential: `${REMY_ID_MCP_CLIENT_ID} still needs a secret to connect: bun run setup mcp makes it a public client (connected clients then sign in again)`,
 };
 
 /**
@@ -291,3 +344,24 @@ export const DOCS_TRY_DETAIL: Record<DocsTryClientState, string> = {
   disabled: `${DOCS_TRY_CLIENT_ID} is disabled: enable it in /admin/clients`,
   drifted: `${DOCS_TRY_CLIENT_ID} differs from what ${DOCS_TRY_PATH} needs: bun run setup docs-try sets it again`,
 };
+
+/** What `setup cli` and the checklist say about the command-line client in each state. */
+export function cliClientDetail(clientId: string, state: CliClientState): string {
+  switch (state) {
+    case "missing": {
+      return `No command-line client yet: bun run setup cli registers ${clientId}`;
+    }
+    case "ok": {
+      return `${clientId} registered, staff-only: staff sign in with bun run admin login`;
+    }
+    case "open": {
+      return `${clientId} is open to every user: bun run setup cli makes it staff-only again`;
+    }
+    case "disabled": {
+      return `${clientId} is disabled: enable it in /admin/clients`;
+    }
+    case "drifted": {
+      return `${clientId} is not registered as setup leaves it: bun run setup cli registers it again`;
+    }
+  }
+}

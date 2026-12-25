@@ -130,7 +130,7 @@ describe("our instance: every derived name is the live one (a fork puts its own 
     expect(production.issuer).toBe("https://remy-id.ubuntusoftware.net/api/auth");
     expect(production.mcpUrl).toBe("https://remy-id.ubuntusoftware.net/api/mcp");
     expect(production.mcpClaudeCodeCommand).toBe(
-      "fnox -P default exec -- claude mcp add --transport http --client-id remy-id-mcp --client-secret --callback-port 33418 remy-id https://remy-id.ubuntusoftware.net/api/mcp",
+      "claude mcp add --transport http --client-id remy-id-mcp --callback-port 33418 remy-id https://remy-id.ubuntusoftware.net/api/mcp",
     );
     const staging = remyIdSite(deriveTarget("staging"));
     expect(staging.origins).toEqual([
@@ -138,7 +138,9 @@ describe("our instance: every derived name is the live one (a fork puts its own 
       "https://remy-id-staging.gedw99.workers.dev",
     ]);
     expect(staging.mcpUrl).toBe("https://remy-id-staging.ubuntusoftware.net/api/mcp");
-    expect(staging.mcpClaudeCodeCommand).toContain("fnox -P staging exec");
+    expect(staging.mcpClaudeCodeCommand).toBe(
+      "claude mcp add --transport http --client-id remy-id-mcp --callback-port 33418 remy-id-staging https://remy-id-staging.ubuntusoftware.net/api/mcp",
+    );
     // Staff read where each target's secrets live; the Worker can't see which store a run used.
     expect(production.secretsStore).toEqual({
       kind: "fnox",
@@ -208,12 +210,10 @@ describe("another instance derives every name from its own settings", () => {
     });
   });
 
-  it("connects Claude Code under fnox only on a fnox instance", () => {
-    const bare =
-      "claude mcp add --transport http --client-id remy-id-mcp --client-secret --callback-port 33418 acme-id-staging https://acme-id-staging.id.example.com/api/mcp";
-    expect(claudeCodeCommand(ACME_STAGING, "env")).toBe(bare);
-    expect(claudeCodeCommand(ACME_STAGING, "sigillo")).toBe(bare);
-    expect(claudeCodeCommand(ACME_STAGING, "fnox")).toBe(`fnox -P staging exec -- ${bare}`);
+  it("connects Claude Code with the public client's id alone: no secret, no secrets store", () => {
+    expect(claudeCodeCommand(ACME_STAGING)).toBe(
+      "claude mcp add --transport http --client-id remy-id-mcp --callback-port 33418 acme-id-staging https://acme-id-staging.id.example.com/api/mcp",
+    );
   });
 
   it("another domain in a parent zone, its own service, workers.dev subdomain and sender", () => {

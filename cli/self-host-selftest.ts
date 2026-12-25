@@ -19,7 +19,8 @@
 // account, as a throwaway instance: service `selfhost-check` in this instance's domain, its
 // unprotected staging environment, with the Cloudflare token the runner hands over
 // (`bun run self-host:selftest -- --real --target staging`). The whole walk runs there (Turnstile,
-// MCP, smoke; no Google, Apple or Access). Whatever happens, it ends by removing what it made
+// MCP, the try-it client, smoke; no Google, Apple, Access or alert webhook). Whatever happens, it
+// ends by removing what it made
 // (`--keep` leaves it, to look at).
 //
 // Never this instance's own environments: the binary runs in a temporary folder with its own
@@ -385,7 +386,7 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
       ADMIN,
       "--onboard-email",
       "--without",
-      "google,apple,access",
+      "google,apple,access,alerts",
       ...(options.real ? [] : ["--until", "worker-secrets"]),
     ];
 

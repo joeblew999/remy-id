@@ -614,7 +614,11 @@ describe("the setup item everywhere items are listed", () => {
     expect(
       walkArgsOf(["--from-nothing", "--with", "alerts", "--webhook", "https://h.example/x"]),
     ).toEqual(["--with", "alerts", "--webhook", "https://h.example/x"]);
+    // After Access and the docs' try-it client: the newest item, so remove-all takes it first.
     expect(ENVIRONMENT_SETUP_ORDER.indexOf("alerts")).toBe(
+      ENVIRONMENT_SETUP_ORDER.indexOf("docs-try") + 1,
+    );
+    expect(ENVIRONMENT_SETUP_ORDER.indexOf("docs-try")).toBe(
       ENVIRONMENT_SETUP_ORDER.indexOf("access") + 1,
     );
     const line = removeAllList(ACME_STAGING, { keepData: false }).find((l) => l.id === "alerts");

@@ -62,7 +62,8 @@ const HOW_TO_FIX = [
   "for drops, renames and writes without a WHERE).",
 ].join("\n");
 
-type Kind = "rebuild" | "drop" | "rename" | "whole-table write";
+/** "schema drop": an index, view or trigger. No rows go, but Void still wants its marker. */
+type Kind = "rebuild" | "drop" | "rename" | "whole-table write" | "schema drop";
 
 interface Finding {
   kind: Kind;
@@ -275,6 +276,16 @@ function classify(statement: string): Array<Omit<Finding, "statement">> {
     return [];
   }
   if (verb === "DROP") {
+    const schemaDrop = /^DROP (INDEX|VIEW|TRIGGER)\b/i.exec(statement);
+    if (schemaDrop) {
+      return [
+        {
+          kind: "schema drop",
+          why: `drops a ${(schemaDrop[1] ?? "").toLowerCase()}: Void counts it destructive`,
+          voidDestructive: true,
+        },
+      ];
+    }
     const match = DROP_TABLE.exec(statement);
     return match
       ? [
@@ -326,6 +337,14 @@ function problemsOf(file: string, sql: string): Array<string> {
     return [];
   }
   const lines = sql.split(/\r?\n/).map((line) => line.trim());
+  // Dropping an index, view or trigger copies and deletes no rows: only Void's marker is needed.
+  if (findings.every((finding) => finding.kind === "schema drop")) {
+    return lines.includes(VOID_ALLOW)
+      ? []
+      : [
+          `${file}: Void refuses a dropped index, view or trigger until "${VOID_ALLOW}" is on its own line`,
+        ];
+  }
   const marker = lines.map((line) => ALLOW.exec(line)).find((match) => match !== null);
   if (!marker) {
     return findings.map((finding) => `${file}: ${finding.why}\n      ${finding.statement}`);
@@ -426,7 +445,6 @@ describe("the migration guard", () => {
       "CREATE TABLE `apple_notice` (`jti` text PRIMARY KEY NOT NULL);--> statement-breakpoint",
       "ALTER TABLE `user` ADD `locale` text;--> statement-breakpoint",
       "CREATE INDEX `user_createdAt_idx` ON `user` (`createdAt`);--> statement-breakpoint",
-      "DROP INDEX `audit_log_createdAt_idx`;--> statement-breakpoint",
       "UPDATE `audit_log` SET `status` = 'failed' WHERE instr(`action`, 'failed') > 0;--> statement-breakpoint",
       "DELETE FROM `verification` WHERE `expiresAt` < 1;--> statement-breakpoint",
       "INSERT INTO runtime_setting (key, value, updatedAt) VALUES ('a', 'b', 0);--> statement-breakpoint",
@@ -434,6 +452,15 @@ describe("the migration guard", () => {
       "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = excluded.a;",
     ].join("\n");
     expect(findingsOf(sql)).toEqual([]);
+  });
+
+  it("wants only Void's marker to drop an index, view or trigger, as Void does", () => {
+    const drop = "DROP INDEX `audit_log_actorEmail_idx`;";
+    expect(kinds(drop)).toEqual(["schema drop"]);
+    expect(problemsOf("x.sql", drop)).toEqual([
+      `x.sql: Void refuses a dropped index, view or trigger until "${VOID_ALLOW}" is on its own line`,
+    ]);
+    expect(problemsOf("x.sql", `${VOID_ALLOW}\n${drop}`)).toEqual([]);
   });
 
   it("ignores comments, strings, quoted names and trigger bodies", () => {

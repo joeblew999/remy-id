@@ -22,7 +22,7 @@ Public screens: `/sign-in`, `/consent`, and `/account` (manage linked sign-in me
 
 ## 3. Operators & self-hosters (running your own instance)
 
-Install the standalone `remy-id` binary (no Bun or Node.js required) via `mise use github:joeblew999/remy-id` or from [GitHub Releases](https://github.com/joeblew999/remy-id/releases), then run **one command**:
+Download the standalone `remy-id` binary for your OS from [GitHub Releases](https://github.com/joeblew999/remy-id/releases) (no Bun or Node.js required), then run **one command**:
 
 ```sh
 remy-id self-host --domain example.com

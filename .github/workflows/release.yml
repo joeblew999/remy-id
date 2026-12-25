@@ -2,7 +2,7 @@
 # binary for every OS and CPU (cli/build-cli.ts) and the Worker bundle `remy-id self-host` deploys
 # (cli/build-bundle.ts: remy-id-worker.json.gz and its .sha256), with SHA256SUMS, and the tag's
 # CHANGELOG.md section as the notes, on a GitHub Release. The asset names (remy-id-darwin-arm64,
-# remy-id-linux-x64, remy-id-windows-x64.exe, …) are the ones `mise use github:joeblew999/remy-id`
+# remy-id-linux-x64, remy-id-windows-x64.exe, …) carry the OS and CPU clearly for direct download
 # matches; mise checks them against SHA256SUMS. On a public repository each binary (and the bundle)
 # also gets a build provenance attestation, which mise verifies too.
 name: Release

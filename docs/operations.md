@@ -34,7 +34,7 @@ procedure_).
 ## Commands
 
 **The `remy-id` command** carries the operator commands without a checkout, Bun or Node: one binary per OS on every
-GitHub release (`mise use github:joeblew999/remy-id`, or download `remy-id-<os>-<cpu>` and check it against
+GitHub release (download `remy-id-<os>-<cpu>` and check it against
 `SHA256SUMS`). `remy-id self-host`, `setup`, `doctor`, `admin`, `smoke`, `logs`, `deploy`, `backup`, `remove` and
 `mcp` are the `bun run` scripts of the same name (`remy-id mcp connect` is `bun run mcp:connect`), through the same target runner: `remy-id doctor --target staging` is
 `bun run doctor -- --target staging`. Each takes `--help` and `--version`. Inside a checkout (or with

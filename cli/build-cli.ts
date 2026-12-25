@@ -2,7 +2,7 @@
 // carries, into build/cli/, with SHA256SUMS (the `sha256sum` format mise checks downloads
 // against). Each binary holds the Bun runtime and every module, with the version, the commit and
 // the binary flag stamped in (src/lib/version.ts, cli/runtime.ts): no Bun, Node or checkout needed
-// to run it. The asset names carry the OS and CPU the way `mise use github:joeblew999/remy-id`
+// to run it. The asset names carry the OS and CPU (`remy-id-<os>-<cpu>`), so releases are clear to
 // matches them (mise drops the suffix: the installed command is `remy-id`).
 //
 //   bun run build:cli                        every target

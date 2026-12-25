@@ -32,7 +32,7 @@ email from it.
 account for Sign in with Apple.
 
 **On your computer:** the `remy-id` program for macOS, Linux or Windows, from a
-[release](https://github.com/joeblew999/remy-id/releases) (`mise use github:joeblew999/remy-id`, or download the
+[release](https://github.com/joeblew999/remy-id/releases) (download the
 file for your system and check it against the release's `SHA256SUMS`), and a Cloudflare API token for the account
 that holds your domain, or a `wrangler login` on this computer. Nothing else: no copy of the source code, no Bun or
 Node.js and no secrets vault.

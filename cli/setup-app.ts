@@ -7,6 +7,7 @@
 // Apple and Google consoles (open the page, copy each value); remove walks the undo steps. Never
 // prints a secret (the web client is registered with `bun run register:client`).
 import type { SetupStep } from "../src/contract/steps";
+import { FIRST_PARTY_LABEL, clientFirstPartyText } from "../src/lib/admin-catalog";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import { adminRpc, copyValue, openUrl, readLine, remyIdOrigin, say, stop, waitEnter } from "./_lib";
 import { APP_USAGE, parseAppCommand } from "./app-args";
@@ -95,10 +96,14 @@ async function main() {
         app.android ? `Android ${app.android.packageName}` : null,
         app.desktop ? `desktop${app.desktop.loopback ? " (loopback)" : ""}` : null,
       ].filter(Boolean);
-      say(`\n  ${app.id} — ${app.name}`);
+      say(
+        `\n  ${app.id} — ${app.name}${app.firstParty ? ` (${FIRST_PARTY_LABEL.toLowerCase()})` : ""}`,
+      );
       say(`      ${platforms.join(" · ") || "no platforms"}`);
       for (const client of app.clients) {
-        say(`      ${client.kind} client ${client.clientId}: ${client.state} (${client.detail})`);
+        say(
+          `      ${client.kind} client ${client.clientId}: ${client.state} (${client.detail})${client.firstParty ? `, ${FIRST_PARTY_LABEL.toLowerCase()}` : ""}`,
+        );
       }
       for (const problem of app.problems) {
         say(`      warn ${problem}`);
@@ -131,6 +136,9 @@ async function main() {
     }
     const outcome = "outcome" in result ? result.outcome : "updated";
     say(`ok   ${result.app.id} (${result.app.name}) ${outcome} on ${origin}`);
+    say(
+      `     ${FIRST_PARTY_LABEL}: ${clientFirstPartyText(result.app)}${result.app.firstParty ? "" : " (--first-party marks it, for an app you run yourself)"}`,
+    );
     for (const problem of result.app.problems) {
       say(`warn ${problem}`);
     }

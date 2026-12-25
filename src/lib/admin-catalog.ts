@@ -391,7 +391,7 @@ export const ADMIN_CAPABILITIES = [
     label: "Add app",
     rpc: "apps.add",
     cli: "bun run setup app add",
-    args: "<appId> --name <name> [--ios <bundle id> [--no-apple]] [--android <package> [--google-android <client id>]... [--sha1 <fingerprint>]...] [--desktop-loopback] [--client-id <id>] [--events-uri <url>]",
+    args: "<appId> --name <name> [--ios <bundle id> [--no-apple]] [--android <package> [--google-android <client id>]... [--sha1 <fingerprint>]...] [--desktop-loopback] [--client-id <id>] [--events-uri <url>] [--first-party]",
     rest: null,
   },
   {
@@ -400,7 +400,26 @@ export const ADMIN_CAPABILITIES = [
     label: "Change app",
     rpc: "apps.update",
     cli: "bun run setup app update",
-    args: '<appId> [--name <name>] [--ios <bundle id>|--no-ios] [--apple|--no-apple] [--android <package>|--no-android] [--desktop-loopback|--no-desktop] [--events-uri <url>|""]',
+    args: '<appId> [--name <name>] [--ios <bundle id>|--no-ios] [--apple|--no-apple] [--android <package>|--no-android] [--desktop-loopback|--no-desktop] [--events-uri <url>|""] [--first-party|--not-first-party]',
+    rest: null,
+  },
+  {
+    // Every client of the app first party (the `staff` claim): apps.update `firstParty`.
+    id: "apps.first-party",
+    area: "apps",
+    label: "Mark as first party",
+    rpc: "apps.update",
+    cli: "bun run setup app update",
+    args: "<appId> --first-party",
+    rest: null,
+  },
+  {
+    id: "apps.not-first-party",
+    area: "apps",
+    label: "Mark as not first party",
+    rpc: "apps.update",
+    cli: "bun run setup app update",
+    args: "<appId> --not-first-party",
     rest: null,
   },
   {
@@ -617,6 +636,16 @@ export const SELF_CAPABILITIES = [
     label: "Available sign-in methods",
     rpc: "public.config",
     cli: "bun run smoke",
+    args: "",
+    rest: null,
+  },
+  {
+    // The /docs/try page's issuer and public client (the docs-try setup item registers it).
+    id: "public.docs-try",
+    area: "public",
+    label: "Try sign-in",
+    rpc: "public.docsTry",
+    cli: null,
     args: "",
     rest: null,
   },

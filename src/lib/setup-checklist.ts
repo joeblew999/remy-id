@@ -174,6 +174,24 @@ export const SETUP_ITEMS = [
     restoreNote:
       "Set it up again from a terminal with `bun run setup access`: it creates the Access application, its policies and a new service token, stores the token in the secrets store, and puts the Access values on the Worker last.",
   },
+  {
+    // The public client /docs/try signs in with (src/lib/docs-try.ts): no secret, so the Worker
+    // registers and removes it itself.
+    id: "docs-try",
+    label: "Try-it page in the docs",
+    tier: "optional",
+    command: "bun run setup docs-try",
+    nextTitle: "Register the client the docs' try-it page signs in with (optional)",
+    removeVia: "server",
+    removeKeys: [],
+    removeLabel: "Remove",
+    removeNote:
+      "Deletes the public client /docs/try signs in with (remy-id-docs-try), with its consents and tokens. The page then says it isn't set up on this Remy ID.",
+    restoreVia: "server",
+    restoreLabel: "Set up",
+    restoreNote:
+      "Registers the public client /docs/try signs in with again: no secret, not first party, with the consent screen. The Worker does this itself; no terminal is needed.",
+  },
 ] as const satisfies ReadonlyArray<SetupItemSpec<string>>;
 
 /** One checklist item as declared above. */

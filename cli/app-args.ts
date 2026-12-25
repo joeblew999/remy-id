@@ -18,12 +18,15 @@ export const APP_USAGE = `Usage:
   bun run setup app check <appId>
   bun run setup app add <appId> --name <name> [--ios <bundle id> [--no-apple]]
         [--android <package> [--google-android <client id>]... [--sha1 <fingerprint>]...]
-        [--desktop-loopback] [--client-id <id>] [--events-uri <url>] [--no-walk]
+        [--desktop-loopback] [--client-id <id>] [--events-uri <url>] [--first-party] [--no-walk]
   bun run setup app update <appId> [--name <name>] [--ios <bundle id> | --no-ios] [--apple | --no-apple]
         [--android <package> | --no-android] [--desktop-loopback | --no-desktop] [--events-uri <url|"">]
+        [--first-party | --not-first-party]
   bun run setup app remove <appId> [--yes] [--no-walk]   (disable its clients first)
 App ids are not final yet: use placeholders (e.g. net.ubuntusoftware.remyid.example); changing one is
-\`update\` (keeps the clients) or \`remove\` + \`add\`.`;
+\`update\` (keeps the clients) or \`remove\` + \`add\`.
+--first-party marks the app's clients first party: an app you run yourself, whose ID tokens and
+userinfo carry the staff claim. A new app starts without it, like any new client.`;
 
 /** Flags that take a value (repeatable ones collect every value). */
 const VALUE_FLAGS = new Set([
@@ -77,6 +80,8 @@ const KNOWN_SWITCHES = new Set([
   "--yes",
   "--no-walk",
   "--json",
+  "--first-party",
+  "--not-first-party",
 ]);
 
 export function parseAppCommand(argv: ReadonlyArray<string>): AppCommand {
@@ -106,6 +111,10 @@ export function parseAppCommand(argv: ReadonlyArray<string>): AppCommand {
   const all = (flag: string) => parsed.values.get(flag) ?? [];
   const on = (flag: string) => parsed.switches.has(flag);
   const walk = !on("--no-walk");
+  if (on("--first-party") && on("--not-first-party")) {
+    return { kind: "help", problem: "Choose one of --first-party and --not-first-party." };
+  }
+  const firstParty = on("--first-party") ? true : on("--not-first-party") ? false : undefined;
   const desktop = on("--desktop-loopback")
     ? { loopback: true }
     : on("--desktop-deep-link")
@@ -151,6 +160,7 @@ export function parseAppCommand(argv: ReadonlyArray<string>): AppCommand {
           : null),
         ...(desktop ? { desktop } : null),
       },
+      ...(firstParty === undefined ? null : { firstParty }),
     };
     const checked = AddAppInputSchema.safeParse(input);
     return checked.success
@@ -195,6 +205,9 @@ export function parseAppCommand(argv: ReadonlyArray<string>): AppCommand {
     const events = parsed.values.get("--events-uri");
     if (events) {
       input.eventsUri = events.at(-1);
+    }
+    if (firstParty !== undefined) {
+      input.firstParty = firstParty;
     }
     if (Object.keys(input).length === 1) {
       return { kind: "help", problem: "update needs at least one change." };

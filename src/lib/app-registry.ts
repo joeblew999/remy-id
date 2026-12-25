@@ -8,7 +8,8 @@
 // client's redirect URIs and grants, the audiences the grant accepts, and the app's resource
 // (`api://<id>`, the `aud` of its JWT access tokens; src/lib/app-resource.ts). apps.add creates what
 // apps.remove takes away; no app id is final yet, so changing one is apps.update (keeps the clients)
-// or apps.remove + apps.add.
+// or apps.remove + apps.add. `firstParty` marks every client of the app first party (the `staff`
+// claim, src/lib/staff-claim.ts): off for a new app, as for any new client, unless staff say so.
 //
 // On Void's `db` (plans/typed-data.md): the registry is `app` / `app_platform` in @schema, each
 // write of an app one `db.batch`. What a stale read would get wrong reads the D1 primary
@@ -50,6 +51,7 @@ import { queueProviderRevocation } from "./provider-revocations";
 import { recordAudit } from "./audit";
 import type { AuditNote, RequestMeta } from "./audit";
 import { TOKEN_EXCHANGE_GRANT, deleteClient, registerClient } from "./clients";
+import { readClientFirstParty, setClientFirstParty } from "./policy";
 import { primaryDb } from "./primary-db";
 import { DOCTOR_COMMAND } from "./setup-checklist";
 import { googleClientsUrl, toNumberedSteps } from "./setup-providers";
@@ -301,6 +303,7 @@ async function clientStates(
         kind: "native",
         state: "missing",
         detail: `deleted outside apps.*: \`${APP_COMMAND} add ${app.id} …\` registers it again`,
+        firstParty: false,
       });
     } else {
       const redirects = safeParseStringArray(row.redirectUris);
@@ -325,6 +328,7 @@ async function clientStates(
             : derived.tokenExchange
               ? "enabled, with the token-exchange grant"
               : "enabled",
+        firstParty: await readClientFirstParty(app.nativeClientId),
       });
     }
   }
@@ -339,6 +343,7 @@ async function clientStates(
         : row.disabled
           ? "disabled"
           : "enabled",
+      firstParty: row ? await readClientFirstParty(app.webClientId) : false,
     });
   }
   return states;
@@ -391,6 +396,7 @@ export async function appView(
     googleAuthorizedParties: derived.googleAuthorizedParties,
     resource,
     clients,
+    firstParty: clients.length > 0 && clients.every((client) => client.firstParty),
     problems: [
       ...appProblems(app, clients, env, appleSettings !== null),
       ...(resourceRow
@@ -642,6 +648,32 @@ async function syncNativeClient(
     .set({ grantTypes: derived.grantTypes })
     .where(eq(oauthClientTable.clientId, app.nativeClientId));
   return result.outcome === "created" ? "created" : "updated";
+}
+
+/**
+ * apps.add / apps.update `firstParty`: marks every client the app has (the `staff` claim follows,
+ * src/lib/staff-claim.ts). Returns the audit words, or "" when nothing changed.
+ */
+async function syncFirstParty(
+  app: RegisteredApp,
+  firstParty: boolean | undefined,
+): Promise<string> {
+  if (firstParty === undefined) {
+    return "";
+  }
+  const changed: Array<string> = [];
+  for (const clientId of unique([app.nativeClientId, app.webClientId])) {
+    if (!(await readClientRow(clientId))) {
+      continue;
+    }
+    if ((await readClientFirstParty(clientId)) !== firstParty) {
+      await setClientFirstParty(clientId, firstParty);
+      changed.push(clientId);
+    }
+  }
+  return changed.length > 0
+    ? `; first party ${firstParty ? "on" : "off"} for ${changed.join(", ")}`
+    : "";
 }
 
 // ── Guides ────────────────────────────────────────────────────────────────────────
@@ -902,13 +934,14 @@ export async function addApp(ctx: AppWriteContext, input: AddAppInput): Promise<
       );
     }
   }
+  const firstPartyNote = await syncFirstParty(app, input.firstParty);
   await writeApp(app);
   await syncAppResource(app, now);
   await recordAudit(ctx.audit, {
     action: existing ? APP_AUDIT_ACTIONS.updated : APP_AUDIT_ACTIONS.added,
     actorEmail: ctx.actorEmail,
     target: app.id,
-    detail: `${existing ? "Updated" : "Added"} app ${app.name}: ${describePlatforms(app)}; clients ${unique([app.nativeClientId, app.webClientId]).join(", ")}`,
+    detail: `${existing ? "Updated" : "Added"} app ${app.name}: ${describePlatforms(app)}; clients ${unique([app.nativeClientId, app.webClientId]).join(", ")}${firstPartyNote}`,
     meta: ctx.meta,
   });
   return {
@@ -969,13 +1002,14 @@ export async function updateApp(
       ctx.audit,
     );
   }
+  const firstPartyNote = await syncFirstParty(app, input.firstParty);
   await writeApp(app);
   await syncAppResource(app, app.updatedAt);
   await recordAudit(ctx.audit, {
     action: APP_AUDIT_ACTIONS.updated,
     actorEmail: ctx.actorEmail,
     target: app.id,
-    detail: `Updated app ${app.name}: ${describePlatforms(app)}`,
+    detail: `Updated app ${app.name}: ${describePlatforms(app)}${firstPartyNote}`,
     meta: ctx.meta,
   });
   return {

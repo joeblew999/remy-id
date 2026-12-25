@@ -87,6 +87,18 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 - **`bun run self-host:selftest`**: a stranger's whole lifecycle with the compiled `remy-id` binary from an
   empty folder (init, self-host, update, a later release, a refused skip past a floor, backup, remove, nothing
   left), against a fake Cloudflare in CI, and as a throwaway installation on a real account with `--real`.
+- **Try sign-in** at `/docs/try`: the whole sign-in against the Remy ID you are reading, from the browser, with the
+  ID token decoded and verified, userinfo, revoke and sign-out. Its public client is a new setup item, `docs-try`
+  (`bun run setup docs-try`, the admin setup page, or the MCP setup tools), removed the same way and by remove-all.
+- **The docs as text**: each page's markdown at its address plus `.md`, and every page in `/llms-full.txt`, built
+  with the site. `llms.txt` links to them.
+- **First party on apps**: `bun run setup app add|update -- --first-party` (or `--not-first-party`), and the
+  matching checkbox and switch on `/admin/apps`. It marks all of the app's clients, which then get the `staff`
+  claim.
+- **Examples**: Next.js with Auth.js, and a browser app with a backend for frontend. CI runs every example against
+  a local Remy ID with Go and Python; `REMY_ID_EXAMPLES_REQUIRE_ALL=1` makes a missing tool fail
+  `bun run examples:check` instead of being skipped.
+- **Docs**: which .NET and Spring versions can't verify EdDSA ID tokens, and the workarounds.
 
 ### Changed
 
@@ -132,3 +144,6 @@ The first versioned release, 0.1.0. Everything below is what exists today.
 - An installation that already counts in rate-limit ids 1001–1007 and wants to keep them sets
   `"rateLimitOffset": 0` in its instance file; otherwise its counts start fresh in its own block after the next
   deploy (a minute's limits reset, nothing else).
+- After deploying, run `bun run setup docs-try -- --target <name>` (or choose Set up on the "Try-it page in the
+  docs" row of `/admin/setup`) on each environment; the walk does it for a new one. Until then `/docs/try` says it
+  isn't set up. `bun run doctor` shows the row.

@@ -1,0 +1,21 @@
+{
+  "name": "remy-id-example-nextjs-authjs",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sign people in to a Next.js app with Remy ID: Auth.js (next-auth v5) and its OpenID Connect provider.",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "next-auth": "5.0.0-beta.32",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "engines": {
+    "node": ">=20.9"
+  }
+}

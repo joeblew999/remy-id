@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp } from "void/testing";
 import type { TestApp } from "void/testing";
 import { z } from "zod";
+import { docsTextFiles } from "../cli/docs-text";
 import { CODE_MINUTES, REFRESH_REUSE_SECONDS } from "../src/auth";
 import { APP_ACCESS_TOKEN_SECONDS } from "../src/lib/app-resource";
 import { registerClient } from "../src/lib/clients";
@@ -85,6 +86,7 @@ describe("docs: the pages", () => {
         "/docs/run-your-own",
         "/docs/security",
         "/docs/staff-guide",
+        "/docs/try",
       ].sort(),
     );
     for (const page of PAGES) {
@@ -253,9 +255,11 @@ describe("docs: llms.txt and the agent skill", () => {
   const llms = read("public/llms.txt");
   const skill = read("skills/remy-id/SKILL.md");
 
-  it("llms.txt follows the llms.txt shape and links to every docs page", () => {
+  it("llms.txt follows the llms.txt shape and links to every docs page's markdown and llms-full.txt", () => {
     expect(llms.startsWith("# Remy ID\n\n> ")).toBe(true);
-    expect(new Set(linkedPaths(llms))).toEqual(new Set(PAGES.map((page) => page.path)));
+    expect(new Set(linkedPaths(llms))).toEqual(
+      new Set([...PAGES.map((page) => `${page.path}.md`), "/llms-full.txt"]),
+    );
     expect(llms).toContain("`<origin>/api/auth`, exactly");
   });
 
@@ -272,6 +276,43 @@ describe("docs: llms.txt and the agent skill", () => {
     expect(skill).toContain('typ: "at+jwt"');
     for (const type of SECURITY_EVENT_TYPES) {
       expect(skill, type).toContain(type);
+    }
+  });
+});
+
+describe("docs: as text (/docs/<page>.md and llms-full.txt, made at build time)", () => {
+  const files = docsTextFiles(DOCS_DIR);
+  const byName = new Map(files.map((file) => [file.fileName, file.source]));
+
+  it("are one markdown file per page, at its address plus .md, and llms-full.txt", () => {
+    expect([...byName.keys()].sort()).toEqual(
+      [...PAGES.map((page) => `${page.path.slice(1)}.md`), "llms-full.txt"].sort(),
+    );
+  });
+
+  it("carry each page's words without what only the site uses: frontmatter, scripts, island tags", () => {
+    for (const page of PAGES) {
+      const text = byName.get(`${page.path.slice(1)}.md`) ?? "";
+      expect(text.startsWith(`# ${titleOf(doc(page.name))}\n`), page.name).toBe(true);
+      expect(text, page.name).not.toMatch(/^---\ntitle:/m);
+      expect(text, page.name).not.toContain("<script");
+      expect(text, page.name).not.toMatch(/^<[A-Z]\w*\s*\/>/m);
+    }
+    // The try page's island is gone from its text; its explanation stays.
+    expect(byName.get("docs/try.md")).not.toContain("DocsTry");
+    expect(byName.get("docs/try.md")).toContain("## What happens");
+  });
+
+  it("put every page in llms-full.txt, in the docs list's order", () => {
+    const full = byName.get("llms-full.txt") ?? "";
+    expect(full.startsWith("# Remy ID documentation, in full\n")).toBe(true);
+    const order = (path: string) =>
+      Number(/^order: (\d+)$/m.exec(doc(PAGES.find((p) => p.path === path)?.name ?? ""))?.[1]);
+    const paths = [...full.matchAll(/^Page: (\S+)$/gm)].map((match) => match[1] ?? "");
+    expect(new Set(paths)).toEqual(new Set(PAGES.map((page) => page.path)));
+    expect(paths.map(order)).toEqual(paths.map(order).sort((a, b) => a - b));
+    for (const page of PAGES) {
+      expect(full, page.path).toContain(byName.get(`${page.path.slice(1)}.md`)?.trim() ?? "?");
     }
   });
 });
@@ -322,6 +363,25 @@ describe("docs: over HTTP", () => {
     for (const path of linkedPaths(body)) {
       expect((await get(path)).status, path).toBe(200);
     }
+  });
+
+  it("serves each page's markdown and llms-full.txt as built, as text", async () => {
+    for (const file of docsTextFiles(DOCS_DIR)) {
+      const res = await get(`/${file.fileName}`);
+      expect(res.status, file.fileName).toBe(200);
+      expect(res.headers.get("content-type") ?? "", file.fileName).toMatch(/^text\//);
+      expect(await res.text(), file.fileName).toBe(file.source);
+    }
+  });
+
+  it("/docs/try loads its sign-in island", async () => {
+    const res = await get("/docs/try");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("<h1");
+    // Void's island marker for the component, and the script that hydrates it on load.
+    expect(html).toMatch(/island="[^"]*\/DocsTry"/);
+    expect(html).toMatch(/<script type="module" src="\/assets\/islands-client-[\w-]+\.js"/);
   });
 
   it("matches what discovery advertises: the issuer, EdDSA only, S256 only, the scopes and claims", async () => {

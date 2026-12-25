@@ -34,6 +34,7 @@ import { assemble, nameProcedures, os } from "./rpc";
 import { isEmailOtpEnabled } from "../lib/settings";
 import { MCP_TOOL_NAMES } from "../lib/mcp-tools";
 import { MCP_CLIENT_DETAIL, mcpClientState } from "../lib/setup-mcp";
+import { docsTryClientState, docsTryExpectedRedirects } from "../lib/docs-try";
 import {
   appleGuide,
   googleGuide,
@@ -42,6 +43,8 @@ import {
   toNumberedSteps,
 } from "../lib/setup-providers";
 import {
+  DOCS_TRY_CLIENT_ID,
+  DOCS_TRY_DETAIL,
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
   parseGcpProjectNumber,
@@ -255,9 +258,10 @@ export const router = nameProcedures(
         // emailOtpEnabled: an admin can switch email codes off (setup.remove) and on (setup.restore).
         // The full (staff) view: setup:read (staff sessions, the signed CLI, MCP tokens with it).
         const staff = context.access.scopes.has("setup:read");
-        const [mcpClient, emailOtpEnabled] = await Promise.all([
+        const [mcpClient, emailOtpEnabled, docsTry] = await Promise.all([
           mcpClientState(),
           isEmailOtpEnabled(),
+          docsTryClientState(docsTryExpectedRedirects(site, context.request?.url)),
         ]);
         const turnstileEnabled = turnstileSiteKey.length > 0;
         const adminEmail = staff ? credentialEmail(context.credential) : null;
@@ -332,6 +336,15 @@ export const router = nameProcedures(
             mcpClient === "missing" ? undefined : "bun run admin clients list",
           ),
           accessCheck(context.env),
+          // The /docs/try page's public client: disabled is a warning (staff's switch).
+          setupCheck(
+            "docs-try",
+            docsTry === "ok" ? "ok" : docsTry === "missing" ? "missing" : "warn",
+            DOCS_TRY_DETAIL[docsTry],
+            docsTry === "disabled"
+              ? `bun run admin clients enable ${DOCS_TRY_CLIENT_ID}`
+              : undefined,
+          ),
         ]).map((row) => forSite(site, row));
 
         return {

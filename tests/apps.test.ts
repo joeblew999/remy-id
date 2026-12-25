@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { parseAppCommand } from "../cli/app-args";
 import { router } from "../src/app/router";
 import { TOKEN_EXCHANGE_GRANT, registryAppleBundleIds } from "../src/lib/app-registry";
+import { staffClaimFor } from "../src/lib/staff-claim";
 import { asSession } from "./_callers";
 import { rows, setupTestEnv } from "./_env";
 
@@ -118,6 +119,74 @@ describe("apps.add / apps.list", () => {
   });
 });
 
+/** Each client's stored first-party flag, by client id. */
+async function firstPartyFlags(t: ReturnType<typeof world>) {
+  const found = await t.rows<{ clientId: string; firstParty: number }>(
+    "SELECT clientId, firstParty FROM client_policy ORDER BY clientId",
+  );
+  return Object.fromEntries(found.map((row) => [row.clientId, row.firstParty]));
+}
+
+describe("apps.add / apps.update: first party", () => {
+  const WITH_WEB = { ...EXAMPLE, web: { redirectUris: ["https://example.test/callback"] } };
+
+  it("starts off, like any new client: no staff claim", async () => {
+    const t = world();
+    const added = await t.rpc.apps.add(WITH_WEB);
+    expect(added.app.firstParty).toBe(false);
+    expect(added.app.clients.map((c) => [c.clientId, c.firstParty])).toEqual([
+      ["example-app", false],
+      ["example", false],
+    ]);
+    expect(await staffClaimFor("example-app", ADMIN, t.env)).toEqual({});
+    expect(await staffClaimFor("example", ADMIN, t.env)).toEqual({});
+  });
+
+  it("marks every client of the app when staff say so, and keeps it when a later add omits it", async () => {
+    const t = world();
+    const added = await t.rpc.apps.add({ ...WITH_WEB, firstParty: true });
+    expect(added.app.firstParty).toBe(true);
+    expect(added.app.clients.every((c) => c.firstParty)).toBe(true);
+    expect(await firstPartyFlags(t)).toEqual({ example: 1, "example-app": 1 });
+    expect(await staffClaimFor("example-app", ADMIN, t.env)).toEqual({ staff: true });
+    expect(await staffClaimFor("example", "someone@remy-id.test", t.env)).toEqual({
+      staff: false,
+    });
+    const [audit] = await t.rows<{ detail: string }>(
+      "SELECT detail FROM audit_log WHERE action = 'app.added'",
+    );
+    expect(audit.detail).toContain("first party on for example-app, example");
+
+    // Adding it again without the choice leaves it as it is.
+    expect((await t.rpc.apps.add(EXAMPLE)).app.firstParty).toBe(true);
+  });
+
+  it("apps.update turns it off and on for every client, the web client added elsewhere too", async () => {
+    const t = world();
+    await t.rpc.apps.add({ ...WITH_WEB, firstParty: true });
+    const off = await t.rpc.apps.update({ id: "example", firstParty: false });
+    expect(off.app.firstParty).toBe(false);
+    expect(await firstPartyFlags(t)).toEqual({ example: 0, "example-app": 0 });
+    expect(await staffClaimFor("example", ADMIN, t.env)).toEqual({});
+    const details = await t.rows<{ detail: string }>(
+      "SELECT detail FROM audit_log WHERE action = 'app.updated'",
+    );
+    expect(details.map((row) => row.detail).join("\n")).toContain(
+      "first party off for example-app, example",
+    );
+
+    // A client marked by hand on /admin/clients shows on its own; the app as a whole is not.
+    await t.rpc.clients.update({ clientId: "example-app", firstParty: true });
+    const mixed = (await t.rpc.apps.list({})).apps[0];
+    expect(mixed.firstParty).toBe(false);
+    expect(mixed.clients.find((c) => c.clientId === "example-app")?.firstParty).toBe(true);
+
+    const on = await t.rpc.apps.update({ id: "example", firstParty: true });
+    expect(on.app.firstParty).toBe(true);
+    expect(await firstPartyFlags(t)).toEqual({ example: 1, "example-app": 1 });
+  });
+});
+
 describe("apps.remove", () => {
   it("is refused while a client is enabled, then removes everything apps.add created", async () => {
     const t = world();
@@ -180,6 +249,45 @@ describe("bun run setup app (argument parsing)", () => {
           desktop: { loopback: true },
         },
       },
+    });
+  });
+
+  it("--first-party on add and update, --not-first-party on update; never both", () => {
+    expect(
+      parseAppCommand([
+        "add",
+        "example",
+        "--name",
+        "Example",
+        "--desktop-loopback",
+        "--first-party",
+      ]),
+    ).toEqual({
+      kind: "add",
+      walk: true,
+      input: {
+        id: "example",
+        name: "Example",
+        native: { desktop: { loopback: true } },
+        firstParty: true,
+      },
+    });
+    expect(parseAppCommand(["add", "example", "--name", "Example"])).toMatchObject({
+      input: { id: "example", name: "Example", native: {} },
+    });
+    expect(parseAppCommand(["update", "example", "--not-first-party"])).toEqual({
+      kind: "update",
+      walk: true,
+      input: { id: "example", firstParty: false },
+    });
+    expect(parseAppCommand(["update", "example", "--first-party"])).toMatchObject({
+      input: { id: "example", firstParty: true },
+    });
+    expect(
+      parseAppCommand(["update", "example", "--first-party", "--not-first-party"]),
+    ).toMatchObject({
+      kind: "help",
+      problem: "Choose one of --first-party and --not-first-party.",
     });
   });
 

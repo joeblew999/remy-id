@@ -61,7 +61,7 @@ import { waitForHealth } from "./core-secrets";
 import { FNOX_TOML } from "./fnox-file";
 import { scriptCommand } from "./runtime";
 import type { CliScript } from "./runtime";
-import { setupEmailOtp } from "./setup-email-otp";
+import { restoreServerItem } from "./setup-email-otp";
 import { removeItem, setupMcp } from "./setup-remove";
 import {
   isSkip,
@@ -179,7 +179,7 @@ async function runSync(script: CliScript) {
 /** Sets the item up again, the way its restoreCommand does. */
 async function restore(step: SelftestStep) {
   if (step.restore.kind === "rpc") {
-    await setupEmailOtp();
+    await restoreServerItem(step.id);
   } else if (step.restore.kind === "mcp") {
     await setupMcp();
   } else {

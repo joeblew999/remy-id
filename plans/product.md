@@ -67,7 +67,7 @@ work against the fakes and in the gate; the lead merges, runs the gate and deplo
   sign-in through Remy ID's own OpenID Connect (its public client a setup item that round-trips) instead of the
   master secret; MCP connect without fnox.
 - **C. People (stage 8):** email change by code, passkeys, an alert webhook, `/health?deep=1`.
-- **D. App developers (stages 6 and 7):** the first-party choice on `apps.add`; the examples run in CI against a
+- **D. App developers (stages 6 and 7), merged 2026-12-25:** the first-party choice on `apps.add`; the examples run in CI against a
   local Remy ID; Next.js (Auth.js) and browser-app examples; `/docs/try` (its public client a setup item); the docs'
   markdown as text and `llms-full.txt`, built at build time; a note on RS256/ES256.
 
@@ -225,11 +225,14 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       the code and a local sign-in with openid-client, jose, go-oidc and Authlib; `tests/docs.test.ts` renders each
       page and fails when discovery, the notice events or a lifetime drift from what the pages say.
 - [x] `public/llms.txt` and a `skills/remy-id` agent skill (add sign-in to an app).
-- [ ] `/docs/try`: a public PKCE client that runs the whole sign-in against the live site and shows the tokens.
+- [x] `/docs/try`: a public PKCE client (oauth4webapi from the issuer's discovery) that runs the whole sign-in
+      against the site it is served from and shows the tokens decoded and verified; its client is the `docs-try`
+      setup item (`bun run setup docs-try`, remove and restore from Web, CLI and MCP), not first party, with the
+      consent screen.
 - [ ] The docs in Paraglide (27 languages): today `/docs` is English, with English page chrome (the locale middleware
       skips it).
-- [ ] The docs' markdown served as text (`/docs/<page>.md`) and an `llms-full.txt`: Void serves no raw markdown, and
-      a route of our own would sit outside the contract (`tests/unity.test.ts`); look for a build-time way.
+- [x] The docs' markdown served as text (`/docs.md`, `/docs/<page>.md`) and `/llms-full.txt`, made from the pages
+      at build time by a Vite plugin (`cli/docs-text.ts`) and served as static files; `llms.txt` points at them.
 - [x] The README's "Run your own" and `docs/operations.md` updated for self-host from a release (stage 5), and
       `run-your-own.md` for it and for environment-variable secrets (stage 3). (The `remy-id` binary, stage 4: the
       README's install note and `docs/operations.md`'s commands, done.)
@@ -252,9 +255,8 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       ID token through an oauth-provider extension, at userinfo by the token's client id. Every client registered
       before the flag was marked first party by its migration; new registrations start without it unless staff say
       so (`--first-party`, the checkbox on `/admin/clients`, `bun run admin clients first-party <id>`).
-- [ ] A first-party choice on `apps.add` / `apps.update` (`/admin/apps`, `bun run setup app`): an app added there starts
-      without the `staff` claim like any new client, and staff mark its clients with
-      `bun run admin clients first-party <client id>`.
+- [x] A first-party choice on `apps.add` / `apps.update` (`/admin/apps`, `bun run setup app -- --first-party |
+      --not-first-party`): off for a new app; it marks every client of the app.
 - [ ] A consent screen by default for clients that aren't first party (today web clients skip it by default, as
       the operator's own apps did): a decision for the owner before outside apps register.
 - [ ] The client library released (`clients-vX.Y.Z`, the owner's), then on crates.io and npm; the token verifier as
@@ -263,13 +265,18 @@ Sizes: small (hours), medium (a day or two), large (more). Sources: the three re
       a Node web app (Hono with openid-client 6), an API checking access tokens (jose), Python (Authlib with Flask)
       and Go (go-oidc). `bun run examples:check` (local only) signs in through each against a local Remy ID; Go and
       the Python sign-in are skipped with a reason when the tools aren't installed.
-- [ ] Examples run against staging in CI, and more of them: Next.js with Auth.js, a browser app (backend for
-      frontend), AppAuth for iOS and Android.
+- [x] Examples run in CI against a local Remy ID (the `examples` job, Go and Python 3.13,
+      `REMY_ID_EXAMPLES_REQUIRE_ALL=1`), and more of them: Next.js with Auth.js, a browser app with a backend for
+      frontend.
+- [ ] AppAuth examples for iOS and Android (wave 3).
 - [x] Discovery says only what registration can do (`src/lib/discovery-spec.ts`): token and revocation auth
       `none` and `client_secret_basic`, introspection `client_secret_basic`, no JWT client-auth algorithms, no
       `private_key_jwt` or `client_secret_post`, `backchannel_logout_supported: false`; the same at all four
       discovery addresses.
-- [ ] Look into RS256/ES256 next to EdDSA for .NET and Spring.
+- [x] Look into RS256/ES256 next to EdDSA for .NET and Spring: `docs/signing-algorithms.md` (neither verifies
+      EdDSA today; Better Auth 1.7 signs every ID token with one algorithm; per-client choice waits on 1.8).
+- [ ] RS256 per app beside EdDSA once Better Auth 1.8 is released (`docs/signing-algorithms.md`: the key schedule
+      per algorithm, a registration field, discovery).
 
 ### 8. Operators and the people signing in
 

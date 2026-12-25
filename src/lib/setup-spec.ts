@@ -259,3 +259,35 @@ export const MCP_CLIENT_DETAIL: Record<McpClientState, string> = {
   disabled: `${REMY_ID_MCP_CLIENT_ID} is disabled: enable it in /admin/clients`,
   stale: `${REMY_ID_MCP_CLIENT_ID} has no Remy ID scopes yet: bun run setup mcp grants them (then reconnect)`,
 };
+
+/**
+ * The public client the /docs/try page signs in with (plans/product.md stage 6): PKCE with no
+ * secret, not first party (so no `staff` claim), open to anyone, with the consent screen, sending
+ * people back to /docs/try at each of the site's addresses. `bun run setup docs-try` (setup.restore,
+ * the Worker itself) registers it; setup.remove deletes it (src/lib/docs-try.ts).
+ */
+export const DOCS_TRY_CLIENT_ID = "remy-id-docs-try";
+/** The name /consent shows a person signing in on /docs/try. */
+export const DOCS_TRY_CLIENT_NAME = "Remy ID documentation";
+export const DOCS_TRY_PATH = "/docs/try";
+/** What the page asks for: who the person is, and no refresh token to leave behind. */
+export const DOCS_TRY_SCOPES = ["openid", "profile", "email"] as const;
+/**
+ * missing: not registered · ok: registered as /docs/try needs it · disabled · drifted: its
+ * redirects, type or policy differ from what the page needs (`bun run setup docs-try` sets them).
+ */
+export const DOCS_TRY_CLIENT_STATES = ["missing", "ok", "disabled", "drifted"] as const;
+export type DocsTryClientState = (typeof DOCS_TRY_CLIENT_STATES)[number];
+
+/** Where /docs/try sends people back to, at each of these addresses. */
+export function docsTryRedirectUris(origins: ReadonlyArray<string>): Array<string> {
+  return [...new Set(origins.map((origin) => `${origin}${DOCS_TRY_PATH}`))];
+}
+
+/** What `setup docs-try` and the checklist say about the client in each state. */
+export const DOCS_TRY_DETAIL: Record<DocsTryClientState, string> = {
+  missing: `No client for ${DOCS_TRY_PATH} yet: bun run setup docs-try registers ${DOCS_TRY_CLIENT_ID}`,
+  ok: `${DOCS_TRY_CLIENT_ID} registered: a public client, not first party, back to ${DOCS_TRY_PATH}`,
+  disabled: `${DOCS_TRY_CLIENT_ID} is disabled: enable it in /admin/clients`,
+  drifted: `${DOCS_TRY_CLIENT_ID} differs from what ${DOCS_TRY_PATH} needs: bun run setup docs-try sets it again`,
+};

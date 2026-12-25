@@ -97,6 +97,7 @@ export const WALK_STEP_IDS = [
   "apple",
   "mcp",
   "access",
+  "docs-try",
   "smoke",
 ] as const;
 export type WalkStepId = (typeof WALK_STEP_IDS)[number];
@@ -499,7 +500,18 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
     return;
   }
 
-  heading(11, "smoke");
+  heading(11, "Try-it page in the docs");
+  if (runStep("setup", ["docs-try"]) !== 0) {
+    pause(
+      "The client /docs/try signs in with is not registered yet: see above.",
+      targetCmd("bun run setup docs-try"),
+    );
+  }
+  if (stopsAfter("docs-try")) {
+    return;
+  }
+
+  heading(12, "smoke");
   if (runStep("check-live") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }

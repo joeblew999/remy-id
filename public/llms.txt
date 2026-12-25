@@ -6,7 +6,8 @@
 > EdDSA (Ed25519) works; no Remy ID SDK is needed.
 
 Links below are relative to the site that serves this file: each Remy ID serves its own copy. `<origin>` means that
-site's address, for example `https://id.example.com`.
+site's address, for example `https://id.example.com`. Each link is a page's markdown; the same address without `.md`
+is the page on the web. [The whole documentation in one file](/llms-full.txt) has every page, in order.
 
 Facts an integration needs:
 
@@ -39,17 +40,18 @@ Facts an integration needs:
 
 ## Docs
 
-- [Overview](/docs): what Remy ID is, a five-minute start, common questions.
-- [Add sign-in to your app](/docs/add-sign-in): issuer, discovery, registration, redirect rules, scopes, claims,
+- [Overview](/docs.md): what Remy ID is, a five-minute start, common questions.
+- [Add sign-in to your app](/docs/add-sign-in.md): issuer, discovery, registration, redirect rules, scopes, claims,
   token lifetimes, JWT access tokens for APIs, sign-out, hints, EdDSA and libraries, examples (openid-client, jose,
   Authlib), errors.
-- [Native apps](/docs/native-apps): iPhone, Android and desktop apps, AppAuth-style libraries, the Tauri client
+- [Native apps](/docs/native-apps.md): iPhone, Android and desktop apps, AppAuth-style libraries, the Tauri client
   library, native Sign in with Apple through RFC 8693 token exchange.
-- [Notices to your app](/docs/notices): the five events, the token format, verification, answers, retries and a
+- [Notices to your app](/docs/notices.md): the five events, the token format, verification, answers, retries and a
   receiver that handles every event.
 
 ## Optional
 
-- [Run your own Remy ID](/docs/run-your-own): what self-hosting on Cloudflare needs today.
-- [Staff guide](/docs/staff-guide): the admin area, MCP for staff.
-- [Security model](/docs/security): sign-in codes, rate limits, tokens, signing keys, the audit log.
+- [Run your own Remy ID](/docs/run-your-own.md): what self-hosting on Cloudflare needs today.
+- [Staff guide](/docs/staff-guide.md): the admin area, MCP for staff.
+- [Security model](/docs/security.md): sign-in codes, rate limits, tokens, signing keys, the audit log.
+- [Try sign-in](/docs/try.md): the whole sign-in against this Remy ID from a browser, with the tokens decoded.

@@ -180,7 +180,7 @@ pub enum TokenError {
     Algorithm(String),
     #[error("critical header extensions are not supported")]
     CriticalHeader,
-    #[error("typ is {0:?}, not at+jwt: not an access token")]
+    #[error("unexpected typ header {0:?}")]
     Type(Option<String>),
     #[error("no Ed25519 signing key {0:?} in the JWKS")]
     UnknownKey(Option<String>),
@@ -220,7 +220,10 @@ pub fn verify(
     jwks: &Jwks,
     expect: &Expectations<'_>,
 ) -> Result<IdTokenClaims, TokenError> {
-    let claims: IdTokenClaims = verified_payload(token, jwks, None)?;
+    let claims: IdTokenClaims = verified_payload(token, jwks, TypCheck::IdToken)?;
+    if claims.sub.is_empty() {
+        return Err(TokenError::Malformed);
+    }
     check_issuer(&claims.iss, expect.issuer)?;
     if !claims.aud.contains(expect.client_id) {
         return Err(TokenError::Audience);
@@ -258,7 +261,11 @@ pub fn verify_access_token(
     jwks: &Jwks,
     expect: &AccessExpectations<'_>,
 ) -> Result<AccessTokenClaims, TokenError> {
-    let claims: AccessTokenClaims = verified_payload(token, jwks, Some(ACCESS_TOKEN_TYP))?;
+    let claims: AccessTokenClaims =
+        verified_payload(token, jwks, TypCheck::Exact(ACCESS_TOKEN_TYP))?;
+    if claims.sub.is_empty() {
+        return Err(TokenError::Malformed);
+    }
     check_issuer(&claims.iss, expect.issuer)?;
     if !claims.aud.contains(expect.audience) {
         return Err(TokenError::Audience);
@@ -273,12 +280,18 @@ pub fn verify_access_token(
     Ok(claims)
 }
 
-/// The header checks and the signature, then the payload. `typ`: the header `typ` required
-/// (case-insensitive, with or without `application/`), if any.
+enum TypCheck<'a> {
+    /// Absent, or `"JWT"` / `"application/jwt"` — never `at+jwt` or `secevent+jwt`.
+    IdToken,
+    /// Required exact media subtype (case-insensitive, with or without `application/`).
+    Exact(&'a str),
+}
+
+/// The header checks and the signature, then the payload.
 fn verified_payload<T: DeserializeOwned>(
     token: &str,
     jwks: &Jwks,
-    typ: Option<&str>,
+    typ: TypCheck<'_>,
 ) -> Result<T, TokenError> {
     let mut parts = token.split('.');
     let (Some(h), Some(p), Some(s), None) =
@@ -293,14 +306,24 @@ fn verified_payload<T: DeserializeOwned>(
     if header.crit.is_some() {
         return Err(TokenError::CriticalHeader);
     }
-    if let Some(expected) = typ {
-        let found = header
-            .typ
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if found.strip_prefix("application/").unwrap_or(&found) != expected {
-            return Err(TokenError::Type(header.typ));
+    match typ {
+        TypCheck::IdToken => {
+            if let Some(raw) = header.typ.as_deref() {
+                let found = raw.to_ascii_lowercase();
+                if found.strip_prefix("application/").unwrap_or(&found) != "jwt" {
+                    return Err(TokenError::Type(header.typ));
+                }
+            }
+        }
+        TypCheck::Exact(expected) => {
+            let found = header
+                .typ
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if found.strip_prefix("application/").unwrap_or(&found) != expected {
+                return Err(TokenError::Type(header.typ));
+            }
         }
     }
 
@@ -331,10 +354,10 @@ fn check_times(
     now: i64,
     leeway: i64,
 ) -> Result<(), TokenError> {
-    if exp + leeway <= now {
+    if exp.saturating_add(leeway) <= now {
         return Err(TokenError::Expired);
     }
-    let future = |t: Option<i64>| t.is_some_and(|t| t - leeway > now);
+    let future = |t: Option<i64>| t.is_some_and(|t| t.saturating_sub(leeway) > now);
     if future(iat) || future(nbf) {
         return Err(TokenError::NotYetValid);
     }

@@ -106,6 +106,7 @@ mod native {
     struct SheetArgs {
         url: String,
         callback_scheme: String,
+        callback_url: String,
         ephemeral: bool,
     }
 
@@ -133,6 +134,7 @@ mod native {
                 let args = SheetArgs {
                     url: authorize_url.to_string(),
                     callback_scheme,
+                    callback_url: redirect_uri,
                     ephemeral,
                 };
                 let done: SheetResult = handle

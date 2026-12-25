@@ -139,6 +139,8 @@ interface Url {
   pathname: string;
   protocol: string;
   hostname: string;
+  search: string;
+  hash: string;
 }
 
 /**
@@ -151,6 +153,15 @@ export async function verifyAccessToken(
   token: string,
   jwks: Jwks,
   expect: AccessExpectations,
+): Promise<AccessTokenClaims> {
+  return verifyWithCache(token, jwks, expect);
+}
+
+async function verifyWithCache(
+  token: string,
+  jwks: Jwks,
+  expect: AccessExpectations,
+  keyCache?: Map<string, EdKey>,
 ): Promise<AccessTokenClaims> {
   const parts = token.split(".");
   if (parts.length !== 3) {
@@ -174,8 +185,17 @@ export async function verifyAccessToken(
       `typ is ${JSON.stringify(header.typ)}, not at+jwt: not an access token`,
     );
   }
-  const kid = typeof header.kid === "string" ? header.kid : undefined;
-  const key = await importKey(selectKey(jwks, kid));
+  if (header.kid !== undefined && typeof header.kid !== "string") {
+    throw new AccessTokenError("malformed", "kid must be a string");
+  }
+  const kid = header.kid;
+  const jwk = selectKey(jwks, kid);
+  const cacheKey = `${jwk.kid ?? ""}:${jwk.x ?? ""}`;
+  let key = keyCache?.get(cacheKey);
+  if (!key) {
+    key = await importKey(jwk);
+    keyCache?.set(cacheKey, key);
+  }
   const signature = base64UrlDecode(s);
   const signed = encodeAscii(`${h}.${p}`);
   const good =
@@ -213,13 +233,17 @@ function toClaims(payload: JsonObject): AccessTokenClaims {
   if (
     typeof iss !== "string" ||
     typeof sub !== "string" ||
+    sub === "" ||
     typeof exp !== "number" ||
+    !Number.isFinite(exp) ||
     typeof clientId !== "string" ||
     audience === undefined ||
     (Array.isArray(aud) && audience.length !== aud.length)
   ) {
     throw new AccessTokenError("malformed", "missing iss, sub, aud, exp or client_id");
   }
+  const iat = optionalNumber(payload.iat, "iat");
+  const nbf = optionalNumber(payload.nbf, "nbf");
   return {
     ...payload,
     iss,
@@ -227,8 +251,8 @@ function toClaims(payload: JsonObject): AccessTokenClaims {
     aud: audience,
     exp,
     client_id: clientId,
-    iat: numberOf(payload.iat),
-    nbf: numberOf(payload.nbf),
+    iat,
+    nbf,
     azp: stringOf(payload.azp),
     scope: stringOf(payload.scope),
     sid: stringOf(payload.sid),
@@ -244,8 +268,14 @@ function stringOf(value: Json | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function numberOf(value: Json | undefined): number | undefined {
-  return typeof value === "number" ? value : undefined;
+function optionalNumber(value: Json | undefined, name: string): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new AccessTokenError("malformed", `${name} must be a finite number`);
+  }
+  return value;
 }
 
 function isObject(value: unknown): value is JsonObject {
@@ -254,6 +284,9 @@ function isObject(value: unknown): value is JsonObject {
 
 /** True when `claims` granted `scope`. */
 export function hasScope(claims: AccessTokenClaims, scope: string): boolean {
+  if (!scope || /\s/.test(scope)) {
+    return false;
+  }
   return (claims.scope ?? "").split(/\s+/).includes(scope);
 }
 
@@ -290,15 +323,22 @@ interface Metadata {
 
 interface KeySet {
   jwks: Jwks;
+  imported: Map<string, EdKey>;
+  loadedAt: number;
   fetchedAt: number;
   refreshAt: number;
 }
+
+const MAX_STALE_MS = 24 * 60 * 60 * 1000;
 
 /** A verifier for one app's API. Create it once and share it: it keeps the JWKS between calls. */
 export function createAccessTokenVerifier(
   options: AccessTokenVerifierOptions,
 ): AccessTokenVerifier {
   const issuer = parseUrl(options.issuer.trim(), "issuer");
+  if (issuer.search !== "" || issuer.hash !== "") {
+    throw new RemyIdError("config", "issuer must not contain a query or fragment");
+  }
   checkSecure(issuer, "issuer");
   const audience = options.audience.trim();
   if (!/^[a-z][a-z0-9+.-]*:[^#]+$/i.test(audience)) {
@@ -313,9 +353,10 @@ export function createAccessTokenVerifier(
   const ttl = (options.jwksTtlSeconds ?? 300) * 1000;
   const cooldown = (options.refetchCooldownSeconds ?? 30) * 1000;
 
-  let metadata: Promise<Metadata> | undefined;
+  // Store only resolved data, never in-flight fetch promises (Cloudflare Workers forbids sharing
+  // I/O promises across requests).
+  let metadata: Metadata | undefined;
   let keys: KeySet | undefined;
-  let fetching: Promise<Jwks> | undefined;
 
   async function getJson(url: string, what: string): Promise<JsonObject> {
     let res: Awaited<ReturnType<Fetch>>;
@@ -334,29 +375,27 @@ export function createAccessTokenVerifier(
     return body;
   }
 
-  function discover(): Promise<Metadata> {
-    metadata ??= (async () => {
-      const base = issuer.href.replace(/\/+$/, "");
-      const doc = await getJson(`${base}/.well-known/openid-configuration`, "discovery");
-      const docIssuer = stringOf(doc.issuer) ?? "";
-      const named = docIssuer.replace(/\/+$/, "");
-      const originOnly = issuer.pathname === "/" || issuer.pathname === "";
-      const ok = originOnly ? named !== "" && safeOrigin(named) === issuer.origin : named === base;
-      if (!ok) {
-        throw new RemyIdError(
-          "discovery",
-          `the document at ${base} names issuer ${String(doc.issuer)}; configure that issuer`,
-        );
-      }
-      if (typeof doc.jwks_uri !== "string") {
-        throw new RemyIdError("discovery", "discovery has no jwks_uri");
-      }
-      checkSecure(parseUrl(doc.jwks_uri, "jwks_uri"), "jwks_uri");
-      return { issuer: docIssuer, jwksUri: doc.jwks_uri };
-    })().catch((error: unknown) => {
-      metadata = undefined; // a failure is not kept
-      throw error;
-    });
+  async function discover(): Promise<Metadata> {
+    if (metadata) {
+      return metadata;
+    }
+    const base = issuer.href.replace(/\/+$/, "");
+    const doc = await getJson(`${base}/.well-known/openid-configuration`, "discovery");
+    const docIssuer = stringOf(doc.issuer) ?? "";
+    const named = docIssuer.replace(/\/+$/, "");
+    const originOnly = issuer.pathname === "/" || issuer.pathname === "";
+    const ok = originOnly ? named !== "" && safeOrigin(named) === issuer.origin : named === base;
+    if (!ok) {
+      throw new RemyIdError(
+        "discovery",
+        `the document at ${base} names issuer ${String(doc.issuer)}; configure that issuer`,
+      );
+    }
+    if (typeof doc.jwks_uri !== "string") {
+      throw new RemyIdError("discovery", "discovery has no jwks_uri");
+    }
+    checkSecure(parseUrl(doc.jwks_uri, "jwks_uri"), "jwks_uri");
+    metadata = { issuer: docIssuer, jwksUri: doc.jwks_uri };
     return metadata;
   }
 
@@ -366,28 +405,34 @@ export function createAccessTokenVerifier(
     return { keys: Array.isArray(body.keys) ? body.keys.flatMap(toJwk) : [] };
   }
 
-  /** The kept key set while fresh; else one shared fetch. A failed fetch keeps the last set. */
-  async function jwks(unknownKey: boolean): Promise<Jwks> {
+  /** The kept key set while fresh; else fetch. A failed fetch keeps the last set up to 24h. */
+  async function jwks(unknownKey: boolean): Promise<KeySet> {
     const now = clock();
     if (keys) {
       const due = unknownKey ? now - keys.fetchedAt >= cooldown : now >= keys.refreshAt;
       if (!due) {
-        return keys.jwks;
+        return keys;
       }
     }
-    fetching ??= fetchJwks().finally(() => {
-      fetching = undefined;
-    });
     try {
-      const fresh = await fetching;
-      keys = { jwks: fresh, fetchedAt: clock(), refreshAt: clock() + ttl };
-      return fresh;
+      const fresh = await fetchJwks();
+      const loadedAt = clock();
+      keys = {
+        jwks: fresh,
+        imported: new Map(),
+        loadedAt,
+        fetchedAt: loadedAt,
+        refreshAt: loadedAt + ttl,
+      };
+      return keys;
     } catch (error) {
-      if (!keys) {
+      const failedAt = clock();
+      if (!keys || failedAt - keys.loadedAt >= MAX_STALE_MS) {
+        keys = undefined;
         throw error;
       }
-      keys = { ...keys, fetchedAt: clock(), refreshAt: clock() + cooldown };
-      return keys.jwks;
+      keys = { ...keys, fetchedAt: failedAt, refreshAt: failedAt + cooldown };
+      return keys;
     }
   }
 
@@ -401,11 +446,13 @@ export function createAccessTokenVerifier(
         leewaySeconds,
       };
       try {
-        return await verifyAccessToken(token, await jwks(false), expect);
+        const set = await jwks(false);
+        return await verifyWithCache(token, set.jwks, expect, set.imported);
       } catch (error) {
         // A key Remy ID added since the JWKS was fetched: fetch it again (rate-limited), once.
         if (error instanceof AccessTokenError && error.reason === "unknown_key") {
-          return verifyAccessToken(token, await jwks(true), expect);
+          const set = await jwks(true);
+          return verifyWithCache(token, set.jwks, expect, set.imported);
         }
         throw error;
       }

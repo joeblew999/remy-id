@@ -28,6 +28,8 @@ use crate::jwt::{self, AccessExpectations, AccessTokenClaims, Jwks};
 pub const DEFAULT_JWKS_TTL: Duration = Duration::from_secs(5 * 60);
 /// The least time between two fetches caused by an unknown `kid`, or after a failed fetch.
 pub const UNKNOWN_KEY_COOLDOWN: Duration = Duration::from_secs(30);
+/// Maximum age of a cached JWKS that may still be served when refreshes keep failing.
+pub const MAX_STALE_JWKS: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Debug, Deserialize)]
 struct IssuerMetadata {
@@ -37,6 +39,9 @@ struct IssuerMetadata {
 
 struct KeySet {
     jwks: Arc<Jwks>,
+    /// When this key set was last successfully fetched.
+    loaded_at: Instant,
+    /// When the last fetch (successful or failed) happened (for cooldown gating).
     fetched_at: Instant,
     /// When the next fetch is due: TTL after a good fetch, the cooldown after a failed one.
     refresh_at: Instant,
@@ -95,6 +100,11 @@ impl AccessTokenVerifier {
     pub fn with_http_client(issuer: &str, audience: &str, http: reqwest::Client) -> Result<Self> {
         let issuer = Url::parse(issuer.trim())
             .map_err(|e| Error::Config(format!("issuer {issuer:?} is not a URL: {e}")))?;
+        if issuer.query().is_some() || issuer.fragment().is_some() {
+            return Err(Error::Config(
+                "issuer must not contain a query or fragment".into(),
+            ));
+        }
         check_secure(&issuer, "issuer")?;
         let audience = audience.trim().to_string();
         crate::config::check_resource(&audience)?;
@@ -218,18 +228,22 @@ impl AccessTokenVerifier {
                 let jwks = Arc::new(jwks);
                 *keys = Some(KeySet {
                     jwks: jwks.clone(),
+                    loaded_at: now,
                     fetched_at: now,
                     refresh_at: now + self.jwks_ttl,
                 });
                 Ok(jwks)
             }
-            (Err(e), Some(kept)) => {
+            (Err(e), Some(kept)) if now.duration_since(kept.loaded_at) < MAX_STALE_JWKS => {
                 log::warn!("remy-id: JWKS fetch failed, using the last one: {e}");
                 kept.fetched_at = now;
                 kept.refresh_at = now + self.cooldown;
                 Ok(kept.jwks.clone())
             }
-            (Err(e), None) => Err(e),
+            (Err(e), _) => {
+                *keys = None;
+                Err(e)
+            }
         }
     }
 

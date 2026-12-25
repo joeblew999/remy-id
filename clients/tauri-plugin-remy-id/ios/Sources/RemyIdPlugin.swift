@@ -10,6 +10,7 @@ import WebKit
 struct AuthSessionArgs: Decodable {
   let url: String
   let callbackScheme: String
+  let callbackUrl: String?
   let ephemeral: Bool
 }
 
@@ -101,6 +102,12 @@ class RemyIdPlugin: Plugin {
         invoke.reject("remy-id: no window to show the sheet from", code: "no_window")
         return
       }
+      if let previous = self.appleDelegate {
+        previous.done = nil
+        previous.invoke.reject("remy-id: replaced by a newer sign-in", code: "cancelled")
+        self.appleDelegate = nil
+        self.controller = nil
+      }
       // A newer sign-in replaces one still showing; the old one reports cancelled.
       self.session?.cancel()
       var current: ASWebAuthenticationSession?
@@ -117,7 +124,19 @@ class RemyIdPlugin: Plugin {
         }
       }
       let session: ASWebAuthenticationSession
-      if #available(iOS 17.4, *) {
+      if args.callbackScheme.lowercased() == "https" {
+        guard #available(iOS 17.4, *),
+          let callbackUrl = args.callbackUrl.flatMap(URL.init(string:)),
+          let host = callbackUrl.host
+        else {
+          invoke.reject(
+            "remy-id: HTTPS claimed redirects require iOS 17.4+ and a valid callback URL",
+            code: "unsupported")
+          return
+        }
+        session = ASWebAuthenticationSession(
+          url: url, callback: .https(host: host, path: callbackUrl.path), completionHandler: finish)
+      } else if #available(iOS 17.4, *) {
         session = ASWebAuthenticationSession(
           url: url, callback: .customScheme(args.callbackScheme), completionHandler: finish)
       } else {
@@ -145,6 +164,12 @@ class RemyIdPlugin: Plugin {
       guard let window = self.window() else {
         invoke.reject("remy-id: no window to show the sheet from", code: "no_window")
         return
+      }
+      if let previous = self.appleDelegate {
+        previous.done = nil
+        previous.invoke.reject("remy-id: replaced by a newer sign-in", code: "cancelled")
+        self.appleDelegate = nil
+        self.controller = nil
       }
       let request = ASAuthorizationAppleIDProvider().createRequest()
       request.requestedScopes = [.fullName, .email]

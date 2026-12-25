@@ -16,6 +16,8 @@ const MAX_HEAD: usize = 16 * 1024;
 
 pub(crate) struct Loopback {
     listener: TcpListener,
+    /// Optional IPv6 loopback listener on the same port when registered as `localhost`.
+    ipv6_listener: Option<TcpListener>,
     redirect: Url,
 }
 
@@ -33,11 +35,21 @@ impl Loopback {
             .local_addr()
             .map_err(|e| Error::Config(format!("loopback listener: {e}")))?
             .port();
+        let ipv6_listener = match registered.host() {
+            Some(url::Host::Domain(h)) if h.eq_ignore_ascii_case("localhost") => {
+                TcpListener::bind(format!("[::1]:{port}")).await.ok()
+            }
+            _ => None,
+        };
         let mut redirect = registered.clone();
         redirect
             .set_port(Some(port))
             .map_err(|()| Error::Config("loopback redirect cannot take a port".into()))?;
-        Ok(Self { listener, redirect })
+        Ok(Self {
+            listener,
+            ipv6_listener,
+            redirect,
+        })
     }
 
     /// The redirect URI for this sign-in, with its port.
@@ -45,30 +57,73 @@ impl Loopback {
         self.redirect.to_string()
     }
 
-    /// Serves until a `GET` for the redirect path arrives and returns its URL (with the query).
-    /// The browser gets `page`; any other path gets a 404.
-    pub(crate) async fn accept(self, page: String) -> Result<Url, Error> {
+    /// Serves until a `GET` for the redirect path with `expected_state` arrives and returns its
+    /// URL (with the query). The browser gets `page`; wrong state gets a 400 and keeps waiting;
+    /// any other path gets a 404.
+    pub(crate) async fn accept(self, page: String, expected_state: String) -> Result<Url, Error> {
         let (tx, mut rx) = mpsc::channel::<Url>(1);
         let page: Arc<str> = page.into();
+        let expected_state: Arc<str> = expected_state.into();
         loop {
             tokio::select! {
                 Some(url) = rx.recv() => return Ok(url),
                 accepted = self.listener.accept() => {
                     let (stream, _) = accepted
                         .map_err(|e| Error::Config(format!("loopback listener: {e}")))?;
-                    tokio::spawn(serve(stream, self.redirect.clone(), page.clone(), tx.clone()));
+                    tokio::spawn(serve(
+                        stream,
+                        self.redirect.clone(),
+                        page.clone(),
+                        expected_state.clone(),
+                        tx.clone(),
+                    ));
+                }
+                accepted = accept_opt(self.ipv6_listener.as_ref()) => {
+                    let (stream, _) = accepted
+                        .map_err(|e| Error::Config(format!("loopback listener: {e}")))?;
+                    tokio::spawn(serve(
+                        stream,
+                        self.redirect.clone(),
+                        page.clone(),
+                        expected_state.clone(),
+                        tx.clone(),
+                    ));
                 }
             }
         }
     }
 }
 
-async fn serve(mut stream: TcpStream, redirect: Url, page: Arc<str>, tx: mpsc::Sender<Url>) {
+async fn accept_opt(
+    listener: Option<&TcpListener>,
+) -> std::io::Result<(TcpStream, std::net::SocketAddr)> {
+    match listener {
+        Some(l) => l.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn serve(
+    mut stream: TcpStream,
+    redirect: Url,
+    page: Arc<str>,
+    expected_state: Arc<str>,
+    tx: mpsc::Sender<Url>,
+) {
     let Ok(Ok(head)) = tokio::time::timeout(REQUEST_TIMEOUT, read_head(&mut stream)).await else {
         return;
     };
     match callback_url(&head, &redirect) {
         Some(url) => {
+            let mut states = url
+                .query_pairs()
+                .filter_map(|(k, v)| (k == "state").then_some(v));
+            let matched = states.next().as_deref() == Some(expected_state.as_ref())
+                && states.next().is_none();
+            if !matched {
+                let _ = respond(&mut stream, "400 Bad Request", "Invalid sign-in state").await;
+                return;
+            }
             let _ = respond(&mut stream, "200 OK", &page).await;
             let _ = tx.send(url).await;
         }
@@ -160,12 +215,14 @@ mod tests {
         let redirect = Url::parse(&loopback.redirect_uri()).unwrap();
         assert_ne!(redirect.port(), None);
         let port = redirect.port().unwrap();
-        let waiter = tokio::spawn(loopback.accept(done_page("Example")));
+        let waiter = tokio::spawn(loopback.accept(done_page("Example"), "s".into()));
 
-        // an idle preconnect, then a stray request, then the callback
+        // an idle preconnect, a stray path, a wrong-state callback, then the real callback
         let _idle = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let stray = get(port, "/favicon.ico").await;
         assert!(stray.starts_with("HTTP/1.1 404"));
+        let wrong_state = get(port, "/callback?code=c&state=other").await;
+        assert!(wrong_state.starts_with("HTTP/1.1 400"));
         let ok = get(port, "/callback?code=c&state=s").await;
         assert!(ok.starts_with("HTTP/1.1 200"));
         assert!(ok.contains("Back to Example"));

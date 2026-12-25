@@ -267,6 +267,9 @@ struct SessionState {
     user: Option<User>,
 }
 
+/// How long the client caches the JWKS before refetching on the next id_token check.
+const CLIENT_JWKS_TTL: Duration = Duration::from_secs(5 * 60);
+
 /// One app's Remy ID client. Cheap to share (`Arc`); every method takes `&self`.
 ///
 /// Needs a Tokio runtime (Tauri's is one): keychain calls run on its blocking pool.
@@ -275,7 +278,7 @@ pub struct Client {
     http: reqwest::Client,
     store: Arc<dyn TokenStore>,
     discovery: OnceCell<Arc<Discovery>>,
-    jwks: RwLock<Option<Arc<Jwks>>>,
+    jwks: RwLock<Option<(Arc<Jwks>, Instant)>>,
     /// Held across a refresh, so only one refresh is ever in flight: two racing refreshes would
     /// replay the rotated token, and Remy ID then revokes the whole family.
     session: Mutex<SessionState>,
@@ -398,7 +401,21 @@ impl Client {
         callback: &Url,
     ) -> Result<User> {
         let discovery = self.discovery().await?;
-        let params: HashMap<String, String> = callback.query_pairs().into_owned().collect();
+        let mut params: HashMap<String, String> = HashMap::new();
+        for (key, value) in callback.query_pairs() {
+            let key = key.into_owned();
+            if params.insert(key.clone(), value.into_owned()).is_some()
+                && matches!(
+                    key.as_str(),
+                    "code" | "state" | "iss" | "error" | "error_description"
+                )
+            {
+                return Err(Error::Authorization {
+                    error: "invalid_request".into(),
+                    description: Some(format!("duplicate {key} parameter in callback")),
+                });
+            }
+        }
         if params.get("state").map(String::as_str) != Some(request.state.as_str()) {
             return Err(Error::StateMismatch);
         }
@@ -533,7 +550,11 @@ impl Client {
         if state.stored.is_none() && state.access.is_none() {
             return Ok(None);
         }
-        if state.access.is_none() {
+        let access_valid = state
+            .access
+            .as_ref()
+            .is_some_and(|a| a.expires_at > Instant::now() + self.config.refresh_margin);
+        if !access_valid {
             match self.refresh(&mut state).await {
                 Ok(()) => {}
                 Err(e) if e.is_signed_out() => return Ok(None),
@@ -644,27 +665,40 @@ impl Client {
             Err(e) => return Err(e),
         };
         check_bearer(&tokens)?;
-        if let Some(id_token) = &tokens.id_token {
-            self.verify_id_token(id_token, None, Some(&stored.sub))
-                .await?;
-        }
+        // Persist the rotated refresh token before verifying the id_token (which may need a
+        // network JWKS fetch): Remy ID has already retired the old refresh token, so losing the
+        // new one on a transient JWKS failure would trigger reuse revocation on the next retry.
+        let expected_sub = stored.sub.clone();
         if let Some(rotated) = &tokens.refresh_token {
             let next = StoredSession {
                 refresh_token: rotated.clone(),
                 ..stored
             };
-            // The old refresh token is dead now: keep the new one even if the keychain fails, so
-            // this run goes on; the next launch will have to sign in again.
             state.stored = Some(next.clone());
             if let Err(e) = self.store_save(&next).await {
                 log::error!("remy-id: could not store the rotated refresh token: {e}");
             }
         }
+        if let Some(id_token) = &tokens.id_token
+            && let Err(e) = self
+                .verify_id_token(id_token, None, Some(&expected_sub))
+                .await
+        {
+            if matches!(e, Error::IdToken(jwt::TokenError::Subject)) {
+                *state = SessionState {
+                    loaded: true,
+                    ..SessionState::default()
+                };
+                let _ = self.store_delete().await;
+            }
+            return Err(e);
+        }
         state.access = Some(access_from(&tokens));
         Ok(())
     }
 
-    /// Lands a fresh sign-in: id_token checks (with the nonce), keychain, memory, userinfo.
+    /// Lands a fresh sign-in: id_token checks (with the nonce), userinfo (before persisting),
+    /// keychain, memory.
     async fn accept_sign_in(&self, tokens: TokenResponse, nonce: Option<&str>) -> Result<User> {
         check_bearer(&tokens)?;
         let id_token = tokens.id_token.as_deref().ok_or_else(|| Error::Token {
@@ -674,6 +708,10 @@ impl Client {
         })?;
         let claims = self.verify_id_token(id_token, nonce, None).await?;
         let mut state = self.session.lock().await;
+        // Verify userinfo matches the id_token subject before mutating the keychain or session.
+        let user = self
+            .fetch_user_with_token(&tokens.access_token, Some(&claims.sub))
+            .await?;
         let stored = tokens.refresh_token.as_ref().map(|rt| StoredSession {
             v: 1,
             issuer: self.config.issuer_str().to_string(),
@@ -692,23 +730,33 @@ impl Client {
             loaded: true,
             stored,
             access: Some(access_from(&tokens)),
-            user: None,
+            user: Some(user.clone()),
         };
-        let user = self.fetch_user(&mut state).await?;
-        if user.sub != claims.sub {
-            state.user = None;
-            return Err(Error::UserInfo("answered for another subject".into()));
-        }
         Ok(user)
     }
 
     /// Userinfo with the access token in memory; `sub` must be the session's.
     async fn fetch_user(&self, state: &mut SessionState) -> Result<User> {
-        let discovery = self.discovery().await?;
-        let access = state
+        let access_token = state
             .access
             .as_ref()
-            .ok_or_else(|| Error::signed_out("no access token"))?;
+            .ok_or_else(|| Error::signed_out("no access token"))?
+            .token
+            .clone();
+        let expected_sub = state.stored.as_ref().map(|s| s.sub.clone());
+        let user = self
+            .fetch_user_with_token(&access_token, expected_sub.as_deref())
+            .await?;
+        state.user = Some(user.clone());
+        Ok(user)
+    }
+
+    async fn fetch_user_with_token(
+        &self,
+        access_token: &str,
+        expected_sub: Option<&str>,
+    ) -> Result<User> {
+        let discovery = self.discovery().await?;
         let endpoint = discovery
             .userinfo_endpoint
             .clone()
@@ -716,7 +764,7 @@ impl Client {
         let res = self
             .http
             .get(endpoint)
-            .bearer_auth(&access.token)
+            .bearer_auth(access_token)
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await?;
@@ -727,12 +775,15 @@ impl Client {
             .json()
             .await
             .map_err(|e| Error::UserInfo(e.to_string()))?;
-        if let Some(stored) = &state.stored
-            && stored.sub != info.sub
+        if info.sub.is_empty() {
+            return Err(Error::UserInfo("userinfo has no sub".into()));
+        }
+        if let Some(expected) = expected_sub
+            && expected != info.sub
         {
             return Err(Error::UserInfo("answered for another subject".into()));
         }
-        let user = User {
+        Ok(User {
             sub: info.sub,
             email: info.email,
             email_verified: info.email_verified,
@@ -740,9 +791,7 @@ impl Client {
             picture: info.picture,
             locale: info.locale,
             is_new: false,
-        };
-        state.user = Some(user.clone());
-        Ok(user)
+        })
     }
 
     async fn verify_id_token(
@@ -776,8 +825,11 @@ impl Client {
     }
 
     async fn jwks(&self, refetch: bool) -> Result<Arc<Jwks>> {
-        if !refetch && let Some(jwks) = self.jwks.read().await.clone() {
-            return Ok(jwks);
+        if !refetch
+            && let Some((jwks, fetched_at)) = self.jwks.read().await.as_ref()
+            && fetched_at.elapsed() < CLIENT_JWKS_TTL
+        {
+            return Ok(jwks.clone());
         }
         let discovery = self.discovery().await?;
         let res = self.http.get(discovery.jwks_uri.clone()).send().await?;
@@ -789,7 +841,7 @@ impl Client {
                 .await
                 .map_err(|e| Error::Discovery(format!("jwks: {e}")))?,
         );
-        *self.jwks.write().await = Some(jwks.clone());
+        *self.jwks.write().await = Some((jwks.clone(), Instant::now()));
         Ok(jwks)
     }
 

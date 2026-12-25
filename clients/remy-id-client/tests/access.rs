@@ -252,6 +252,8 @@ async fn while_remy_id_is_unreachable_the_last_jwks_is_used() {
 #[test]
 fn the_verifier_refuses_bad_settings() {
     assert!(AccessTokenVerifier::new("http://remy-id.example.net", RESOURCE).is_err());
+    assert!(AccessTokenVerifier::new("https://remy-id.example.net?x=1", RESOURCE).is_err());
+    assert!(AccessTokenVerifier::new("https://remy-id.example.net#frag", RESOURCE).is_err());
     assert!(AccessTokenVerifier::new("https://remy-id.example.net", "example").is_err());
     assert!(AccessTokenVerifier::new("https://remy-id.example.net", RESOURCE).is_ok());
 }

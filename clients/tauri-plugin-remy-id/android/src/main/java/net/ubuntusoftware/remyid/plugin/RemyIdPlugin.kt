@@ -1,6 +1,7 @@
 package net.ubuntusoftware.remyid.plugin
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -32,6 +33,7 @@ import javax.crypto.spec.GCMParameterSpec
 class AuthSessionArgs {
   lateinit var url: String
   lateinit var callbackScheme: String
+  var callbackUrl: String? = null
   var ephemeral: Boolean = false
 }
 
@@ -45,6 +47,7 @@ class StoreArgs {
 class RemyIdPlugin(private val activity: Activity) : Plugin(activity) {
   private var pendingSession: Invoke? = null
   private var pendingScheme: String? = null
+  private var pendingCallbackUri: Uri? = null
   private val main = Handler(Looper.getMainLooper())
 
   /** The system sign-in sheet (RFC 8252): Remy ID's /oauth2/authorize, never the app's webview.
@@ -57,10 +60,26 @@ class RemyIdPlugin(private val activity: Activity) : Plugin(activity) {
     pendingSession?.reject("remy-id: replaced by a newer sign-in", "cancelled")
     pendingSession = invoke
     pendingScheme = args.callbackScheme
+    val callbackUri = args.callbackUrl?.let { Uri.parse(it) }
+    pendingCallbackUri = callbackUri
     val tab = AuthTabIntent.Builder().setEphemeralBrowsingEnabled(args.ephemeral).build()
     tab.intent.data = Uri.parse(args.url)
-    tab.intent.putExtra(AuthTabIntent.EXTRA_REDIRECT_SCHEME, args.callbackScheme)
-    startActivityForResult(invoke, tab.intent, "authTabResult")
+    if (args.callbackScheme.equals("https", ignoreCase = true) && callbackUri?.host != null) {
+      tab.intent.putExtra(AuthTabIntent.EXTRA_HTTPS_REDIRECT_HOST, callbackUri.host)
+      tab.intent.putExtra(AuthTabIntent.EXTRA_HTTPS_REDIRECT_PATH, callbackUri.path ?: "/")
+    } else {
+      tab.intent.putExtra(AuthTabIntent.EXTRA_REDIRECT_SCHEME, args.callbackScheme)
+    }
+    try {
+      startActivityForResult(invoke, tab.intent, "authTabResult")
+    } catch (e: ActivityNotFoundException) {
+      if (pendingSession === invoke) {
+        pendingSession = null
+        pendingScheme = null
+        pendingCallbackUri = null
+      }
+      invoke.reject(e.message ?: "remy-id: no browser available for sign-in", "no_browser")
+    }
   }
 
   @ActivityCallback
@@ -69,6 +88,8 @@ class RemyIdPlugin(private val activity: Activity) : Plugin(activity) {
     val uri = result.data?.data
     if (result.resultCode == Activity.RESULT_OK && uri != null) {
       pendingSession = null
+      pendingScheme = null
+      pendingCallbackUri = null
       invoke.resolve(JSObject().put("url", uri.toString()))
       return
     }
@@ -77,6 +98,8 @@ class RemyIdPlugin(private val activity: Activity) : Plugin(activity) {
     main.postDelayed({
       if (pendingSession === invoke) {
         pendingSession = null
+        pendingScheme = null
+        pendingCallbackUri = null
         invoke.reject("remy-id: sign-in cancelled", "cancelled")
       }
     }, 500)
@@ -86,7 +109,14 @@ class RemyIdPlugin(private val activity: Activity) : Plugin(activity) {
     val data = intent.data ?: return
     val invoke = pendingSession ?: return
     if (data.scheme != pendingScheme) return
+    val expected = pendingCallbackUri
+    if (expected != null) {
+      if (!expected.host.isNullOrEmpty() && data.host != expected.host) return
+      if (!expected.path.isNullOrEmpty() && data.path != expected.path) return
+    }
     pendingSession = null
+    pendingScheme = null
+    pendingCallbackUri = null
     invoke.resolve(JSObject().put("url", data.toString()))
   }
 

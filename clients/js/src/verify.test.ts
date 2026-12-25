@@ -29,13 +29,17 @@ const now = () => Math.floor(Date.now() / 1000);
 
 interface Header {
   alg?: string;
-  kid?: string;
+  kid?: Json;
   typ?: Json;
 }
 
-function sign(key: TestKey, claims: Partial<AccessTokenClaims>, header: Header = {}): string {
+function sign(
+  key: TestKey,
+  claimsObj: Record<string, Json | undefined>,
+  header: Header = {},
+): string {
   const h = b64url(JSON.stringify({ alg: "EdDSA", kid: key.kid, typ: "at+jwt", ...header }));
-  const p = b64url(JSON.stringify(claims));
+  const p = b64url(JSON.stringify(claimsObj));
   return `${h}.${p}.${b64url(edSign(null, Buffer.from(`${h}.${p}`), key.privateKey))}`;
 }
 
@@ -98,6 +102,8 @@ describe("verifyAccessToken", () => {
     expect(c).toMatchObject({ sub: "user-1", client_id: "remy-id-example", sid: "s-1" });
     expect(hasScope(c, "email")).toBe(true);
     expect(hasScope(c, "admin")).toBe(false);
+    expect(hasScope(c, "")).toBe(false);
+    expect(hasScope(c, "openid profile")).toBe(false);
     // aud as one string, typ in its long form
     await verifyAccessToken(sign(k1, claims({ aud: RESOURCE })), jwks, expectations);
     await verifyAccessToken(sign(k1, claims(), { typ: "application/at+jwt" }), jwks, expectations);
@@ -132,6 +138,18 @@ describe("verifyAccessToken", () => {
     expect(await refusal(verifyAccessToken(other, jwks, expectations))).toBe("issuer");
     expect(await refusal(verifyAccessToken("a.b", jwks, expectations))).toBe("malformed");
     expect(await refusal(verifyAccessToken("a+b.c.d", jwks, expectations))).toBe("malformed");
+    // empty sub, non-numeric iat/nbf, and non-string kid are refused
+    expect(
+      await refusal(verifyAccessToken(sign(k1, claims({ sub: "" })), jwks, expectations)),
+    ).toBe("malformed");
+    expect(
+      await refusal(
+        verifyAccessToken(sign(k1, { ...claims(), nbf: "9999999999" }), jwks, expectations),
+      ),
+    ).toBe("malformed");
+    expect(
+      await refusal(verifyAccessToken(sign(k1, claims(), { kid: 123 }), jwks, expectations)),
+    ).toBe("malformed");
   });
 });
 
@@ -234,9 +252,34 @@ describe("createAccessTokenVerifier", () => {
     expect(error).toMatchObject({ code: "network" });
   });
 
+  it("stops serving stale JWKS after 24 hours of outage", async () => {
+    const idp = fakeRemyId();
+    idp.state.keys = [k1.jwk];
+    let clock = Date.now();
+    const verifier = createAccessTokenVerifier({
+      issuer: ISSUER,
+      audience: RESOURCE,
+      fetch: idp.fetch,
+      now: () => clock,
+    });
+    const token = sign(k1, claims({ exp: now() + 200_000 }));
+    await verifier.verify(token);
+    idp.state.jwksStatus = 503;
+    clock += 24 * 60 * 60 * 1000 + 1000;
+    const error = await rejection(verifier.verify(token));
+    expect(error).toBeInstanceOf(RemyIdError);
+    expect(error).toMatchObject({ code: "discovery" });
+  });
+
   it("refuses bad settings", () => {
     expect(() =>
       createAccessTokenVerifier({ issuer: "http://remy-id.example.net", audience: RESOURCE }),
+    ).toThrow(RemyIdError);
+    expect(() =>
+      createAccessTokenVerifier({ issuer: "https://remy-id.example.net?x=1", audience: RESOURCE }),
+    ).toThrow(RemyIdError);
+    expect(() =>
+      createAccessTokenVerifier({ issuer: "https://remy-id.example.net#frag", audience: RESOURCE }),
     ).toThrow(RemyIdError);
     expect(() =>
       createAccessTokenVerifier({ issuer: "https://remy-id.example.net", audience: "example" }),

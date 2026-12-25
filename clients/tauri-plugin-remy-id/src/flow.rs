@@ -213,8 +213,9 @@ impl<R: Runtime> RemyId<R> {
         let (id, rx) = self.expect_callback(&request)?;
         self.open(request.url())?;
         let page = done_page(&self.app_name());
+        let expected_state = request.state().to_string();
         let callback = tokio::select! {
-            served = loopback.accept(page) => {
+            served = loopback.accept(page, expected_state) => {
                 self.clear_pending(id);
                 served?
             }
@@ -240,17 +241,20 @@ impl<R: Runtime> RemyId<R> {
             .client
             .authorization_request(&self.0.settings.redirect_uri, authorize)
             .await?;
-        let callback = tokio::time::timeout(
-            self.0.settings.sign_in_timeout,
-            // "Use another account" (prompt=login) also leaves the browser's cookies out.
-            session.authenticate(
-                request.url().clone(),
-                request.redirect_uri().to_string(),
-                authorize.prompt.as_deref() == Some("login"),
-            ),
-        )
-        .await
-        .map_err(|_| CoreError::Cancelled("timed out".into()))??;
+        let (id, rx) = self.expect_callback(&request)?;
+        // "Use another account" (prompt=login) also leaves the browser's cookies out.
+        let sheet = session.authenticate(
+            request.url().clone(),
+            request.redirect_uri().to_string(),
+            authorize.prompt.as_deref() == Some("login"),
+        );
+        let callback = tokio::select! {
+            res = sheet => {
+                self.clear_pending(id);
+                res?
+            }
+            other = self.wait(id, rx) => other?,
+        };
         Ok(self
             .0
             .client

@@ -132,6 +132,29 @@ fn claims_are_checked() {
     }
     // within the leeway
     assert!(check(&with(json!({ "exp": now() - 30 }))).is_ok());
+    // empty sub is refused
+    assert_eq!(
+        check(&with(json!({ "sub": "" }))),
+        Err(IdTokenError::Malformed)
+    );
+    // non-JWT typ headers (access tokens, security event tokens) cannot pass as an id_token
+    for bad_typ in ["at+jwt", "application/at+jwt", "secevent+jwt"] {
+        let t = sign(
+            &key(7),
+            json!({ "alg": "EdDSA", "kid": "k1", "typ": bad_typ }),
+            &claims(),
+        );
+        assert!(matches!(check(&t), Err(IdTokenError::Type(_))), "{bad_typ}");
+    }
+    // explicit JWT typ is accepted
+    assert!(
+        check(&sign(
+            &key(7),
+            json!({ "alg": "EdDSA", "kid": "k1", "typ": "JWT" }),
+            &claims(),
+        ))
+        .is_ok()
+    );
     // after a refresh the person must not change
     let same_person = Expectations {
         subject: Some("user-1"),

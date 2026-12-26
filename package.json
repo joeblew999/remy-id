@@ -1,6 +1,6 @@
 {
   "name": "remy-id",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "type": "module",
@@ -11,7 +11,7 @@
     "ci": "bun cli/cloudflare/lock-sender.ts && bun run check && bun run test && bun run client:check",
     "test": "vp build --logLevel warn && vp test run --silent=passed-only --reporter=dot && bun test sdk apps/protected-api/src",
     "test:fast": "bun test sdk apps/protected-api/src tests/contract-cli.test.ts tests/deploy-targets.test.ts tests/docs-sync.test.ts tests/instance.test.ts tests/sigillo.test.ts tests/unity.test.ts tests/workspace-lock.test.ts",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p cli && tsc --noEmit -p tests && bun install --frozen-lockfile --cwd sdk && tsc --noEmit -p sdk && bun install --cwd apps/protected-api && tsc --noEmit -p apps/protected-api",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p cli && tsc --noEmit -p tests && bun install --frozen-lockfile --cwd sdk && bun run --cwd sdk build && tsc --noEmit -p sdk && bun install --cwd apps/protected-api && tsc --noEmit -p apps/protected-api",
     "format": "vp fmt",
     "postinstall": "bun run messages && void prepare",
     "messages": "paraglide-js compile --project ./project.inlang --outdir ./server/paraglide --strategy baseLocale --message-module-size 50 --silent",

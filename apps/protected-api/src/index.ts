@@ -24,12 +24,19 @@ function getVerifier(env: Env): AccessTokenVerifier {
   return verifier;
 }
 
+const CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "authorization, content-type",
+  "access-control-allow-methods": "GET, OPTIONS",
+};
+
 function json(body: object, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      ...CORS_HEADERS,
     },
   });
 }
@@ -59,6 +66,10 @@ export async function handleRequest(
   options?: { verifier?: AccessTokenVerifier },
 ): Promise<Response> {
   const url = new URL(request.url);
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
 
   if (url.pathname === "/health") {
     return json({ ok: true, service: "remy-id-worker-api" });

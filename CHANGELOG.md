@@ -9,6 +9,18 @@ tag is `vX.Y.Z`; the release workflow checks that it matches the `version` in `p
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-26
+
+### Added
+
+- **Real monorepo layout:** `server/` (Void Identity Provider, `sourceDir: "server"`), `cli/` (5-command `remy-id` CLI), `sdk/` (`@joeblew999/remy-id-client`), `apps/mobile/` (Capacitor 9 iOS & Android app wired to `/api/me`), and `apps/protected-api/` (real Cloudflare Worker API verifying Remy ID Ed25519 JWTs locally with CORS).
+- **Zero-instance standalone binary support:** `remy-id status --url https://...`, `remy-id status --help`, and `remy-id admin <subcommand> --help` run anywhere with zero `remy-id.instance.json`, zero Bun, and zero Node.
+- **Live try-it links in `README.md`:** direct links to live Production and Staging sign-in, docs, `/health`, and OIDC discovery right at the top.
+
+### Upgrade notes
+
+No database migrations. Deploy staging (`bun run deploy -- --target staging`) then production (`bun run deploy`), and verify with `remy-id status --url https://remy-id.ubuntusoftware.net`.
+
 ## [0.1.2] - 2026-12-26
 
 ### Changed

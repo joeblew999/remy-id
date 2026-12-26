@@ -9,8 +9,9 @@ import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar } from "@capacitor/status-bar";
 import { RemyIdError, createRemyId } from "@joeblew999/remy-id-client/capacitor";
 
-/** Set by the build (package.json): the local Remy ID, or staging with `--staging`. */
+/** Set by the build (package.json): the Remy ID server and protected API origins. */
 declare const REMY_ID_ORIGIN: string;
+declare const PROTECTED_API_ORIGIN: string;
 
 // An Android emulator reaches the local one after `adb reverse tcp:5174 tcp:5174`.
 const remyId = createRemyId({
@@ -55,6 +56,14 @@ button("other", () => remyId.signIn({ prompt: "login" }));
 button("token", async () => {
   await remyId.accessToken({ forceRefresh: true });
   return { refreshed: true, ...(await signedIn()) };
+});
+button("api", async () => {
+  const token = await remyId.accessToken();
+  const res = await fetch(`${PROTECTED_API_ORIGIN}/api/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const body: unknown = await res.json();
+  return { status: res.status, body };
 });
 button("out", () => remyId.signOut());
 /** Calls into each plugin's native half, without asking the person for a permission. */

@@ -9,6 +9,20 @@ tag is `vX.Y.Z`; the release workflow checks that it matches the `version` in `p
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-26
+
+### Changed
+
+- **Unified 5-command CLI & dev surface:** collapsed 13 overlapping commands and 51 `package.json` scripts into 5 identical commands across checkout (`bun run …`) and standalone binary (`remy-id …`) — `setup`, `status`, `admin`, `deploy`, and `logs` — all accepting `--target <env>` consistently.
+- **Unified `status` command (`cli/status.ts`):** replaces `smoke`, `verify-security`, and `doctor` with one secret-free 23-check live health + OIDC/JWKS + default-deny + security headers + Turnstile verifier.
+- **Eliminated workspace race conditions & ordering bugs:** added atomic `.remy-id/.void-workspace.lock`, automatic `void.lock.json` snapshot/restore on non-default target runs, automatic Paraglide i18n compilation in `vite.config.ts`, and sequential response consumption in `tests/admin-access.test.ts`.
+- **Docs drift guard (`tests/docs-sync.test.ts`):** deleted 2,272 lines of stale `plans/` and `docs/` duplicates, rewrote `README.md` with copy-paste quick starts, and fail `bun run check` (~1.5s) if any doc references a missing script or command.
+- **Removed ~5,460 lines of dead CLI & bundle-engine code:** deleted `self-host`, legacy selftest/proof scripts, and the hand-rolled Worker bundle uploader.
+
+### Upgrade notes
+
+No database migrations. Deploy staging (`bun run deploy -- --target staging`) then production (`bun run deploy`), and verify with `bun run status`.
+
 ## [0.1.1] - 2026-12-26
 
 ### Security

@@ -6,6 +6,7 @@ Passwordless OpenID Connect / OAuth 2.1 identity provider on Cloudflare Workers.
 
 - **Production:** [Sign in](https://remy-id.ubuntusoftware.net/sign-in) · [Live Docs](https://remy-id.ubuntusoftware.net/docs) · [Health](https://remy-id.ubuntusoftware.net/health) · [OIDC Discovery](https://remy-id.ubuntusoftware.net/.well-known/openid-configuration)
 - **Staging:** [Sign in](https://remy-id-staging.ubuntusoftware.net/sign-in) · [Live Docs](https://remy-id-staging.ubuntusoftware.net/docs) · [Health](https://remy-id-staging.ubuntusoftware.net/health) · [OIDC Discovery](https://remy-id-staging.ubuntusoftware.net/.well-known/openid-configuration)
+- **Live Consumer App (Protected Cloudflare Worker API):** [Try full OAuth 2.1 PKCE → `/api/me` JWT verification](https://remy-id-protected-api.gedw99.workers.dev)
 - **Verify live security yourself (zero setup):** `remy-id status --url https://remy-id.ubuntusoftware.net`
 
 ```mermaid

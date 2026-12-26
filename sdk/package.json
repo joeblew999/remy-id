@@ -41,13 +41,16 @@
       "types": "./dist/ui.d.ts",
       "import": "./dist/ui.js"
     },
-    "./ui.css": "./dist/ui.css"
+    "./ui.css": {
+      "types": "./dist/ui.css.d.ts",
+      "default": "./dist/ui.css"
+    }
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/ui/shell.css dist/ui.css",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/ui/shell.css dist/ui.css && cp src/ui/ui.css.d.ts dist/ui.css.d.ts",
     "check": "tsc --noEmit && bun test src",
     "prepack": "bun run build"
   },

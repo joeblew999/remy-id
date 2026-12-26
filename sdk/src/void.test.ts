@@ -157,13 +157,31 @@ describe("createRemyAuth + createRemyRpcClient", () => {
     await expect(anonRpc.me()).rejects.toThrow(/Sign in/);
   });
 
-  it("validates POST /auth/events SETs, parses sub/types, and enforces isRevoked", async () => {
+  it("verifies POST /auth/events SET signatures, rejects forged SETs, and enforces isRevoked", async () => {
     const revokedSubs = new Set<string>();
+    const verifiedClaims = {
+      iss: ISSUER,
+      aud: CLIENT_ID,
+      jti: "evt_1",
+      iat: 1_700_000_000,
+      sub_id: { format: "iss_sub", iss: ISSUER, sub: "user_123" },
+      events: {
+        "https://schemas.openid.net/secevent/risc/event-type/account-disabled": {},
+      },
+    };
     const auth = createRemyAuth({
       issuer: ISSUER,
       audience: AUDIENCE,
       clientId: CLIENT_ID,
-      verifier: fakeVerifier({ valid_jwt: VALID_CLAIMS }),
+      verifier: {
+        ...fakeVerifier({ valid_jwt: VALID_CLAIMS }),
+        async verifySecurityEvent(token) {
+          if (token === "valid.set.sig") {
+            return verifiedClaims;
+          }
+          throw new Error("bad signature");
+        },
+      },
       onSecurityEvent: (event) => {
         if (event.sub && event.types.some((t) => t.endsWith("/account-disabled"))) {
           revokedSubs.add(event.sub);
@@ -177,26 +195,21 @@ describe("createRemyAuth + createRemyRpcClient", () => {
     );
     expect(bad?.status).toBe(400);
 
-    const setPayload = btoa(
-      JSON.stringify({
-        iss: ISSUER,
-        jti: "evt_1",
-        iat: 1_700_000_000,
-        sub_id: { format: "iss_sub", iss: ISSUER, sub: "user_123" },
-        events: {
-          "https://schemas.openid.net/secevent/risc/event-type/account-disabled": {},
-        },
+    const forged = await auth.handleAuth(
+      new Request("https://app.example/auth/events", {
+        method: "POST",
+        headers: { "content-type": "application/secevent+jwt" },
+        body: "forged.set.sig",
       }),
-    )
-      .replaceAll("+", "-")
-      .replaceAll("/", "_")
-      .replace(/=+$/, "");
+    );
+    expect(forged?.status).toBe(401);
+    expect(revokedSubs.has("user_123")).toBe(false);
 
     const ok = await auth.handleAuth(
       new Request("https://app.example/auth/events", {
         method: "POST",
         headers: { "content-type": "application/secevent+jwt" },
-        body: `hdr.${setPayload}.sig`,
+        body: "valid.set.sig",
       }),
     );
     expect(ok?.status).toBe(202);

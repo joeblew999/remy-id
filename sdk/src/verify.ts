@@ -20,6 +20,20 @@ import { RemyIdError } from "./index.js";
 
 /** The `typ` header of an access token (RFC 9068 §2.1): an id_token can't pass as one. */
 export const ACCESS_TOKEN_TYP = "at+jwt";
+/** The `typ` header of a Security Event Token (RFC 8417 §2.3). */
+export const SECURITY_EVENT_TYP = "secevent+jwt";
+
+/** Verified Security Event Token payload (RFC 8417). */
+export interface SecurityEventClaims {
+  iss: string;
+  aud: string | Array<string>;
+  jti: string;
+  iat: number;
+  events: JsonObject;
+  sub_id?: JsonObject;
+  sub?: string;
+  readonly [claim: string]: Json | undefined;
+}
 
 /** A JSON value, as a token or Remy ID's documents carry it. */
 export type Json = string | number | boolean | null | Array<Json> | JsonObject;
@@ -157,12 +171,12 @@ export async function verifyAccessToken(
   return verifyWithCache(token, jwks, expect);
 }
 
-async function verifyWithCache(
+async function verifyEd25519Jws(
   token: string,
   jwks: Jwks,
-  expect: AccessExpectations,
+  expectedTyp: string,
   keyCache?: Map<string, EdKey>,
-): Promise<AccessTokenClaims> {
+): Promise<JsonObject> {
   const parts = token.split(".");
   if (parts.length !== 3) {
     throw new AccessTokenError("malformed", "not a compact JWS");
@@ -179,11 +193,8 @@ async function verifyWithCache(
     throw new AccessTokenError("critical_header", "critical header extensions are not supported");
   }
   const typ = typeof header.typ === "string" ? header.typ.toLowerCase() : "";
-  if (typ.replace(/^application\//, "") !== ACCESS_TOKEN_TYP) {
-    throw new AccessTokenError(
-      "type",
-      `typ is ${JSON.stringify(header.typ)}, not at+jwt: not an access token`,
-    );
+  if (typ.replace(/^application\//, "") !== expectedTyp) {
+    throw new AccessTokenError("type", `typ is ${JSON.stringify(header.typ)}, not ${expectedTyp}`);
   }
   if (header.kid !== undefined && typeof header.kid !== "string") {
     throw new AccessTokenError("malformed", "kid must be a string");
@@ -204,8 +215,17 @@ async function verifyWithCache(
   if (!good) {
     throw new AccessTokenError("signature", "the signature does not verify");
   }
+  return decodeJson(p);
+}
 
-  const claims = toClaims(decodeJson(p));
+async function verifyWithCache(
+  token: string,
+  jwks: Jwks,
+  expect: AccessExpectations,
+  keyCache?: Map<string, EdKey>,
+): Promise<AccessTokenClaims> {
+  const payload = await verifyEd25519Jws(token, jwks, ACCESS_TOKEN_TYP, keyCache);
+  const claims = toClaims(payload);
   if (claims.iss !== expect.issuer) {
     throw new AccessTokenError("issuer", `iss is ${claims.iss}, expected ${expect.issuer}`);
   }
@@ -223,6 +243,57 @@ async function verifyWithCache(
     throw new AccessTokenError("not_yet_valid", "not valid yet (iat or nbf is in the future)");
   }
   return claims;
+}
+
+async function verifySetWithCache(
+  token: string,
+  jwks: Jwks,
+  expect: {
+    issuer: string;
+    audiences: ReadonlyArray<string>;
+    now?: number;
+    leewaySeconds?: number;
+  },
+  keyCache?: Map<string, EdKey>,
+): Promise<SecurityEventClaims> {
+  const payload = await verifyEd25519Jws(token, jwks, SECURITY_EVENT_TYP, keyCache);
+  const { iss, aud, jti, iat, events } = payload;
+  const audience =
+    typeof aud === "string" ? aud : Array.isArray(aud) ? aud.filter(isString) : undefined;
+  if (
+    typeof iss !== "string" ||
+    typeof jti !== "string" ||
+    jti === "" ||
+    typeof iat !== "number" ||
+    !Number.isFinite(iat) ||
+    !isObject(events) ||
+    audience === undefined ||
+    (Array.isArray(aud) && audience.length !== aud.length)
+  ) {
+    throw new AccessTokenError("malformed", "missing iss, aud, jti, iat or events");
+  }
+  if (iss !== expect.issuer) {
+    throw new AccessTokenError("issuer", `iss is ${iss}, expected ${expect.issuer}`);
+  }
+  const tokenAudiences = typeof audience === "string" ? [audience] : audience;
+  if (!tokenAudiences.some((a) => expect.audiences.includes(a))) {
+    throw new AccessTokenError("audience", "aud does not match expected client or audience");
+  }
+  const now = expect.now ?? Math.floor(Date.now() / 1000);
+  const leeway = expect.leewaySeconds ?? 60;
+  if (iat - leeway > now) {
+    throw new AccessTokenError("not_yet_valid", "iat is in the future");
+  }
+  return {
+    ...payload,
+    iss,
+    aud: audience,
+    jti,
+    iat,
+    events,
+    sub_id: isObject(payload.sub_id) ? payload.sub_id : undefined,
+    sub: stringOf(payload.sub),
+  };
 }
 
 /** The claims, with the registered ones typed; refused when one Remy ID always sends is missing. */
@@ -314,6 +385,14 @@ export interface AccessTokenVerifier {
    * `discovery` or `network` when the JWKS could not be had at all (answer 503).
    */
   verify(token: string): Promise<AccessTokenClaims>;
+  /**
+   * Cryptographically verifies an RFC 8417 Security Event Token (`typ: "secevent+jwt"`) signed by
+   * Remy ID's JWKS against `issuer` and `expectedAudiences` (typically `[clientId, audience]`).
+   */
+  verifySecurityEvent?(
+    token: string,
+    expectedAudiences: ReadonlyArray<string>,
+  ): Promise<SecurityEventClaims>;
 }
 
 interface Metadata {
@@ -453,6 +532,25 @@ export function createAccessTokenVerifier(
         if (error instanceof AccessTokenError && error.reason === "unknown_key") {
           const set = await jwks(true);
           return verifyWithCache(token, set.jwks, expect, set.imported);
+        }
+        throw error;
+      }
+    },
+    async verifySecurityEvent(token, expectedAudiences) {
+      const meta = await discover();
+      const expect = {
+        issuer: meta.issuer,
+        audiences: expectedAudiences,
+        now: Math.floor(clock() / 1000),
+        leewaySeconds,
+      };
+      try {
+        const set = await jwks(false);
+        return await verifySetWithCache(token, set.jwks, expect, set.imported);
+      } catch (error) {
+        if (error instanceof AccessTokenError && error.reason === "unknown_key") {
+          const set = await jwks(true);
+          return verifySetWithCache(token, set.jwks, expect, set.imported);
         }
         throw error;
       }

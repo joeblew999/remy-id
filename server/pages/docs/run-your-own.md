@@ -39,12 +39,13 @@ bun run deploy
 bun run status
 ```
 
-3. Register an app and deploy the matching Cloudflare Worker API (`apps/worker/`) and mobile app (`apps/mobile/`):
+3. Register an app and deploy the matching Void web/API app (`apps/web/`) and mobile app (`apps/mobile/`):
 
 ```sh
 bun run setup -- app add my-app --name "My App" --ios com.example.myapp --no-apple --android com.example.myapp --desktop-loopback
-cd apps/worker && npm install && npm run deploy
-cd ../mobile && npm install && npm run build && npm run ios
+bun run --cwd apps/web deploy -- --target staging
+bun run --cwd apps/web deploy
+bun run --cwd apps/mobile ios:device
 ```
 
 ## Day-to-day operations (no checkout or Bun needed)

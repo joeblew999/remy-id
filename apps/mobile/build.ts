@@ -15,7 +15,7 @@ const PROTECTED_API_ORIGIN =
 
 rmSync(resolve(ROOT, "dist"), { recursive: true, force: true });
 
-const PINNED = /^(react|react-dom|lucide-react)(\/.*)?$/;
+const PINNED = /^(react|react-dom|lucide-react|@joeblew999\/remy-id-client)(\/.*)?$/;
 
 const result = await Bun.build({
   entrypoints: [resolve(ROOT, "ui/main.tsx")],

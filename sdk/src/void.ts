@@ -246,8 +246,7 @@ function extractSetSub(payload: object | null): string | null {
   return null;
 }
 
-function parseSecurityEvent(token: string): SecurityEvent {
-  const payload = decodeJwtPayload(token);
+function parseVerifiedSecurityEvent(token: string, payload: object): SecurityEvent {
   const events = objectField(payload, "events");
   const types = events ? Object.keys(events) : [];
   return {
@@ -608,8 +607,29 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
           },
         });
       }
+      if (!verifier.verifySecurityEvent) {
+        return new Response(JSON.stringify({ error: "security_event_verification_unavailable" }), {
+          status: 500,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+          },
+        });
+      }
+      let verifiedClaims: object;
+      try {
+        verifiedClaims = await verifier.verifySecurityEvent(token, [clientId, audience]);
+      } catch {
+        return new Response(JSON.stringify({ error: "invalid_security_event_signature" }), {
+          status: 401,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+          },
+        });
+      }
       if (config.onSecurityEvent) {
-        await config.onSecurityEvent(parseSecurityEvent(token));
+        await config.onSecurityEvent(parseVerifiedSecurityEvent(token, verifiedClaims));
       }
       return new Response(null, { status: 202 });
     }

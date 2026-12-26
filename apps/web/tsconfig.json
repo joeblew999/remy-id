@@ -9,7 +9,8 @@
     "noEmit": true,
     "types": ["bun"],
     "paths": {
-      "@schema": ["./src/db/schema.ts"]
+      "@schema": ["./src/db/schema.ts"],
+      "@joeblew999/remy-id-client/*": ["./node_modules/@joeblew999/remy-id-client/dist/*"]
     }
   },
   "include": [

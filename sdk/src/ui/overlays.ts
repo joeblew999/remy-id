@@ -1,8 +1,9 @@
 /**
- * LIFO overlay stack so Escape, macOS/iPadOS `⌘[`, and native Back always close the topmost
- * sheet/dialog/confirm before navigating back.
+ * LIFO overlay stack so Escape, macOS/iPadOS `⌘[`, and Android hardware Back always close the
+ * topmost sheet/dialog/confirm before navigating back.
  */
 import { useEffect, useEffectEvent } from "react";
+import { isAndroidApp } from "./native-feel";
 
 interface OverlayEntry {
   close: () => void;
@@ -46,7 +47,10 @@ export function useOverlay(isOpen: boolean, close: () => void): void {
   }, [isOpen]);
 }
 
-/** Wires Escape (closes topmost overlay) and `⌘[` (closes overlay, else calls `onBack`). */
+/**
+ * Wires Escape (closes topmost overlay), `⌘[` (closes overlay, else calls `onBack`), and
+ * Android hardware Back (`@capacitor/app` `backButton` listener when running inside Capacitor).
+ */
 export function useBackShortcuts(onBack?: () => void): void {
   const handleBack = useEffectEvent(() => onBack?.());
   const hasBack = Boolean(onBack);
@@ -69,6 +73,43 @@ export function useBackShortcuts(onBack?: () => void): void {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+
+    let removeAndroidListener: (() => void) | undefined;
+    let active = true;
+    if (isAndroidApp()) {
+      void import("@capacitor/app")
+        .then(({ App }) =>
+          App.addListener("backButton", (event) => {
+            if (closeTopOverlay()) {
+              return;
+            }
+            if (hasBack) {
+              handleBack();
+              return;
+            }
+            if (event.canGoBack) {
+              window.history.back();
+              return;
+            }
+            void App.exitApp();
+          }),
+        )
+        .then((handle) => {
+          if (active) {
+            removeAndroidListener = () => {
+              void handle.remove();
+            };
+          } else {
+            void handle.remove();
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener("keydown", onKeyDown);
+      removeAndroidListener?.();
+    };
   }, [hasBack]);
 }

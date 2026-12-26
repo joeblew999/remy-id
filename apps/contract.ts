@@ -37,6 +37,9 @@ export const appContract = {
   me: oc.output(
     z.object({
       sub: z.string(),
+      email: z.string().nullable(),
+      name: z.string().nullable(),
+      accountUrl: z.string(),
       clientId: z.string(),
       scope: z.string(),
       sid: z.string().nullable(),

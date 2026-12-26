@@ -10,6 +10,7 @@ import type { FormEvent } from "react";
 import {
   Check,
   CreditCard,
+  ExternalLink,
   Fingerprint,
   Lock,
   LogOut,
@@ -32,6 +33,7 @@ import type { AppContract, Note, RegisteredDevice } from "../contract";
 export interface ViewerInfo {
   sub: string;
   label: string;
+  accountUrl?: string;
   clientId?: string;
 }
 
@@ -46,6 +48,7 @@ export interface NativeBridge {
   signIn(options?: { provider?: "apple" | "google"; prompt?: "login" }): Promise<void>;
   signOut(): Promise<void>;
   currentUser(): Promise<ViewerInfo | null>;
+  openAccount(url: string): Promise<void>;
   refreshToken(): Promise<void>;
   haptic(kind: "tap" | "ok" | "error"): void;
   scanQr(): Promise<string | null>;
@@ -145,7 +148,12 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
         setViewer(current);
       } else {
         const me = await rpc.me();
-        setViewer({ sub: me.sub, label: "Signed in", clientId: me.clientId });
+        setViewer({
+          sub: me.sub,
+          label: me.email ?? me.name ?? "Signed in",
+          accountUrl: me.accountUrl,
+          clientId: me.clientId,
+        });
       }
       const [noteList, deviceList] = await Promise.all([rpc.notes.list(), rpc.devices.list()]);
       setNotes(noteList);
@@ -180,7 +188,12 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
           if (!active) {
             return;
           }
-          setViewer({ sub: me.sub, label: "Signed in", clientId: me.clientId });
+          setViewer({
+            sub: me.sub,
+            label: me.email ?? me.name ?? "Signed in",
+            accountUrl: me.accountUrl,
+            clientId: me.clientId,
+          });
         }
         const [noteList, deviceList] = await Promise.all([rpc.notes.list(), rpc.devices.list()]);
         if (!active) {
@@ -423,12 +436,43 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
       <RemyPageTitle>{activeTab === "notes" ? "Notes (D1)" : "Device & Native"}</RemyPageTitle>
       {/* Signed-in identity strip */}
       <section className="remy-card" style={{ padding: "0.75rem 1rem" }}>
-        <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{viewer.label}</div>
-        <div
-          className="remy-muted"
-          style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}
-        >
-          sub: {viewer.sub}
+        <div className="remy-row" style={{ justifyContent: "space-between", gap: "0.75rem" }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{viewer.label}</div>
+            <div
+              className="remy-muted"
+              style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}
+            >
+              sub: {viewer.sub}
+            </div>
+          </div>
+          {viewer.accountUrl ? (
+            native ? (
+              <button
+                type="button"
+                className="remy-btn small"
+                onClick={() => {
+                  native.haptic("tap");
+                  if (viewer.accountUrl) {
+                    void native.openAccount(viewer.accountUrl);
+                  }
+                }}
+              >
+                <ExternalLink size={14} />
+                Account
+              </button>
+            ) : (
+              <a
+                href={viewer.accountUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="remy-btn small"
+              >
+                <ExternalLink size={14} />
+                Account
+              </a>
+            )
+          ) : null}
         </div>
       </section>
 

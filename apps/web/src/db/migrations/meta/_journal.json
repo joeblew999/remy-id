@@ -15,6 +15,13 @@
       "when": 1798276204730,
       "tag": "20261226091004_charming_the_leader",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798286112909,
+      "tag": "20261226115512_curved_junta",
+      "breakpoints": true
     }
   ]
 }

@@ -15,6 +15,17 @@ import type { AccessTokenClaims, AccessTokenVerifier } from "./verify.js";
 
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
+/** Parsed Security Event Token (RFC 8417 / OpenID RISC) delivered to `POST /auth/events`. */
+export interface SecurityEvent {
+  token: string;
+  /** Event URIs from the `events` claim (e.g. `.../account-disabled`, `.../account-enabled`). */
+  types: Array<string>;
+  /** The affected Remy ID user `sub`, extracted from `sub_id` / `events[*].subject` / `sub`. */
+  sub: string | null;
+  jti: string | null;
+  iat: number | null;
+}
+
 export interface RemyAuthConfig {
   /** Remy ID issuer URL (e.g. `https://remy-id.ubuntusoftware.net/api/auth`). */
   issuer: string;
@@ -32,8 +43,14 @@ export interface RemyAuthConfig {
   cookiePrefix?: string;
   /** Allowed CORS origin for mobile/cross-origin oRPC calls. Default: `"*"`. */
   corsOrigin?: string;
-  /** Optional hook called when a valid Security Event Token arrives at `POST /auth/events`. */
-  onSecurityEvent?: (event: { token: string }) => void | Promise<void>;
+  /** Hook called when a Security Event Token arrives at `POST /auth/events`. */
+  onSecurityEvent?: (event: SecurityEvent) => void | Promise<void>;
+  /**
+   * Optional revocation check called after JWT verification (e.g. querying D1 for `account-disabled`
+   * / `account-purged` events recorded by `onSecurityEvent`). Returning `true` rejects the request
+   * immediately and clears Web session cookies.
+   */
+  isRevoked?: (user: { sub: string; sid: string | null }) => boolean | Promise<boolean>;
   /** Tests: inject a custom verifier or fetch implementation. */
   verifier?: AccessTokenVerifier;
   fetchImpl?: FetchFn;
@@ -43,6 +60,8 @@ export interface RemyAuthConfig {
 export interface RemyUser {
   /** Stable Remy ID user identifier. Key all per-user database rows by `sub`, never email. */
   sub: string;
+  email: string | null;
+  name: string | null;
   clientId: string;
   scope: string;
   sid: string | null;
@@ -108,6 +127,136 @@ function extractBearer(request: Request): string | null {
 interface TokenResponse {
   accessToken: string;
   refreshToken: string | null;
+  idToken: string | null;
+}
+
+interface StoredProfile {
+  sub: string;
+  email: string | null;
+  name: string | null;
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function objectField(obj: object | null, key: string): object | null {
+  if (!obj) {
+    return null;
+  }
+  const value: unknown = Object.entries(obj).find(([k]) => k === key)?.[1];
+  return isObject(value) ? value : null;
+}
+
+function numberField(obj: object | null, key: string): number | null {
+  if (!obj) {
+    return null;
+  }
+  const value: unknown = Object.entries(obj).find(([k]) => k === key)?.[1];
+  return typeof value === "number" ? value : null;
+}
+
+function decodeJwtPayload(jwt: string): object | null {
+  const parts = jwt.split(".");
+  const segment = parts[1];
+  if (parts.length !== 3 || !segment) {
+    return null;
+  }
+  try {
+    const padded = segment.replaceAll("-", "+").replaceAll("_", "/");
+    const json = atob(padded.padEnd(padded.length + ((4 - (padded.length % 4)) % 4), "="));
+    const parsed: unknown = JSON.parse(json);
+    return isObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function stringField(obj: object | null, key: string): string | null {
+  if (!obj) {
+    return null;
+  }
+  const value: unknown = Object.entries(obj).find(([k]) => k === key)?.[1];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function extractProfile(idToken: string | null): StoredProfile | null {
+  if (!idToken) {
+    return null;
+  }
+  const payload = decodeJwtPayload(idToken);
+  const sub = stringField(payload, "sub");
+  if (!sub) {
+    return null;
+  }
+  return {
+    sub,
+    email: stringField(payload, "email"),
+    name: stringField(payload, "name"),
+  };
+}
+
+function parseProfileCookie(raw: string | null): StoredProfile | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isObject(parsed)) {
+      return null;
+    }
+    const sub = stringField(parsed, "sub");
+    if (!sub) {
+      return null;
+    }
+    return {
+      sub,
+      email: stringField(parsed, "email"),
+      name: stringField(parsed, "name"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractSetSub(payload: object | null): string | null {
+  if (!payload) {
+    return null;
+  }
+  const direct = stringField(payload, "sub");
+  if (direct) {
+    return direct;
+  }
+  const subId = objectField(payload, "sub_id");
+  const fromSubId = stringField(subId, "sub");
+  if (fromSubId) {
+    return fromSubId;
+  }
+  const events = objectField(payload, "events");
+  if (events) {
+    for (const [, detail] of Object.entries(events)) {
+      if (isObject(detail)) {
+        const fromEvent = stringField(objectField(detail, "subject"), "sub");
+        if (fromEvent) {
+          return fromEvent;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function parseSecurityEvent(token: string): SecurityEvent {
+  const payload = decodeJwtPayload(token);
+  const events = objectField(payload, "events");
+  const types = events ? Object.keys(events) : [];
+  return {
+    token,
+    types,
+    sub: extractSetSub(payload),
+    jti: stringField(payload, "jti"),
+    iat: numberField(payload, "iat"),
+  };
 }
 
 async function exchangeToken(
@@ -135,15 +284,28 @@ async function exchangeToken(
     typeof body.refresh_token === "string"
       ? body.refresh_token
       : null;
+  const idToken =
+    typeof body === "object" &&
+    body !== null &&
+    "id_token" in body &&
+    typeof body.id_token === "string"
+      ? body.id_token
+      : null;
   if (!res.ok || !accessToken) {
     return { ok: false, status: res.status };
   }
-  return { ok: true, tokens: { accessToken, refreshToken } };
+  return { ok: true, tokens: { accessToken, refreshToken, idToken } };
 }
 
-function toRemyUser(claims: AccessTokenClaims): RemyUser {
+function toRemyUser(claims: AccessTokenClaims, profile: StoredProfile | null): RemyUser {
+  const matchedProfile = profile && profile.sub === claims.sub ? profile : null;
+  const claimEmail =
+    typeof claims.email === "string" && claims.email.length > 0 ? claims.email : null;
+  const claimName = typeof claims.name === "string" && claims.name.length > 0 ? claims.name : null;
   return {
     sub: claims.sub,
+    email: matchedProfile?.email ?? claimEmail,
+    name: matchedProfile?.name ?? claimName,
     clientId: claims.client_id,
     scope: claims.scope ?? "",
     sid: claims.sid ?? null,
@@ -211,6 +373,7 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
   const PKCE_COOKIE = `${prefix}_pkce`;
   const ACCESS_COOKIE = `${prefix}_access`;
   const REFRESH_COOKIE = `${prefix}_refresh`;
+  const PROFILE_COOKIE = `${prefix}_profile`;
   const corsOrigin = config.corsOrigin ?? "*";
   const fetchImpl: FetchFn = config.fetchImpl ?? ((url, init) => fetch(url, init));
   const verifier = config.verifier ?? getOrCreateVerifier(issuer, audience);
@@ -221,6 +384,14 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
     "access-control-allow-methods": "GET, POST, OPTIONS",
   };
 
+  function clearSessionCookies(origin: string): Array<string> {
+    return [
+      `${ACCESS_COOKIE}=; ${cookieAttr(origin, 0)}`,
+      `${REFRESH_COOKIE}=; ${cookieAttr(origin, 0)}`,
+      `${PROFILE_COOKIE}=; ${cookieAttr(origin, 0)}`,
+    ];
+  }
+
   function tokenCookies(origin: string, tokens: TokenResponse): Array<string> {
     const out = [
       `${ACCESS_COOKIE}=${encodeURIComponent(tokens.accessToken)}; ${cookieAttr(origin, 900)}`,
@@ -228,6 +399,12 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
     if (tokens.refreshToken) {
       out.push(
         `${REFRESH_COOKIE}=${encodeURIComponent(tokens.refreshToken)}; ${cookieAttr(origin, 60 * 60 * 24 * 30)}`,
+      );
+    }
+    const profile = extractProfile(tokens.idToken);
+    if (profile) {
+      out.push(
+        `${PROFILE_COOKIE}=${encodeURIComponent(JSON.stringify(profile))}; ${cookieAttr(origin, 60 * 60 * 24 * 30)}`,
       );
     }
     return out;
@@ -240,11 +417,19 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
   async function authenticate(request: Request): Promise<AuthenticateResult> {
     const bearer = extractBearer(request);
     const token = bearer ?? readCookie(request, ACCESS_COOKIE);
+    const profile = bearer ? null : parseProfileCookie(readCookie(request, PROFILE_COOKIE));
+    const origin = new URL(request.url).origin;
 
     if (token) {
       try {
         const claims = await verifier.verify(token);
-        return { user: toRemyUser(claims), setCookies: [] };
+        if (
+          config.isRevoked &&
+          (await config.isRevoked({ sub: claims.sub, sid: claims.sid ?? null }))
+        ) {
+          return { user: null, setCookies: bearer ? [] : clearSessionCookies(origin) };
+        }
+        return { user: toRemyUser(claims, profile), setCookies: [] };
       } catch {
         // Bearer tokens fail immediately (mobile refreshes via remyId.accessToken({ forceRefresh: true })).
         if (bearer) {
@@ -274,9 +459,15 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
 
     try {
       const claims = await verifier.verify(exchanged.tokens.accessToken);
-      const origin = new URL(request.url).origin;
+      if (
+        config.isRevoked &&
+        (await config.isRevoked({ sub: claims.sub, sid: claims.sid ?? null }))
+      ) {
+        return { user: null, setCookies: clearSessionCookies(origin) };
+      }
+      const nextProfile = extractProfile(exchanged.tokens.idToken) ?? profile;
       return {
-        user: toRemyUser(claims),
+        user: toRemyUser(claims, nextProfile),
         setCookies: tokenCookies(origin, exchanged.tokens),
       };
     } catch {
@@ -399,8 +590,9 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
         }).catch(() => undefined);
       }
       const headers = new Headers({ location: `${url.origin}/`, "cache-control": "no-store" });
-      headers.append("set-cookie", `${ACCESS_COOKIE}=; ${cookieAttr(url.origin, 0)}`);
-      headers.append("set-cookie", `${REFRESH_COOKIE}=; ${cookieAttr(url.origin, 0)}`);
+      for (const cookie of clearSessionCookies(url.origin)) {
+        headers.append("set-cookie", cookie);
+      }
       return new Response(null, { status: 302, headers });
     }
 
@@ -417,7 +609,7 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
         });
       }
       if (config.onSecurityEvent) {
-        await config.onSecurityEvent({ token });
+        await config.onSecurityEvent(parseSecurityEvent(token));
       }
       return new Response(null, { status: 202 });
     }

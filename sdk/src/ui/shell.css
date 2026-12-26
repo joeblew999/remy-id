@@ -6,6 +6,7 @@
  * - Built-in accessible confirm dialog, adaptive bottom sheet, and safe-area-aware toasts
  */
 :root {
+  color-scheme: light dark;
   --remy-bg: #f8fafc;
   --remy-surface: #ffffff;
   --remy-surface-glass: rgba(255, 255, 255, 0.88);
@@ -21,6 +22,24 @@
   --remy-ok-fg: #166534;
   --remy-radius: 14px;
   --remy-tabbar-height: 56px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --remy-bg: #0b0f17;
+    --remy-surface: #111827;
+    --remy-surface-glass: rgba(17, 24, 39, 0.86);
+    --remy-border: #1f2937;
+    --remy-text: #f8fafc;
+    --remy-muted: #94a3b8;
+    --remy-accent: #f8fafc;
+    --remy-accent-fg: #0b0f17;
+    --remy-danger: #f87171;
+    --remy-danger-bg: rgba(127, 29, 29, 0.35);
+    --remy-danger-border: rgba(248, 113, 113, 0.35);
+    --remy-ok-bg: rgba(22, 101, 52, 0.35);
+    --remy-ok-fg: #86efac;
+  }
 }
 
 * {

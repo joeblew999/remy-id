@@ -27,8 +27,12 @@ export const appRouter = os.router({
 
   me: os.me.handler(({ context }) => {
     const user = requireUser(context);
+    const issuerOrigin = new URL(appTarget().issuer).origin;
     return {
       sub: user.sub,
+      email: user.email,
+      name: user.name,
+      accountUrl: `${issuerOrigin}/account`,
       clientId: user.clientId,
       scope: user.scope,
       sid: user.sid,

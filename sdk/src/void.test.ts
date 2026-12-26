@@ -157,16 +157,19 @@ describe("createRemyAuth + createRemyRpcClient", () => {
     await expect(anonRpc.me()).rejects.toThrow(/Sign in/);
   });
 
-  it("validates POST /auth/events SETs and invokes onSecurityEvent", async () => {
-    let seen = "";
+  it("validates POST /auth/events SETs, parses sub/types, and enforces isRevoked", async () => {
+    const revokedSubs = new Set<string>();
     const auth = createRemyAuth({
       issuer: ISSUER,
       audience: AUDIENCE,
       clientId: CLIENT_ID,
-      verifier: fakeVerifier({}),
-      onSecurityEvent: ({ token }) => {
-        seen = token;
+      verifier: fakeVerifier({ valid_jwt: VALID_CLAIMS }),
+      onSecurityEvent: (event) => {
+        if (event.sub && event.types.some((t) => t.endsWith("/account-disabled"))) {
+          revokedSubs.add(event.sub);
+        }
       },
+      isRevoked: ({ sub }) => revokedSubs.has(sub),
     });
 
     const bad = await auth.handleAuth(
@@ -174,14 +177,82 @@ describe("createRemyAuth + createRemyRpcClient", () => {
     );
     expect(bad?.status).toBe(400);
 
+    const setPayload = btoa(
+      JSON.stringify({
+        iss: ISSUER,
+        jti: "evt_1",
+        iat: 1_700_000_000,
+        sub_id: { format: "iss_sub", iss: ISSUER, sub: "user_123" },
+        events: {
+          "https://schemas.openid.net/secevent/risc/event-type/account-disabled": {},
+        },
+      }),
+    )
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/, "");
+
     const ok = await auth.handleAuth(
       new Request("https://app.example/auth/events", {
         method: "POST",
         headers: { "content-type": "application/secevent+jwt" },
-        body: "hdr.payload.sig",
+        body: `hdr.${setPayload}.sig`,
       }),
     );
     expect(ok?.status).toBe(202);
-    expect(seen).toBe("hdr.payload.sig");
+    expect(revokedSubs.has("user_123")).toBe(true);
+
+    // Revoked user is immediately rejected and Web cookies are cleared
+    const res = await auth.authenticate(
+      new Request("https://app.example/api/rpc/me", {
+        headers: { cookie: "remy_access=valid_jwt" },
+      }),
+    );
+    expect(res.user).toBeNull();
+    expect(res.setCookies.some((c) => c.startsWith("remy_access=;"))).toBe(true);
+    expect(res.setCookies.some((c) => c.startsWith("remy_profile=;"))).toBe(true);
+  });
+
+  it("extracts email and name from id_token into HttpOnly remy_profile cookie on Web", async () => {
+    const idPayload = btoa(
+      JSON.stringify({ sub: "user_123", email: "ada@example.com", name: "Ada Lovelace" }),
+    )
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/, "");
+    const auth = createRemyAuth({
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      clientId: CLIENT_ID,
+      verifier: fakeVerifier({ fresh_access: VALID_CLAIMS }),
+      fetchImpl: async () =>
+        Response.json({
+          access_token: "fresh_access",
+          refresh_token: "fresh_refresh",
+          id_token: `hdr.${idPayload}.sig`,
+        }),
+    });
+
+    const loginRes = await auth.handleAuth(new Request("https://app.example/auth/login"));
+    const location = new URL(loginRes!.headers.get("location")!);
+    const pkceCookie = loginRes?.headers.get("set-cookie")?.split(";")[0] ?? "";
+    const cbRes = await auth.handleAuth(
+      new Request(
+        `https://app.example/auth/callback?code=abc&state=${location.searchParams.get("state")}`,
+        { headers: { cookie: pkceCookie } },
+      ),
+    );
+    const cookieHeader = cbRes!.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .filter((c) => !c.startsWith("remy_pkce="))
+      .join("; ");
+
+    const { user } = await auth.authenticate(
+      new Request("https://app.example/api/rpc/me", { headers: { cookie: cookieHeader } }),
+    );
+    expect(user?.sub).toBe("user_123");
+    expect(user?.email).toBe("ada@example.com");
+    expect(user?.name).toBe("Ada Lovelace");
   });
 });

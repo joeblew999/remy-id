@@ -4,6 +4,7 @@ import {
   CapacitorBarcodeScanner,
   CapacitorBarcodeScannerTypeHint,
 } from "@capacitor/barcode-scanner";
+import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
 import { Device } from "@capacitor/device";
 import { Geolocation } from "@capacitor/geolocation";
@@ -13,7 +14,7 @@ import { Network } from "@capacitor/network";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { Share } from "@capacitor/share";
 import { SplashScreen } from "@capacitor/splash-screen";
-import { StatusBar } from "@capacitor/status-bar";
+import { StatusBar, Style } from "@capacitor/status-bar";
 import { NativeBiometric } from "@capgo/capacitor-native-biometric";
 import { CapacitorUpdater } from "@capgo/capacitor-updater";
 import { createRemyId } from "@joeblew999/remy-id-client/capacitor";
@@ -29,6 +30,14 @@ declare const PROTECTED_API_ORIGIN: string;
 const APP_BUNDLE_VERSION = "0.1.3";
 
 void CapacitorUpdater.notifyAppReady().catch(() => undefined);
+
+// Keep native StatusBar icons legible in both Light and Dark Mode.
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const syncStatusBar = (isDark: boolean) => {
+  void StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => undefined);
+};
+syncStatusBar(darkQuery.matches);
+darkQuery.addEventListener("change", (event) => syncStatusBar(event.matches));
 
 const remyId = createRemyId({
   issuer: `${REMY_ID_ORIGIN}/api/auth`,
@@ -56,7 +65,15 @@ const nativeBridge: NativeBridge = {
     if (!user) {
       return null;
     }
-    return { sub: user.sub, label: user.email ?? user.name ?? "Signed in" };
+    return {
+      sub: user.sub,
+      label: user.email ?? user.name ?? "Signed in",
+      accountUrl: `${REMY_ID_ORIGIN}/account`,
+    };
+  },
+
+  async openAccount(url) {
+    await Browser.open({ url });
   },
 
   async refreshToken() {

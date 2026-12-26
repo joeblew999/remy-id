@@ -17,3 +17,13 @@ export const devices = sqliteTable("devices", {
   model: text("model").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
+
+/**
+ * Users whose access was revoked via Remy ID Security Event Tokens (`POST /auth/events`:
+ * `account-disabled`, `account-purged`, `identity-merged`), cleared on `account-enabled`.
+ */
+export const revokedUsers = sqliteTable("revoked_users", {
+  userSub: text("user_sub").primaryKey(),
+  reason: text("reason").notNull(),
+  revokedAt: integer("revoked_at").notNull(),
+});

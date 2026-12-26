@@ -29,7 +29,7 @@ import {
 } from "../cli/lib/target-args";
 import type { FnoxSecret } from "../cli/lib/target-args";
 import { vaultKind, vaultWords } from "../cli/lib/vault-words";
-import { SHARED_SECRETS } from "../src/lib/setup/deploy-targets";
+import { SHARED_SECRETS } from "../server/lib/setup/deploy-targets";
 import { FAKE_SIGILLO_ORIGIN, fakeSigillo } from "./_fake-sigillo";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 

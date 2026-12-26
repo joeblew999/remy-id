@@ -9,7 +9,7 @@
 // A pair the store still holds is tolerated: its site key finds a widget set up by hand, and the
 // pair is used only when Cloudflare can't be asked. Ends with a live check: the live /sign-in
 // renders this site key and Cloudflare accepts the secret.
-import { providerDomains } from "../../src/lib/setup/setup-spec";
+import { providerDomains } from "../../server/lib/setup/setup-spec";
 import { cliSite, cliVault, putSecret, remyIdOrigin, say, stop, targetCmd } from "../lib/_lib";
 import { cloudflareApi } from "../cloudflare/cloudflare-api";
 import { PERMISSIONS, permissionLabel } from "../cloudflare/cloudflare-permissions";

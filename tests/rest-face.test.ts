@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import { serveRest } from "../src/app/rest-face";
+import { serveRest } from "../server/app/rest-face";
 import { exec, setupTestEnv } from "./_env";
 import type { TestWorkerEnv } from "./_env";
 

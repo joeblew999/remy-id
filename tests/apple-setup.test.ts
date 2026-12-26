@@ -1,13 +1,13 @@
-// The Apple row of the setup checklist (src/lib/apple-setup.ts), shared by setup.status and
+// The Apple row of the setup checklist (server/lib/apple-setup.ts), shared by setup.status and
 // `bun run doctor`: what is set, and whether the fake Apple accepts it.
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { resetAppleCachesForTests } from "../src/lib/auth/apple";
+import { resetAppleCachesForTests } from "../server/lib/auth/apple";
 import {
   APPLE_REQUIRED_NAMES,
   appleSetupFacts,
   appleSetupHealth,
   shortThumbprint,
-} from "../src/lib/auth/apple-setup";
+} from "../server/lib/auth/apple-setup";
 import { createFakeApple } from "./_fake-apple";
 
 const RETURN_URL = "https://remy-id.example/api/auth/callback/apple";

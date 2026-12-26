@@ -1,5 +1,5 @@
-// Signing keys (plans/metrics-and-keys.md): the key job's plan (src/lib/key-schedule.ts), the job
-// itself (src/lib/keys.ts rotateSigningKeys, src/crons/signing-keys.ts) and keys.revoke, through the
+// Signing keys (plans/metrics-and-keys.md): the key job's plan (server/lib/key-schedule.ts), the job
+// itself (server/lib/keys.ts rotateSigningKeys, src/crons/signing-keys.ts) and keys.revoke, through the
 // REAL src/auth.ts jwt plugin (tests/auth-harness.ts) over Void's local D1: the next key is in
 // /api/auth/jwks before it signs, the plugin switches to it at its start without anyone writing,
 // and a revoked key leaves JWKS at once with a new key signing.
@@ -7,11 +7,11 @@ import { call } from "@orpc/server";
 import { decodeProtectedHeader } from "jose";
 import type { JSONWebKeySet } from "jose";
 import { describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import { isEmptyPlan, planKeyRotation } from "../src/lib/auth/key-schedule";
-import type { KeyTimes } from "../src/lib/auth/key-schedule";
-import { KEY_TIMINGS } from "../src/lib/auth/key-spec";
-import { listKeys, rotateSigningKeys } from "../src/lib/auth/keys";
+import { router } from "../server/app/router";
+import { isEmptyPlan, planKeyRotation } from "../server/lib/auth/key-schedule";
+import type { KeyTimes } from "../server/lib/auth/key-schedule";
+import { KEY_TIMINGS } from "../server/lib/auth/key-spec";
+import { listKeys, rotateSigningKeys } from "../server/lib/auth/keys";
 import { authWorld } from "./auth-harness";
 import type { AuthWorld } from "./auth-harness";
 import { asSignedCli } from "./_callers";

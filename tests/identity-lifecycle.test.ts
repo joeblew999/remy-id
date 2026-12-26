@@ -6,7 +6,7 @@
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 import type { JSONWebKeySet } from "jose";
 import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { isAdminError } from "../src/lib/admin/admin";
+import { isAdminError } from "../server/lib/admin/admin";
 import {
   ACCOUNT_DISABLED_CODE,
   ACCOUNT_DISABLED_MESSAGE,
@@ -18,9 +18,9 @@ import {
   disableUser,
   enableUser,
   isUserDisabled,
-} from "../src/lib/account/identity-lifecycle";
-import type { ProviderRevoker } from "../src/lib/auth/provider-revokers";
-import type { LifecycleDeps } from "../src/lib/account/identity-lifecycle";
+} from "../server/lib/account/identity-lifecycle";
+import type { ProviderRevoker } from "../server/lib/auth/provider-revokers";
+import type { LifecycleDeps } from "../server/lib/account/identity-lifecycle";
 import {
   DELIVERY_FAILED_ACTION,
   DELIVERY_RETRY_WINDOW_MS,
@@ -38,10 +38,10 @@ import {
   parseEventsUriInput,
   saveClientEventsUri,
   getClientEventsUri,
-} from "../src/lib/auth/security-events";
-import type { FetchLike } from "../src/lib/auth/security-events";
-import { SET_JWT_TYP, SET_MEDIA_TYPE, riscEventUri } from "../src/lib/auth/security-event-types";
-import { revokeUserSessions } from "../src/lib/account/users";
+} from "../server/lib/auth/security-events";
+import type { FetchLike } from "../server/lib/auth/security-events";
+import { SET_JWT_TYP, SET_MEDIA_TYPE, riscEventUri } from "../server/lib/auth/security-event-types";
+import { revokeUserSessions } from "../server/lib/account/users";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import {
   BASE,

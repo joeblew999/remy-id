@@ -1,14 +1,14 @@
 // `bun run setup app …`: the "add app" item (plans/mobile-sign-in.md), one Remy app at a time,
 // through the signed oRPC client: apps.list / apps.check / apps.add / apps.update / apps.remove,
-// the same procedures /admin/apps and the MCP tools call (src/contract/apps.ts). Usage: APP_USAGE in
+// the same procedures /admin/apps and the MCP tools call (server/contract/apps.ts). Usage: APP_USAGE in
 // cli/app-args.ts. Aim it at a local dev server with REMY_ID_URL=http://localhost:5174.
 //
 // add/update print the derived client settings, then walk what is left in the
 // Apple and Google consoles (open the page, copy each value); remove walks the undo steps. Never
 // prints a secret (the web client is registered with `bun run register:client`).
-import type { SetupStep } from "../../src/contract/steps";
-import { FIRST_PARTY_LABEL, clientFirstPartyText } from "../../src/lib/admin/admin-catalog";
-import { rpcErrorMessage } from "../../src/lib/shared/rpc-errors";
+import type { SetupStep } from "../../server/contract/steps";
+import { FIRST_PARTY_LABEL, clientFirstPartyText } from "../../server/lib/admin/admin-catalog";
+import { rpcErrorMessage } from "../../server/lib/shared/rpc-errors";
 import {
   adminRpc,
   copyValue,

@@ -5,22 +5,22 @@ import { call, createRouterClient } from "@orpc/server";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import type { z } from "zod";
 import { buildContractCommands, buildContractInput } from "../cli/contract-cli";
-import { router } from "../src/app/router";
-import { RegisterClientInputSchema } from "../src/contract/admin";
-import { isAdminError } from "../src/lib/admin/admin";
-import { listLauncherApps } from "../src/lib/admin/apps";
-import { classifyAuditEvent, eventStatus, listAudit } from "../src/lib/admin/audit";
+import { router } from "../server/app/router";
+import { RegisterClientInputSchema } from "../server/contract/admin";
+import { isAdminError } from "../server/lib/admin/admin";
+import { listLauncherApps } from "../server/lib/admin/apps";
+import { classifyAuditEvent, eventStatus, listAudit } from "../server/lib/admin/audit";
 import {
   MCP_CONNECTOR_CLIENT_ID,
   clientDeleteBlocker,
   clientSummary,
-} from "../src/lib/admin/admin-catalog";
-import { deleteClient, listClients, registerClient } from "../src/lib/admin/clients";
-import { listKeys, pruneKeys, retireKey, serializeKeys } from "../src/lib/auth/keys";
-import { PAGE_DEFAULT_LIMIT } from "../src/lib/shared/paging";
-import { setClientStaffOnly } from "../src/lib/admin/policy";
-import { REMY_ID_MCP_CLIENT_ID } from "../src/lib/setup/setup-spec";
-import { listUsers, revokeUserSessions } from "../src/lib/account/users";
+} from "../server/lib/admin/admin-catalog";
+import { deleteClient, listClients, registerClient } from "../server/lib/admin/clients";
+import { listKeys, pruneKeys, retireKey, serializeKeys } from "../server/lib/auth/keys";
+import { PAGE_DEFAULT_LIMIT } from "../server/lib/shared/paging";
+import { setClientStaffOnly } from "../server/lib/admin/policy";
+import { REMY_ID_MCP_CLIENT_ID } from "../server/lib/setup/setup-spec";
+import { listUsers, revokeUserSessions } from "../server/lib/account/users";
 import { asSession } from "./_callers";
 import { exec, row, setupTestEnv } from "./_env";
 

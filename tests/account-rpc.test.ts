@@ -1,11 +1,11 @@
-// Self-service `account.*` procedures (src/contract/account.ts) behind /account: each answers for
+// Self-service `account.*` procedures (server/contract/account.ts) behind /account: each answers for
 // the caller's own session only. Sessions are read and revoked over remy-id's production D1 schema
 // on Void's local D1, so "own sessions only" is checked against real rows. Who may call them, the
 // Origin check and MCP exposure are tests/access.test.ts and tests/unity.test.ts.
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import type { AccountCaller } from "../src/app/rpc";
+import { router } from "../server/app/router";
+import type { AccountCaller } from "../server/app/rpc";
 import { asAnonymous, asCaller, asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 

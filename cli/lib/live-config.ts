@@ -1,9 +1,9 @@
 // A deployment's public config (oRPC `public.config`: Turnstile site key, email codes on/off,
 // Google/Apple sign-in) for the CLI's live checks: `bun run smoke`, the Google and Apple wizards
 // and the Turnstile checks.
-import type { PublicConfig } from "../../src/contract/public";
-import { createRpcClient } from "../../src/lib/shared/rpc-client";
-import { rpcErrorMessage } from "../../src/lib/shared/rpc-errors";
+import type { PublicConfig } from "../../server/contract/public";
+import { createRpcClient } from "../../server/lib/shared/rpc-client";
+import { rpcErrorMessage } from "../../server/lib/shared/rpc-errors";
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 

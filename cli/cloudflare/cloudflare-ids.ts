@@ -1,19 +1,19 @@
-// Writes the instance's state file (src/lib/instance-state.ts, instance-state/<address>.json): the
+// Writes the instance's state file (server/lib/instance-state.ts, instance-state/<address>.json): the
 // D1 and KV ids each environment's names resolve to on Cloudflare. Only this module writes it (the
 // deploy records what it looked up by name, removing an environment clears its entry), always in
 // the same form (renderInstanceState), so tests/deploy-targets.test.ts sees a file a person could
 // have formatted.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { DeployTargetName } from "../../src/lib/setup/deploy-targets";
+import type { DeployTargetName } from "../../server/lib/setup/deploy-targets";
 import {
   EMPTY_INSTANCE_STATE,
   instanceStateFile,
   parseInstanceState,
   renderInstanceState,
   withEnvironmentIds,
-} from "../../src/lib/setup/instance-state";
-import type { CloudflareIds, InstanceState } from "../../src/lib/setup/instance-state";
+} from "../../server/lib/setup/instance-state";
+import type { CloudflareIds, InstanceState } from "../../server/lib/setup/instance-state";
 import { instanceHome } from "../lib/instance-file";
 
 /**

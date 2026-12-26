@@ -4,8 +4,8 @@
 // through remy-id's REAL src/auth.ts (tests/auth-harness.ts, over Void's local D1) with and
 // without a Cloudflare-shaped request, and reads the session row.
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { deviceLabel } from "../src/lib/auth/device";
-import { countryName, placeFromCf, placeLabel, requestPlace } from "../src/lib/shared/place";
+import { deviceLabel } from "../server/lib/auth/device";
+import { countryName, placeFromCf, placeLabel, requestPlace } from "../server/lib/shared/place";
 import { BASE, Mailbox, authWorld } from "./auth-harness";
 import type { AuthWorld } from "./auth-harness";
 import { rows, setupTestEnv } from "./_env";
@@ -179,7 +179,7 @@ async function signInWith(
 ): Promise<PlaceRow> {
   const { handle } = w ?? (await world());
   // Not a .test address: on a production request that would be a test identity, which signs in
-  // with the published test code and gets no email (src/lib/test-sign-in.ts).
+  // with the published test code and gets no email (server/lib/test-sign-in.ts).
   const post = (path: string, body: object) => {
     const request = new Request(`${BASE}/api/auth${path}`, {
       method: "POST",
@@ -214,7 +214,7 @@ async function signInWith(
   return row;
 }
 
-describe("src/auth.ts stores where a session started", () => {
+describe("server/auth.ts stores where a session started", () => {
   it("captures city, region, country and network from a deployed request's cf", async () => {
     expect(await signInWith({ cf: BANGKOK_CF, ip: "203.0.113.7" })).toEqual({
       city: "Bangkok",

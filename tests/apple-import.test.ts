@@ -16,7 +16,7 @@ import {
   probeAppleSetup,
   readAppleSettings,
   resetAppleCachesForTests,
-} from "../src/lib/auth/apple";
+} from "../server/lib/auth/apple";
 import { createFakeApple } from "./_fake-apple";
 
 const RETURN_URL = "https://remy-id.example/api/auth/callback/apple";

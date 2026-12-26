@@ -8,7 +8,7 @@ import {
   DEFAULT_TARGET,
   DEPLOY_TARGETS,
   DEPLOY_TARGET_NAMES,
-} from "../../src/lib/setup/deploy-targets";
+} from "../../server/lib/setup/deploy-targets";
 import { OPTIONAL_STEPS } from "../setup/setup-walk-plan";
 import { instanceFilePath } from "./instance-file";
 import { COMMAND_NAMES, COMMAND_SUMMARIES } from "./remy-id-names";

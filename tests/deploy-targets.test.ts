@@ -32,7 +32,7 @@ import {
   runnerCommand,
   runnerEnv,
 } from "../cli/lib/target-args";
-import { AUTH_LIMITERS } from "../src/lib/auth/auth-rate-limits";
+import { AUTH_LIMITERS } from "../server/lib/auth/auth-rate-limits";
 import {
   DEFAULT_TARGET,
   DEPLOY_TARGETS,
@@ -44,10 +44,10 @@ import {
   deriveTarget,
   targetCommand,
   targetOrigins,
-} from "../src/lib/setup/deploy-targets";
-import { INSTANCE } from "../src/lib/setup/instance";
-import { parseInstanceState, renderInstanceState } from "../src/lib/setup/instance-state";
-import { remyIdSite } from "../src/lib/setup/setup-spec";
+} from "../server/lib/setup/deploy-targets";
+import { INSTANCE } from "../server/lib/setup/instance";
+import { parseInstanceState, renderInstanceState } from "../server/lib/setup/instance-state";
+import { remyIdSite } from "../server/lib/setup/setup-spec";
 import {
   ACME_PRODUCTION,
   ACME_STAGING,
@@ -68,7 +68,7 @@ function codeFiles(dir: string): Array<string> {
   return readdirSync(join(ROOT, dir)).flatMap((name) => {
     const path = `${dir}/${name}`;
     if (statSync(join(ROOT, path)).isDirectory()) {
-      return path === "src/paraglide" ? [] : codeFiles(path);
+      return path === "server/paraglide" ? [] : codeFiles(path);
     }
     return /\.tsx?$/.test(name) ? [path] : [];
   });
@@ -84,7 +84,7 @@ function codeOf(file: string): string {
 
 /** Every target but the default one (ours: staging). */
 const OTHERS = Object.values(DEPLOY_TARGETS).filter((target) => !target.isDefault);
-/** The ids the Setup CLI recorded for this instance (src/lib/instance-state.ts). */
+/** The ids the Setup CLI recorded for this instance (server/lib/instance-state.ts). */
 const STATE = readInstanceState();
 /** The `cloudflare` keys that belong to one Worker: each target sets every one of them. */
 const PER_WORKER_KEYS = ["name", "routes", "d1_databases", "kv_namespaces", "ratelimits"];
@@ -163,14 +163,14 @@ describe("the naming convention", () => {
   });
 
   it("names no environment, domain or id itself: those are the instance's", () => {
-    const source = codeOf("src/lib/setup/deploy-targets.ts");
+    const source = codeOf("server/lib/setup/deploy-targets.ts");
     expect(source).not.toMatch(/"staging"|=== "production"|ubuntusoftware|gedw99/);
-    // No D1 or KV id either: those are looked up by name (src/lib/instance-state.ts).
+    // No D1 or KV id either: those are looked up by name (server/lib/instance-state.ts).
     expect(source).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-|[0-9a-f]{32}/);
   });
 
   it("names the queues src/queues/ defines", () => {
-    const files = readdirSync(new URL("../src/queues", import.meta.url))
+    const files = readdirSync(new URL("../server/queues", import.meta.url))
       .filter((file) => file.endsWith(".ts"))
       .map((file) => file.replace(/\.ts$/, ""))
       .sort();
@@ -202,7 +202,7 @@ describe("the naming convention", () => {
 
   it("keeps the instance's state in the one form cli/cloudflare-ids.ts writes, outside src/", () => {
     expect(CLOUDFLARE_IDS_FILE).toBe(`instance-state/${DEFAULT_TARGET.host}.json`);
-    expect(existsSync(join(ROOT, "src/lib/cloudflare-ids.ts"))).toBe(false);
+    expect(existsSync(join(ROOT, "server/lib/cloudflare-ids.ts"))).toBe(false);
     const path = join(ROOT, CLOUDFLARE_IDS_FILE);
     if (!existsSync(path)) {
       // A new instance: no deploy has recorded anything yet.

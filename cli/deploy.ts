@@ -23,7 +23,7 @@
 // binary) and under `remy-id self-host`, steps 3 and 4 are the release's instead: no gate (the
 // release ran it in CI) and no Void, but the release bundle deployed through Cloudflare's API
 // (cli/bundle-deploy.ts), after the same preflight and ids.
-import type { DeployTarget } from "../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../server/lib/setup/deploy-targets";
 import {
   cliTarget,
   cliVault,

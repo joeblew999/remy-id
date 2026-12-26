@@ -6,17 +6,17 @@ import { mcp } from "@orpc/mcp";
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { router } from "../src/app/router";
-import { accessMeta, requires } from "../src/contract/access";
-import { assertAuthSecret } from "../src/lib/auth/auth-secret";
-import { isExposedMcpTool } from "../src/lib/admin/mcp-tools";
-import { EMAIL_OTP_DETAIL, removeCommand, setupItem } from "../src/lib/setup/setup-checklist";
+import { router } from "../server/app/router";
+import { accessMeta, requires } from "../server/contract/access";
+import { assertAuthSecret } from "../server/lib/auth/auth-secret";
+import { isExposedMcpTool } from "../server/lib/admin/mcp-tools";
+import { EMAIL_OTP_DETAIL, removeCommand, setupItem } from "../server/lib/setup/setup-checklist";
 import {
   EMAIL_OTP_SETTING_KEY,
   isEmailOtpEnabled,
   isEmailOtpPath,
   setEmailOtpEnabled,
-} from "../src/lib/setup/settings";
+} from "../server/lib/setup/settings";
 import { asSession } from "./_callers";
 import { exec, row, rows, setupTestEnv } from "./_env";
 

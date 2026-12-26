@@ -2,8 +2,8 @@
 // what a NEW BETTER_AUTH_SECRET changes, when setup makes one, and the SQL text `void db execute`
 // needs to reach D1 while the Worker refuses every request (cli/core-secrets.ts runs it).
 import type { D1DatabaseLike } from "../cloudflare/d1";
-import { AUDIT_ACTIONS } from "../../src/lib/admin/admin-catalog";
-import { JWKS_GRACE_DAYS, NEW_SECRET_KEYS_DETAIL } from "../../src/lib/auth/key-spec";
+import { AUDIT_ACTIONS } from "../../server/lib/admin/admin-catalog";
+import { JWKS_GRACE_DAYS, NEW_SECRET_KEYS_DETAIL } from "../../server/lib/auth/key-spec";
 
 /**
  * What a NEW BETTER_AUTH_SECRET does, printed by `-- --remove` (full) and when setup makes one.

@@ -6,19 +6,19 @@
 import { call } from "@orpc/server";
 import { base64url } from "jose";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { accountAuthPort } from "../src/app/account-auth";
-import { router } from "../src/app/router";
-import type { RpcContext } from "../src/app/rpc";
+import { accountAuthPort } from "../server/app/account-auth";
+import { router } from "../server/app/router";
+import type { RpcContext } from "../server/app/rpc";
 import {
   LAST_WAY_IN_MESSAGE,
   RELAY_NEEDS_APPLE_MESSAGE,
   STALE_DISCONNECT_MESSAGE,
-} from "../src/lib/account/account-methods";
-import { resetAppleCachesForTests } from "../src/lib/auth/apple";
-import { disableUser } from "../src/lib/account/identity-lifecycle";
-import { setClientEventsUri, setSignerFromAuth } from "../src/lib/auth/security-events";
-import { securityEventUri } from "../src/lib/auth/security-event-types";
-import { setEmailOtpEnabled } from "../src/lib/setup/settings";
+} from "../server/lib/account/account-methods";
+import { resetAppleCachesForTests } from "../server/lib/auth/apple";
+import { disableUser } from "../server/lib/account/identity-lifecycle";
+import { setClientEventsUri, setSignerFromAuth } from "../server/lib/auth/security-events";
+import { securityEventUri } from "../server/lib/auth/security-event-types";
+import { setEmailOtpEnabled } from "../server/lib/setup/settings";
 import { asSignedCli } from "./_callers";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import {
@@ -124,7 +124,7 @@ function cookieHeader(browser: Browser): string {
   return [...browser.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
 }
 
-/** What /api/rpc builds for this browser's session (src/routes/api/rpc/[...path].ts). */
+/** What /api/rpc builds for this browser's session (server/routes/api/rpc/[...path].ts). */
 async function rpcContext(t: World, browser: Browser): Promise<RpcContext> {
   const headers = new Headers({ origin: BASE, cookie: cookieHeader(browser) });
   const session = await t.w.auth.api.getSession({ headers });
@@ -808,7 +808,7 @@ describe("users.merge", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Security emails to the person (src/lib/account-notices.ts): what changed, when, what to do if it
+// Security emails to the person (server/lib/account-notices.ts): what changed, when, what to do if it
 // wasn't them; in their language; never a link or a code. Sent after the response, so each change
 // is one request scope (asRequest, or the harness's own for Better Auth's callbacks).
 // ---------------------------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-// A fake Google for the token-exchange grant (src/lib/token-exchange.ts): it serves its key set at
+// A fake Google for the token-exchange grant (server/lib/token-exchange.ts): it serves its key set at
 // https://www.googleapis.com/oauth2/v3/certs and signs ID tokens shaped like Android Credential
 // Manager's (aud = Remy ID's web client, azp = the app's Android client) or GoogleSignIn on iOS
 // (aud = azp = the iOS client). Its own RS256 key; tests never hit the network.
@@ -6,7 +6,7 @@
 // for the person signing in at accounts.google.com, and https://oauth2.googleapis.com/token
 // redeems the code for an ID token, as Better Auth's Google provider expects.
 import { randomBytes } from "node:crypto";
-import type { ProviderFetch } from "../src/lib/auth/provider-id-token";
+import type { ProviderFetch } from "../server/lib/auth/provider-id-token";
 import { toBase64Url } from "./_bytes";
 
 export const FAKE_GOOGLE_ISSUER = "https://accounts.google.com";

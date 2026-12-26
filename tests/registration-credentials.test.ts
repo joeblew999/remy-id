@@ -6,17 +6,17 @@
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { router } from "../src/app/router";
-import { serveRest } from "../src/app/rest-face";
+import { router } from "../server/app/router";
+import { serveRest } from "../server/app/rest-face";
 import {
   AUDIT_ACTIONS,
   MCP_CONNECTOR_CLIENT_ID,
   registrationActor,
-} from "../src/lib/admin/admin-catalog";
+} from "../server/lib/admin/admin-catalog";
 import {
   REGISTRATION_TOKEN_PREFIX,
   hashRegistrationToken,
-} from "../src/lib/admin/registration-credentials";
+} from "../server/lib/admin/registration-credentials";
 import { asSignedCli } from "./_callers";
 import { TEST_SECRET, row, rows, setupTestEnv } from "./_env";
 

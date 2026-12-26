@@ -22,8 +22,8 @@ import {
 import { starterInstance } from "../cli/lib/instance-init";
 import { takeAccountFlag } from "../cli/lib/target-args";
 import { clipboardCommand, openerCommand, treeKillPlan } from "../cli/lib/terminal";
-import { INSTANCE_FILE, parseInstance } from "../src/lib/setup/instance";
-import { deriveTarget } from "../src/lib/setup/deploy-targets";
+import { INSTANCE_FILE, parseInstance } from "../server/lib/setup/instance";
+import { deriveTarget } from "../server/lib/setup/deploy-targets";
 
 const ROOT = join(import.meta.dirname, "..");
 const ACCOUNT = "0123456789abcdef0123456789abcdef";

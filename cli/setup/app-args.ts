@@ -1,9 +1,9 @@
 // Pure argument parsing for `bun run setup app …` (cli/setup-app.ts), so tests can check it: turns
-// the flags into the apps.add / apps.update input of the oRPC contract (src/contract/apps.ts).
+// the flags into the apps.add / apps.update input of the oRPC contract (server/contract/apps.ts).
 // The web client is not added here: `bun run register:client` keeps its secret off the terminal
 // (straight into the app's Worker), and /admin/apps shows it once.
 import type { z } from "zod";
-import { AddAppInputSchema, AppIdSchema, UpdateAppInputSchema } from "../../src/contract/apps";
+import { AddAppInputSchema, AppIdSchema, UpdateAppInputSchema } from "../../server/contract/apps";
 
 export type AppCommand =
   | { kind: "list" }

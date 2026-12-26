@@ -52,12 +52,12 @@
 // Never prints secret values — only key names, booleans, the public GCP project prefix and the Apple
 // key's public thumbprint.
 import { z } from "zod";
-import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../src/lib/auth/apple-setup";
+import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../server/lib/auth/apple-setup";
 import {
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
-} from "../src/lib/setup/setup-spec";
+} from "../server/lib/setup/setup-spec";
 import {
   EMAIL_OTP_DETAIL,
   SETUP_ITEMS,
@@ -70,20 +70,20 @@ import {
   setupCheck,
   setupItem,
   tierCounts,
-} from "../src/lib/setup/setup-checklist";
-import type { SetupCheck, SetupItemId, SetupStatusWord } from "../src/lib/setup/setup-checklist";
+} from "../server/lib/setup/setup-checklist";
+import type { SetupCheck, SetupItemId, SetupStatusWord } from "../server/lib/setup/setup-checklist";
 import {
   classifyGoogleAuthorize,
   fetchLiveGoogleAuthorizeUrl,
   googleProbeWarning,
   googleSecretWarning,
   probeGoogleClientSecret,
-} from "../src/lib/setup/setup-providers";
-import { MCP_CLIENT_DETAIL } from "../src/lib/setup/setup-spec";
-import type { GoogleProbeResult } from "../src/lib/setup/setup-providers";
-import { ACCESS_WORKER_NAMES } from "../src/lib/admin/admin-access";
-import { createRpcClient } from "../src/lib/shared/rpc-client";
-import { rpcErrorMessage } from "../src/lib/shared/rpc-errors";
+} from "../server/lib/setup/setup-providers";
+import { MCP_CLIENT_DETAIL } from "../server/lib/setup/setup-spec";
+import type { GoogleProbeResult } from "../server/lib/setup/setup-providers";
+import { ACCESS_WORKER_NAMES } from "../server/lib/admin/admin-access";
+import { createRpcClient } from "../server/lib/shared/rpc-client";
+import { rpcErrorMessage } from "../server/lib/shared/rpc-errors";
 import {
   accessHeaders,
   cliSite,

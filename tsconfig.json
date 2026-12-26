@@ -11,5 +11,5 @@
     "types": ["void/env", "bun"],
     "jsx": "react-jsx"
   },
-  "include": ["src"]
+  "include": ["server"]
 }

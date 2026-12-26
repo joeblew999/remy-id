@@ -1,16 +1,16 @@
 // Native apps (Capacitor, iOS, Android) sign in to Remy ID the RFC 8252 way: a public client registered
-// through clients.register (src/lib/clients.ts), PKCE S256, the system browser, and a redirect back
+// through clients.register (server/lib/clients.ts), PKCE S256, the system browser, and a redirect back
 // to a private-use reverse-DNS scheme or to 127.0.0.1 on any port. These tests run remy-id's REAL
-// Better Auth config (src/auth.ts, through tests/auth-harness.ts) over Void's local D1 and drive it
+// Better Auth config (server/auth.ts, through tests/auth-harness.ts) over Void's local D1 and drive it
 // like the app and the browser would. The same flow, live against a server: `bun run prove:native`
 // (cli/prove-native.ts). Guide: plans/native-apps.md.
 import { createHash, randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { RegisterClientInputSchema } from "../src/contract/admin";
-import { isAdminError, validateRedirectUri } from "../src/lib/admin/admin";
-import { listLauncherApps } from "../src/lib/admin/apps";
-import { listClients, registerClient } from "../src/lib/admin/clients";
+import { RegisterClientInputSchema } from "../server/contract/admin";
+import { isAdminError, validateRedirectUri } from "../server/lib/admin/admin";
+import { listLauncherApps } from "../server/lib/admin/apps";
+import { listClients, registerClient } from "../server/lib/admin/clients";
 import { Browser, Mailbox, authWorld } from "./auth-harness";
 import { exec, row, setupTestEnv } from "./_env";
 

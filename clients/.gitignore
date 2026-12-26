@@ -1,5 +1,0 @@
-examples/*/dist/
-# The TypeScript package, built by `bun run client:pack`.
-js/dist/
-js/*.tgz
-node_modules/

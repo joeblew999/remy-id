@@ -1,4 +1,4 @@
-// Security notices to the person (src/lib/account-notices.ts): their words in every kind and
+// Security notices to the person (server/lib/account-notices.ts): their words in every kind and
 // language (no link, no code, the help line, the time in UTC), the send after the response that
 // never fails the change, and the retries on the `sign-in-codes` queue. Which changes send which
 // notice, through the real procedures and Better Auth, is tests/account-methods.test.ts ("security
@@ -13,8 +13,8 @@ import {
   noticeTime,
   retryAccountNotices,
   tellPerson,
-} from "../src/lib/account/account-notices";
-import type { AccountNotice, AccountNoticeMessage } from "../src/lib/account/account-notices";
+} from "../server/lib/account/account-notices";
+import type { AccountNotice, AccountNoticeMessage } from "../server/lib/account/account-notices";
 import { rows, setupTestEnv } from "./_env";
 import { Mailbox } from "./auth-harness";
 import { FakeQueue, batchOf, bindQueue } from "./_fake-queue";
@@ -109,7 +109,7 @@ describe("the words", () => {
     expect(thai.subject).not.toBe(noticeEmail(connected).subject);
     expect(thai.text).toContain(noticeTime(AT, "th"));
     expect(noticeTime(AT, "th")).not.toBe(noticeTime(AT, "en"));
-    // Arabic keeps Western digits, as its messages do (src/lib/i18n.ts intlLocale).
+    // Arabic keeps Western digits, as its messages do (server/lib/i18n.ts intlLocale).
     expect(noticeTime(AT, "ar")).toMatch(/2026/);
     expect(noticeEmail({ ...connected, locale: "xx" })).toEqual(noticeEmail(connected));
   });

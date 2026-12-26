@@ -1,12 +1,12 @@
-// Times on server-rendered pages (src/lib/page-time.ts): the server HTML and the browser's first
+// Times on server-rendered pages (server/lib/page-time.ts): the server HTML and the browser's first
 // (hydrating) render must show the same text, or React throws the server HTML away. Both render
 // with useSyncExternalStore's server snapshot, so what renderToString shows is what hydration
 // renders: here, the UTC stamp, whatever the time zone of the machine rendering it.
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { usePageTime, utcStamp } from "../src/lib/shared/page-time";
-import type { TimeValue } from "../src/lib/shared/page-time";
+import { usePageTime, utcStamp } from "../server/lib/shared/page-time";
+import type { TimeValue } from "../server/lib/shared/page-time";
 
 const AT = Date.UTC(2026, 11, 24, 15, 4, 30);
 const savedTz = process.env.TZ;

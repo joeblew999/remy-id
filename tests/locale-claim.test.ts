@@ -1,14 +1,14 @@
 // The person's language through sign-in, and out to apps as the OIDC `locale` claim
 // (plans/languages.md; plans/remy-sport-on-remy-id.md gaps 1 and 6). Runs remy-id's REAL Better
-// Auth config (src/auth.ts) over Void's local D1 (tests/auth-harness.ts) and drives it over HTTP
+// Auth config (server/auth.ts) over Void's local D1 (tests/auth-harness.ts) and drives it over HTTP
 // like a browser and an app: the code email is in the sign-in page's language, a new account keeps
 // that language, and the id_token and userinfo carry it as `locale` with the profile scope (and
 // only then). The app's ui_locales reaching /sign-in is in tests/sign-in-hints.test.ts.
 import { base64url } from "jose";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { SIGNIN_LOCALE_COOKIE } from "../src/lib/shared/locale";
-import { m } from "../src/paraglide/messages.js";
+import { SIGNIN_LOCALE_COOKIE } from "../server/lib/shared/locale";
+import { m } from "../server/paraglide/messages.js";
 import { Browser, Mailbox, authWorld, insertClient, location, pkce, redeem } from "./auth-harness";
 import type { AuthWorld, Client } from "./auth-harness";
 import { exec, row, setupTestEnv } from "./_env";
@@ -41,7 +41,7 @@ class LocaleBrowser extends Browser {
 
   /**
    * Email-code sign-in as the /sign-in page does it: the page in `pageLocale` hands its language
-   * over (src/lib/i18n.ts handOverSignInLocale) before sending the code.
+   * over (server/lib/i18n.ts handOverSignInLocale) before sending the code.
    */
   async signInFrom(email: string, pageLocale?: string, oauthQuery?: string) {
     this.mail.clear();

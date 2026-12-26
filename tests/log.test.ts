@@ -1,12 +1,12 @@
-// Remy ID's log lines (src/lib/log.ts, plans/observability.md): one JSON line per event at the audit
+// Remy ID's log lines (server/lib/log.ts, plans/observability.md): one JSON line per event at the audit
 // door, logAudit and the crons, with labels only: no address, IP, user agent, token or user id, and
 // no Drizzle `params` from an error.
 import { call } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { MockInstance } from "vite-plus/test";
-import { router } from "../src/app/router";
-import { logAudit } from "../src/lib/admin/audit";
-import { logEvent, logJob, logLabel, logPayload } from "../src/lib/shared/log";
+import { router } from "../server/app/router";
+import { logAudit } from "../server/lib/admin/audit";
+import { logEvent, logJob, logLabel, logPayload } from "../server/lib/shared/log";
 import { asSignedCli } from "./_callers";
 import { row, setupTestEnv } from "./_env";
 

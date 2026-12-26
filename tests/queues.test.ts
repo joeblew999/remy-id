@@ -1,18 +1,18 @@
-// The `notices` and `provider-revocations` Void queues (src/queues/*.ts): one message per notice or
+// The `notices` and `provider-revocations` Void queues (server/queues/*.ts): one message per notice or
 // kept Apple revoke, each retried on its own clock, the D1 row as the record staff see and the
 // dead-letter record, and the 5-minute cron as the net for lost messages. Runs the real consumers
 // and sweepers on Void's local D1 with a FakeQueue under the producer's binding (tests/_fake-queue.ts);
 // the path without a queue is what tests/identity-lifecycle.test.ts and tests/token-exchange.test.ts
 // already cover.
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { sendNotices } from "../src/lib/account/identity-lifecycle";
-import type { LifecycleDeps } from "../src/lib/account/identity-lifecycle";
+import { sendNotices } from "../server/lib/account/identity-lifecycle";
+import type { LifecycleDeps } from "../server/lib/account/identity-lifecycle";
 import {
   queueProviderRevocation,
   retryRevocationMessages,
   sweepProviderRevocations,
-} from "../src/lib/auth/provider-revocations";
-import type { RevocationMessage } from "../src/lib/auth/provider-revocations";
+} from "../server/lib/auth/provider-revocations";
+import type { RevocationMessage } from "../server/lib/auth/provider-revocations";
 import {
   CLAIM_TOLERANCE_MS,
   DELIVERY_FAILED_ACTION,
@@ -23,8 +23,8 @@ import {
   queueNotices,
   setClientEventsUri,
   sweepNotices,
-} from "../src/lib/auth/security-events";
-import type { FetchLike, NoticeMessage, PreparedNotices } from "../src/lib/auth/security-events";
+} from "../server/lib/auth/security-events";
+import type { FetchLike, NoticeMessage, PreparedNotices } from "../server/lib/auth/security-events";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import { FakeQueue, batchOf, bindQueue } from "./_fake-queue";
 import type { Decision } from "./_fake-queue";

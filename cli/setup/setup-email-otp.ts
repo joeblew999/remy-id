@@ -3,10 +3,10 @@
 // `setup_restore` MCP tool). They need no browser session, so a Web lockout (email codes off and no
 // working Google/Apple sign-in for an admin) is always recoverable from a terminal.
 //   email-otp → turns 6-digit email sign-in codes back on;
-//   docs-try  → registers the public client /docs/try signs in with (src/lib/docs-try.ts).
+//   docs-try  → registers the public client /docs/try signs in with (server/lib/docs-try.ts).
 // Removing them: `bun run setup <item> -- --remove` (cli/setup-remove.ts → setup.remove).
-import { removeCommand } from "../../src/lib/setup/setup-checklist";
-import type { SetupItemId } from "../../src/lib/setup/setup-checklist";
+import { removeCommand } from "../../server/lib/setup/setup-checklist";
+import type { SetupItemId } from "../../server/lib/setup/setup-checklist";
 import { adminRpc, remyIdOrigin, say, targetCmd } from "../lib/_lib";
 
 /** setup.restore for an item the Worker restores itself, then its live checklist row. */

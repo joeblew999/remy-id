@@ -17,7 +17,7 @@
 // API answers this token; a token given only Read where the walk writes passes here and fails at
 // that step, which is why the link gives Edit where the walk writes. No Bun-only APIs and no
 // output: the script (cli/preflight.ts) prints, and tests run this against the fake Cloudflare.
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 import { str } from "./cloudflare-api";
 import type { CfApi, CfResult } from "./cloudflare-api";
 import {

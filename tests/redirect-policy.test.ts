@@ -1,6 +1,6 @@
 // http redirects for web clients (plans/native-apps.md, "Redirects for web clients"): one rule for
-// registration (src/lib/admin.ts validateRedirectUri, the same from CLI, Web, MCP and REST) and
-// for sign-in (src/auth.ts allowInsecureRedirectUri + src/lib/mcp-callback-gate.ts):
+// registration (server/lib/admin.ts validateRedirectUri, the same from CLI, Web, MCP and REST) and
+// for sign-in (server/auth.ts allowInsecureRedirectUri + src/lib/mcp-callback-gate.ts):
 // - a local Remy ID (http://localhost issuer) lets web clients redirect to http loopback, so apps
 //   can develop against it;
 // - a production Remy ID (https) refuses them at registration with a message about the loopback
@@ -9,22 +9,22 @@
 // The sign-in half runs remy-id's real Better Auth config (tests/auth-harness.ts).
 import { call } from "@orpc/server";
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import { RegisterClientInputSchema } from "../src/contract/admin";
+import { router } from "../server/app/router";
+import { RegisterClientInputSchema } from "../server/contract/admin";
 import {
   MCP_LOOPBACK_REDIRECT_URIS,
   isLocalRemyId,
   validateRedirectUri,
   webHttpRedirectAllowed,
-} from "../src/lib/admin/admin";
-import { registerClient } from "../src/lib/admin/clients";
-import { setClientStaffOnly } from "../src/lib/admin/policy";
+} from "../server/lib/admin/admin";
+import { registerClient } from "../server/lib/admin/clients";
+import { setClientStaffOnly } from "../server/lib/admin/policy";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
   remyIdSite,
-} from "../src/lib/setup/setup-spec";
-import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
+} from "../server/lib/setup/setup-spec";
+import { DEFAULT_TARGET } from "../server/lib/setup/deploy-targets";
 import { asSignedCli } from "./_callers";
 import { exec, setupTestEnv } from "./_env";
 import { Browser, Mailbox, authWorld, location, pkce } from "./auth-harness";

@@ -12,8 +12,8 @@ import {
   serverNameProblem,
   shellLine,
 } from "../cli/setup/mcp-connect";
-import { deriveTarget } from "../src/lib/setup/deploy-targets";
-import { REMY_ID_MCP_CLIENT_ID, remyIdSite } from "../src/lib/setup/setup-spec";
+import { deriveTarget } from "../server/lib/setup/deploy-targets";
+import { REMY_ID_MCP_CLIENT_ID, remyIdSite } from "../server/lib/setup/setup-spec";
 
 const ROOT = join(import.meta.dirname, "..");
 const STAGING = remyIdSite(deriveTarget("staging"));

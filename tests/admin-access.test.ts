@@ -2,7 +2,7 @@
 //
 // - what it covers: the middleware's paths are the shared list, every staff procedure sits under
 //   it and no account or public one does (but setup.status, the known mixed prefix);
-// - the Access check (src/lib/admin-access.ts): tokens signed here with a key pair made in the test,
+// - the Access check (server/lib/admin-access.ts): tokens signed here with a key pair made in the test,
 //   checked like Cloudflare's (issuer, audience, RS256, type "app"), staff emails and the CLI's
 //   service token, the Remy ID session's email; off until the Worker has its values;
 // - the built Worker with Access on: refused without a token, let through to the page gate with a
@@ -28,11 +28,11 @@ import {
   adminAccessNames,
   checkAccess,
   normalizeTeamDomain,
-} from "../src/lib/admin/admin-access";
-import type { AccessConfig } from "../src/lib/admin/admin-access";
-import { procedureAccess } from "../src/lib/admin/capability-access";
-import { contractProcedures } from "../src/lib/admin/mcp-tools";
-import { scopeInfo } from "../src/lib/admin/scopes";
+} from "../server/lib/admin/admin-access";
+import type { AccessConfig } from "../server/lib/admin/admin-access";
+import { procedureAccess } from "../server/lib/admin/capability-access";
+import { contractProcedures } from "../server/lib/admin/mcp-tools";
+import { scopeInfo } from "../server/lib/admin/scopes";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -112,7 +112,7 @@ function covered(path: string): boolean {
 
 describe("what Access covers", () => {
   it("the middleware's literal paths are the shared list", () => {
-    const source = readFileSync(join(ROOT, "src/middleware/02.admin-access.ts"), "utf8");
+    const source = readFileSync(join(ROOT, "server/middleware/02.admin-access.ts"), "utf8");
     const block = /export const paths = \[([\s\S]*?)\];/.exec(source)?.[1] ?? "";
     const literal = [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(literal).toEqual(adminAccessMiddlewarePaths());

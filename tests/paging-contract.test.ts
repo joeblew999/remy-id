@@ -1,15 +1,15 @@
-// Paging is a contract rule (src/contract/paging.ts), the same for Web, CLI, MCP and the REST face:
+// Paging is a contract rule (server/contract/paging.ts), the same for Web, CLI, MCP and the REST face:
 // nobody, an MCP tool least of all, may pull a whole table in one call. This walks the contract and
 // fails on any list procedure (named `*.list`, or a read that answers a list of records) that doesn't
 // take PageInputSchema and answer pageOf(item), unless BOUNDED says why that list stays small. A
 // paged list's MCP tool tells the model to follow nextCursor instead of raising `limit`.
 import { getMcpToolMeta } from "@orpc/mcp";
 import { describe, expect, it } from "vite-plus/test";
-import { getAccessRule } from "../src/contract/access";
-import { NextCursorSchema, PAGED_TOOL_NOTE, PageInputSchema } from "../src/contract/paging";
-import { contractProcedures, mcpToolAccess } from "../src/lib/admin/mcp-tools";
-import { PAGE_MAX_LIMIT } from "../src/lib/shared/paging";
-import { scopeInfo } from "../src/lib/admin/scopes";
+import { getAccessRule } from "../server/contract/access";
+import { NextCursorSchema, PAGED_TOOL_NOTE, PageInputSchema } from "../server/contract/paging";
+import { contractProcedures, mcpToolAccess } from "../server/lib/admin/mcp-tools";
+import { PAGE_MAX_LIMIT } from "../server/lib/shared/paging";
+import { scopeInfo } from "../server/lib/admin/scopes";
 
 /** Lists that stay small whatever the number of people, each with why. Keep it short. */
 const BOUNDED: Readonly<Record<string, string>> = {
@@ -23,7 +23,7 @@ const BOUNDED: Readonly<Record<string, string>> = {
     "one person's own data in one file: their methods and consents, sessions and activity capped (EXPORT_LIMITS) and marked when cut",
   "apps.list": "Remy apps: one per Remy product, added by staff",
   "apps.check": "one app's fixed list of checks",
-  "audit.health": "the fixed list of health checks (src/lib/health-spec.ts HEALTH_CHECK_IDS)",
+  "audit.health": "the fixed list of health checks (server/lib/health-spec.ts HEALTH_CHECK_IDS)",
   "keys.list": "signing keys: the one signing plus the few retiring until they expire",
   "setup.status": "the fixed setup checklist and its two providers",
 };

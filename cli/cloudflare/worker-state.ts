@@ -7,7 +7,7 @@
 //   and every later `void deploy` then fails with Cloudflare code 10222 until it is deleted. It
 //   serves nothing, so deleting it loses nothing; `deleteEmptyWorker` refuses any Worker that has a
 //   version.
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 import { cliTarget, say, stop, targetCmd, tryWorkerSecretNames } from "../lib/_lib";
 import { cloudflareApi } from "./cloudflare-api";
 import { findWorker } from "./environment";

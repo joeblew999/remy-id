@@ -1,0 +1,20 @@
+{
+  "name": "remy-id-worker-api",
+  "private": true,
+  "description": "Cloudflare Worker API verifying Remy ID Ed25519 JWT access tokens locally via @joeblew999/remy-id-client/verify",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "@joeblew999/remy-id-client": "file:../../packages/client"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250401.0",
+    "@types/bun": "^1.5.0",
+    "typescript": "^5.9.3"
+  }
+}

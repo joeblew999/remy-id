@@ -1,12 +1,12 @@
 // Staff-only OAuth clients (production: remy-workforce, remy-id-mcp) must never give a non-staff
-// user a code or tokens. These tests run remy-id's REAL Better Auth config (src/auth.ts, with its
+// user a code or tokens. These tests run remy-id's REAL Better Auth config (server/auth.ts, with its
 // hooks, emailOTP, jwt and oauth-provider options) over Void's local D1 (tests/auth-harness.ts),
 // and drive it over HTTP like a browser and an app would: sign in with an email code, authorize,
 // consent, redeem the code, refresh. The first test is the bug that shipped: someone already
 // signed in (the usual case) got a code, because the old gate read the session before Better Auth
 // had loaded it.
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { STAFF_ONLY_DENIED_ACTION, STAFF_ONLY_MESSAGE } from "../src/lib/admin/staff-gate";
+import { STAFF_ONLY_DENIED_ACTION, STAFF_ONLY_MESSAGE } from "../server/lib/admin/staff-gate";
 import {
   BASE,
   Browser,

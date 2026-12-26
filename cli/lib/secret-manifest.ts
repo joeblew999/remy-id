@@ -2,7 +2,7 @@
 // Used by the target runner (Sigillo, env, fnox), deploy, remove-all, secrets-restore, and
 // setup-selftest — both inside a checkout and in the standalone `remy-id` binary (where fnox.toml
 // is not embedded). `tests/sigillo.test.ts` verifies `fnox.toml` stays aligned with this list.
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 import type { FnoxSecret } from "./target-args";
 
 /** Base secret definitions shared across every target (sorted by name). */

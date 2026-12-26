@@ -2,7 +2,7 @@
 // user ids are team-scoped, so never switch it on for another team).
 // Steps come from src/lib/setup-providers.ts (appleGuide), the same steps /admin/setup shows.
 // Remy ID keeps the key, not a client secret: the Worker mints a short ES256 client secret from it
-// (src/lib/apple-protocol.ts), so nothing expires or needs rotating except the key itself.
+// (server/lib/apple-protocol.ts), so nothing expires or needs rotating except the key itself.
 //
 //   bun run setup apple                    in sync? probe Apple; else store what NodeWarden has
 //   bun run setup apple -- --wizard        walk the console steps, then import Team ID, Key ID,
@@ -23,15 +23,15 @@ import {
   probeAppleSetup,
   readAppleSettings,
   createAppleClientSecret,
-} from "../../src/lib/auth/apple-protocol";
-import type { AppleSettings } from "../../src/lib/auth/apple-protocol";
-import { appleGuide } from "../../src/lib/setup/setup-providers";
-import type { GuideStep } from "../../src/lib/setup/setup-providers";
+} from "../../server/lib/auth/apple-protocol";
+import type { AppleSettings } from "../../server/lib/auth/apple-protocol";
+import { appleGuide } from "../../server/lib/setup/setup-providers";
+import type { GuideStep } from "../../server/lib/setup/setup-providers";
 import {
   providerDomains,
   providerRedirectUris,
   providerSecretNames,
-} from "../../src/lib/setup/setup-spec";
+} from "../../server/lib/setup/setup-spec";
 import {
   cliSite,
   cliVault,

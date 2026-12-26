@@ -24,9 +24,9 @@ import {
   JWKS_GRACE_DAYS,
   JWKS_GRACE_SECONDS,
   NEW_SECRET_KEYS_DETAIL,
-} from "../src/lib/auth/key-spec";
-import { listKeys } from "../src/lib/auth/keys";
-import { setupItem } from "../src/lib/setup/setup-checklist";
+} from "../server/lib/auth/key-spec";
+import { listKeys } from "../server/lib/auth/keys";
+import { setupItem } from "../server/lib/setup/setup-checklist";
 import { exec, row, rows, setupTestEnv } from "./_env";
 
 const SECRET_A = "secret-A-0123456789abcdefghijklmnopqrstuvwxyz";

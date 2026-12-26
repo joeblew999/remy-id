@@ -1,23 +1,23 @@
 // Every procedure × every kind of caller (plans/scopes.md): the access rule each procedure declares
-// on the contract (src/contract/access.ts), the scopes each caller holds (src/lib/access.ts) and the
-// `authorize` middleware every router runs (src/app/rpc.ts), checked end to end with `call()`.
+// on the contract (server/contract/access.ts), the scopes each caller holds (server/lib/access.ts) and the
+// `authorize` middleware every router runs (server/app/rpc.ts), checked end to end with `call()`.
 import { oc } from "@orpc/contract";
 import { call, implement } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { router } from "../src/app/router";
+import { router } from "../server/app/router";
 import {
   REGISTRATION_ONLY_MESSAGE,
   REGISTRATION_PROCEDURE,
   authorize,
   grantAccess,
-} from "../src/app/rpc";
-import type { RpcContext } from "../src/app/rpc";
-import { getAccessRule } from "../src/contract/access";
-import type { AccessRule } from "../src/contract/access";
-import { contractProcedures } from "../src/lib/admin/mcp-tools";
-import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../src/lib/admin/scopes";
-import type { Scope } from "../src/lib/admin/scopes";
+} from "../server/app/rpc";
+import type { RpcContext } from "../server/app/rpc";
+import { getAccessRule } from "../server/contract/access";
+import type { AccessRule } from "../server/contract/access";
+import { contractProcedures } from "../server/lib/admin/mcp-tools";
+import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../server/lib/admin/scopes";
+import type { Scope } from "../server/lib/admin/scopes";
 import {
   asAnonymous,
   asLegacyHmac,

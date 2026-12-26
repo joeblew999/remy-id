@@ -1,19 +1,19 @@
-// Passkeys (src/lib/passkeys.ts) through the REAL src/auth.ts on Void's local D1: Better Auth's
+// Passkeys (server/lib/passkeys.ts) through the REAL src/auth.ts on Void's local D1: Better Auth's
 // passkey plugin runs the WebAuthn ceremonies over HTTP, answered by a software authenticator
 // (tests/_soft-authenticator.ts: ES256, "none" attestation, the person present and verified);
 // account.passkeys.* list, name and remove them; the person is told by email (Mailbox).
 import { call } from "@orpc/server";
 import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { accountAuthPort } from "../src/app/account-auth";
-import { router } from "../src/app/router";
-import type { RpcContext } from "../src/app/rpc";
-import { canRemovePasskey } from "../src/lib/account/account-methods";
-import { refusalReason } from "../src/lib/account/account-refusal";
-import { disableUser, findUser, purgeIdentity } from "../src/lib/account/identity-lifecycle";
-import { passkeyRelyingParty } from "../src/lib/auth/passkey-site";
-import { PASSKEY_LIMIT } from "../src/lib/auth/passkey-types";
-import { setSignerFromAuth } from "../src/lib/auth/security-events";
-import { setEmailOtpEnabled } from "../src/lib/setup/settings";
+import { accountAuthPort } from "../server/app/account-auth";
+import { router } from "../server/app/router";
+import type { RpcContext } from "../server/app/rpc";
+import { canRemovePasskey } from "../server/lib/account/account-methods";
+import { refusalReason } from "../server/lib/account/account-refusal";
+import { disableUser, findUser, purgeIdentity } from "../server/lib/account/identity-lifecycle";
+import { passkeyRelyingParty } from "../server/lib/auth/passkey-site";
+import { PASSKEY_LIMIT } from "../server/lib/auth/passkey-types";
+import { setSignerFromAuth } from "../server/lib/auth/security-events";
+import { setEmailOtpEnabled } from "../server/lib/setup/settings";
 import { asSignedCli } from "./_callers";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import {

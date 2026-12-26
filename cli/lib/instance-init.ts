@@ -1,4 +1,4 @@
-// `remy-id init`: writes a starter remy-id.instance.json (src/lib/instance-schema.ts), the one file
+// `remy-id init`: writes a starter remy-id.instance.json (server/lib/instance-schema.ts), the one file
 // an operator writes before anything else, from flags or, in a terminal, questions. It needs no
 // instance and no target, and reaches nothing: it only writes the file, checked with the same schema
 // every command checks it with, and says what to do next.
@@ -16,8 +16,8 @@ import {
   INSTANCE_FILE,
   SECRETS_STORE_KINDS,
   parseInstance,
-} from "../../src/lib/setup/instance-schema";
-import type { Instance } from "../../src/lib/setup/instance-schema";
+} from "../../server/lib/setup/instance-schema";
+import type { Instance } from "../../server/lib/setup/instance-schema";
 import { ENV_STORE_DIR } from "./env-store";
 import { BINARY_NAME, interactive, unattendedProblem } from "./runtime";
 import { PromptCancelledError, ask } from "./terminal";

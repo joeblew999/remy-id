@@ -1,4 +1,4 @@
-// How Remy ID picks a page's language (src/lib/locale.ts, plans/languages.md): a pick in this
+// How Remy ID picks a page's language (server/lib/locale.ts, plans/languages.md): a pick in this
 // browser session, then the app's OIDC ui_locales, then an earlier pick, then the account's saved
 // language, then Accept-Language, then English. Also which way each language reads, and the
 // language of the sign-in page's API calls (the code email).
@@ -17,7 +17,7 @@ import {
   requestSignals,
   savedLocale,
   uiLocalesList,
-} from "../src/lib/shared/locale";
+} from "../server/lib/shared/locale";
 
 function pageRequest(path: string, headers: Record<string, string> = {}) {
   return new Request(`http://localhost:5174${path}`, { headers });

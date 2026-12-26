@@ -16,7 +16,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { REMY_ID_COMMIT, REMY_ID_VERSION } from "../../src/lib/setup/version";
+import { REMY_ID_COMMIT, REMY_ID_VERSION } from "../../server/lib/setup/version";
 import { gitCommit, packageVersion } from "../cloudflare/build-stamp";
 
 declare const __REMY_ID_BINARY__: boolean | undefined;

@@ -1,21 +1,21 @@
-// Keyset paging on Void's local D1 (src/lib/keyset.ts, src/contract/paging.ts): every paged list
+// Keyset paging on Void's local D1 (server/lib/keyset.ts, src/contract/paging.ts): every paged list
 // walked page by page through its procedure gives every row exactly once, in its order, including
 // rows that share a time and under its filters; a bad cursor and a too-big limit are refused; counts
 // stop at COUNT_CAP; the CLI's --all follows nextCursor to the end.
 import { call, createRouterClient } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { invokeContractProcedure } from "../cli/contract-cli";
-import { router } from "../src/app/router";
-import { RegisterClientInputSchema } from "../src/contract/admin";
-import { registerClient } from "../src/lib/admin/clients";
-import { INVALID_CURSOR } from "../src/lib/shared/keyset";
+import { router } from "../server/app/router";
+import { RegisterClientInputSchema } from "../server/contract/admin";
+import { registerClient } from "../server/lib/admin/clients";
+import { INVALID_CURSOR } from "../server/lib/shared/keyset";
 import {
   COUNT_CAP,
   PAGE_MAX_LIMIT,
   countText,
   pageAt,
   pagerQueries,
-} from "../src/lib/shared/paging";
+} from "../server/lib/shared/paging";
 import { asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 
@@ -269,7 +269,7 @@ describe("counts stop at COUNT_CAP", () => {
     expect(countText(page.matched)).toBe("10,000+");
     expect(countText(COUNT_CAP - 1)).toBe("9999");
 
-    // A search matching COUNT_CAP or more walks the createdAt index (src/lib/keyset.ts walksOrder)
+    // A search matching COUNT_CAP or more walks the createdAt index (server/lib/keyset.ts walksOrder)
     // and pages the same rows, in the same order, as one matching fewer.
     const newest = await column(
       "SELECT id FROM audit_log WHERE action LIKE 'auth.%' ORDER BY createdAt DESC, id DESC LIMIT 6",

@@ -8,7 +8,7 @@ Developers and CLI users share the **exact same 5 commands**, each accepting `--
 | ------------------------------ | ----------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `setup.ts`                     | `setup`                             | Install, configure, check drift (`setup status`), or tear down (`setup --remove-all`) a target |
 | `status.ts`                    | `status`                            | Live health + OIDC/JWKS + default-deny security + HTTP headers + Turnstile check (no secrets)  |
-| `admin.ts` + `contract-cli.ts` | `admin`                             | Auto-generated admin CLI straight from `src/contract/` + Zod v4 schemas                        |
+| `admin.ts` + `contract-cli.ts` | `admin`                             | Auto-generated admin CLI straight from `server/contract/` + Zod v4 schemas                     |
 | `deploy.ts`                    | `deploy`                            | Gate → deploy → auto-sync missing Worker secrets → restore `void.lock.json` → live check       |
 | `logs.ts`                      | `logs`                              | Query structured Cloudflare Workers Logs (last 7 days)                                         |
 

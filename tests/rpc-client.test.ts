@@ -1,8 +1,8 @@
-// The shared oRPC client (src/lib/rpc-client.ts) sends again a request no procedure answered: an
+// The shared oRPC client (server/lib/rpc-client.ts) sends again a request no procedure answered: an
 // HTML 5xx from Cloudflare's edge or a Worker refusing before the contract runs. A procedure's own
 // failure (JSON) is never sent again.
 import { describe, expect, it } from "vite-plus/test";
-import { createRpcClient, unansweredByContract } from "../src/lib/shared/rpc-client";
+import { createRpcClient, unansweredByContract } from "../server/lib/shared/rpc-client";
 
 const ORIGIN = "https://remy-id.test";
 const HTML_500 = () =>

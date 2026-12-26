@@ -5,12 +5,12 @@ import {
   cloudflareTargetConfig,
   deployTarget,
   targetRateLimits,
-} from "./src/lib/setup/deploy-targets";
+} from "./server/lib/setup/deploy-targets";
 import {
   EMPTY_INSTANCE_STATE,
   instanceStateFile,
   parseInstanceState,
-} from "./src/lib/setup/instance-state";
+} from "./server/lib/setup/instance-state";
 
 // The target (AGENTS.md "Staging: deploy there first"): the fnox profile sets REMY_ID_TARGET, and
 // src/lib/deploy-targets.ts derives each target's Worker, domain, D1, KV, rate-limit namespaces,
@@ -25,7 +25,7 @@ const state = existsSync(stateFile)
   : EMPTY_INSTANCE_STATE;
 
 export default defineConfig({
-  sourceDir: "src",
+  sourceDir: "server",
   routing: {
     typedRoutes: true,
     alwaysUseHttps: true,

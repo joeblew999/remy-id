@@ -1,4 +1,4 @@
-// The sign-in code email (src/lib/sign-in-code-email.ts): the send is awaited, its real outcome is
+// The sign-in code email (server/lib/sign-in-code-email.ts): the send is awaited, its real outcome is
 // audited, a lasting failure is the page's error, and a passing one goes on the `sign-in-codes`
 // Void queue and is retried only while the code is still the person's current one. Runs remy-id's
 // REAL Better Auth config (tests/auth-harness.ts); Cloudflare's answers are made with what Void's
@@ -9,18 +9,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import type { SendEmailErrorCode, SendEmailResult } from "void/email";
-import { accountAuthPort } from "../src/app/account-auth";
-import { router } from "../src/app/router";
-import { DEPLOY_TARGETS } from "../src/lib/setup/deploy-targets";
-import { INSTANCE } from "../src/lib/setup/instance";
+import { accountAuthPort } from "../server/app/account-auth";
+import { router } from "../server/app/router";
+import { DEPLOY_TARGETS } from "../server/lib/setup/deploy-targets";
+import { INSTANCE } from "../server/lib/setup/instance";
 import {
   CODE_RETRY_DELAYS_S,
   classifySendResult,
   codeSendAudit,
   codeSendError,
   retrySignInCodes,
-} from "../src/lib/auth/sign-in-code-email";
-import type { SignInCodeMessage } from "../src/lib/auth/sign-in-code-email";
+} from "../server/lib/auth/sign-in-code-email";
+import type { SignInCodeMessage } from "../server/lib/auth/sign-in-code-email";
 import { rows, setupTestEnv } from "./_env";
 import { BASE, Browser, Mailbox, authWorld } from "./auth-harness";
 import { FakeQueue, batchOf, bindQueue } from "./_fake-queue";

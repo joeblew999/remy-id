@@ -1,7 +1,7 @@
 // Minimal Cloudflare API helpers used by CLI scripts (D1 queries/export, Worker secrets,
 // custom domain deletion, Email Sending onboarding).
 import { z } from "zod";
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 import { cliTarget } from "../lib/_lib";
 import { arr, str } from "./cloudflare-api";
 import type { CfApi, CfResult } from "./cloudflare-api";

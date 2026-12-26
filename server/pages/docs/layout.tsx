@@ -1,4 +1,4 @@
-// The /docs pages (src/pages/docs/*.md, rendered by @void/md; guide/pages-routing/markdown.md): a
+// The /docs pages (server/pages/docs/*.md, rendered by @void/md; guide/pages-routing/markdown.md): a
 // list of every docs page in its frontmatter `order`, and the page's markdown in Void's content
 // styles. Written for developers and operators, and in English for now (plans/product.md: a
 // Paraglide translation is a follow-up); the site's own layout frames it. tests/docs.test.ts

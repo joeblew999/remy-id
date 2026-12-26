@@ -1,6 +1,6 @@
-// The token-exchange grant (src/lib/token-exchange.ts, plans/mobile-sign-in.md) through the REAL
+// The token-exchange grant (server/lib/token-exchange.ts, plans/mobile-sign-in.md) through the REAL
 // src/auth.ts (tests/auth-harness.ts), against the fake Apple and the fake Google: an app
-// registered through "add app" (src/lib/app-registry.ts) trades a native Sign in with Apple code
+// registered through "add app" (server/lib/app-registry.ts) trades a native Sign in with Apple code
 // (or a Google ID token) for Remy ID tokens, refreshes, signs out, and every refusal the plan
 // lists is refused with its OAuth error. Better Auth's and the grant's provider calls use the
 // global fetch, so it points at the fakes for each test.
@@ -8,22 +8,22 @@ import { createHash, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import type { D1Row } from "../cli/cloudflare/d1";
-import { resetAppleCachesForTests } from "../src/lib/auth/apple";
-import { addApp, removeApp } from "../src/lib/admin/app-registry";
-import { appResource } from "../src/lib/admin/app-resource";
-import { registerClient, updateClient } from "../src/lib/admin/clients";
-import { deleteUserByAdmin, disableUser } from "../src/lib/account/identity-lifecycle";
+import { resetAppleCachesForTests } from "../server/lib/auth/apple";
+import { addApp, removeApp } from "../server/lib/admin/app-registry";
+import { appResource } from "../server/lib/admin/app-resource";
+import { registerClient, updateClient } from "../server/lib/admin/clients";
+import { deleteUserByAdmin, disableUser } from "../server/lib/account/identity-lifecycle";
 import {
   listProviderRevocations,
   retryProviderRevocations,
-} from "../src/lib/auth/provider-revocations";
-import { setClientStaffOnly } from "../src/lib/admin/policy";
+} from "../server/lib/auth/provider-revocations";
+import { setClientStaffOnly } from "../server/lib/admin/policy";
 import {
   ACCESS_TOKEN_TYPE,
   APPLE_CODE_TOKEN_TYPE,
   ID_TOKEN_TOKEN_TYPE,
-} from "../src/lib/auth/token-exchange";
-import { TOKEN_EXCHANGE_GRANT } from "../src/lib/admin/app-registry";
+} from "../server/lib/auth/token-exchange";
+import { TOKEN_EXCHANGE_GRANT } from "../server/lib/admin/app-registry";
 import { BASE, SCOPE, authWorld } from "./auth-harness";
 import type { AuthWorld } from "./auth-harness";
 import { createFakeApple } from "./_fake-apple";

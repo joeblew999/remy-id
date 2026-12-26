@@ -1,4 +1,4 @@
-// The docs for strangers (plans/product.md stage 6): the /docs pages (src/pages/docs/*.md, served by
+// The docs for strangers (plans/product.md stage 6): the /docs pages (server/pages/docs/*.md, served by
 // @void/md), public/llms.txt and the agent skill (skills/remy-id/SKILL.md).
 //
 // - Every docs page renders through the built Worker, and the home page and llms.txt link only to
@@ -17,31 +17,35 @@ import { createTestApp } from "void/testing";
 import type { TestApp } from "void/testing";
 import { z } from "zod";
 import { docsTextFiles } from "../cli/setup/docs-text";
-import { CODE_MINUTES, REFRESH_REUSE_SECONDS } from "../src/auth";
-import { APP_ACCESS_TOKEN_SECONDS } from "../src/lib/admin/app-resource";
-import { registerClient } from "../src/lib/admin/clients";
+import { CODE_MINUTES, REFRESH_REUSE_SECONDS } from "../server/auth";
+import { APP_ACCESS_TOKEN_SECONDS } from "../server/lib/admin/app-resource";
+import { registerClient } from "../server/lib/admin/clients";
 import {
   DiscoveryDocumentSchema,
   INTROSPECTION_AUTH_METHODS,
   JWT_AUTH_ALG_FIELDS,
   TOKEN_ENDPOINT_AUTH_METHODS,
-} from "../src/lib/auth/discovery-spec";
-import { JWKS_GRACE_DAYS, KEY_PREPUBLISH_HOURS, KEY_ROTATION_DAYS } from "../src/lib/auth/key-spec";
-import { AUDIT_RETENTION_DAYS } from "../src/lib/admin/retention";
-import { OIDC_SCOPES } from "../src/lib/admin/scopes";
+} from "../server/lib/auth/discovery-spec";
+import {
+  JWKS_GRACE_DAYS,
+  KEY_PREPUBLISH_HOURS,
+  KEY_ROTATION_DAYS,
+} from "../server/lib/auth/key-spec";
+import { AUDIT_RETENTION_DAYS } from "../server/lib/admin/retention";
+import { OIDC_SCOPES } from "../server/lib/admin/scopes";
 import {
   DELIVERY_RETRY_HOURS,
   SECURITY_EVENT_TYPES,
   SET_JWT_TYP,
   SET_MEDIA_TYPE,
   securityEventUri,
-} from "../src/lib/auth/security-event-types";
-import { IDP_HINTS } from "../src/lib/auth/sign-in-hints";
+} from "../server/lib/auth/security-event-types";
+import { IDP_HINTS } from "../server/lib/auth/sign-in-hints";
 import { Browser, Mailbox, authWorld, insertClient, pkce, redeem } from "./auth-harness";
 import { rows, setupTestEnv } from "./_env";
 
 const ROOT = join(import.meta.dirname, "..");
-const DOCS_DIR = join(ROOT, "src/pages/docs");
+const DOCS_DIR = join(ROOT, "server/pages/docs");
 
 /** Every docs page: its file name and the path it is served at. */
 const PAGES = readdirSync(DOCS_DIR)
@@ -56,7 +60,7 @@ function read(path: string): string {
 }
 
 function doc(name: string): string {
-  return read(`src/pages/docs/${name}`);
+  return read(`server/pages/docs/${name}`);
 }
 
 const fx = setupTestEnv({ ADMIN_EMAILS: "staff@remy-id.test" });

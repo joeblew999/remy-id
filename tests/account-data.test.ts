@@ -1,16 +1,16 @@
-// The person's own data (src/lib/account-data.ts): `account.signIns.list` (their sign-in history,
+// The person's own data (server/lib/account-data.ts): `account.signIns.list` (their sign-in history,
 // paged) and `account.export` ("Download my data"), over Remy ID's real schema on Void's local D1.
 // Only their own rows, never a token or staff's words, each growing list capped and marked when
 // cut, and every read through audit_log_actorEmail_createdAt_id_idx (a query plan check), so it
 // costs the same at 1M people. Who may call them is tests/access.test.ts.
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import type { AccountCaller } from "../src/app/rpc";
-import { activityQuery, signInPageQuery } from "../src/lib/account/account-data";
-import { EXPORT_FORMAT, EXPORT_LIMITS } from "../src/lib/account/account-data-types";
-import { AUDIT_RETENTION_DAYS } from "../src/lib/admin/admin-catalog";
-import { INVALID_CURSOR } from "../src/lib/shared/keyset";
+import { router } from "../server/app/router";
+import type { AccountCaller } from "../server/app/rpc";
+import { activityQuery, signInPageQuery } from "../server/lib/account/account-data";
+import { EXPORT_FORMAT, EXPORT_LIMITS } from "../server/lib/account/account-data-types";
+import { AUDIT_RETENTION_DAYS } from "../server/lib/admin/admin-catalog";
+import { INVALID_CURSOR } from "../server/lib/shared/keyset";
 import { asCaller } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 

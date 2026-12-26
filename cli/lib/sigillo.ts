@@ -18,8 +18,8 @@
 //     token may not use or a read that needs a passkey approval (the error then says where).
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { SECRETS_ORIGIN } from "../../src/lib/setup/deploy-targets";
-import type { SecretsPlace } from "../../src/lib/setup/deploy-targets";
+import { SECRETS_ORIGIN } from "../../server/lib/setup/deploy-targets";
+import type { SecretsPlace } from "../../server/lib/setup/deploy-targets";
 import type { Keychain } from "./keychain";
 
 /** Keychain service of Sigillo's tokens; the account is the Sigillo project (`remy-id`, `shared`). */

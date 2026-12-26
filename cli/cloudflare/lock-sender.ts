@@ -10,8 +10,8 @@
 // `bun run deploy` (--require-email) checks it.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { deployTarget } from "../../src/lib/setup/deploy-targets";
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+import { deployTarget } from "../../server/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 
 /** Sets the lock's sender to the target's; true when it changed the file. */
 export function alignLockSender(root: string, target: DeployTarget): boolean {

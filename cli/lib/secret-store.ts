@@ -18,15 +18,15 @@
 //
 // The stores take their effects as arguments (spawn, keychain, Sigillo client, files), so tests run
 // each against fakes. No Bun-only APIs at import time.
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
-import type { SecretsStoreKind } from "../../src/lib/setup/instance-schema";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
+import type { SecretsStoreKind } from "../../server/lib/setup/instance-schema";
 import { envFileRemove, envFileSet } from "./env-store";
 import type { EnvStoreFiles } from "./env-store";
 import type { Keychain } from "./keychain";
 import { removeSecret } from "./sigillo";
 import type { SigilloClient } from "./sigillo";
 
-export type { SecretsStoreKind } from "../../src/lib/setup/instance-schema";
+export type { SecretsStoreKind } from "../../server/lib/setup/instance-schema";
 
 /** What a remove did: kept somewhere it can be put back from, wasn't there, or can't be done here. */
 export type RemoveResult = "removed" | "absent" | "unavailable";

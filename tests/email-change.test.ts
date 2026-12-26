@@ -4,16 +4,16 @@
 import { call } from "@orpc/server";
 import { base64url } from "jose";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { accountAuthPort } from "../src/app/account-auth";
-import { router } from "../src/app/router";
-import type { RpcContext } from "../src/app/rpc";
-import { refusalReason } from "../src/lib/account/account-refusal";
-import { AUTH_LIMITERS } from "../src/lib/auth/auth-rate-limits";
-import type { AuthLimiterEnv } from "../src/lib/auth/auth-rate-limits";
-import { findUser, purgeIdentity } from "../src/lib/account/identity-lifecycle";
-import { setClientEventsUri } from "../src/lib/auth/security-events";
-import { securityEventUri } from "../src/lib/auth/security-event-types";
-import { setEmailOtpEnabled } from "../src/lib/setup/settings";
+import { accountAuthPort } from "../server/app/account-auth";
+import { router } from "../server/app/router";
+import type { RpcContext } from "../server/app/rpc";
+import { refusalReason } from "../server/lib/account/account-refusal";
+import { AUTH_LIMITERS } from "../server/lib/auth/auth-rate-limits";
+import type { AuthLimiterEnv } from "../server/lib/auth/auth-rate-limits";
+import { findUser, purgeIdentity } from "../server/lib/account/identity-lifecycle";
+import { setClientEventsUri } from "../server/lib/auth/security-events";
+import { securityEventUri } from "../server/lib/auth/security-event-types";
+import { setEmailOtpEnabled } from "../server/lib/setup/settings";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import {
   BASE,

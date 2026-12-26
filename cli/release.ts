@@ -1,6 +1,6 @@
 // `bun run release [-- --dry-run] [-- --skip-check]`: cuts a `v<version>` release from `main`.
 // Verifies clean git state synced with `origin/main`, matching `package.json` and
-// `clients/js/package.json` versions, a `## [<version>]` section in CHANGELOG.md, and passes
+// `packages/client/package.json` versions, a `## [<version>]` section in CHANGELOG.md, and passes
 // `bun run check && bun run client:check` before creating and pushing the tag to trigger
 // `.github/workflows/release.yml` (binaries, Worker bundle, and `@joeblew999/remy-id-client`).
 import { readFileSync } from "node:fs";
@@ -64,10 +64,10 @@ function main() {
   const skipCheck = args.has("--skip-check");
 
   const version = readVersion("package.json");
-  const clientVersion = readVersion("clients/js/package.json");
+  const clientVersion = readVersion("packages/client/package.json");
   if (version !== clientVersion) {
     fail(
-      `Version mismatch: package.json is ${version}, clients/js/package.json is ${clientVersion}. Keep them equal before releasing.`,
+      `Version mismatch: package.json is ${version}, packages/client/package.json is ${clientVersion}. Keep them equal before releasing.`,
     );
   }
   const tag = `v${version}`;
@@ -99,7 +99,7 @@ function main() {
   const existing = capture(["git", "rev-parse", "-q", "--verify", `refs/tags/${tag}`]);
   if (existing.ok) {
     fail(
-      `Tag ${tag} already exists. Bump version in package.json and clients/js/package.json first.`,
+      `Tag ${tag} already exists. Bump version in package.json and packages/client/package.json first.`,
     );
   }
 
@@ -107,7 +107,7 @@ function main() {
   if (!changelogSection(changelog, version)) {
     fail(`CHANGELOG.md has no "## [${version}]" section. Add one before releasing ${tag}.`);
   }
-  say(`ok   version ${version} matches clients/js/package.json and CHANGELOG.md`);
+  say(`ok   version ${version} matches packages/client/package.json and CHANGELOG.md`);
 
   if (!skipCheck) {
     say("\n...  running bun run ci");

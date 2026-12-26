@@ -1,11 +1,11 @@
 // The pure rules behind the public screens' words: which sign-in errors get their own sentence
-// (src/lib/sign-in-errors.ts), which part of a sign-in URL Better Auth signed
-// (src/lib/signed-oauth-query.ts), and which error screen a status gets (src/lib/error-page.ts).
+// (server/lib/sign-in-errors.ts), which part of a sign-in URL Better Auth signed
+// (server/lib/signed-oauth-query.ts), and which error screen a status gets (server/lib/error-page.ts).
 // Over HTTP, as a person sees them: tests/public-screens.test.ts.
 import { describe, expect, it } from "vite-plus/test";
-import { errorScreenKind } from "../src/lib/shared/error-page";
-import { failureReference, signInErrorKind } from "../src/lib/auth/sign-in-errors";
-import { signedOAuthQuery } from "../src/lib/auth/signed-oauth-query";
+import { errorScreenKind } from "../server/lib/shared/error-page";
+import { failureReference, signInErrorKind } from "../server/lib/auth/sign-in-errors";
+import { signedOAuthQuery } from "../server/lib/auth/signed-oauth-query";
 
 describe("signInErrorKind", () => {
   it("sorts the codes Better Auth, Google, Apple and Remy ID send back", () => {

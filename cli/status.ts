@@ -9,8 +9,8 @@
 //   - enforced HTTP security headers (HSTS, nonce CSP, X-Frame-Options, nosniff, Permissions-Policy)
 //   - Cloudflare Turnstile presence on /sign-in
 import { z } from "zod";
-import { REST_FACE } from "../src/lib/admin/rest-face-spec";
-import { createRpcClient } from "../src/lib/shared/rpc-client";
+import { REST_FACE } from "../server/lib/admin/rest-face-spec";
+import { createRpcClient } from "../server/lib/shared/rpc-client";
 
 function flagValue(flag: string): string | undefined {
   const args = process.argv.slice(2);
@@ -32,7 +32,8 @@ const say = (line: string) => {
 
 const explicitUrl = flagValue("--url");
 if (process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h")) {
-  say("Usage: remy-id status [--url <origin>] [--target <name>]");
+  const { cliCommand } = await import("./lib/runtime");
+  say(cliCommand("Usage: bun run status -- [--url <origin>] [--target <name>]"));
   say("");
   say("Checks a live Remy ID target from outside (needs no secrets): /health, public pages, OIDC");
   say("discovery, Ed25519 JWKS, default-deny on MCP/Admin/oRPC/REST, forged-token rejection,");

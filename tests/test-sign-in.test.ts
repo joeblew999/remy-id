@@ -4,13 +4,13 @@
 // test identities; a local Remy ID changes nothing. Runs remy-id's real Better Auth config.
 import { call } from "@orpc/server";
 import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import { RegisterClientInputSchema } from "../src/contract/admin";
-import { listClients, registerClient } from "../src/lib/admin/clients";
-import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
-import { remyIdSite } from "../src/lib/setup/setup-spec";
-import { TEST_SIGN_IN_CODE, isTestIdentity } from "../src/lib/auth/test-sign-in";
-import { listUsers } from "../src/lib/account/users";
+import { router } from "../server/app/router";
+import { RegisterClientInputSchema } from "../server/contract/admin";
+import { listClients, registerClient } from "../server/lib/admin/clients";
+import { DEFAULT_TARGET } from "../server/lib/setup/deploy-targets";
+import { remyIdSite } from "../server/lib/setup/setup-spec";
+import { TEST_SIGN_IN_CODE, isTestIdentity } from "../server/lib/auth/test-sign-in";
+import { listUsers } from "../server/lib/account/users";
 import { asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 import {
@@ -45,7 +45,7 @@ function staffEnv() {
 async function production(turnstile = false, testSignIn = true) {
   const extra: Record<string, string> = {
     ...(turnstile ? { TURNSTILE_SECRET_KEY: "turnstile-secret" } : null),
-    // Dormant unless the Worker sets TEST_SIGN_IN=on (src/auth.ts).
+    // Dormant unless the Worker sets TEST_SIGN_IN=on (server/auth.ts).
     ...(testSignIn ? { TEST_SIGN_IN: "on" } : null),
   };
   const w = await authWorld(fx, STAFF, extra, PRODUCTION);

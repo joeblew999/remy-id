@@ -1,10 +1,10 @@
-// Refresh token rotation with a grace window (src/auth.ts `refreshTokenReuseInterval`): a phone whose
+// Refresh token rotation with a grace window (server/auth.ts `refreshTokenReuseInterval`): a phone whose
 // first refresh answer got lost can send the same refresh token again within 30 s and gets the same
 // answer, not new tokens; later reuse still ends the token family. Also: a refresh records the app's
-// use of the person once, not on every refresh (src/lib/security-events.ts recordClientUse).
+// use of the person once, not on every refresh (server/lib/security-events.ts recordClientUse).
 import { afterAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { REFRESH_REUSE_SECONDS } from "../src/auth";
+import { REFRESH_REUSE_SECONDS } from "../server/auth";
 import { exec, row, setupTestEnv } from "./_env";
 import {
   Browser,

@@ -1,4 +1,4 @@
-// Sign in with Apple, server side (src/lib/apple.ts), against the fake Apple (tests/_fake-apple.ts):
+// Sign in with Apple, server side (server/lib/apple.ts), against the fake Apple (tests/_fake-apple.ts):
 // client secret minting and rotation, the setup probe, token revocation for account deletion, and
 // server-to-server notifications. Nothing here reaches the network.
 import { symmetricEncrypt } from "better-auth/crypto";
@@ -33,8 +33,8 @@ import {
   resetAppleCachesForTests,
   revokeAppleForUser,
   verifyAppleNotification,
-} from "../src/lib/auth/apple";
-import type { AppleFetch, AppleNotificationType, AppleSettings } from "../src/lib/auth/apple";
+} from "../server/lib/auth/apple";
+import type { AppleFetch, AppleNotificationType, AppleSettings } from "../server/lib/auth/apple";
 import { exec, row, setupTestEnv } from "./_env";
 import { createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";

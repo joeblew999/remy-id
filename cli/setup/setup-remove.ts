@@ -15,25 +15,25 @@
 //   core-secrets → cli/core-secrets.ts (stronger confirmation; the Worker is down until restored);
 //   access       → cli/setup-access.ts (the Worker values first, then Cloudflare, then the vault).
 import { cfApiBase } from "../cloudflare/cloudflare-api";
-import { probeAppleClientGone, readAppleSettings } from "../../src/lib/auth/apple-protocol";
-import { BEARER_SCOPES, connectorScopes } from "../../src/lib/admin/scopes";
-import { removeCommand, setupItem } from "../../src/lib/setup/setup-checklist";
-import type { SetupItemId } from "../../src/lib/setup/setup-checklist";
+import { probeAppleClientGone, readAppleSettings } from "../../server/lib/auth/apple-protocol";
+import { BEARER_SCOPES, connectorScopes } from "../../server/lib/admin/scopes";
+import { removeCommand, setupItem } from "../../server/lib/setup/setup-checklist";
+import type { SetupItemId } from "../../server/lib/setup/setup-checklist";
 import {
   GOOGLE_RESTORE_DAYS,
   fetchLiveGoogleAuthorizeUrl,
   googleClientIdFromUrl,
   probeGoogleClientGone,
   removalGuide,
-} from "../../src/lib/setup/setup-providers";
-import type { GuideField, GuideStep } from "../../src/lib/setup/setup-providers";
+} from "../../server/lib/setup/setup-providers";
+import type { GuideField, GuideStep } from "../../server/lib/setup/setup-providers";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_CLIENT_NAME,
   REMY_ID_MCP_REDIRECT_URIS,
   REMY_ID_MCP_SECRET_NAMES,
   providerRedirectUris,
-} from "../../src/lib/setup/setup-spec";
+} from "../../server/lib/setup/setup-spec";
 import {
   adminRpc,
   cliSite,

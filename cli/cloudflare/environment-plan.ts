@@ -2,7 +2,7 @@
 // CLI's walk (`bun run setup`) and of remove-all (`bun run setup -- --remove-all`), which runs every
 // item's own remove in the reverse order. Pure: the effects come from cli/remove-all.ts (and fakes
 // in tests/environment.test.ts).
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 import type { Leftover, StepReport } from "./environment";
 import { vaultWords } from "../lib/vault-words";
 import type { VaultWords } from "../lib/vault-words";

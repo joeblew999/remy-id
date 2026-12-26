@@ -13,8 +13,8 @@
 // (expireTargetKeys here, expireKeysForNewSecret in cli/core-secrets-plan.ts). OAuth client secrets and
 // app tokens are SHA-256 hashes that don't involve the secret, so registered clients keep working.
 import type { D1DatabaseLike, D1PreparedResult } from "../cloudflare/d1";
-import { JWKS_GRACE_DAYS } from "../../src/lib/auth/key-spec";
-import { setupItem } from "../../src/lib/setup/setup-checklist";
+import { JWKS_GRACE_DAYS } from "../../server/lib/auth/key-spec";
+import { setupItem } from "../../server/lib/setup/setup-checklist";
 import {
   cliSite,
   cliTarget,

@@ -48,7 +48,7 @@ flowchart LR
    const { sub } = await verifier.verify(bearerToken);
    ```
 
-Full client SDK docs: [`clients/README.md`](clients/README.md). Mobile app (iOS & Android): [`clients/app/`](clients/app). Web OIDC guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
+Full client SDK docs: [`packages/client/README.md`](packages/client/README.md). Mobile app (iOS & Android): [`apps/mobile/`](apps/mobile). Cloudflare Worker API: [`apps/worker/`](apps/worker). Web OIDC guide: [`server/pages/docs/add-sign-in.md`](server/pages/docs/add-sign-in.md).
 
 ---
 
@@ -64,7 +64,7 @@ Manage or audit any live instance with the standalone `remy-id` binary from [Git
 | `remy-id deploy --target staging`  | Deploy an update from a checkout (`--target staging` first, then production)                                                          |
 | `remy-id logs --target staging`    | Read Cloudflare Workers Logs (last 7 days)                                                                                            |
 
-Every command accepts `--target <name>` (`production` or `staging`) and `--help`. Full guide: [`src/pages/docs/run-your-own.md`](src/pages/docs/run-your-own.md). Security proof: [`SECURITY.md`](SECURITY.md).
+Every command accepts `--target <name>` (`production` or `staging`) and `--help`. Full guide: [`server/pages/docs/run-your-own.md`](server/pages/docs/run-your-own.md). Security proof: [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -88,4 +88,4 @@ Architecture rules: [`AGENTS.md`](AGENTS.md).
 
 ## Licence
 
-Server: AGPL-3.0-or-later. Client library ([`clients/`](clients/README.md)): MIT.
+Server: AGPL-3.0-or-later. Client library ([`clients/`](packages/client/README.md)): MIT.

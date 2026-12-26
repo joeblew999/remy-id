@@ -1,15 +1,15 @@
-// Contract-driven CLI generator: walks the oRPC contract (`src/contract/`) and each procedure's
+// Contract-driven CLI generator: walks the oRPC contract (`server/contract/`) and each procedure's
 // Zod v4 input schema to auto-generate CLI commands, --flag parsing/coercion, validation,
 // --yes destructive confirmation, --all cursor pagination, and --help output directly from the
 // single source of truth.
 //
-// Any procedure added to `src/contract/` is immediately callable via:
+// Any procedure added to `server/contract/` is immediately callable via:
 //   bun run admin <dotted.path or space path> [--flag value] [--help] [--json] [--all] [--yes]
 import { z } from "zod";
-import { procedureAccess } from "../src/lib/admin/capability-access";
-import { contractProcedures } from "../src/lib/admin/mcp-tools";
-import type { createRpcLink } from "../src/lib/shared/rpc-client";
-import { scopeInfo } from "../src/lib/admin/scopes";
+import { procedureAccess } from "../server/lib/admin/capability-access";
+import { contractProcedures } from "../server/lib/admin/mcp-tools";
+import type { createRpcLink } from "../server/lib/shared/rpc-client";
+import { scopeInfo } from "../server/lib/admin/scopes";
 import { cliCommand } from "./lib/runtime";
 
 export type CliScalar = string | number | boolean | null;
@@ -175,7 +175,7 @@ function extractSchemaInfo(inputSchema: unknown): {
   };
 }
 
-/** All procedures from `src/contract/` + short aliases as CLI commands. */
+/** All procedures from `server/contract/` + short aliases as CLI commands. */
 export function buildContractCommands(): ReadonlyMap<string, ContractCommand> {
   const map = new Map<string, ContractCommand>();
   for (const { path, procedure } of contractProcedures()) {

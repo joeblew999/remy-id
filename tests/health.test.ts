@@ -1,17 +1,17 @@
-// Health checks (src/lib/health-spec.ts, src/lib/health.ts): counts from the audit log and the
+// Health checks (server/lib/health-spec.ts, src/lib/health.ts): counts from the audit log and the
 // notice queue on Void's local D1, judged against the thresholds; the health job emails staff once
 // per tripped check per cooldown (mail captured by void/email/testing); `audit.health` answers the
 // same numbers to the page, the CLI and MCP.
 import { call } from "@orpc/server";
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import { checkHealthAndAlert, readHealth } from "../src/lib/setup/health";
+import { router } from "../server/app/router";
+import { checkHealthAndAlert, readHealth } from "../server/lib/setup/health";
 import {
   HEALTH_ALERT_COOLDOWN_MINUTES,
   HEALTH_WINDOW_MINUTES,
   judgeHealth,
-} from "../src/lib/setup/health-spec";
-import type { HealthCounts } from "../src/lib/setup/health-spec";
+} from "../server/lib/setup/health-spec";
+import type { HealthCounts } from "../server/lib/setup/health-spec";
 import { Mailbox } from "./auth-harness";
 import { asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";

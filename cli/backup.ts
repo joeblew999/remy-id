@@ -9,7 +9,7 @@
 // last 30 days, or this file into an empty database.
 import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { DeployTarget } from "../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../server/lib/setup/deploy-targets";
 import { cliTarget, say, stop } from "./lib/_lib";
 import { recordedIds } from "./cloudflare/cloudflare-ids";
 import { cloudflareApi } from "./cloudflare/cloudflare-api";

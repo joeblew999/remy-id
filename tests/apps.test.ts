@@ -1,13 +1,13 @@
-// The "add app" item through the oRPC procedures (src/contract/apps.ts) on the production schema:
+// The "add app" item through the oRPC procedures (server/contract/apps.ts) on the production schema:
 // what apps.add creates, apps.remove takes away; idempotent adds, unique identities, cheap id
 // changes, and the client side staying in step (clients.register keeps the grant, clients.delete
 // leaves the app showing the client as missing). Plus `bun run setup app` argument parsing.
 import { createRouterClient } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { parseAppCommand } from "../cli/setup/app-args";
-import { router } from "../src/app/router";
-import { TOKEN_EXCHANGE_GRANT, registryAppleBundleIds } from "../src/lib/admin/app-registry";
-import { staffClaimFor } from "../src/lib/admin/staff-claim";
+import { router } from "../server/app/router";
+import { TOKEN_EXCHANGE_GRANT, registryAppleBundleIds } from "../server/lib/admin/app-registry";
+import { staffClaimFor } from "../server/lib/admin/staff-claim";
 import { asSession } from "./_callers";
 import { rows, setupTestEnv } from "./_env";
 

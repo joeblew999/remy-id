@@ -8,7 +8,7 @@
 //   the current folder, then each folder above it
 //   the checkout's own file  when the binary runs inside (or is pointed at) a Remy ID checkout
 //
-// and checks it with the same schema the Worker's is checked with (src/lib/instance-schema.ts).
+// and checks it with the same schema the Worker's is checked with (server/lib/instance-schema.ts).
 // Outside a checkout, with none found, it says exactly how to make one (`remy-id init`).
 //
 // From a checkout (`bun run …`, `bun cli/remy-id.ts …`) the CLI is that checkout's instance, the
@@ -24,8 +24,8 @@ import {
   instanceOverride,
   parseInstance,
   setInstanceOverride,
-} from "../../src/lib/setup/instance-schema";
-import type { Instance } from "../../src/lib/setup/instance-schema";
+} from "../../server/lib/setup/instance-schema";
+import type { Instance } from "../../server/lib/setup/instance-schema";
 import { BINARY_NAME, COMPILED, checkoutRoot } from "./runtime";
 
 /** The flag that names an instance file. */

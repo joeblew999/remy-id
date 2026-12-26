@@ -1,4 +1,4 @@
-// Rate limits on /api/auth/* (src/lib/auth-rate-limits.ts, src/middleware/00.auth-rate-limit.ts):
+// Rate limits on /api/auth/* (server/lib/auth-rate-limits.ts, src/middleware/00.auth-rate-limit.ts):
 // which count each request adds to, under which key, and that void.config.ts declares every limiter.
 // The built Worker refusing the fourth code to one address is in tests/http.test.ts.
 import { describe, expect, it } from "vite-plus/test";
@@ -9,8 +9,8 @@ import {
   refusedFor,
   requestIp,
   tooManyRequests,
-} from "../src/lib/auth/auth-rate-limits";
-import type { AuthLimiterEnv, RateLimiterBinding } from "../src/lib/auth/auth-rate-limits";
+} from "../server/lib/auth/auth-rate-limits";
+import type { AuthLimiterEnv, RateLimiterBinding } from "../server/lib/auth/auth-rate-limits";
 
 const ORIGIN = "https://remy-id.test";
 const IP = "198.51.100.7";

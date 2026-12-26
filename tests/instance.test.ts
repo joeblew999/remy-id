@@ -1,5 +1,5 @@
 // The instance (remy-id.instance.json, src/lib/instance.ts): one Remy ID installation's settings,
-// from which every name follows (src/lib/deploy-targets.ts).
+// from which every name follows (server/lib/deploy-targets.ts).
 //
 // "Our instance" below is the one place that pins our own live names, byte for byte: a mismatch
 // would make a deploy re-create our resources or move our address. A fork that runs its own
@@ -9,23 +9,23 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { readInstanceState } from "../cli/cloudflare/cloudflare-ids";
-import { AUTH_LIMITERS } from "../src/lib/auth/auth-rate-limits";
-import { DEPLOY_TARGETS, deriveTarget, targetRateLimits } from "../src/lib/setup/deploy-targets";
+import { AUTH_LIMITERS } from "../server/lib/auth/auth-rate-limits";
+import { DEPLOY_TARGETS, deriveTarget, targetRateLimits } from "../server/lib/setup/deploy-targets";
 import {
   INSTANCE,
   RATE_LIMIT_BLOCK,
   derivedRateLimitOffset,
   parseInstance,
-} from "../src/lib/setup/instance";
-import { instanceStateFile } from "../src/lib/setup/instance-state";
-import { WORKER_INSTANCE_VAR } from "../src/lib/setup/deploy-targets";
-import { workerInstance } from "../src/lib/setup/worker-site";
+} from "../server/lib/setup/instance";
+import { instanceStateFile } from "../server/lib/setup/instance-state";
+import { WORKER_INSTANCE_VAR } from "../server/lib/setup/deploy-targets";
+import { workerInstance } from "../server/lib/setup/worker-site";
 import {
   REMY_ID_PRIVACY_URL,
   claudeCodeCommand,
   remyIdSite,
   secretsStoreFacts,
-} from "../src/lib/setup/setup-spec";
+} from "../server/lib/setup/setup-spec";
 import { ACME, ACME_PRODUCTION, ACME_STAGING, ODD, ODD_LIVE, ODD_PRODUCTION } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -45,7 +45,7 @@ function codeFiles(dir: string): Array<string> {
   return readdirSync(join(ROOT, dir)).flatMap((name) => {
     const path = `${dir}/${name}`;
     if (statSync(join(ROOT, path)).isDirectory()) {
-      return path === "src/paraglide" ? [] : codeFiles(path);
+      return path === "server/paraglide" ? [] : codeFiles(path);
     }
     return /\.tsx?$/.test(name) ? [path] : [];
   });
@@ -338,7 +338,7 @@ describe("the settings file is checked", () => {
   });
 });
 
-describe("a Worker's instance (src/lib/worker-site.ts workerInstance)", () => {
+describe("a Worker's instance (server/lib/worker-site.ts workerInstance)", () => {
   it("is the compiled-in one without WORKER_INSTANCE_VAR, else the var's, checked", () => {
     expect(workerInstance({})).toBe(INSTANCE);
     const acme = JSON.stringify({
@@ -359,12 +359,12 @@ describe("no code names our deployment", () => {
   // Opaque namespace names on the shared surface (AGENTS.md): apps compare them as strings, so
   // they stay as they are on every instance. They are names, not addresses.
   const NAMESPACES = new Set([
-    "src/lib/auth/grant-types.ts",
-    "src/lib/auth/security-event-types.ts",
+    "server/lib/auth/grant-types.ts",
+    "server/lib/auth/security-event-types.ts",
   ]);
 
   it("our domain and workers.dev subdomain live only in remy-id.instance.json", () => {
-    for (const file of [...codeFiles("src"), ...codeFiles("cli"), "void.config.ts"]) {
+    for (const file of [...codeFiles("server"), ...codeFiles("cli"), "void.config.ts"]) {
       if (NAMESPACES.has(file)) {
         continue;
       }

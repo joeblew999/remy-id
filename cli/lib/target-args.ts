@@ -9,8 +9,8 @@ import {
   DEPLOY_TARGET_NAMES,
   TARGET_FLAG,
   isDeployTargetName,
-} from "../../src/lib/setup/deploy-targets";
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+} from "../../server/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 
 /** What the runner ran with: the target, and the arguments with `--target <name>` taken out. */
 export interface TargetPick {

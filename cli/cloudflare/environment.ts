@@ -9,11 +9,11 @@
 // `void domain delete` (outside a checkout, the same through Cloudflare's API). Void has no command for the rest on direct Cloudflare (`void project
 // delete` refuses: "inferred resources can be shared"; docs/reference/cli/project.md), so they go
 // through Cloudflare's API. Before anything is deleted it is checked to be this target's: its exact
-// name, and for D1 and KV the id the instance's state recorded (src/lib/instance-state.ts);
+// name, and for D1 and KV the id the instance's state recorded (server/lib/instance-state.ts);
 // anything else is refused. A protected environment (remy-id.instance.json) is never removed.
 // Every function takes its effects (API, Void runner, output) so the tests run it against fakes.
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
-import type { CloudflareIds } from "../../src/lib/setup/instance-state";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
+import type { CloudflareIds } from "../../server/lib/setup/instance-state";
 import { arr, listAll, str } from "./cloudflare-api";
 import type { CfApi } from "./cloudflare-api";
 

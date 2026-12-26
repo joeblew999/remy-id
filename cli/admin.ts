@@ -1,15 +1,15 @@
 // `bun run admin <area> <action> [args]` — contract-driven admin CLI, aligned with Web (/admin/*)
-// and MCP (/api/mcp). Every command is derived from `src/contract/` via `cli/contract-cli.ts`.
+// and MCP (/api/mcp). Every command is derived from `server/contract/` via `cli/contract-cli.ts`.
 //
 //   bun run admin                                   # help, generated from the capability table
 //   bun run admin whoami                            # show who signed CLI commands act as
 //   bun run admin -- clients list [--all] [--json]
 //   bun run admin -- clients list --help            # flags & types straight from Zod schema
 //   bun run admin -- audit list --outcome failure --url http://localhost:5174
-import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin/admin-catalog";
-import { capabilityAccess } from "../src/lib/admin/capability-access";
-import { DEPLOY_TARGET_NAMES } from "../src/lib/setup/deploy-targets";
-import { rpcErrorMessage } from "../src/lib/shared/rpc-errors";
+import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../server/lib/admin/admin-catalog";
+import { capabilityAccess } from "../server/lib/admin/capability-access";
+import { DEPLOY_TARGET_NAMES } from "../server/lib/setup/deploy-targets";
+import { rpcErrorMessage } from "../server/lib/shared/rpc-errors";
 import { adminRpc, adminRpcLink, remyIdOrigin, say, stop } from "./lib/_lib";
 import { cliCommand } from "./lib/runtime";
 import {

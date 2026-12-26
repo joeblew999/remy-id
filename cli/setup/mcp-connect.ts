@@ -7,8 +7,8 @@ import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
   claudeCodeArgs,
-} from "../../src/lib/setup/setup-spec";
-import type { RemyIdSite } from "../../src/lib/setup/setup-spec";
+} from "../../server/lib/setup/setup-spec";
+import type { RemyIdSite } from "../../server/lib/setup/setup-spec";
 
 /** Claude Code's `--scope` values. */
 export const CLAUDE_CODE_SCOPES = ["local", "user", "project"] as const;

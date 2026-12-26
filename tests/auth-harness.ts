@@ -1,4 +1,4 @@
-// A whole remy-id for tests: the REAL Better Auth config (src/auth.ts, with its hooks, emailOTP,
+// A whole remy-id for tests: the REAL Better Auth config (server/auth.ts, with its hooks, emailOTP,
 // jwt and oauth-provider options) over Void's local D1 (tests/_env.ts, every migration applied),
 // driven over HTTP like a browser and an app would. Each request runs in its own Void request scope
 // (fx.run), so `waitUntil` work finishes before the response is read; mail is captured by
@@ -12,8 +12,8 @@ import { createEmailTestHarness } from "void/email/testing";
 import type { EmailTestHarness } from "void/email/testing";
 import { adapterSchema } from "../.void/better-auth-schema";
 import type { D1DatabaseLike } from "../cli/cloudflare/d1";
-import { setClientFirstParty, setClientStaffOnly } from "../src/lib/admin/policy";
-import { storedTokenHash } from "../src/lib/admin/staff-gate";
+import { setClientFirstParty, setClientStaffOnly } from "../server/lib/admin/policy";
+import { storedTokenHash } from "../server/lib/admin/staff-gate";
 import { TEST_SECRET, exec } from "./_env";
 import type { Fixture, TestWorkerEnv } from "./_env";
 
@@ -102,14 +102,14 @@ function isAuthConfigFactory(value: unknown): value is AuthConfigFactory {
  * out of the tests program (its `void/email` import would add @cloudflare/workers-types, whose
  * `declare var Buffer: any` turns every test's Buffer into `any`).
  */
-const AUTH_CONFIG_MODULE = "../src/auth.ts";
+const AUTH_CONFIG_MODULE = "../server/auth.ts";
 
 async function loadAuthConfig(): Promise<AuthConfigFactory> {
   const mod: unknown = await import(/* @vite-ignore */ AUTH_CONFIG_MODULE);
   const factory: unknown =
     typeof mod === "object" && mod !== null && "default" in mod ? mod.default : null;
   if (!isAuthConfigFactory(factory)) {
-    throw new Error("src/auth.ts has no default config function");
+    throw new Error("server/auth.ts has no default config function");
   }
   return factory;
 }

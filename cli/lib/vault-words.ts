@@ -5,8 +5,8 @@
 // cli/target.ts). Pure, so the plans that print these words (cli/environment-plan.ts) and their
 // tests can load it.
 import { ENV_STORE_DIR } from "./env-store";
-import { targetCommand } from "../../src/lib/setup/deploy-targets";
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
+import { targetCommand } from "../../server/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
 import { REMOVED_SERVICE } from "./sigillo";
 import { VAULT_ENV } from "./target-args";
 

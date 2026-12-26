@@ -16,11 +16,11 @@ const scripts = new Set(
 const validRemyCommands = new Set<string>([...COMMAND_NAMES, "--help", "--version", "-h", "-v"]);
 
 function docFiles(): Array<string> {
-  const docsDir = join(ROOT, "src/pages/docs");
+  const docsDir = join(ROOT, "server/pages/docs");
   const pageDocs = readdirSync(docsDir)
     .filter((f) => f.endsWith(".md"))
-    .map((f) => `src/pages/docs/${f}`);
-  return ["README.md", "SECURITY.md", "cli/README.md", "clients/README.md", ...pageDocs];
+    .map((f) => `server/pages/docs/${f}`);
+  return ["README.md", "SECURITY.md", "cli/README.md", "packages/client/README.md", ...pageDocs];
 }
 
 describe("docs sync (no stale commands or scripts)", () => {

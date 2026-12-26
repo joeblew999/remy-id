@@ -1,9 +1,9 @@
-// oRPC contexts for every kind of caller (src/lib/access.ts), so tests call procedures the way
+// oRPC contexts for every kind of caller (server/lib/access.ts), so tests call procedures the way
 // /api/rpc, /api/mcp and the REST face do: `call(router.clients.list, {}, { context: asSession(ADMIN, env) })`.
-import type { AccountCaller, RpcContext } from "../src/app/rpc";
-import { firstAdminEmail } from "../src/lib/auth/access";
-import { remyIdEnv } from "../src/lib/shared/env";
-import { REMY_ID_MCP_CLIENT_ID } from "../src/lib/setup/setup-spec";
+import type { AccountCaller, RpcContext } from "../server/app/rpc";
+import { firstAdminEmail } from "../server/lib/auth/access";
+import { remyIdEnv } from "../server/lib/shared/env";
+import { REMY_ID_MCP_CLIENT_ID } from "../server/lib/setup/setup-spec";
 
 export function asAnonymous(env: unknown = {}, request?: Request): RpcContext {
   return { credential: { kind: "anonymous" }, env, ...(request ? { request } : null) };

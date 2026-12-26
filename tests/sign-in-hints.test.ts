@@ -2,14 +2,14 @@
 // the address to fill in and the sign-in method to go straight to. The hints travel in the query
 // @better-auth/oauth-provider signs and hands to /sign-in (checked against the real src/auth.ts,
 // with ui_locales, the app's language), and the page decides from them what to show first
-// (src/lib/sign-in-hints.ts).
+// (server/lib/sign-in-hints.ts).
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import {
   autoStartProvider,
   focusedMethod,
   readIdpHint,
   readLoginHint,
-} from "../src/lib/auth/sign-in-hints";
+} from "../server/lib/auth/sign-in-hints";
 import { Browser, Mailbox, SCOPE, authWorld, insertClient, location, pkce } from "./auth-harness";
 import { setupTestEnv } from "./_env";
 

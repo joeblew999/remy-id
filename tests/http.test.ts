@@ -16,7 +16,7 @@
 // the Worker as it is, so the Worker sees a deployed Remy ID (https, a real host: Better Auth's
 // `__Secure-` cookies, Void's Cloudflare rate-limit defaults keyed by CF-Connecting-IP, none of a
 // local Remy ID's dev-only plugins). `app.url` is a loopback http URL, which Remy ID treats as a
-// local dev server (src/lib/admin.ts isLocalRemyId); the last test covers that origin. Requests that
+// local dev server (server/lib/admin.ts isLocalRemyId); the last test covers that origin. Requests that
 // may redirect use `redirect: "manual"`: following one would leave the test server for the network.
 //
 // A signed-in person is a user and session row in the Worker's D1 plus Better Auth's signed session
@@ -33,8 +33,8 @@ import {
   WORKER_INSTANCE_VAR,
   WORKER_TARGET_VAR,
   deployTarget,
-} from "../src/lib/setup/deploy-targets";
-import { createRpcClient } from "../src/lib/shared/rpc-client";
+} from "../server/lib/setup/deploy-targets";
+import { createRpcClient } from "../server/lib/shared/rpc-client";
 import { toBase64 } from "./_bytes";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
@@ -156,7 +156,7 @@ interface Exchange {
 }
 
 /**
- * The typed oRPC client the pages and the CLI use (src/lib/rpc-client.ts, which keeps the newest
+ * The typed oRPC client the pages and the CLI use (server/lib/rpc-client.ts, which keeps the newest
  * D1 bookmark), sending through the built Worker; `exchanges` records each request and response.
  */
 function rpcClient(headers: Record<string, string> = {}) {
@@ -263,7 +263,7 @@ describe("security headers, CSP, HTTPS", () => {
   });
 });
 
-describe("the page gate (src/middleware/02.page-gate.ts)", () => {
+describe("the page gate (server/middleware/02.page-gate.ts)", () => {
   it("signed out, /account and /admin/clients go to /sign-in", async () => {
     for (const path of ["/account", "/admin/clients"]) {
       const response = await app.fetch(at(path), { redirect: "manual" });
@@ -300,7 +300,7 @@ describe("pages arrive filled in (loaders call the router in-process, src/app/pa
   it("/admin/users has a seeded user in its first HTML, with the join time as a UTC stamp", async () => {
     const cookie = await signedIn(STAFF);
     await signedIn("seeded-person@remy-id.test");
-    // A fixed join time, so the stamp the server renders (src/lib/page-time.ts) is known.
+    // A fixed join time, so the stamp the server renders (server/lib/page-time.ts) is known.
     await workerDb()
       .prepare("UPDATE user SET createdAt = ? WHERE email = ?")
       .bind(Date.UTC(2026, 0, 2, 3, 4), "seeded-person@remy-id.test")
@@ -415,7 +415,7 @@ function sendCode(ip: string, email = "limited@remy-id.test"): Promise<Response>
   });
 }
 
-describe("rate limits (src/middleware/00.auth-rate-limit.ts, Cloudflare's limiters)", () => {
+describe("rate limits (server/middleware/00.auth-rate-limit.ts, Cloudflare's limiters)", () => {
   it("the fourth sign-in code to one address within a minute gets 429, whatever IP asks, and D1 counts nothing", async () => {
     // The local limiter starts a new count when the clock minute changes: if it changed during the
     // sends, try again with a fresh address.
@@ -479,7 +479,7 @@ describe("cookies set during /api/rpc", () => {
   });
 });
 
-describe("the REST face (src/lib/rest-face-spec.ts; plans/scopes.md step 12)", () => {
+describe("the REST face (server/lib/rest-face-spec.ts; plans/scopes.md step 12)", () => {
   it("a removed legacy path answers 404, and POST /api/clients is still served", async () => {
     const me = await app.fetch(at("/api/me"), { redirect: "manual" });
     expect(me.status, errorLogs()).toBe(404);
@@ -496,7 +496,7 @@ describe("the REST face (src/lib/rest-face-spec.ts; plans/scopes.md step 12)", (
 });
 
 describe("a local Remy ID (app.url: loopback http, as `vp dev` serves it)", () => {
-  // The dev-social plugin's init (src/lib/dev-social.ts) reads the dev providers during Void's auth
+  // The dev-social plugin's init (server/lib/dev-social.ts) reads the dev providers during Void's auth
   // pass, before src/middleware/00.database.ts picks the request's D1 session. On the shared `db`
   // that read opened the session first and setSession("first-primary") threw ("cannot strengthen an
   // opened session"): every /api/auth/* request answered 500 locally. It reads with its own session.

@@ -16,25 +16,25 @@ const ROOT = join(import.meta.dirname, "..");
 
 /** The screens anyone sees: sign-in, consent, account, home, the error pages, and the frame around them. */
 const PUBLIC_PAGES = [
-  "src/pages/sign-in.tsx",
-  "src/pages/consent.tsx",
-  "src/pages/account.tsx",
-  "src/pages/index.tsx",
-  "src/pages/layout.tsx",
-  "src/pages/_not-found.tsx",
-  "src/pages/_error.tsx",
-  "src/components/ErrorScreen.tsx",
+  "server/pages/sign-in.tsx",
+  "server/pages/consent.tsx",
+  "server/pages/account.tsx",
+  "server/pages/index.tsx",
+  "server/pages/layout.tsx",
+  "server/pages/_not-found.tsx",
+  "server/pages/_error.tsx",
+  "server/components/ErrorScreen.tsx",
   // /account's "Change email address" and "Passkeys".
-  "src/components/EmailChange.tsx",
-  "src/components/Passkeys.tsx",
+  "server/components/EmailChange.tsx",
+  "server/components/Passkeys.tsx",
 ];
 
 /** The error pages and what they render: Void's `error.message` is English, so they never show it. */
 const ERROR_SCREENS = [
-  "src/pages/_not-found.tsx",
-  "src/pages/_error.tsx",
-  "src/components/ErrorScreen.tsx",
-  "src/lib/shared/error-page.ts",
+  "server/pages/_not-found.tsx",
+  "server/pages/_error.tsx",
+  "server/components/ErrorScreen.tsx",
+  "server/lib/shared/error-page.ts",
 ];
 
 /** Names of Remy ID's own machinery: never in words a person signing in reads. */
@@ -202,7 +202,7 @@ describe("wording: public pages", () => {
   });
 
   it("reads the real pages: the header's brand is found and allowed", () => {
-    const layout = visibleWords(read("src/pages/layout.tsx")).map((words) => words.text);
+    const layout = visibleWords(read("server/pages/layout.tsx")).map((words) => words.text);
     expect(layout).toContain("Remy ID");
     expect(layout.some(isWrittenEnglish)).toBe(false);
   });

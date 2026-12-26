@@ -1,15 +1,19 @@
 // Staff managed in /admin/users (plans/product.md stage 8): users.staff.list / add / remove on Void's
 // local D1, through the router as /api/rpc calls it (the access middleware and the audit door
-// included), and the one staff check (src/lib/staff.ts isStaff) every "is staff" decision asks.
+// included), and the one staff check (server/lib/staff.ts isStaff) every "is staff" decision asks.
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import { STAFF_ADDED_MAX, staffBootstrapRefusal, userRole } from "../src/lib/admin/admin-catalog";
+import { router } from "../server/app/router";
+import {
+  STAFF_ADDED_MAX,
+  staffBootstrapRefusal,
+  userRole,
+} from "../server/lib/admin/admin-catalog";
 import {
   STAFF_SELF_REMOVE_MESSAGE,
   STAFF_TEST_ADDRESS_MESSAGE,
-} from "../src/lib/admin/staff-admin";
-import { isAddedStaff, isStaff, staffKey } from "../src/lib/admin/staff";
+} from "../server/lib/admin/staff-admin";
+import { isAddedStaff, isStaff, staffKey } from "../server/lib/admin/staff";
 import { asSession, asToken } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 

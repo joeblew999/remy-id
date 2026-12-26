@@ -1,4 +1,4 @@
-// JWT access tokens for Remy apps (src/lib/app-resource.ts), through the REAL src/auth.ts
+// JWT access tokens for Remy apps (server/lib/app-resource.ts), through the REAL src/auth.ts
 // (tests/auth-harness.ts) over Void's local D1: an app registered through "add app" asks for its
 // resource (`api://<app>`), gets an RFC 9068 access token its API can check locally against
 // /api/auth/jwks, and Remy ID writes no access-token row for it. Also: only the app's own clients
@@ -9,12 +9,12 @@ import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 import type { JSONWebKeySet } from "jose";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { verifyAccessToken as clientVerify } from "../clients/js/src/verify";
-import { addApp, removeApp } from "../src/lib/admin/app-registry";
-import { APP_ACCESS_TOKEN_SECONDS, appResource } from "../src/lib/admin/app-resource";
-import { updateClient } from "../src/lib/admin/clients";
-import { disableUser } from "../src/lib/account/identity-lifecycle";
-import { revokeKey } from "../src/lib/auth/keys";
+import { verifyAccessToken as clientVerify } from "../packages/client/src/verify";
+import { addApp, removeApp } from "../server/lib/admin/app-registry";
+import { APP_ACCESS_TOKEN_SECONDS, appResource } from "../server/lib/admin/app-resource";
+import { updateClient } from "../server/lib/admin/clients";
+import { disableUser } from "../server/lib/account/identity-lifecycle";
+import { revokeKey } from "../server/lib/auth/keys";
 import { Browser, Mailbox, authWorld, insertClient, pkce } from "./auth-harness";
 import type { AuthWorld, Pkce } from "./auth-harness";
 import { exec, row, rows, setupTestEnv } from "./_env";
@@ -224,7 +224,7 @@ describe("an app's access token is a JWT for its resource", () => {
     expect(claims.exp - claims.iat).toBe(APP_ACCESS_TOKEN_SECONDS);
     // Another app's API refuses it.
     await expect(verifyAsApi(t.w, tokens.access_token, appResource("other"))).rejects.toThrow();
-    // The shared client's verifier (clients/js/src/verify.ts) accepts the real thing too.
+    // The shared client's verifier (packages/client/src/verify.ts) accepts the real thing too.
     const jwks = { keys: (await jwksOf(t.w)).keys.map((k) => ({ ...k, kty: String(k.kty) })) };
     expect(
       await clientVerify(tokens.access_token, jwks, { issuer: ISSUER, audience: RESOURCE }),
@@ -353,7 +353,7 @@ describe("revocation", () => {
     const tokens = await nativeTokens(t);
     const { kid } = decodeProtectedHeader(tokens.access_token);
     expect(kid).toBeTruthy();
-    // keys.revoke (src/lib/keys.ts): its public half leaves /api/auth/jwks at once.
+    // keys.revoke (server/lib/keys.ts): its public half leaves /api/auth/jwks at once.
     await revokeKey(kid ?? "", ADMIN, META);
     expect((await jwksOf(t.w)).keys.map((key) => key.kid)).not.toContain(kid);
     await expect(verifyAsApi(t.w, tokens.access_token)).rejects.toThrow();
@@ -423,9 +423,9 @@ describe("the resource follows the app", () => {
   it("an app from before (no resource row) says so, and apps.update creates it", async () => {
     const t = await world();
     await exec(fx.db, "DELETE FROM oauthResource WHERE identifier = ?", RESOURCE);
-    const { updateApp } = await import("../src/lib/admin/app-registry");
+    const { updateApp } = await import("../server/lib/admin/app-registry");
     const ctx = { env: t.w.env, actorEmail: ADMIN, meta: META, origin: BASE };
-    const { appView, readApp } = await import("../src/lib/admin/app-registry");
+    const { appView, readApp } = await import("../server/lib/admin/app-registry");
     const before = await readApp(APP_ID);
     expect(before).not.toBeNull();
     if (!before) {

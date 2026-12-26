@@ -20,10 +20,10 @@
 // can be run again.
 // `bun run setup deploy -- --remove` and `bun run setup email -- --remove` run one of the two new
 // items alone.
-import { setupItem } from "../../src/lib/setup/setup-checklist";
-import type { SetupItemId } from "../../src/lib/setup/setup-checklist";
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
-import { rpcErrorMessage } from "../../src/lib/shared/rpc-errors";
+import { setupItem } from "../../server/lib/setup/setup-checklist";
+import type { SetupItemId } from "../../server/lib/setup/setup-checklist";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
+import { rpcErrorMessage } from "../../server/lib/shared/rpc-errors";
 import {
   adminRpc,
   cliTarget,

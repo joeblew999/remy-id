@@ -33,7 +33,7 @@
 //
 // Either way it sets REMY_ID_VAULT (env, sigillo or nodewarden), so the Setup CLI stores and removes
 // in the store it read (cli/_lib.ts), and void.config.ts and every CLI read the target from
-// REMY_ID_TARGET (src/lib/deploy-targets.ts). fnox.toml stays the list of names until the cut-over
+// REMY_ID_TARGET (server/lib/deploy-targets.ts). fnox.toml stays the list of names until the cut-over
 // (embedded in the binary, cli/fnox-file.ts). When `--target` was given, REMY_ID_TARGET_NAMED says
 // so: the walk starts only on a target someone named (cli/setup.ts).
 //
@@ -45,9 +45,9 @@
 // staging-only script comes back.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SECRETS_ORIGIN, SHARED_SECRETS } from "../src/lib/setup/deploy-targets";
-import type { DeployTarget } from "../src/lib/setup/deploy-targets";
-import { INSTANCE } from "../src/lib/setup/instance";
+import { SECRETS_ORIGIN, SHARED_SECRETS } from "../server/lib/setup/deploy-targets";
+import type { DeployTarget } from "../server/lib/setup/deploy-targets";
+import { INSTANCE } from "../server/lib/setup/instance";
 import { pickAccount, tokenAccounts } from "./cloudflare/cloudflare-api";
 import { permissionsFor, tokenAdvice } from "./cloudflare/cloudflare-permissions";
 import { envStoreEnv, envStoreFiles, readEnvFile, shownPath } from "./lib/env-store";

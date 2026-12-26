@@ -1,6 +1,6 @@
 // The unity rule (AGENTS.md, first Core Rule; plans/scopes.md): every capability is one oRPC
 // procedure with one access rule and one catalog row; pages and the CLI call it through the typed
-// client (src/lib/rpc-client.ts) and MCP tools are generated from it. Only protocol endpoints sit
+// client (server/lib/rpc-client.ts) and MCP tools are generated from it. Only protocol endpoints sit
 // outside the contract.
 //
 // The allow-lists below are RATCHETS. Each lists today's exceptions and the test compares it to
@@ -9,15 +9,15 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { getMcpToolMeta } from "@orpc/mcp";
-import { getAccessRule } from "../src/contract/access";
+import { getAccessRule } from "../server/contract/access";
 import {
   ADMIN_CAPABILITIES,
   ALL_CAPABILITIES,
   SELF_CAPABILITIES,
-} from "../src/lib/admin/admin-catalog";
-import { capabilityAccess } from "../src/lib/admin/capability-access";
-import { REST_FACE, restDoor } from "../src/lib/admin/rest-face-spec";
-import { contractProcedures } from "../src/lib/admin/mcp-tools";
+} from "../server/lib/admin/admin-catalog";
+import { capabilityAccess } from "../server/lib/admin/capability-access";
+import { REST_FACE, restDoor } from "../server/lib/admin/rest-face-spec";
+import { contractProcedures } from "../server/lib/admin/mcp-tools";
 import {
   ADMIN_SCOPES,
   ALL_SCOPES,
@@ -30,7 +30,7 @@ import {
   annotationsFor,
   consentFor,
   isBearerScope,
-} from "../src/lib/admin/scopes";
+} from "../server/lib/admin/scopes";
 
 const ROOT = new URL("../", import.meta.url);
 const RATCHET =
@@ -79,12 +79,12 @@ const TS = /\.tsx?$/;
 
 /** Endpoints that are protocol, not capabilities: they stay outside the contract. */
 const PROTOCOL_ROUTES = [
-  "src/routes/.well-known/oauth-authorization-server.ts",
-  "src/routes/.well-known/oauth-protected-resource.ts",
-  "src/routes/.well-known/openid-configuration.ts",
-  "src/routes/api/mcp.ts",
-  "src/routes/api/rpc/[...path].ts",
-  "src/routes/health.ts",
+  "server/routes/.well-known/oauth-authorization-server.ts",
+  "server/routes/.well-known/oauth-protected-resource.ts",
+  "server/routes/.well-known/openid-configuration.ts",
+  "server/routes/api/mcp.ts",
+  "server/routes/api/rpc/[...path].ts",
+  "server/routes/health.ts",
 ];
 
 /** RATCHET: hand-written legacy REST routes (none left: the REST face serves them all). */
@@ -109,7 +109,7 @@ function isFaceRoute(file: string): boolean {
 
 describe("route files", () => {
   it("are protocol endpoints or REST face routes (ratchet: hand-written legacy routes)", () => {
-    const routes = filesUnder("src/routes", TS);
+    const routes = filesUnder("server/routes", TS);
     for (const file of PROTOCOL_ROUTES) {
       expect(routes, file).toContain(file);
     }
@@ -124,12 +124,12 @@ describe("route files", () => {
   });
 
   it("serve exactly the REST_FACE entries: one file per path, exporting its methods", () => {
-    const faceFiles = filesUnder("src/routes", TS).filter(isFaceRoute);
+    const faceFiles = filesUnder("server/routes", TS).filter(isFaceRoute);
     const served = new Map<string, Array<string>>();
     for (const file of faceFiles) {
       const source = code(file);
       const path = /restFace\("([^"]+)"\)/.exec(source)?.[1] ?? "";
-      expect(file, path).toBe(`src/routes${path}.ts`);
+      expect(file, path).toBe(`server/routes${path}.ts`);
       const methods = /export const \{([\w\s,]+)\}/.exec(source)?.[1] ?? "";
       served.set(path, sorted(methods.split(",").map((m) => m.trim())));
     }
@@ -164,7 +164,7 @@ describe("route files", () => {
 // Pages and components: the typed oRPC client, never a private REST call
 // ---------------------------------------------------------------------------------------------
 
-const PAGE_FILES = [...filesUnder("src/pages", TS), ...filesUnder("src/components", TS)];
+const PAGE_FILES = [...filesUnder("server/pages", TS), ...filesUnder("server/components", TS)];
 
 /** A quoted `/api/…` literal other than Better Auth (`/api/auth/…`) and the oRPC transport. */
 const PAGE_API_LITERAL = /["'`](\/api\/(?!auth\/|rpc(?:\/|["'`]))[^"'`\s?]*)/g;
@@ -197,8 +197,8 @@ describe("pages and components", () => {
   });
 
   it("use Better Auth's client only for sign-in, sign-out and consent (ratchet)", () => {
-    const files = filesUnder("src", TS).filter(
-      (file) => !file.startsWith("src/paraglide/") && file !== "src/lib/auth/auth-client.ts",
+    const files = filesUnder("server", TS).filter(
+      (file) => !file.startsWith("server/paraglide/") && file !== "server/lib/auth/auth-client.ts",
     );
     const calls = findings(files, /\bauthClient\.([\w.]+)\(/g, (m) => m[1]);
     const other = calls.filter((entry) => !PROTOCOL_AUTH_CALLS.has(entry.split(" → ")[1]));
@@ -274,7 +274,7 @@ describe("procedures", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Scope vocabulary (src/lib/scopes.ts)
+// Scope vocabulary (server/lib/scopes.ts)
 // ---------------------------------------------------------------------------------------------
 
 describe("scope vocabulary", () => {

@@ -1,10 +1,10 @@
 // Pure parts of the Apple setup wizard (no prompts, no subprocesses), so tests can run them against
 // the fake Apple: turn the org account's values (Team ID, Key ID, the AuthKey_<KEY_ID>.p8 file,
 // the Services ID) into the Worker secrets / NodeWarden items Remy ID reads
-// (src/lib/apple-protocol.ts readAppleSettings), checking everything that can be checked locally,
+// (server/lib/apple-protocol.ts readAppleSettings), checking everything that can be checked locally,
 // and never returning or printing the key itself, only its thumbprint. cli/setup-apple.ts asks the
 // questions, stores the values and runs the probe. The apps' bundle IDs are not Apple settings: each
-// app is added with `bun run setup app add` (src/lib/app-registry.ts).
+// app is added with `bun run setup app add` (server/lib/app-registry.ts).
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import {
@@ -13,8 +13,8 @@ import {
   appleSettingsProblems,
   checkApplePrivateKey,
   pemToDer,
-} from "../../src/lib/auth/apple-protocol";
-import type { AppleSettings } from "../../src/lib/auth/apple-protocol";
+} from "../../server/lib/auth/apple-protocol";
+import type { AppleSettings } from "../../server/lib/auth/apple-protocol";
 
 export interface AppleImportInput {
   teamId: string;

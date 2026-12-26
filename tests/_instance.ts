@@ -1,4 +1,4 @@
-// Fixture instances (src/lib/instance.ts), for tests that must hold for any Remy ID, not only ours:
+// Fixture instances (server/lib/instance.ts), for tests that must hold for any Remy ID, not only ours:
 // expectations come from the fixture's derived names, never from our hostnames. Only
 // tests/instance.test.ts pins our own instance's names (so our live deploy can't drift).
 //
@@ -7,9 +7,9 @@
 //         (production protected, staging not), so CLI tests read as they do for us.
 //   ODD   names that say nothing: a protected "live" first, then an unprotected "production", and
 //         no workers.dev subdomain, Sigillo or privacy policy. Nothing may lean on a name.
-import { defaultTargetOf, instanceTargets } from "../src/lib/setup/deploy-targets";
-import type { DeployTarget } from "../src/lib/setup/deploy-targets";
-import { parseInstance } from "../src/lib/setup/instance";
+import { defaultTargetOf, instanceTargets } from "../server/lib/setup/deploy-targets";
+import type { DeployTarget } from "../server/lib/setup/deploy-targets";
+import { parseInstance } from "../server/lib/setup/instance";
 
 export const ACME = parseInstance(
   {

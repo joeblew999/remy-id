@@ -1,4 +1,4 @@
-// The version and commit a build carries (src/lib/version.ts reads them): package.json's version,
+// The version and commit a build carries (server/lib/version.ts reads them): package.json's version,
 // and the commit from REMY_ID_COMMIT (CI sets it) or `git rev-parse`. One reader for both builds:
 // the Worker's (vite.config.ts `define`) and the remy-id binary's (cli/build-cli.ts `--define`).
 // Node APIs only: vite.config.ts loads it under Node.

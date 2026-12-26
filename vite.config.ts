@@ -18,7 +18,7 @@ function paraglideAutoCompile(root: string) {
       return;
     }
     compiled = true;
-    const outFile = join(root, "src/paraglide/messages.d.ts");
+    const outFile = join(root, "server/paraglide/messages.d.ts");
     const messagesDir = join(root, "messages");
     if (existsSync(outFile) && existsSync(messagesDir)) {
       const outMtime = statSync(outFile).mtimeMs;
@@ -31,7 +31,7 @@ function paraglideAutoCompile(root: string) {
     }
     await compileParaglide({
       project: join(root, "project.inlang"),
-      outdir: join(root, "src/paraglide"),
+      outdir: join(root, "server/paraglide"),
       strategy: ["baseLocale"],
       messageModuleSize: 50,
       emitTsDeclarations: true,
@@ -62,10 +62,10 @@ export default defineConfig({
       // Agents' git worktrees (Claude Code), each a whole checkout with its own gate.
       ".claude/worktrees/**",
       // Compiled by Paraglide from messages/*.json (`bun run messages`).
-      "src/paraglide/**",
+      "server/paraglide/**",
       // Their packages are their own (`bun run client:check` installs them, then lints these):
       // without them every Capacitor type is unknown here.
-      ...["clients/js", "clients/app"].flatMap((dir) =>
+      ...["packages/client", "apps/mobile", "apps/worker"].flatMap((dir) =>
         existsSync(join(import.meta.dirname, dir, "node_modules")) ? [] : [`${dir}/**`],
       ),
     ],
@@ -79,13 +79,13 @@ export default defineConfig({
   fmt: {
     ignorePatterns: [
       ".claude/worktrees/**",
-      "src/db/migrations/meta/**",
+      "server/db/migrations/meta/**",
       // Written by Void (`void connect` / `void deploy`) in its own style; formatting them would only
       // churn generated files and fail `bun run check` whenever Void rewrites them.
       ".void-wrangler.jsonc",
       "void.lock.json",
       // Compiled by Paraglide from messages/*.json (`bun run messages`).
-      "src/paraglide/**",
+      "server/paraglide/**",
     ],
   },
   test: { include: ["tests/**/*.test.ts"], testTimeout: 30_000, hookTimeout: 60_000 },
@@ -96,6 +96,6 @@ export default defineConfig({
     voidReact({ react: { compiler: true } }),
     voidMarkdown(),
     // /docs/<page>.md and /llms-full.txt, made from the docs pages at build time (cli/docs-text.ts).
-    docsTextPlugin(`${import.meta.dirname}/src/pages/docs`),
+    docsTextPlugin(`${import.meta.dirname}/server/pages/docs`),
   ],
 });

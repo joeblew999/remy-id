@@ -1,10 +1,10 @@
-// /consent's words in every language (src/lib/consent-text.ts): English equals src/lib/scopes.ts's
+// /consent's words in every language (server/lib/consent-text.ts): English equals src/lib/scopes.ts's
 // consent text word for word, every scope that can reach a consent screen has its own words, and
 // every language has them (tests/i18n-messages.test.ts checks the keys themselves).
 import { describe, expect, it } from "vite-plus/test";
-import { TRANSLATED_SCOPES, consentText } from "../src/lib/auth/consent-text";
-import { locales } from "../src/lib/shared/locale";
-import { BEARER_SCOPES, OIDC_SCOPES, consentFor } from "../src/lib/admin/scopes";
+import { TRANSLATED_SCOPES, consentText } from "../server/lib/auth/consent-text";
+import { locales } from "../server/lib/shared/locale";
+import { BEARER_SCOPES, OIDC_SCOPES, consentFor } from "../server/lib/admin/scopes";
 
 describe("consent text", () => {
   it("covers every scope an app or the MCP connector can ask for", () => {

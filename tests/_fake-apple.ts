@@ -23,7 +23,7 @@ import type {
   AppleFetch,
   AppleNotificationType,
   AppleSettings,
-} from "../src/lib/auth/apple-protocol";
+} from "../server/lib/auth/apple-protocol";
 import { fromBase64Url, textOfBase64Url, toBase64, toBase64Url } from "./_bytes";
 
 export const FAKE_APPLE_ORIGIN = "https://appleid.apple.com";

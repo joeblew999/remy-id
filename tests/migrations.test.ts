@@ -46,7 +46,8 @@ function highestFloor(migrations: ReadonlyArray<{ upgradeFrom: string | null }>)
 }
 
 const MIGRATIONS_DIR =
-  process.env.REMY_ID_MIGRATIONS_DIR ?? join(import.meta.dirname, "..", "src", "db", "migrations");
+  process.env.REMY_ID_MIGRATIONS_DIR ??
+  join(import.meta.dirname, "..", "server", "db", "migrations");
 
 /** Written before the guard (2026-12-24). They are applied in production and never change. */
 const GRANDFATHERED: ReadonlyArray<string> = [

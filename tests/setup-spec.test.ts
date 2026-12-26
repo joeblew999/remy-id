@@ -1,7 +1,7 @@
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
-import { router } from "../src/app/router";
-import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
+import { router } from "../server/app/router";
+import { DEFAULT_TARGET } from "../server/lib/setup/deploy-targets";
 import {
   decodeJwtExp,
   hasNonEmptyStringProp,
@@ -10,7 +10,7 @@ import {
   providerRedirectUris,
   providerSecretNames,
   remyIdSite,
-} from "../src/lib/setup/setup-spec";
+} from "../server/lib/setup/setup-spec";
 import {
   SETUP_ITEMS,
   SETUP_STATUS_LABEL,
@@ -21,7 +21,7 @@ import {
   setupProgress,
   tierCounts,
   removeCommand,
-} from "../src/lib/setup/setup-checklist";
+} from "../server/lib/setup/setup-checklist";
 import {
   APPLE_KEY_NAME,
   appleGuide,
@@ -38,7 +38,7 @@ import {
   googleProbeWarning,
   removalGuide,
   toNumberedSteps,
-} from "../src/lib/setup/setup-providers";
+} from "../server/lib/setup/setup-providers";
 import { asSession } from "./_callers";
 import { toBase64Url } from "./_bytes";
 import { rows, setupTestEnv } from "./_env";
@@ -58,7 +58,7 @@ describe("setup-spec SSOT", () => {
     expect(apple).toEqual(SITE.origins.map((o) => `${o}/api/auth/callback/apple`));
     expect(providerDomains(SITE)).toEqual(SITE.origins.map((o) => new URL(o).host));
     expect(providerSecretNames("google")).toEqual(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]);
-    // Apple keeps the key, not a client secret (src/lib/apple.ts mints those).
+    // Apple keeps the key, not a client secret (server/lib/apple.ts mints those).
     expect(providerSecretNames("apple")).toEqual([
       "APPLE_CLIENT_ID",
       "APPLE_TEAM_ID",
@@ -415,7 +415,7 @@ describe("setup.remove hands the console steps to Web and MCP", () => {
     GOOGLE_CLIENT_SECRET: "never-returned",
   };
   // Nothing changes on the Worker for terminal items, but the call is still audited at the door
-  // (src/app/rpc.ts), so it runs on Void's local D1.
+  // (server/app/rpc.ts), so it runs on Void's local D1.
   const fx = setupTestEnv({ ADMIN_EMAILS: ADMIN, ...GOOGLE });
 
   it("returns the terminal command plus the Google client to delete (never the secret)", async () => {

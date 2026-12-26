@@ -3,8 +3,8 @@
 // contract (`users.staff.list`, every page). The Worker has no Cloudflare token, so it can't change
 // the policy itself: `bun run setup access` writes it from this list and `bun run doctor` compares
 // it. A removed member left in the policy is still refused by Remy ID's own staff check.
-import { createRpcClient } from "../../src/lib/shared/rpc-client";
-import { rpcErrorMessage } from "../../src/lib/shared/rpc-errors";
+import { createRpcClient } from "../../server/lib/shared/rpc-client";
+import { rpcErrorMessage } from "../../server/lib/shared/rpc-errors";
 import { accessHeaders, remyIdOrigin } from "../lib/_lib";
 import { parseAdminEmails } from "./core-secrets-plan";
 

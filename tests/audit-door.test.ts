@@ -1,16 +1,16 @@
 // The audit door (plans/void-follow-ups.md item 2, after Void's executeAuditedMutation): every
 // write and destructive procedure writes a `pending` audit row before its handler runs, then closes
 // it `success` or `failed` with the oRPC code, the same for /api/rpc (Web, CLI), /api/mcp and the
-// REST face (src/app/rpc.ts). A refused caller writes nothing; a row that can't be written stops the
-// change. The target comes from the procedure's own declaration (src/contract/access.ts `audits`).
+// REST face (server/app/rpc.ts). A refused caller writes nothing; a row that can't be written stops the
+// change. The target comes from the procedure's own declaration (server/contract/access.ts `audits`).
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
-import { serveRest } from "../src/app/rest-face";
-import { router } from "../src/app/router";
-import { isAuditedRule } from "../src/app/rpc";
-import { getAccessRule, getAuditTarget } from "../src/contract/access";
-import { ADMIN_SIG_HEADER, ADMIN_TS_HEADER } from "../src/lib/admin/admin-signature";
-import { contractProcedures } from "../src/lib/admin/mcp-tools";
+import { serveRest } from "../server/app/rest-face";
+import { router } from "../server/app/router";
+import { isAuditedRule } from "../server/app/rpc";
+import { getAccessRule, getAuditTarget } from "../server/contract/access";
+import { ADMIN_SIG_HEADER, ADMIN_TS_HEADER } from "../server/lib/admin/admin-signature";
+import { contractProcedures } from "../server/lib/admin/mcp-tools";
 import { toBase64Url } from "./_bytes";
 import { asAnonymous, asSession, asSignedCli, asToken } from "./_callers";
 import { exec, row, rows, setupTestEnv } from "./_env";

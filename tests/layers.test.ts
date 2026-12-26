@@ -53,7 +53,7 @@ function databaseCodeReachedFrom(dirs: ReadonlyArray<string>): Array<string> {
       const spec = match[1] ?? match[2] ?? "";
       const next = spec.startsWith(".") ? resolveLocal(file, spec) : null;
       // A page's `.server.ts` (its loader) is server code: Void never ships it to the browser, and
-      // the page takes only its Props type from it. It may reach the router (src/app/page-rpc.ts).
+      // the page takes only its Props type from it. It may reach the router (server/app/page-rpc.ts).
       if (next && !next.endsWith(".server.ts") && !seen.has(next)) {
         seen.add(next);
         via.set(next, file);
@@ -75,17 +75,17 @@ describe("what may load database code", () => {
   });
 
   it("the contract never does", () => {
-    expect(databaseCodeReachedFrom(["src/contract"])).toEqual([]);
+    expect(databaseCodeReachedFrom(["server/contract"])).toEqual([]);
   });
 
   it("pages and components never do (data comes through the contract)", () => {
-    expect(databaseCodeReachedFrom(["src/pages", "src/components"])).toEqual([]);
+    expect(databaseCodeReachedFrom(["server/pages", "server/components"])).toEqual([]);
   });
 });
 
 describe("how the Worker queries", () => {
   it("only through Void's db: no raw `.prepare(` SQL and no hand-made D1 type in src/ (plans/typed-data.md)", () => {
-    const raw = filesUnder("src").filter((file) =>
+    const raw = filesUnder("server").filter((file) =>
       /\.prepare\(|D1DatabaseLike/.test(readFileSync(join(ROOT, file), "utf8")),
     );
     expect(raw).toEqual([]);
@@ -123,16 +123,16 @@ function authSchemaLoadedBy(start: string): Array<string> {
   return found.sort();
 }
 
-describe("src/auth.ts on a fresh clone", () => {
+describe("server/auth.ts on a fresh clone", () => {
   it("never loads @auth-schema at import time: Void reads it to generate that schema (guide/auth.md, helpers load inside hooks)", () => {
-    expect(authSchemaLoadedBy("src/auth.ts")).toEqual([]);
+    expect(authSchemaLoadedBy("server/auth.ts")).toEqual([]);
   });
 });
 
 describe("what pages take from the contract", () => {
   it("types only: a value import pulls zod, drizzle and every table into the browser bundle", () => {
-    const valueImports = filesUnder("src/pages")
-      .concat(filesUnder("src/components"))
+    const valueImports = filesUnder("server/pages")
+      .concat(filesUnder("server/components"))
       .filter((file) =>
         /^import\s+(?!type\b)[^;]*from\s+"(?:\.\.\/)+contract\//m.test(
           readFileSync(join(ROOT, file), "utf8"),
@@ -163,7 +163,7 @@ function pageChunks(): Map<string, string> {
       (entry): entry is [string, ManifestChunk] => isManifestChunk(entry[1]),
     ),
   );
-  const queue = [...manifest.keys()].filter((key) => /^src\/(?:pages|components)\//.test(key));
+  const queue = [...manifest.keys()].filter((key) => /^server\/(?:pages|components)\//.test(key));
   const reachedFrom = new Map(queue.map((key) => [key, key]));
   const chunks = new Map<string, string>();
   while (queue.length > 0) {

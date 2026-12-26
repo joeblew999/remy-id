@@ -14,8 +14,8 @@ Remy ID is a minimal, passwordless OpenID Connect / OAuth 2.1 identity provider 
    - New keys are published two days before they begin signing; retired keys keep a 25-hour grace period before pruning (`remy-id admin keys list`).
 
 3. **Default-deny oRPC contract + audit door**
-   - Every capability is a typed oRPC procedure (`src/contract/`) with an explicit scope rule (`src/lib/admin/scopes.ts`, enforced by `tests/access.test.ts`). Anything without a matching scope is denied by default.
-   - Every mutating or destructive procedure declares `audits(...)`, recording an immutable audit entry before execution (`src/app/rpc.ts`).
+   - Every capability is a typed oRPC procedure (`server/contract/`) with an explicit scope rule (`server/lib/admin/scopes.ts`, enforced by `tests/access.test.ts`). Anything without a matching scope is denied by default.
+   - Every mutating or destructive procedure declares `audits(...)`, recording an immutable audit entry before execution (`server/app/rpc.ts`).
    - `/api/mcp` is locked down with RFC 9728 (`HTTP 401` + `WWW-Authenticate` protected resource metadata) and requires staff scopes.
 
 4. **Bot & abuse protection**

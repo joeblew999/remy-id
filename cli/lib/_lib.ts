@@ -17,14 +17,14 @@
 // Void runs only from a checkout (voidRun), and a question with no terminal to answer it stops at
 // once, naming the flag that answers it up front (readLine). Questions, links, the clipboard and
 // stopping a hung child work on any OS (cli/terminal.ts).
-import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../../src/lib/admin/admin-access";
-import { deployTarget, targetCommand } from "../../src/lib/setup/deploy-targets";
-import type { DeployTarget } from "../../src/lib/setup/deploy-targets";
-import { createRpcClient, createRpcLink } from "../../src/lib/shared/rpc-client";
-import { remyIdSite } from "../../src/lib/setup/setup-spec";
-import type { RemyIdSite } from "../../src/lib/setup/setup-spec";
+import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../../server/lib/admin/admin-access";
+import { deployTarget, targetCommand } from "../../server/lib/setup/deploy-targets";
+import type { DeployTarget } from "../../server/lib/setup/deploy-targets";
+import { createRpcClient, createRpcLink } from "../../server/lib/shared/rpc-client";
+import { remyIdSite } from "../../server/lib/setup/setup-spec";
+import type { RemyIdSite } from "../../server/lib/setup/setup-spec";
 import { join } from "node:path";
-import { INSTANCE_FILE } from "../../src/lib/setup/instance";
+import { INSTANCE_FILE } from "../../server/lib/setup/instance";
 import { cloudflareApi } from "../cloudflare/cloudflare-api";
 import { envStoreFiles, shownPath } from "./env-store";
 import type { EnvStoreFiles } from "./env-store";

@@ -1,4 +1,4 @@
-// Remy ID's caches (src/lib/public-cache.ts in Workers KV, src/lib/request-memo.ts per request): a
+// Remy ID's caches (server/lib/public-cache.ts in Workers KV, src/lib/request-memo.ts per request): a
 // cached answer is only ever a public one, a write clears it, and a per-request memo never outlives
 // its request. Void's local D1 and KV (createTestEnv), restored before each test.
 //
@@ -10,15 +10,15 @@ import {
   readClientStaffOnly,
   readClientTestSignIn,
   setClientStaffOnly,
-} from "../src/lib/admin/policy";
-import { cachedDiscovery } from "../src/lib/shared/public-cache";
-import { readPublicConfig } from "../src/lib/setup/public-config";
-import { requestMemo } from "../src/lib/shared/request-memo";
+} from "../server/lib/admin/policy";
+import { cachedDiscovery } from "../server/lib/shared/public-cache";
+import { readPublicConfig } from "../server/lib/setup/public-config";
+import { requestMemo } from "../server/lib/shared/request-memo";
 import {
   EMAIL_OTP_SETTING_KEY,
   isEmailOtpEnabled,
   setEmailOtpEnabled,
-} from "../src/lib/setup/settings";
+} from "../server/lib/setup/settings";
 import { exec, setupTestEnv } from "./_env";
 
 const fx = setupTestEnv();

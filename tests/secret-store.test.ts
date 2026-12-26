@@ -35,7 +35,7 @@ import type { Spawned } from "../cli/lib/secret-store";
 import { REMOVED_SERVICE, removedAccount, sigilloClient } from "../cli/lib/sigillo";
 import { pickVault } from "../cli/lib/target-args";
 import { vaultKind, vaultWords } from "../cli/lib/vault-words";
-import { INSTANCE } from "../src/lib/setup/instance";
+import { INSTANCE } from "../server/lib/setup/instance";
 import { FAKE_SIGILLO_ORIGIN, fakeSigillo } from "./_fake-sigillo";
 import { ACME_STAGING } from "./_instance";
 

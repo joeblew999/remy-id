@@ -26,8 +26,8 @@ import {
 import { CLI_SCRIPTS, binaryCommand, unattendedProblem } from "../cli/lib/runtime";
 import { OPTIONAL_STEPS, parseWalkChoices } from "../cli/setup/setup-walk-plan";
 import { TARGET_NAMED_ENV, asksForHelp, runnerEnv } from "../cli/lib/target-args";
-import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
-import { REMY_ID_VERSION } from "../src/lib/setup/version";
+import { DEFAULT_TARGET } from "../server/lib/setup/deploy-targets";
+import { REMY_ID_VERSION } from "../server/lib/setup/version";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -277,7 +277,7 @@ describe("releases", () => {
 });
 
 describe("the version", () => {
-  it("is package.json's, stamped into the build (src/lib/version.ts)", () => {
+  it("is package.json's, stamped into the build (server/lib/version.ts)", () => {
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[\w.]+)?$/);
     expect(REMY_ID_VERSION).toBe(pkg.version);
   });

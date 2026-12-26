@@ -1,8 +1,8 @@
 // The screens a person meets that aren't a page of their own, over HTTP through the built Worker
 // (Void's guide/testing.md "Test a built app"; `bun run test` builds first): the not-found and error
-// pages (src/pages/_not-found.tsx, _error.tsx) in the person's language, the staff-only 403 as a
-// page (src/middleware/02.page-gate.ts), a title on every page's tab, the app's registered name on
-// /sign-in and /consent, and readable sign-in errors (src/lib/sign-in-errors.ts).
+// pages (server/pages/_not-found.tsx, _error.tsx) in the person's language, the staff-only 403 as a
+// page (server/middleware/02.page-gate.ts), a title on every page's tab, the app's registered name on
+// /sign-in and /consent, and readable sign-in errors (server/lib/sign-in-errors.ts).
 //
 // As in tests/http.test.ts, requests go to https://remy-id.test so the Worker sees a deployed Remy
 // ID, and a signed-in person is a user and session row plus Better Auth's signed session cookie.
@@ -136,7 +136,7 @@ function decode(text: string): string {
     .replaceAll("&amp;", "&");
 }
 
-describe("the not-found page (src/pages/_not-found.tsx)", () => {
+describe("the not-found page (server/pages/_not-found.tsx)", () => {
   it("an unknown address answers 404 with the site's page, a title and a way home", async () => {
     const response = await app.fetch(at("/does-not-exist"), { redirect: "manual" });
     expect(response.status, errorLogs()).toBe(404);
@@ -171,7 +171,7 @@ describe("the not-found page (src/pages/_not-found.tsx)", () => {
   });
 });
 
-describe("the staff-only page (src/middleware/02.page-gate.ts, src/pages/_error.tsx)", () => {
+describe("the staff-only page (server/middleware/02.page-gate.ts, src/pages/_error.tsx)", () => {
   it("someone signed in who isn't staff gets a 403 page with a way to their account", async () => {
     const cookie = await signedIn("not-staff@remy-id.test");
     const response = await app.fetch(at("/admin/clients"), {
@@ -216,9 +216,9 @@ describe("the staff-only page (src/middleware/02.page-gate.ts, src/pages/_error.
   });
 });
 
-describe("the error page for a request that needs sign-in (src/pages/_error.tsx)", () => {
+describe("the error page for a request that needs sign-in (server/pages/_error.tsx)", () => {
   it("a page loader's 401 shows the sign-in screen, not the server's words", async () => {
-    // A signature that doesn't verify: the page's router refuses it with 401 (src/app/page-rpc.ts).
+    // A signature that doesn't verify: the page's router refuses it with 401 (server/app/page-rpc.ts).
     const response = await app.fetch(at("/sign-in"), {
       headers: { "x-remy-admin-ts": "1", "x-remy-admin-sig": "forged" },
       redirect: "manual",
@@ -275,7 +275,7 @@ describe("a title on every tab (void.config.ts titleTemplate, each page's head()
   });
 });
 
-describe("the app's registered name (src/pages/sign-in.server.ts, consent.server.ts)", () => {
+describe("the app's registered name (server/pages/sign-in.server.ts, consent.server.ts)", () => {
   it("/sign-in names the app of a request Better Auth signed, from its client_name", async () => {
     const redirectUri = await registerApp("screens-app", "Screens Test App");
     const authorize = new URLSearchParams({
@@ -337,7 +337,7 @@ describe("the app's registered name (src/pages/sign-in.server.ts, consent.server
   });
 });
 
-describe("readable sign-in errors (src/lib/sign-in-errors.ts)", () => {
+describe("readable sign-in errors (server/lib/sign-in-errors.ts)", () => {
   it("a known code gets its own sentence", async () => {
     const cases: Record<string, string> = {
       access_denied: "Sign-in was cancelled. Try again, or choose another way to sign in.",

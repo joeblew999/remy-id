@@ -1,15 +1,15 @@
-// MCP tokens carry scopes (plans/scopes.md step 9): the token rules (src/lib/bearer.ts), what
+// MCP tokens carry scopes (plans/scopes.md step 9): the token rules (server/lib/bearer.ts), what
 // `bun run setup mcp` registers (connectorScopes), the `stale` client state, the scopes /api/mcp
 // advertises, a scope change ending the client's tokens, and the /api/mcp door itself
-// (src/app/mcp-door.ts): tools/list follows the caller's scopes, hints come from the scope kind,
+// (server/app/mcp-door.ts): tools/list follows the caller's scopes, hints come from the scope kind,
 // and no account/public procedure is ever a tool.
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { serveMcp } from "../src/app/mcp-door";
+import { serveMcp } from "../server/app/mcp-door";
 import type { D1DatabaseLike } from "../cli/cloudflare/d1";
-import { bearerFacts, mcpBearerDecision, mcpScopesSupported } from "../src/lib/auth/bearer";
-import type { BearerFacts } from "../src/lib/auth/bearer";
-import { registerClient } from "../src/lib/admin/clients";
-import { MCP_TOOLS } from "../src/lib/admin/mcp-tools";
+import { bearerFacts, mcpBearerDecision, mcpScopesSupported } from "../server/lib/auth/bearer";
+import type { BearerFacts } from "../server/lib/auth/bearer";
+import { registerClient } from "../server/lib/admin/clients";
+import { MCP_TOOLS } from "../server/lib/admin/mcp-tools";
 import {
   BEARER_SCOPES,
   DEFAULT_CONNECTOR_SCOPES,
@@ -17,14 +17,14 @@ import {
   annotationsFor,
   connectorScopes,
   scopeInfo,
-} from "../src/lib/admin/scopes";
-import { mcpClientState, mcpRegisteredScopes } from "../src/lib/setup/setup-mcp";
+} from "../server/lib/admin/scopes";
+import { mcpClientState, mcpRegisteredScopes } from "../server/lib/setup/setup-mcp";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
   remyIdSite,
-} from "../src/lib/setup/setup-spec";
-import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
+} from "../server/lib/setup/setup-spec";
+import { DEFAULT_TARGET } from "../server/lib/setup/deploy-targets";
 
 const REMY_ID_MCP_URL = remyIdSite(DEFAULT_TARGET).mcpUrl;
 import { exec, row, setupTestEnv } from "./_env";

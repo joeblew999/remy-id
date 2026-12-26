@@ -20,9 +20,9 @@ import {
   googleSecretWarning,
   probeGoogleAuthorize,
   probeGoogleClientSecret,
-} from "../../src/lib/setup/setup-providers";
-import type { GuideStep } from "../../src/lib/setup/setup-providers";
-import { providerRedirectUris } from "../../src/lib/setup/setup-spec";
+} from "../../server/lib/setup/setup-providers";
+import type { GuideStep } from "../../server/lib/setup/setup-providers";
+import { providerRedirectUris } from "../../server/lib/setup/setup-spec";
 import {
   cliSite,
   cliVault,

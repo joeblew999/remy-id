@@ -10,7 +10,7 @@
     "check": "vp check && bun run typecheck && bun run test:fast",
     "ci": "bun cli/cloudflare/lock-sender.ts && bun run check && bun run test && bun run client:check",
     "test": "vp build --logLevel warn && vp test run --silent=passed-only --reporter=dot && bun test clients/js",
-    "test:fast": "bun test clients/js tests/contract-cli.test.ts tests/deploy-targets.test.ts tests/instance.test.ts tests/layers.test.ts tests/sigillo.test.ts tests/unity.test.ts tests/workspace-lock.test.ts",
+    "test:fast": "bun test clients/js tests/contract-cli.test.ts tests/deploy-targets.test.ts tests/docs-sync.test.ts tests/instance.test.ts tests/layers.test.ts tests/sigillo.test.ts tests/unity.test.ts tests/workspace-lock.test.ts",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p cli && tsc --noEmit -p tests && bun install --frozen-lockfile --cwd clients/js && tsc --noEmit -p clients/js",
     "format": "vp fmt",
     "postinstall": "bun run messages && void prepare",

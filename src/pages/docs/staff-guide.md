@@ -80,7 +80,7 @@ without a browser, add `--no-browser`: it prints the address to open elsewhere a
 
 Remy ID has an MCP server at `/api/mcp`, so staff can ask an AI assistant (Claude, Cursor and others) about it. It
 is for staff only: a person not on the staff list can't connect. Connecting needs no secret:
-`remy-id mcp connect --target <name>` prints the assistant's own add command (`--apply` runs it for Claude Code),
+`remy-id setup mcp --target <name>` prints the assistant's own add command (`--apply` runs it for Claude Code),
 and the first time it connects you sign in as staff in the browser and allow its permissions. Each tool needs a
 scope on the connection:
 

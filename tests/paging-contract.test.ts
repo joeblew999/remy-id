@@ -17,8 +17,6 @@ const BOUNDED: Readonly<Record<string, string>> = {
   "account.grants.list": "one person's consents: one per app they use",
   "account.sessions.list": "one person's unexpired sessions: one per signed-in device",
   "account.methods.list": "one person's sign-in methods: one per provider (Google, Apple)",
-  "account.passkeys.list":
-    "one person's passkeys: at most PASSKEY_LIMIT (20) each, read capped at PASSKEYS_READ_MAX",
   "account.export":
     "one person's own data in one file: their methods and consents, sessions and activity capped (EXPORT_LIMITS) and marked when cut",
   "apps.list": "Remy apps: one per Remy product, added by staff",

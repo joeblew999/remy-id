@@ -142,10 +142,10 @@ export function EmailChangeForm({
               </label>
               <input
                 id="email-change-code"
+                name="one-time-code"
                 type="text"
                 inputMode="numeric"
                 pattern="[0-9]{6}"
-                maxLength={6}
                 required
                 autoFocus
                 autoComplete="one-time-code"

@@ -27,7 +27,6 @@
   },
   "dependencies": {
     "@better-auth/oauth-provider": "^1.7.0",
-    "@better-auth/passkey": "^1.7.0",
     "@modelcontextprotocol/server": "^2.6.0",
     "@orpc/client": "2.0.0-beta.55",
     "@orpc/contract": "2.0.0-beta.55",

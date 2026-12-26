@@ -1,5 +1,4 @@
 import { useRouter } from "@void/react";
-import { KeyRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { LanguagePicker } from "../components/LanguagePicker";
@@ -21,7 +20,6 @@ import {
   readIdpHint,
   readLoginHint,
 } from "../lib/auth/sign-in-hints";
-import { useHydrated } from "../lib/shared/page-time";
 import type { SignInError } from "../lib/auth/sign-in-errors";
 import { cn } from "../lib/shared/utils";
 import type { Props } from "./sign-in.server";
@@ -107,24 +105,6 @@ function sendWasDelayed(data: unknown): boolean {
 
 const PROVIDER_NAME = { google: "Google", apple: "Apple" } as const;
 
-/**
- * Why "Sign in with a passkey" didn't sign the person in, in the page's language: Better Auth's
- * passkey client answers a closed or refused prompt with a WebAuthn code (or AUTH_CANCELLED), and
- * a passkey the server doesn't know or can't verify with its own code.
- */
-function passkeyErrorText(error: { code?: string; message?: string; status?: number }): string {
-  switch (error.code) {
-    case "account_disabled":
-      return m.account_disabled();
-    case "AUTH_CANCELLED":
-    case "ERROR_CEREMONY_ABORTED":
-    case "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY":
-      return m.sign_in_passkey_cancelled();
-    default:
-      return error.status === 429 ? m.too_many_requests() : m.sign_in_passkey_failed();
-  }
-}
-
 export default function SignInPage({ config, appName, signInError }: Props) {
   // The OAuth request's query, from the router: the same on the server and in the browser, so the
   // app's hints are in the first HTML. The app's name (`appName`, its registered client_name, for
@@ -135,7 +115,7 @@ export default function SignInPage({ config, appName, signInError }: Props) {
   const [typedEmail, setEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
-  const [socialBusy, setSocialBusy] = useState<"google" | "apple" | "passkey" | null>(null);
+  const [socialBusy, setSocialBusy] = useState<"google" | "apple" | null>(null);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -173,12 +153,8 @@ export default function SignInPage({ config, appName, signInError }: Props) {
   const showGoogle = googleEnabled && (!focus || focus === "google");
   const showApple = appleEnabled && (!focus || focus === "apple");
   const showEmailForm = emailOtpEnabled && (!focus || focus === "email");
-  // Passkeys (src/lib/passkeys.ts): WebAuthn is in the browser only, so the button shows once the
-  // page is live and the browser has it; never when the app asked for one method (idp_hint).
-  const hydrated = useHydrated();
-  const showPasskey = hydrated && !focus && typeof window.PublicKeyCredential === "function";
-  const hasSocial = googleEnabled || appleEnabled || showPasskey;
-  const showsSocial = showGoogle || showApple || showPasskey;
+  const hasSocial = googleEnabled || appleEnabled;
+  const showsSocial = showGoogle || showApple;
 
   useEffect(() => {
     // idp_hint=google|apple: start that provider at once (not when it just sent the person back
@@ -272,23 +248,6 @@ export default function SignInPage({ config, appName, signInError }: Props) {
       setError(
         serverOr(res.error.message, m.social_start_failed({ provider: PROVIDER_NAME[provider] })),
       );
-    }
-  }
-
-  async function signInWithPasskey() {
-    setSocialBusy("passkey");
-    setError(null);
-    setNotice(null);
-    // After a passkey from an app's sign-in, Better Auth continues the app's request (its signed
-    // query travels with the request), as after a code.
-    const res = await authClient.signIn.passkey();
-    if (res?.error) {
-      setSocialBusy(null);
-      setError(passkeyErrorText(res.error));
-      return;
-    }
-    if (window.location.pathname === "/sign-in" && !window.location.search.includes("sig=")) {
-      window.location.assign("/account");
     }
   }
 
@@ -537,18 +496,6 @@ export default function SignInPage({ config, appName, signInError }: Props) {
                     : m.continue_with({ provider: "Apple" })}
                 </Button>
               ) : null}
-              {showPasskey ? (
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="w-full"
-                  disabled={socialBusy !== null}
-                  onClick={() => void signInWithPasskey()}
-                >
-                  <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {socialBusy === "passkey" ? m.sign_in_passkey_busy() : m.sign_in_passkey()}
-                </Button>
-              ) : null}
               {showEmailForm ? (
                 <div
                   className="flex items-center gap-3 text-xs text-muted-foreground"
@@ -622,15 +569,26 @@ export default function SignInPage({ config, appName, signInError }: Props) {
               <input
                 ref={codeInputRef}
                 id="otp"
+                name="one-time-code"
                 type="text"
                 inputMode="numeric"
                 pattern="[0-9]{6}"
-                maxLength={6}
                 required
                 autoComplete="one-time-code"
-                className="absolute inset-0 h-full w-full cursor-text text-base opacity-0"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="done"
+                className="absolute inset-0 h-full w-full cursor-text bg-transparent text-base text-transparent caret-transparent outline-none selection:bg-transparent"
                 value={otp}
                 onChange={(e) => handleOtpChange(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData("text");
+                  if (pasted) {
+                    e.preventDefault();
+                    handleOtpChange(pasted);
+                  }
+                }}
               />
             </div>
 

@@ -439,29 +439,6 @@ describe("disconnecting a sign-in method", () => {
     ]);
   });
 
-  it("a passkey is a way in: with email codes off, the only link may go while one is left", async () => {
-    const t = await world();
-    const browser = await signedIn(t, PERSON);
-    await connect(t, browser, "google", { sub: GOOGLE_SUB, email: GMAIL });
-    const userId = await userIdOf(t, PERSON);
-    await setEmailOtpEnabled(false, ADMIN, META);
-    await exec(
-      t.w.db,
-      `INSERT INTO passkey (id, name, publicKey, userId, credentialID, counter, deviceType, backedUp, createdAt)
-       VALUES ('pk-1', 'Phone', 'key', ?, 'cred-1', 0, 'multiDevice', 1, ?)`,
-      userId,
-      Date.now(),
-    );
-    const [google] = (await methods(t, browser)).methods;
-    expect(google).toMatchObject({ canDisconnect: true });
-    await call(
-      router.account.methods.disconnect,
-      { methodId: google.id },
-      { context: await rpcContext(t, browser) },
-    );
-    expect(await links(t, userId)).toEqual([]);
-  });
-
   it("an Apple link is revoked at Apple; a failed revoke is queued for retries", async () => {
     const t = await world();
     const browser = await signedIn(t, PERSON);

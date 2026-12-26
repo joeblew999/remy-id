@@ -24,9 +24,8 @@ const PUBLIC_PAGES = [
   "server/pages/_not-found.tsx",
   "server/pages/_error.tsx",
   "server/components/ErrorScreen.tsx",
-  // /account's "Change email address" and "Passkeys".
+  // /account's "Change email address".
   "server/components/EmailChange.tsx",
-  "server/components/Passkeys.tsx",
 ];
 
 /** The error pages and what they render: Void's `error.message` is English, so they never show it. */

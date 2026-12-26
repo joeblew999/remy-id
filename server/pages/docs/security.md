@@ -1,6 +1,6 @@
 ---
 title: Security model
-description: How Remy ID protects accounts and apps. Sign-in codes, passkeys, rate limits, tokens, signing keys, the audit log and the admin area.
+description: How Remy ID protects accounts and apps. Sign-in codes, rate limits, tokens, signing keys, the audit log and the admin area.
 order: 6
 nav: Security model
 ---
@@ -14,15 +14,11 @@ the people who sign in, the apps that rely on it, and its own admin area.
 
 ## Signing in
 
-- **No passwords.** People sign in with a code sent to their email, with Google, with Apple, or with a passkey.
+- **No passwords.** People sign in with a code sent to their email, with Google, or with Apple.
   There is no password to steal or reuse.
 - **Sign-in codes** are 6 digits, work for 10 minutes and allow 3 tries. Remy ID stores only a hash of each code,
   so reading the database never reveals a usable one.
 - **Turnstile** checks that a person, not a script, asks for each code on the sign-in page.
-- **Passkeys** are added from the account page and sign in with the device's own check (a fingerprint, a face or a
-  PIN), with no address and no code. A passkey works only on the site it was made on, so a look-alike site can't
-  use it. Remy ID keeps only its public key. Adding or removing one needs a sign-in on that device within the last
-  24 hours, each person may have up to 20, and the last way into an account can't be removed.
 - **Changing the email address** sends a code to the new address; the change happens only when that code comes
   back, and only within 24 hours of signing in on that device. An address that already belongs to another account
   gets no code and the same answer, so the form can't be used to find out who has an account. Staff addresses
@@ -33,8 +29,8 @@ the people who sign in, the apps that rely on it, and its own admin area.
 - **Linking providers** never joins two accounts by accident. A Google or Apple account that already belongs to
   another Remy ID is refused, and only staff can merge the two.
 - **Security emails** tell the person, in their language, when their account's email address changes (both the
-  old and the new address are told), when Google or Apple is connected or disconnected, when a passkey is added or
-  removed, and when the account is deleted or merged. They never contain a link or a code, so a message that does is not from Remy ID.
+  old and the new address are told), when Google or Apple is connected or disconnected, and when the account is
+  deleted or merged. They never contain a link or a code, so a message that does is not from Remy ID.
 - **Their own record** is on their account page: recent sign-ins and failed attempts, and "Download my data", a
   JSON copy of what Remy ID keeps about them.
 
@@ -78,11 +74,10 @@ the people who sign in, the apps that rely on it, and its own admin area.
 
 ## What Remy ID keeps
 
-- About each person: their email address, display name, language, linked Google or Apple accounts, their
-  passkeys (a name, the public key and which password manager holds it, never a private key), and their
+- About each person: their email address, display name, language, linked Google or Apple accounts, and their
   sessions with the city and network each started from (so they can recognise their devices).
 - The audit log keeps, for each event, the email address involved and the request's IP address, country and
   browser, for 30 days.
 - Log lines carry no email address, name, IP address or token.
 - Expired sessions, tokens and codes are deleted every day. Deleting an account removes the person's sessions,
-  linked accounts, passkeys, tokens and consents, and tells the apps they used.
+  linked accounts, tokens and consents, and tells the apps they used.

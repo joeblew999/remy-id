@@ -1,0 +1,70 @@
+# Single continuous end-to-end proof (zero JVM restarts, smooth MP4 video):
+# Sign out -> Sign in with email + code -> Void D1 Notes + restart persistence ->
+# Device & Native (Push D1, Capgo OTA, Token refresh, all 13 native plugins) -> Sign out -> Cancel.
+appId: net.ubuntusoftware.remyid.example
+---
+- launchApp:
+    clearState: false
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil:
+    visible: "Sign in with Remy ID|Sign out"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Sign out"
+    commands:
+      - tapOn: "Sign out"
+- extendedWaitUntil:
+    visible: "Sign in with Remy ID"
+    timeout: 20000
+- takeScreenshot: 01-signed-out
+- tapOn: "Use another account"
+- runFlow:
+    when: { platform: Android }
+    commands:
+      - tapOn: { text: "Use without an account", optional: true }
+      - tapOn: { text: "No thanks|Got it", optional: true }
+- extendedWaitUntil: { visible: "Send sign-in code", timeout: 40000 }
+- extendedWaitUntil: { visible: "Success!", timeout: 20000, optional: true }
+- tapOn: "Email"
+- inputText: ${EMAIL}
+- extendedWaitUntil: { visible: "${EMAIL}", timeout: 8000 }
+- pressKey: Enter
+- extendedWaitUntil: { visible: "Check your email", timeout: 20000 }
+- takeScreenshot: 02-sign-in-code
+- inputText: ${CODE}
+- pressKey: Enter
+- tapOn: { text: "Allow access", optional: true }
+- extendedWaitUntil: { visible: "${EMAIL}", timeout: 25000 }
+- takeScreenshot: 03-signed-in
+- tapOn: "Write a note to Void D1…"
+- inputText: "Hello from Maestro"
+- tapOn: "Add"
+- extendedWaitUntil: { visible: "Hello from Maestro", timeout: 20000 }
+- takeScreenshot: 04-note-saved
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "${EMAIL}", timeout: 25000 }
+- extendedWaitUntil: { visible: "Hello from Maestro", timeout: 20000 }
+- tapOn: "Delete"
+- extendedWaitUntil: { visible: "No notes yet.*", timeout: 20000 }
+- tapOn: "Device & Native"
+- extendedWaitUntil: { visible: "Push Devices \\(Void D1\\)", timeout: 15000 }
+- tapOn: "Register this device"
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil: { visible: "Device registered.*", timeout: 20000 }
+- tapOn: "Check Capgo OTA update"
+- extendedWaitUntil: { visible: "Up to date.*", timeout: 20000 }
+- tapOn: "Refresh Remy ID access token"
+- extendedWaitUntil: { visible: "Access token refreshed.", timeout: 20000 }
+- tapOn: "Check all"
+- scroll
+- extendedWaitUntil: { visible: ".*Keyboard.*", timeout: 20000 }
+- assertNotVisible: ".*✗.*"
+- takeScreenshot: 05-device-and-plugins
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: UP
+- tapOn: { text: "Remove", optional: true }
+- tapOn: "Sign out"
+- extendedWaitUntil: { visible: "Sign in with Remy ID", timeout: 20000 }

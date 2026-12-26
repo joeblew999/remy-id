@@ -23,7 +23,6 @@ import {
   oauthClientTable,
   oauthConsentTable,
   oauthRefreshTokenTable,
-  passkeyTable,
   sessionTable,
   userTable,
   verificationTable,
@@ -382,7 +381,6 @@ export async function purgeIdentity(user: UserRow): Promise<PurgedRows> {
       .delete(accountTable)
       .where(eq(accountTable.userId, user.id))
       .returning({ id: accountTable.id }),
-    db.delete(passkeyTable).where(eq(passkeyTable.userId, user.id)),
     // Unused email codes (Better Auth's emailOTP: "<type>-otp-<email>", and a new address's
     // "change-email-otp-<user id>:<new address>", a range on the identifier index) and unredeemed
     // authorization codes issued to this person (a JSON value naming their userId).

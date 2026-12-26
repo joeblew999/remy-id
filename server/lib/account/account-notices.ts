@@ -52,7 +52,6 @@ export const NOTICE_RETRY_DELAYS_S = [60, 300, 900, 3600] as const;
 export type AccountNoticeEvent =
   | { kind: "email-changed"; to: string; email: string; previous: string }
   | { kind: "method-connected" | "method-removed"; to: string; email: string; provider: string }
-  | { kind: "passkey-added" | "passkey-removed"; to: string; email: string }
   | { kind: "deleted"; to: string; email: string; by: "self" | "staff" }
   | { kind: "merged"; to: string; email: string; into: string };
 
@@ -132,17 +131,6 @@ export function noticeEmail(notice: AccountNotice): { subject: string; text: str
       ];
       break;
     }
-    case "passkey-added":
-      subject = m.notice_passkey_added_subject({}, o);
-      paragraphs = [m.notice_passkey_added_body({ email: notice.email, when }, o), ...checkAccount];
-      break;
-    case "passkey-removed":
-      subject = m.notice_passkey_removed_subject({}, o);
-      paragraphs = [
-        m.notice_passkey_removed_body({ email: notice.email, when }, o),
-        ...checkAccount,
-      ];
-      break;
     case "deleted":
       subject = m.notice_deleted_subject({}, o);
       paragraphs =

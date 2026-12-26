@@ -29,12 +29,15 @@ interface Phone {
   email: string;
 }
 
+const ONLY_IOS = Bun.argv.includes("--ios");
+const ONLY_ANDROID = Bun.argv.includes("--android");
+
 async function phones(): Promise<Array<Phone>> {
   const [ios, android] = await Promise.all([
-    hostPlatform() === "darwin"
+    hostPlatform() === "darwin" && !ONLY_ANDROID
       ? run(["xcrun", "simctl", "list", "devices", "booted"])
       : { ok: true, out: "" },
-    run(["adb", "devices"]),
+    !ONLY_IOS ? run(["adb", "devices"]) : { ok: true, out: "" },
   ]);
   const iphone = /iPhone.*\(([0-9A-F-]{36})\) \(Booted\)/.exec(ios.out)?.[1];
   const emulator = /^(emulator-\d+)\tdevice$/m.exec(android.out)?.[1];
@@ -137,11 +140,15 @@ async function prove(phone: Phone): Promise<boolean> {
   mkdirSync(outDir, { recursive: true });
   const stopVideo = startVideoRecording(phone, outDir);
   try {
-    const before = STAGING ? null : await inboxCode(phone.email);
+    if (STAGING) {
+      // Single continuous Maestro flow — zero JVM restarts, smooth ~35s video.
+      return await play(phone, "app", outDir, TEST_SIGN_IN_CODE);
+    }
+    const before = await inboxCode(phone.email);
     if (!(await play(phone, "1-ask-for-a-code", outDir))) {
       return false;
     }
-    const code = STAGING ? TEST_SIGN_IN_CODE : await inboxCode(phone.email);
+    const code = await inboxCode(phone.email);
     if (!code || code === before) {
       say(`FAIL ${phone.platform}: no new code for ${phone.email} in the dev inbox`);
       return false;

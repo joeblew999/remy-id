@@ -18,9 +18,9 @@
 // On Void's `db` (plans/typed-data.md). Every read of the person's links and user row goes to the
 // D1 primary (primaryDb): Better Auth links and unlinks on its own primary session and never moves
 // this request's bookmark, and a stale list here could let the last way in be disconnected.
-import { accountTable, passkeyTable, userTable, verificationTable } from "@auth-schema";
+import { accountTable, userTable, verificationTable } from "@auth-schema";
 import { appleGrant } from "@schema";
-import { and, asc, count, db, eq, ne, sql } from "void/db";
+import { and, asc, db, eq, ne, sql } from "void/db";
 import { z } from "zod";
 import { tellPerson, noticeLocale } from "./account-notices";
 import { AdminError } from "../admin/admin";
@@ -221,8 +221,6 @@ interface CodesContext {
   email: string;
   codesOn: boolean;
   relayOff: ReadonlyArray<{ appleSub: string; email: string }>;
-  /** The person's passkeys: each one is a way in. */
-  passkeys: number;
 }
 
 /** Whether email codes to the identity's address are a way in, given these links. */
@@ -258,7 +256,7 @@ function disconnectBlocker(
   link: Link,
 ): DisconnectBlocker | null {
   const remaining = links.filter((other) => other.id !== link.id);
-  if (remaining.length > 0 || ctx.passkeys > 0) {
+  if (remaining.length > 0) {
     return null;
   }
   if (emailCodes(ctx, remaining).usable) {
@@ -313,55 +311,9 @@ function labelOf(link: Link): string {
   return PROVIDER_NAME[link.provider] ?? link.provider;
 }
 
-/** How many passkeys the person has (the passkey table's userId index), on the primary. */
-export async function passkeyCount(fresh: FreshDb, userId: string): Promise<number> {
-  const row = await fresh
-    .select({ n: count() })
-    .from(passkeyTable)
-    .where(eq(passkeyTable.userId, userId))
-    .get();
-  return Number(row?.n ?? 0);
-}
-
 async function codesContext(user: { id: string; email: string }): Promise<CodesContext> {
-  const [codesOn, relayOff, passkeys] = await Promise.all([
-    isEmailOtpEnabled(),
-    relayForwardingOff(user.id),
-    passkeyCount(db, user.id),
-  ]);
-  return { email: user.email, codesOn, relayOff, passkeys };
-}
-
-/** The person's ways in, counted (src/lib/passkeys.ts: never remove the last one). */
-export interface WaysIn {
-  links: number;
-  passkeys: number;
-  codesUsable: boolean;
-}
-
-/** The ways into this identity right now: its links, its passkeys, and email codes. */
-export async function waysIn(userId: string): Promise<WaysIn> {
-  const fresh = db;
-  const user = await fresh
-    .select({ id: userTable.id, email: userTable.email })
-    .from(userTable)
-    .where(eq(userTable.id, userId))
-    .get();
-  if (!user) {
-    throw new AdminError(404, "Account not found");
-  }
-  const links = await readLinks(fresh, user.id);
-  const ctx = await codesContext(user);
-  return {
-    links: links.length,
-    passkeys: ctx.passkeys,
-    codesUsable: emailCodes(ctx, links).usable,
-  };
-}
-
-/** Whether a passkey may go: another passkey, a link or email codes still let the person in. */
-export function canRemovePasskey(ways: WaysIn): boolean {
-  return ways.passkeys > 1 || ways.links > 0 || ways.codesUsable;
+  const [codesOn, relayOff] = await Promise.all([isEmailOtpEnabled(), relayForwardingOff(user.id)]);
+  return { email: user.email, codesOn, relayOff };
 }
 
 export interface MethodsInput {

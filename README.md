@@ -1,6 +1,6 @@
 # Remy ID
 
-Passwordless OpenID Connect / OAuth 2.1 identity provider on **Cloudflare Workers + Void + oRPC**. Answers one question — _who is this person?_ — with 6-digit email codes, passkeys, Google, and Apple across 27 languages. Roles and per-user data stay in your app's Void D1 database, keyed by `sub`.
+Passwordless OpenID Connect / OAuth 2.1 identity provider on **Cloudflare Workers + Void + oRPC**. Answers one question — _who is this person?_ — with 6-digit email codes, Google, and Apple across 27 languages. Roles and per-user data stay in your app's Void D1 database, keyed by `sub`.
 
 **Try it live right now (zero install):**
 

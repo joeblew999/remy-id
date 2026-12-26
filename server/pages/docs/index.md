@@ -7,7 +7,7 @@ nav: Overview
 
 # Remy ID documentation
 
-Remy ID answers one question — **who is this person?** — with 6-digit email codes, passkeys, Google, and Apple across 27 languages. Roles, teams, and app data stay in your app's Void D1 database, keyed by `sub`.
+Remy ID answers one question — **who is this person?** — with 6-digit email codes, Google, and Apple across 27 languages. Roles, teams, and app data stay in your app's Void D1 database, keyed by `sub`.
 
 **Try it live right now:**
 

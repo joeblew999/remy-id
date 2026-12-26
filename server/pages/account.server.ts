@@ -23,29 +23,24 @@ export const loader = defineHandler(async (c) => {
       grants: [],
       sessions: [],
       methods: null,
-      passkeys: null,
       signIns: { items: [], nextCursor: null, keptDays: AUDIT_RETENTION_DAYS },
       loadError: null,
     };
   }
-  const [apps, grants, sessions, methods, passkeys, signIns] = await Promise.all([
+  const [apps, grants, sessions, methods, signIns] = await Promise.all([
     pageRead(rpc.account.apps({}), ""),
     pageRead(rpc.account.grants.list({}), ""),
     pageRead(rpc.account.sessions.list({}), ""),
     pageRead(rpc.account.methods.list({}), ""),
-    pageRead(rpc.account.passkeys.list({}), ""),
     pageRead(rpc.account.signIns.list({ limit: HISTORY_FIRST_PAGE }), ""),
   ]);
-  const partial = [apps, grants, sessions, methods, passkeys, signIns].some(
-    (read) => read.error !== null,
-  );
+  const partial = [apps, grants, sessions, methods, signIns].some((read) => read.error !== null);
   return {
     viewer,
     apps: apps.data?.apps ?? [],
     grants: grants.data?.grants ?? [],
     sessions: sessions.data?.sessions ?? [],
     methods: methods.data,
-    passkeys: passkeys.data,
     signIns: signIns.data ?? { items: [], nextCursor: null, keptDays: AUDIT_RETENTION_DAYS },
     loadError: partial ? ("partial" as const) : null,
   };

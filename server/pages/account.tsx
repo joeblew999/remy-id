@@ -8,7 +8,6 @@ import { ConfirmAction } from "../components/ConfirmAction";
 import { EmailChangeButton, EmailChangeForm } from "../components/EmailChange";
 import { LanguagePicker } from "../components/LanguagePicker";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
-import { Passkeys } from "../components/Passkeys";
 import { Card } from "../components/ui/card";
 import { DISPLAY_NAME_MAX } from "../lib/auth/sign-in-method-types";
 import type {
@@ -78,13 +77,10 @@ function outcomeText(event: SignInEvent): string {
   }
 }
 
-/** How a sign-in was made: an email code, Google, Apple or a passkey; null when the row doesn't say. */
+/** How a sign-in was made: an email code, Google, or Apple; null when the row doesn't say. */
 function signInMethodText(event: SignInEvent): string | null {
   if (event.method === "email-otp") {
     return m.methods_email_code();
-  }
-  if (event.method === "passkey") {
-    return m.passkeys_method();
   }
   return event.method ? providerName(event.method) : null;
 }
@@ -245,7 +241,6 @@ export default function AccountPage({
   grants,
   sessions,
   methods,
-  passkeys,
   signIns,
   loadError: loadProblem,
 }: Props) {
@@ -715,18 +710,6 @@ export default function AccountPage({
               ))}
             </div>
           ) : null}
-        </Section>
-      ) : null}
-
-      {passkeys ? (
-        <Section id="passkeys" title={m.passkeys_title()} hint={m.passkeys_hint()}>
-          <Passkeys
-            list={passkeys}
-            canWrite={canWrite}
-            feedback={feedback}
-            dateTime={dateTime}
-            reload={reload}
-          />
         </Section>
       ) : null}
 

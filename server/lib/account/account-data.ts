@@ -27,7 +27,6 @@ import { AUDIT_RETENTION_DAYS } from "../admin/admin-catalog";
 import type { AuditStatus } from "../admin/audit";
 import { deviceLabel } from "../auth/device";
 import { listGrants } from "../auth/grants";
-import { passkeysForExport } from "../auth/passkeys";
 import type { GrantItem } from "../auth/grants";
 import { keyset, pageLimit, walkOrder } from "../shared/keyset";
 import type { Page } from "../shared/paging";
@@ -163,7 +162,6 @@ export interface AccountExport {
   exportedAt: number;
   profile: Awaited<ReturnType<typeof ownProfileForExport>>;
   signInMethods: Awaited<ReturnType<typeof linksForExport>>;
-  passkeys: Awaited<ReturnType<typeof passkeysForExport>>;
   connectedApps: Array<GrantItem>;
   sessions: Capped<OwnSession>;
   activity: Capped<ExportActivity> & { keptDays: number };
@@ -200,9 +198,8 @@ export async function exportOwnData(
   now: number = Date.now(),
 ): Promise<AccountExport> {
   const profile = await ownProfileForExport(caller.userId);
-  const [signInMethods, passkeys, connectedApps, sessions, activity] = await Promise.all([
+  const [signInMethods, connectedApps, sessions, activity] = await Promise.all([
     linksForExport(caller.userId),
-    passkeysForExport(caller.userId),
     listGrants(caller.userId),
     listOwnSessions(caller.userId, caller.sessionId, now, EXPORT_LIMITS.sessions + 1),
     activityQuery(profile.email.toLowerCase()),
@@ -212,7 +209,6 @@ export async function exportOwnData(
     exportedAt: now,
     profile,
     signInMethods,
-    passkeys,
     connectedApps,
     sessions: capped(sessions, EXPORT_LIMITS.sessions),
     activity: {

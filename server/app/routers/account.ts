@@ -23,7 +23,6 @@ import type { EmailChangeDeps } from "../../lib/account/email-change";
 import { remyIdEnv } from "../../lib/shared/env";
 import { listGrants, revokeGrant } from "../../lib/auth/grants";
 import { deleteOwnIdentity, sessionSignedInAt } from "../../lib/account/identity-lifecycle";
-import { listOwnPasskeys, removeOwnPasskey, renameOwnPasskey } from "../../lib/auth/passkeys";
 import { listOwnSessions, revokeOtherOwnSessions, revokeOwnSession } from "../../lib/auth/sessions";
 import { staffCheck } from "../../lib/admin/staff";
 import { setUserLocale } from "../../lib/account/user-locale";
@@ -209,40 +208,6 @@ export const accountRouter = {
         );
       }),
     },
-  },
-  /** The caller's passkeys (src/lib/passkeys.ts); adding one is Better Auth's ceremony. */
-  passkeys: {
-    list: os.account.passkeys.list.handler(({ context }) => {
-      const { caller } = selfOf(context);
-      return runAccountChange(async () =>
-        listOwnPasskeys({
-          userId: caller.userId,
-          sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
-        }),
-      );
-    }),
-    rename: os.account.passkeys.rename.handler(({ context, input }) => {
-      const { caller, meta } = selfOf(context);
-      return runAccountChange(() =>
-        renameOwnPasskey(
-          { env: remyIdEnv(context.env), meta, audit: context.audit },
-          { userId: caller.userId, passkeyId: input.passkeyId, name: input.name },
-        ),
-      );
-    }),
-    remove: os.account.passkeys.remove.handler(({ context, input }) => {
-      const { caller, meta } = selfOf(context);
-      return runAccountChange(async () =>
-        removeOwnPasskey(
-          { env: remyIdEnv(context.env), meta, audit: context.audit },
-          {
-            userId: caller.userId,
-            passkeyId: input.passkeyId,
-            sessionCreatedAt: await sessionSignedInAt(caller.userId, caller.sessionId),
-          },
-        ),
-      );
-    }),
   },
   /** The caller's sign-in history from the audit log (src/lib/account-data.ts), paged. */
   signIns: {

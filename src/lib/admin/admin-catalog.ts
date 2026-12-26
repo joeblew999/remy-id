@@ -85,7 +85,7 @@ export const ADMIN_CAPABILITIES = [
     area: "setup",
     label: "Setup status",
     rpc: "setup.status",
-    cli: "bun run doctor",
+    cli: "bun run setup status",
     args: "",
     rest: null,
   },

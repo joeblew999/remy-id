@@ -59,12 +59,12 @@ describe("the MCP connect plan", () => {
   });
 });
 
-describe("the mcp:connect script", () => {
-  it("is a script and a binary command that run without the secrets store", () => {
+describe("the setup mcp command", () => {
+  it("is reachable through bun run setup", () => {
     const pkg = z
       .object({ scripts: z.record(z.string(), z.string()) })
       .parse(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
-    expect(pkg.scripts["mcp:connect"]).toBe("bun cli/target.ts --no-vault bun cli/mcp.ts connect");
+    expect(pkg.scripts["setup"]).toBe("bun cli/target.ts bun cli/setup.ts");
   });
 
   it("prints the plan as JSON without reaching Remy ID or any store", () => {

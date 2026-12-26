@@ -1,12 +1,19 @@
 # `@joeblew999/remy-id-client`
 
-The official Remy ID client SDK for **mobile apps (Capacitor 9 on iOS & Android)** and **backend APIs (Node 20+, Cloudflare Workers, Deno, Bun)**. Zero passwords, Ed25519 JWKS verification, OAuth 2.1 + PKCE (`S256`), and OS keychain/keystore refresh-token storage.
+The official Remy ID SDK for the **One Remy Stack** (**Void + oRPC + Capacitor**):
 
-| Folder                              | What it is                                                                                                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`src/`](src)                       | `@joeblew999/remy-id-client` package (`./capacitor` for mobile sign-in, `./verify` for API JWT verification — zero Capacitor deps on `./verify`) |
-| [`../apps/mobile/`](../apps/mobile) | Real Capacitor 9 mobile app (iOS & Android) using `@joeblew999/remy-id-client/capacitor`, with Maestro end-to-end tests                          |
-| [`../apps/worker/`](../apps/worker) | Real Cloudflare Worker API verifying Remy ID JWTs locally via `@joeblew999/remy-id-client/verify`                                                |
+| Entrypoint                                 | What it provides                                                                                                                                                                                                                        |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`@joeblew999/remy-id-client/void`**      | `createRemyAuth()` + `requireUser()`: Void auth routes (`/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/events`) and `rpcHandler(router)` serving oRPC over both Web `HttpOnly` cookies (auto-refresh) and Mobile `Bearer` JWTs |
+| **`@joeblew999/remy-id-client/rpc`**       | `createRemyRpcClient<Contract>()`: typed oRPC client for Web (cookies) and Mobile (`Bearer` JWT + automatic 401 refresh)                                                                                                                |
+| **`@joeblew999/remy-id-client/capacitor`** | `createRemyId()`: native iOS & Android OAuth 2.1 + PKCE (`S256`), Sign in with Apple/Google, and OS keychain/keystore refresh storage                                                                                                   |
+| **`@joeblew999/remy-id-client/verify`**    | `createAccessTokenVerifier()`: low-level local Ed25519 JWKS verification (zero dependencies)                                                                                                                                            |
+
+Reference apps in this repo:
+
+- [`../apps/contract.ts`](../apps/contract.ts) — Shared oRPC contract
+- [`../apps/web/`](../apps/web) — Real Void + oRPC + D1 app (Web UI + Mobile API, staging + production deploy)
+- [`../apps/mobile/`](../apps/mobile) — Real Capacitor 9 iOS & Android app calling `apps/web` through the same typed contract
 
 ---
 
@@ -20,83 +27,68 @@ Published to GitHub Packages and attached as a `.tgz` on every [GitHub Release](
 ```
 
 ```sh
-npm install @joeblew999/remy-id-client
-# or: pnpm add @joeblew999/remy-id-client
+bun add @joeblew999/remy-id-client
+# or: npm install @joeblew999/remy-id-client
 ```
 
 ---
 
-## 1. Register your app
-
-Register your app once in the Remy ID Admin UI (`/admin/apps`) or with the `remy-id` CLI:
-
-```sh
-remy-id admin clients register \
-  --name "My App" \
-  --application-type native \
-  --client-id my-app-native \
-  --redirect-uris "com.example.myapp:/oauth/callback"
-```
-
-Native clients are public (no secret, PKCE `S256` required). Add `--first-party` only for apps you operate yourself.
-
----
-
-## 2. Sign in on iOS & Android (`@joeblew999/remy-id-client/capacitor`)
-
-Uses `ASWebAuthenticationSession` on iOS, Auth Tab / Custom Tab on Android, native Sign in with Apple (Face ID) when enabled, and stores only the refresh token in iOS Keychain / Android Keystore (access tokens stay in memory).
+## 1. Void + oRPC Backend (`@joeblew999/remy-id-client/void`)
 
 ```ts
-import { createRemyId } from "@joeblew999/remy-id-client/capacitor";
+import { createRemyAuth, requireUser } from "@joeblew999/remy-id-client/void";
+import type { RemyRpcContext } from "@joeblew999/remy-id-client/void";
 
-export const auth = createRemyId({
-  issuer: "https://remy-id.ubuntusoftware.net/api/auth",
-  clientId: "my-app-native",
-  redirectUri: "com.example.myapp:/oauth/callback",
-  resource: "api://my-app", // requests a JWT access token your API can verify locally
-});
-
-const session = await auth.signIn();
-const accessToken = await auth.getAccessToken(); // refreshes automatically
-await auth.signOut();
-```
-
-- **iOS:** enable the _Sign in with Apple_ capability on your App ID and register your bundle ID in `/admin/apps`.
-- **Android:** register your redirect scheme's intent filter in `AndroidManifest.xml`.
-
----
-
-## 3. Verify access tokens in your API (`@joeblew999/remy-id-client/verify`)
-
-Works on **Cloudflare Workers, Node 20+, Deno, and Bun** using WebCrypto Ed25519 — zero runtime dependencies, zero calls to Remy ID per request.
-
-```ts
-import { createAccessTokenVerifier, hasScope } from "@joeblew999/remy-id-client/verify";
-
-const verifier = createAccessTokenVerifier({
+export const auth = createRemyAuth({
   issuer: "https://remy-id.ubuntusoftware.net/api/auth",
   audience: "api://my-app",
+  clientId: "my-app-app",
 });
 
-// Per request: rejects with RemyIdError ("access_token" -> 401, "network"/"discovery" -> 503)
-const claims = await verifier.verify(bearerToken);
-const userId = claims.sub; // stable across every Remy app
-const canWrite = hasScope(claims, "write");
+// src/routes/auth/[...path].ts    -> auth.handleAuth(c.req.raw)
+// src/routes/api/rpc/[...path].ts -> auth.rpcHandler(appRouter)(c.req.raw)
+// Inside any oRPC procedure       -> const user = requireUser(context); // user.sub
 ```
 
-Share one verifier instance per process/Worker: it caches JWKS for 5 minutes, refetches automatically on key rotation (30s cooldown), keeps the last good JWKS during outages, and allows 60s clock skew.
+## 2. Typed Web & Mobile RPC Client (`@joeblew999/remy-id-client/rpc`)
+
+```ts
+// Web (Void React page — HttpOnly cookies + automatic refresh)
+import { createRemyRpcClient } from "@joeblew999/remy-id-client/rpc";
+import type { AppContract } from "../contract";
+
+export const rpc = createRemyRpcClient<AppContract>();
+const me = await rpc.me();
+```
+
+```ts
+// Mobile (Capacitor 9 — Bearer JWT + automatic 401 refresh)
+import { createRemyId } from "@joeblew999/remy-id-client/capacitor";
+import { createRemyRpcClient } from "@joeblew999/remy-id-client/rpc";
+import type { AppContract } from "../contract";
+
+const remyId = createRemyId({
+  issuer: "https://remy-id.ubuntusoftware.net/api/auth",
+  clientId: "my-app-app",
+  redirectUri: "com.example.myapp:/oauth/callback",
+  resource: "api://my-app",
+});
+
+const rpc = createRemyRpcClient<AppContract>({
+  origin: "https://my-app.workers.dev",
+  auth: remyId,
+});
+const me = await rpc.me();
+```
 
 ---
 
 ## Security guarantees
 
 - OAuth 2.1 public client with PKCE `S256`, `state`, `nonce`, and `iss` validation (RFC 9207).
-- Never renders sign-in inside an embedded webview.
-- Access tokens require `typ: "at+jwt"`, `alg: "EdDSA"`, exact `iss`, matching `aud`, and valid `exp`/`nbf`/`iat`.
-- Refresh-token revocation or replay signs the user out immediately and clears stored credentials; transient network errors preserve the session.
-
----
+- Web tokens stay in `HttpOnly; Secure; SameSite=Lax` cookies; code exchange and refresh happen server-side in your Void Worker.
+- Mobile refresh tokens live in iOS Keychain / Android Keystore; access tokens stay in memory and are verified locally via Ed25519 JWKS (`typ: "at+jwt"`, `alg: "EdDSA"`, exact `iss`, matching `aud`).
 
 ## Licence
 
-MIT — see [`LICENSE`](LICENSE).
+MIT ([`LICENSE`](LICENSE)).

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "source": {
+    "name": "remy-id-worker",
+    "workers_dev": true,
+    "preview_urls": false,
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "remy-id-worker-db",
+        "migrations_dir": "./src/db/migrations"
+      }
+    ]
+  },
+  "resolved": {
+    "name": "remy-id-worker",
+    "workers_dev": true,
+    "preview_urls": false,
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "remy-id-worker-db",
+        "migrations_dir": "./src/db/migrations",
+        "database_id": "be698eec-3ed1-44bc-a460-988728fb30d8"
+      }
+    ],
+    "account_id": "7384af54e33b8a54ff240371ea368440"
+  },
+  "text": "{\n  \"name\": \"remy-id-worker\",\n  \"workers_dev\": true,\n  \"preview_urls\": false,\n  \"d1_databases\": [\n    {\n      \"binding\": \"DB\",\n      \"database_name\": \"remy-id-worker-db\",\n      \"migrations_dir\": \"./src/db/migrations\",\n      \"database_id\": \"be698eec-3ed1-44bc-a460-988728fb30d8\"\n    }\n  ],\n  \"account_id\": \"7384af54e33b8a54ff240371ea368440\"\n}\n"
+}

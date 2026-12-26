@@ -8,6 +8,8 @@ import { Share } from "@capacitor/share";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar } from "@capacitor/status-bar";
 import { RemyIdError, createRemyId } from "@joeblew999/remy-id-client/capacitor";
+import { createRemyRpcClient } from "@joeblew999/remy-id-client/rpc";
+import type { AppContract } from "../../contract";
 
 /** Set by the build (package.json): the Remy ID server and protected API origins. */
 declare const REMY_ID_ORIGIN: string;
@@ -20,6 +22,12 @@ const remyId = createRemyId({
   redirectUri: "net.ubuntusoftware.remyid.example:/oauth/callback",
   resource: "api://remy-id-demo",
   // Native buttons: `apple: true`, and `google: { iosClientId, webClientId }`.
+});
+
+// Typed oRPC client using the exact same contract as `apps/web` — zero raw fetch().
+const rpc = createRemyRpcClient<AppContract>({
+  origin: PROTECTED_API_ORIGIN,
+  auth: remyId,
 });
 
 type Work = () => Promise<object>;
@@ -59,12 +67,15 @@ button("token", async () => {
   return { refreshed: true, ...(await signedIn()) };
 });
 button("api", async () => {
-  const token = await remyId.accessToken();
-  const res = await fetch(`${PROTECTED_API_ORIGIN}/api/me`, {
-    headers: { Authorization: `Bearer ${token}` },
+  const me = await rpc.me();
+  const notes = await rpc.notes.list();
+  return { me, notes };
+});
+button("note", async () => {
+  const created = await rpc.notes.create({
+    text: `Saved from mobile at ${new Date().toISOString()}`,
   });
-  const body: unknown = await res.json();
-  return { status: res.status, body };
+  return { created, total: (await rpc.notes.list()).length };
 });
 button("out", () => remyId.signOut());
 /** Calls into each plugin's native half, without asking the person for a permission. */

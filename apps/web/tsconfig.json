@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["bun"],
+    "paths": {
+      "@schema": ["./src/db/schema.ts"]
+    }
+  },
+  "include": ["src", "../contract.ts", "targets.ts", "void.config.ts", ".void/types/**/*.d.ts"]
+}

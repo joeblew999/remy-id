@@ -1,0 +1,36 @@
+{
+  "name": "remy-id-web",
+  "private": true,
+  "description": "Reference Remy app built on the One Remy Stack: Void + oRPC + D1 + Remy ID (serves both Web UI and Mobile API)",
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "check": "void prepare && tsc --noEmit",
+    "db:generate": "void db generate",
+    "deploy": "bun deploy.ts",
+    "postinstall": "void prepare"
+  },
+  "dependencies": {
+    "@joeblew999/remy-id-client": "file:../../sdk",
+    "@orpc/client": "2.0.0-beta.55",
+    "@orpc/contract": "2.0.0-beta.55",
+    "@orpc/server": "2.0.0-beta.55",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@void/react": "1.20.0",
+    "typescript": "^7.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0",
+    "void": "1.20.0"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
+  }
+}

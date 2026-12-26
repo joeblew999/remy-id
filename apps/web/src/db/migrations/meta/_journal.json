@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1798266768153,
+      "tag": "20261226063248_messy_toad_men",
+      "breakpoints": true
+    }
+  ]
+}

@@ -9,9 +9,9 @@
     "build": "vp build",
     "check": "vp check && bun run typecheck && bun run test:fast",
     "ci": "bun cli/cloudflare/lock-sender.ts && bun run check && bun run test && bun run client:check",
-    "test": "vp build --logLevel warn && vp test run --silent=passed-only --reporter=dot && bun test sdk apps/worker/src",
-    "test:fast": "bun test sdk apps/worker/src tests/contract-cli.test.ts tests/deploy-targets.test.ts tests/docs-sync.test.ts tests/instance.test.ts tests/sigillo.test.ts tests/unity.test.ts tests/workspace-lock.test.ts",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p cli && tsc --noEmit -p tests && bun install --frozen-lockfile --cwd sdk && bun run --cwd sdk build && tsc --noEmit -p sdk && bun install --cwd apps/worker && tsc --noEmit -p apps/worker",
+    "test": "vp build --logLevel warn && vp test run --silent=passed-only --reporter=dot && bun test sdk",
+    "test:fast": "bun test sdk tests/contract-cli.test.ts tests/deploy-targets.test.ts tests/docs-sync.test.ts tests/instance.test.ts tests/sigillo.test.ts tests/unity.test.ts tests/workspace-lock.test.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p cli && tsc --noEmit -p tests && bun install --frozen-lockfile --cwd sdk && bun run --cwd sdk build && tsc --noEmit -p sdk && bun install --cwd apps/web && bun run --cwd apps/web check",
     "format": "vp fmt",
     "postinstall": "bun run messages && void prepare",
     "messages": "paraglide-js compile --project ./project.inlang --outdir ./server/paraglide --strategy baseLocale --message-module-size 50 --silent",
@@ -22,7 +22,7 @@
     "logs": "bun cli/target.ts bun cli/logs.ts",
     "release": "bun cli/release.ts",
     "build:cli": "bun cli/cloudflare/build-cli.ts",
-    "client:check": "bun install --frozen-lockfile --cwd sdk && tsc --noEmit -p sdk && bun test sdk/src && bun run --cwd sdk build && bun install --frozen-lockfile --cwd apps/mobile && bun run --cwd apps/mobile build && bun install --cwd apps/worker && tsc --noEmit -p apps/worker && bun test apps/worker/src && vp lint sdk apps/mobile apps/worker",
+    "client:check": "bun install --frozen-lockfile --cwd sdk && tsc --noEmit -p sdk && bun test sdk/src && bun run --cwd sdk build && bun install --cwd apps/web && bun run --cwd apps/web check && bun run --cwd apps/web build && bun install --cwd apps/mobile && bun run --cwd apps/mobile build && vp lint sdk apps/mobile apps/web/src",
     "client:pack": "bun install --frozen-lockfile --cwd sdk && bun run --cwd sdk build && cd sdk && bun pm pack"
   },
   "dependencies": {

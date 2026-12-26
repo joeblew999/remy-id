@@ -2,11 +2,11 @@
 
 The official Remy ID client SDK for **mobile apps (Capacitor 9 on iOS & Android)** and **backend APIs (Node 20+, Cloudflare Workers, Deno, Bun)**. Zero passwords, Ed25519 JWKS verification, OAuth 2.1 + PKCE (`S256`), and OS keychain/keystore refresh-token storage.
 
-| Folder                                            | What it is                                                                                                                                       |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`src/`](src)                                     | `@joeblew999/remy-id-client` package (`./capacitor` for mobile sign-in, `./verify` for API JWT verification — zero Capacitor deps on `./verify`) |
-| [`../apps/mobile/`](../apps/mobile)               | Real Capacitor 9 mobile app (iOS & Android) using `@joeblew999/remy-id-client/capacitor`, with Maestro end-to-end tests                          |
-| [`../apps/protected-api/`](../apps/protected-api) | Real Cloudflare Worker API verifying Remy ID JWTs locally via `@joeblew999/remy-id-client/verify`                                                |
+| Folder                              | What it is                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`src/`](src)                       | `@joeblew999/remy-id-client` package (`./capacitor` for mobile sign-in, `./verify` for API JWT verification — zero Capacitor deps on `./verify`) |
+| [`../apps/mobile/`](../apps/mobile) | Real Capacitor 9 mobile app (iOS & Android) using `@joeblew999/remy-id-client/capacitor`, with Maestro end-to-end tests                          |
+| [`../apps/worker/`](../apps/worker) | Real Cloudflare Worker API verifying Remy ID JWTs locally via `@joeblew999/remy-id-client/verify`                                                |
 
 ---
 

@@ -6,25 +6,25 @@ Passwordless OpenID Connect / OAuth 2.1 identity provider on Cloudflare Workers.
 
 - **Production IdP:** [Sign in](https://remy-id.ubuntusoftware.net/sign-in) · [Live Docs](https://remy-id.ubuntusoftware.net/docs) · [Health](https://remy-id.ubuntusoftware.net/health) · [OIDC Discovery](https://remy-id.ubuntusoftware.net/.well-known/openid-configuration)
 - **Staging IdP:** [Sign in](https://remy-id-staging.ubuntusoftware.net/sign-in) · [Live Docs](https://remy-id-staging.ubuntusoftware.net/docs) · [Health](https://remy-id-staging.ubuntusoftware.net/health) · [OIDC Discovery](https://remy-id-staging.ubuntusoftware.net/.well-known/openid-configuration)
-- **Live Consumer App (Protected Cloudflare Worker API):** [Try full OAuth 2.1 PKCE → `/api/me` JWT verification](https://remy-id-protected-api.gedw99.workers.dev)
+- **Live Consumer App (Protected Cloudflare Worker API):** [Try full OAuth 2.1 PKCE → `/api/me` JWT verification](https://remy-id-worker.gedw99.workers.dev)
 - **Verify live security yourself (standalone binary, zero setup):** `remy-id status --url https://remy-id.ubuntusoftware.net`
 
 ```mermaid
 flowchart LR
   U["User (Web / iOS / Android)"] -->|"Email code / Passkey / Google / Apple"| ID["server/ · Remy ID (Cloudflare Worker + D1)"]
-  ID -->|"OAuth 2.1 + PKCE · Ed25519 JWTs"| APP["apps/mobile & apps/protected-api · via sdk/"]
+  ID -->|"OAuth 2.1 + PKCE · Ed25519 JWTs"| APP["apps/mobile & apps/worker · via sdk/"]
 ```
 
 ## Repo map
 
-| Folder                                      | What it is                                                                                   |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [`server/`](server)                         | Remy ID itself (OIDC / OAuth 2.1 Identity Provider on Cloudflare Workers + Web UI + `/docs`) |
-| [`cli/`](cli)                               | `remy-id` CLI (`setup`, `status`, `admin`, `deploy`, `logs`)                                 |
-| [`sdk/`](sdk)                               | `@joeblew999/remy-id-client` published package (`./capacitor` + `./verify`)                  |
-| [`apps/protected-api/`](apps/protected-api) | Real Cloudflare Worker API + web sign-in page verifying Remy ID JWTs locally                 |
-| [`apps/mobile/`](apps/mobile)               | Real Capacitor 9 iOS & Android app signing in with Remy ID and calling `apps/protected-api`  |
-| [`tests/`](tests)                           | Server and CLI test suite                                                                    |
+| Folder                        | What it is                                                                                   |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| [`server/`](server)           | Remy ID itself (OIDC / OAuth 2.1 Identity Provider on Cloudflare Workers + Web UI + `/docs`) |
+| [`cli/`](cli)                 | `remy-id` CLI (`setup`, `status`, `admin`, `deploy`, `logs`)                                 |
+| [`sdk/`](sdk)                 | `@joeblew999/remy-id-client` published package (`./capacitor` + `./verify`)                  |
+| [`apps/worker/`](apps/worker) | Real Cloudflare Worker API + web sign-in page verifying Remy ID JWTs locally                 |
+| [`apps/mobile/`](apps/mobile) | Real Capacitor 9 iOS & Android app signing in with Remy ID and calling `apps/worker`         |
+| [`tests/`](tests)             | Server and CLI test suite                                                                    |
 
 ---
 
@@ -80,15 +80,15 @@ bun run admin -- clients update my-app-app \
   --redirect-uris "com.example.myapp:/oauth/callback" \
   --redirect-uris "http://127.0.0.1/callback" \
   --redirect-uris "http://localhost:8787/callback" \
-  --redirect-uris "https://remy-id-protected-api.<your-subdomain>.workers.dev/callback"
+  --redirect-uris "https://remy-id-worker.<your-subdomain>.workers.dev/callback"
 ```
 
-### Step 3 — Deploy your protected Cloudflare Worker API (`apps/protected-api/`)
+### Step 3 — Deploy your protected Cloudflare Worker API (`apps/worker/`)
 
-Update `REMY_ID_ISSUER`, `REMY_ID_AUDIENCE` (`api://my-app`), and `REMY_ID_CLIENT_ID` (`my-app-app`) in [`apps/protected-api/wrangler.jsonc`](apps/protected-api/wrangler.jsonc), then run locally or deploy live to Cloudflare Workers (standard npm — no root repo required):
+Update `REMY_ID_ISSUER`, `REMY_ID_AUDIENCE` (`api://my-app`), and `REMY_ID_CLIENT_ID` (`my-app-app`) in [`apps/worker/wrangler.jsonc`](apps/worker/wrangler.jsonc), then run locally or deploy live to Cloudflare Workers (standard npm — no root repo required):
 
 ```sh
-cd apps/protected-api
+cd apps/worker
 npm install
 npm test             # runs Ed25519 JWT verification tests
 npm run dev          # local Worker at http://localhost:8787
@@ -99,7 +99,7 @@ Open your deployed Worker URL in a browser, click **Sign in with Remy ID**, and 
 
 ### Step 4 — Run the iOS & Android mobile app (`apps/mobile/`)
 
-Point `REMY_ID_ORIGIN` and `PROTECTED_API_ORIGIN` at your deployed Remy ID and `apps/protected-api` Worker, then build and launch on a simulator or emulator:
+Point `REMY_ID_ORIGIN` and `PROTECTED_API_ORIGIN` at your deployed Remy ID and `apps/worker` Worker, then build and launch on a simulator or emulator:
 
 ```sh
 cd apps/mobile
@@ -167,13 +167,13 @@ Security model & live verification details: [`SECURITY.md`](SECURITY.md). Full o
 
 ### Contributors — 5 daily commands
 
-| Command                | What it does                                                                       | Typical time |
-| ---------------------- | ---------------------------------------------------------------------------------- | ------------ |
-| `bun run dev`          | Run locally (Paraglide i18n auto-compiles in Vite)                                 | instant      |
-| `bun run check`        | Format, lint, typecheck, unit + SDK + `protected-api` + docs-sync tests            | ~1.5s        |
-| `bun run test`         | Full Worker build + all 75 integration suites                                      | ~30s         |
-| `bun run client:check` | Build, typecheck, test, and lint `sdk/`, `apps/mobile/`, and `apps/protected-api/` | ~5s          |
-| `bun run release`      | Verify clean `main` + full CI + `CHANGELOG.md`, then tag & push `v<version>`       | ~1m          |
+| Command                | What it does                                                                 | Typical time |
+| ---------------------- | ---------------------------------------------------------------------------- | ------------ |
+| `bun run dev`          | Run locally (Paraglide i18n auto-compiles in Vite)                           | instant      |
+| `bun run check`        | Format, lint, typecheck, unit + SDK + `protected-api` + docs-sync tests      | ~1.5s        |
+| `bun run test`         | Full Worker build + all 75 integration suites                                | ~30s         |
+| `bun run client:check` | Build, typecheck, test, and lint `sdk/`, `apps/mobile/`, and `apps/worker/`  | ~5s          |
+| `bun run release`      | Verify clean `main` + full CI + `CHANGELOG.md`, then tag & push `v<version>` | ~1m          |
 
 Architecture rules: [`AGENTS.md`](AGENTS.md).
 

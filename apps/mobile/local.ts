@@ -10,7 +10,7 @@ export const ORIGIN = STAGING
   : "http://localhost:5174";
 
 const APP_ID = "net.ubuntusoftware.remyid.example";
-const CLIENT_ID = "remy-id-example";
+const CLIENT_ID = "remy-id-demo-app";
 
 export function say(line: string) {
   void Bun.write(Bun.stdout, `${line}\n`);

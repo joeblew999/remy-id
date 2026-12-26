@@ -64,13 +64,13 @@ async function makeSignedJwt(payload: JwtPayload) {
   return { token, verifier };
 }
 
-describe("apps/protected-api Cloudflare Worker API", () => {
-  it("answers 200 on /health and serves live sign-in HTML on /", async () => {
+describe("apps/worker Cloudflare Worker", () => {
+  it("answers 200 on /health, serves HTML on /, and starts server-side PKCE on /login", async () => {
     const health = await handleRequest(new Request("https://api.example/health"), ENV);
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({
       ok: true,
-      service: "remy-id-protected-api",
+      service: "remy-id-worker",
       issuer: ISSUER,
       audience: AUDIENCE,
     });
@@ -78,6 +78,11 @@ describe("apps/protected-api Cloudflare Worker API", () => {
     const page = await handleRequest(new Request("https://api.example/"), ENV);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("Sign in with Remy ID");
+
+    const login = await handleRequest(new Request("https://api.example/login"), ENV);
+    expect(login.status).toBe(302);
+    expect(login.headers.get("location")).toContain(`${ISSUER}/oauth2/authorize?`);
+    expect(login.headers.get("set-cookie")).toContain("remy_pkce=");
   });
 
   it("rejects missing and forged bearer tokens with 401", async () => {

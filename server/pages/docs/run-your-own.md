@@ -39,11 +39,11 @@ bun run deploy
 bun run status
 ```
 
-3. Register an app and deploy the matching Cloudflare Worker API (`apps/protected-api/`) and mobile app (`apps/mobile/`):
+3. Register an app and deploy the matching Cloudflare Worker API (`apps/worker/`) and mobile app (`apps/mobile/`):
 
 ```sh
 bun run setup -- app add my-app --name "My App" --ios com.example.myapp --no-apple --android com.example.myapp --desktop-loopback
-cd apps/protected-api && npm install && npm run deploy
+cd apps/worker && npm install && npm run deploy
 cd ../mobile && npm install && npm run build && npm run ios
 ```
 

@@ -11,7 +11,7 @@ Remy ID is a small, standard OpenID Connect provider. People sign in with a code
 with Google, or with Apple, on the web and in native apps. Apps get a verified identity, and keep their own roles,
 teams and permissions.
 
-**Try the live end-to-end demo:** [Remy ID Protected API](https://remy-id-protected-api.gedw99.workers.dev) (OAuth 2.1 + PKCE sign-in against live Remy ID → local Ed25519 JWT verification on Cloudflare Workers).
+**Try the live end-to-end demo:** [Remy ID Protected API](https://remy-id-worker.gedw99.workers.dev) (OAuth 2.1 + PKCE sign-in against live Remy ID → local Ed25519 JWT verification on Cloudflare Workers).
 
 These pages are for developers who connect an app to a Remy ID, and for the people who run one. They are in
 English.
@@ -59,4 +59,4 @@ as the `locale` claim.
 **Which libraries work?** Any that supports EdDSA (Ed25519) signatures. See the
 [list we checked](/docs/add-sign-in#signing-algorithm).
 
-**Is there a library for my app?** Yes: `@joeblew999/remy-id-client` (`sdk/` in the repo) covers Capacitor 9 mobile apps (`./capacitor`) and Node 20+ / Cloudflare Workers / Deno / Bun API JWT verification (`./verify`). See [Native apps](/docs/native-apps) and the working apps in `apps/protected-api/` and `apps/mobile/`. Everyone else uses a standard OpenID Connect library.
+**Is there a library for my app?** Yes: `@joeblew999/remy-id-client` (`sdk/` in the repo) covers Capacitor 9 mobile apps (`./capacitor`) and Node 20+ / Cloudflare Workers / Deno / Bun API JWT verification (`./verify`). See [Native apps](/docs/native-apps) and the working apps in `apps/worker/` and `apps/mobile/`. Everyone else uses a standard OpenID Connect library.

@@ -1,7 +1,7 @@
 {
-  "name": "remy-id-capacitor-example",
+  "name": "remy-id-app",
   "private": true,
-  "description": "Remy ID sign-in in a Capacitor app: `bun run build && bunx cap sync`, then `bunx cap run ios` or `bunx cap run android`",
+  "description": "Remy ID Capacitor 9 mobile app (iOS & Android): `npm run build && npx cap sync`, then `npx cap run ios` or `npx cap run android`",
   "type": "module",
   "scripts": {
     "build": "rm -rf dist && bun build ui/main.ts --outdir dist --target browser --define REMY_ID_ORIGIN=\"'${REMY_ID_ORIGIN:-http://localhost:5174}'\" && cp ui/index.html dist/"
@@ -22,7 +22,7 @@
     "@capacitor/splash-screen": "^9.0.3",
     "@capacitor/status-bar": "^9.0.3",
     "@capgo/capacitor-social-login": "^9.0.3",
-    "@joeblew999/remy-id-client": "file:../../js"
+    "@joeblew999/remy-id-client": "file:../js"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",

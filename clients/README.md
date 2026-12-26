@@ -2,10 +2,10 @@
 
 The official Remy ID client SDK for **mobile apps (Capacitor 9 on iOS & Android)** and **backend APIs (Node 20+, Cloudflare Workers, Deno, Bun)**. Zero passwords, Ed25519 JWKS verification, OAuth 2.1 + PKCE (`S256`), and OS keychain/keystore refresh-token storage.
 
-| Folder                                                    | What it is                                                                                                                                       |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`js/`](js)                                               | `@joeblew999/remy-id-client` package (`./capacitor` for mobile sign-in, `./verify` for API JWT verification — zero Capacitor deps on `./verify`) |
-| [`examples/capacitor-signin/`](examples/capacitor-signin) | Working Capacitor 9 app (iOS & Android) with Maestro end-to-end sign-in tests                                                                    |
+| Folder        | What it is                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`js/`](js)   | `@joeblew999/remy-id-client` package (`./capacitor` for mobile sign-in, `./verify` for API JWT verification — zero Capacitor deps on `./verify`) |
+| [`app/`](app) | Production Capacitor 9 mobile app (iOS & Android) using `@joeblew999/remy-id-client/capacitor`, with Maestro end-to-end tests                    |
 
 ---
 

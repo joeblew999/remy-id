@@ -8,7 +8,7 @@
 // deletes the people it made. The app stays installed and registered, so it can be used by hand.
 import { platform as hostPlatform } from "node:os";
 import { join } from "node:path";
-import { TEST_SIGN_IN_CODE } from "../../../src/lib/auth/test-sign-in";
+import { TEST_SIGN_IN_CODE } from "../../src/lib/auth/test-sign-in";
 import {
   EXAMPLE,
   ORIGIN,

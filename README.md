@@ -48,7 +48,7 @@ flowchart LR
    const { sub } = await verifier.verify(bearerToken);
    ```
 
-Full client SDK docs: [`clients/README.md`](clients/README.md). Working mobile app: [`clients/examples/capacitor-signin/`](clients/examples/capacitor-signin). Web OIDC guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
+Full client SDK docs: [`clients/README.md`](clients/README.md). Mobile app (iOS & Android): [`clients/app/`](clients/app). Web OIDC guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
 
 ---
 

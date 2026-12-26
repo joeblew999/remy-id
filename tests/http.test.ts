@@ -234,10 +234,10 @@ describe("security headers, CSP, HTTPS", () => {
     expect(securityHeaders(only(exchanges).response)).toEqual(CONFIGURED_HEADERS);
   });
 
-  it("a page carries the report-only CSP: its scripts' nonce, no framing, Turnstile's frame", async () => {
+  it("a page carries the enforced CSP: its scripts' nonce, no framing, Turnstile's frame", async () => {
     const page = await app.fetch(at("/sign-in"), { redirect: "manual" });
-    expect(page.headers.get("content-security-policy")).toBeNull();
-    const policy = page.headers.get("content-security-policy-report-only") ?? "";
+    expect(page.headers.get("content-security-policy-report-only")).toBeNull();
+    const policy = page.headers.get("content-security-policy") ?? "";
     const directives = new Map(
       policy
         .split(";")

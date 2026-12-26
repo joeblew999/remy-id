@@ -60,7 +60,7 @@ const PLAN_RULES: Record<string, string> = {
   "account.passkeys.remove": "account:write",
   "account.signIns.list": "account:read",
   "account.export": "account:read",
-  "setup.status": "anonymous (full view: setup:read)",
+  "setup.status": "setup:read",
   "setup.remove": "setup:remove",
   "setup.restore": "setup:write",
   "clients.list": "clients:read",

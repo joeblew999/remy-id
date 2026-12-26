@@ -36,11 +36,10 @@ export default defineConfig({
     // Sign-in and consent pages carry codes, client ids and states in their URLs: never send them to
     // another site, never sniff, always HTTPS.
   },
-  // Void's nonce-based policy (guide/pages-routing/content-security-policy.md), report-only until the
-  // reports at /_void/csp-report are quiet. Turnstile runs in Cloudflare's frame; no site may frame
-  // Remy ID (the consent page above all).
+  // Void's enforced nonce-based policy (guide/pages-routing/content-security-policy.md).
+  // Turnstile runs in Cloudflare's frame; no site may frame Remy ID (the consent page above all).
   csp: {
-    reportOnly: true,
+    reportOnly: false,
     directives: {
       frameSrc: ["https://challenges.cloudflare.com"],
       frameAncestors: ["'none'"],

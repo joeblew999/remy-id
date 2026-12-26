@@ -118,7 +118,7 @@ describe("what Access covers", () => {
     expect(literal).toEqual(adminAccessMiddlewarePaths());
   });
 
-  it("covers every staff procedure, and no account or public one but setup.status", () => {
+  it("covers every staff procedure, and no account or public one", () => {
     const mixed: Array<string> = [];
     for (const { path } of contractProcedures()) {
       const { scope } = procedureAccess(path);
@@ -129,7 +129,7 @@ describe("what Access covers", () => {
         mixed.push(path);
       }
     }
-    expect(mixed).toEqual(["setup.status"]);
+    expect(mixed).toEqual([]);
   });
 
   it("names each target's pieces by the naming convention, on its own host", () => {
@@ -351,9 +351,9 @@ describe("the built Worker with Access on", () => {
 
     const cli = { "Cf-Access-Jwt-Assertion": await accessToken(cliClaims, { iss: team }) };
     const status = await call("setup/status", cli);
-    expect(status.status).toBe(200);
-    const list = await call("clients/list", cli);
     // Past Access; the contract still wants a staff session or the signed CLI.
+    expect(status.status).toBe(401);
+    const list = await call("clients/list", cli);
     expect(list.status).toBe(401);
   });
 

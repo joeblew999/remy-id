@@ -48,7 +48,6 @@ import {
   say,
   stop,
   targetCmd,
-  targetRpc,
   waitEnter,
 } from "./_lib";
 import { clipboardCommand } from "./terminal";
@@ -66,9 +65,7 @@ export interface RemoveOptions {
 
 /** Polls the live checklist until the item no longer reads ok (secret changes take a few seconds). */
 async function waitForRow(id: SetupItemId, wantStatus: (status: string) => boolean) {
-  // The readiness rows are in setup.status's short view too: asked without a sign-in, so a remove
-  // that ends this person's own sign-in (`cli`) can still watch the Worker catch up.
-  const rpc = targetRpc(remyIdOrigin());
+  const rpc = adminRpc();
   for (let attempt = 0; attempt < 10; attempt++) {
     const status = await rpc.setup.status({});
     const row = status.readiness.find((r) => r.id === id);

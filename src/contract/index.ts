@@ -13,7 +13,7 @@ import {
 import { SECRETS_STORE_KINDS } from "../lib/instance-schema";
 import { MCP_CLIENT_STATES } from "../lib/setup-spec";
 // Who may call each procedure (scopes in src/lib/scopes.ts) — see src/contract/access.ts.
-import { anonymous, audits, requires } from "./access";
+import { audits, requires } from "./access";
 // Admin capabilities (clients, users, audit, keys) — see src/contract/admin.ts.
 import { adminContract } from "./admin";
 // Self-service /account procedures (the caller's own data) — see src/contract/account.ts.
@@ -174,14 +174,11 @@ export const contract = {
   setup: {
     status: oc
       .meta(
-        anonymous({
-          fullView: "setup:read",
-          tool: {
-            name: "setup_status",
-            title: "Remy ID setup status",
-            description:
-              "Return live read-only setup readiness for Remy ID (required vs optional progress, Google/Apple provider state, public GCP project prefix, the Apple key's public thumbprint, whether Google and Apple accept the values (staff), and next recommended CLI command). Each readiness row says how to tear it down and set it up again: `removeVia` (server: call setup_remove · terminal: run `removeCommand`) and `restoreVia` (server: call setup_restore · terminal: run `command`). Never exposes secret values.",
-          },
+        requires("setup:read", {
+          name: "setup_status",
+          title: "Remy ID setup status",
+          description:
+            "Return live read-only setup readiness for Remy ID (required vs optional progress, Google/Apple provider state, public GCP project prefix, the Apple key's public thumbprint, whether Google and Apple accept the values, and next recommended CLI command). Each readiness row says how to tear it down and set it up again: `removeVia` (server: call setup_remove · terminal: run `removeCommand`) and `restoreVia` (server: call setup_restore · terminal: run `command`). Never exposes secret values.",
         }),
       )
       .input(z.object({}))

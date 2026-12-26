@@ -11,7 +11,6 @@
 // that the staff paths are behind Access and skips the checks only staff can make.
 import { z } from "zod";
 import { ADMIN_ACCESS_PREFIXES } from "../src/lib/admin-access";
-import { MCP_TOOL_NAMES } from "../src/lib/mcp-tools";
 import { createRpcClient } from "../src/lib/rpc-client";
 import { accessHeaders, cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
 import { readLiveConfig } from "./live-config";
@@ -240,22 +239,12 @@ if (staffChecks) {
 
 /** The checks that call staff procedures (behind Access, they need the service token). */
 async function staffSmoke() {
-  const status = await rpcClient.setup.status({});
-  say(
-    `OK oRPC rpc.setup.status providers: ${status.providers
-      .map((p) => {
-        const baseLabel =
-          p.missingKeys.length > 0 && p.state === "partial"
-            ? `${p.id}=${p.state}(missing:${p.missingKeys.join("+")})`
-            : `${p.id}=${p.state}`;
-        return p.hint ? `${baseLabel}[${p.hint}]` : baseLabel;
-      })
-      .join(", ")}`,
-  );
-  say(
-    `OK Progress: required ${status.progress.requiredCompleted}/${status.progress.requiredTotal} ready · optional social ${status.progress.optionalCompleted}/${status.progress.optionalTotal} enabled`,
-  );
-  // Admin procedures refuse a caller with no credential.
+  // Staff procedures refuse a caller with no credential (including setup.status).
+  const setupProblem = await refusal(rpcClient.setup.status({}));
+  if (setupProblem !== "UNAUTHORIZED") {
+    throw new Error(`setup.status without a credential must be UNAUTHORIZED (got ${setupProblem})`);
+  }
+  say("OK oRPC setup.status refuses a caller with no credential (UNAUTHORIZED)");
   const clientsProblem = await refusal(rpcClient.clients.list({}));
   if (clientsProblem !== "UNAUTHORIZED") {
     throw new Error(
@@ -263,23 +252,6 @@ async function staffSmoke() {
     );
   }
   say("OK oRPC clients.list refuses a caller with no credential (UNAUTHORIZED)");
-
-  // The live MCP tools are exactly the ones this checkout derives from the contract.
-  const liveTools = [...status.mcp.tools].sort().join(" ");
-  const expectedTools = [...MCP_TOOL_NAMES].sort().join(" ");
-  if (liveTools !== expectedTools) {
-    throw new Error(
-      `MCP tools differ from the contract: live "${liveTools}", expected "${expectedTools}"`,
-    );
-  }
-  say(`OK MCP tools match the contract (${MCP_TOOL_NAMES.length})`);
-
-  for (const item of status.readiness) {
-    say(`   [${item.done ? "x" : " "}] (${item.tier}) ${item.label} — ${item.detail}`);
-  }
-  if (status.nextAction) {
-    say(`   Next: ${status.nextAction.title} -> ${status.nextAction.command}`);
-  }
 }
 
 /** The oRPC error code a call fails with, or "answered". */

@@ -1,9 +1,11 @@
 // `bun run verify:security [-- --target <name>] [-- --url <https://...>]`
 // Live security audit for any deployed Remy ID instance: proves OIDC/JWKS health,
-// default-deny on MCP/oRPC/Admin/Clients, forged-token rejection, HTTP security headers,
+// default-deny on MCP/oRPC/Admin/Clients, forged-token rejection, enforced HTTP security headers,
 // and Turnstile presence on /sign-in.
 
 import { z } from "zod";
+import { REST_FACE } from "../src/lib/rest-face-spec";
+import { createRpcClient } from "../src/lib/rpc-client";
 import { cliSite, say } from "./_lib";
 
 function flagValue(flag: string): string | undefined {
@@ -20,11 +22,8 @@ const JwksSchema = z.object({
   keys: z.array(z.object({ kty: z.string() })),
 });
 
-const SetupStatusSchema = z.object({
-  json: z.object({ turnstileEnabled: z.boolean() }).optional(),
-});
-
 const baseUrl = (flagValue("--url") ?? cliSite().origin).replace(/\/+$/, "");
+const rpc = createRpcClient(baseUrl);
 
 let passed = 0;
 let failed = 0;
@@ -37,6 +36,14 @@ function check(name: string, ok: boolean, detail: string): void {
     failed++;
     say(`  FAIL  ${name} (${detail})`);
   }
+}
+
+async function refusalCode(call: Promise<unknown>): Promise<string> {
+  return call.then(
+    () => "ALLOWED",
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "code" in error ? String(error.code) : "ERROR",
+  );
 }
 
 say(`Verifying security posture of ${baseUrl}\n`);
@@ -98,37 +105,41 @@ say(`Verifying security posture of ${baseUrl}\n`);
   );
 }
 
-// 6. Unauthenticated admin oRPC procedures denied (default-deny)
-for (const proc of ["clients/list", "users/list", "audit/list", "keys/list"]) {
-  const res = await fetch(`${baseUrl}/api/rpc/${proc}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ json: {} }),
-    redirect: "manual",
-  });
+// 6. Unauthenticated admin oRPC procedures denied (default-deny, including setup.status)
+for (const [name, call] of [
+  ["setup.status", rpc.setup.status({})],
+  ["clients.list", rpc.clients.list({})],
+  ["users.list", rpc.users.list({})],
+  ["audit.list", rpc.audit.list({})],
+  ["keys.list", rpc.keys.list({})],
+] as const) {
+  const code = await refusalCode(call);
   check(
-    `Unauthenticated POST /api/rpc/${proc} denied`,
-    res.status === 401 || res.status === 403,
-    `HTTP ${res.status}`,
+    `Unauthenticated oRPC ${name} denied`,
+    code === "UNAUTHORIZED" || code === "FORBIDDEN",
+    code,
   );
 }
 
-// 7. Unauthenticated legacy POST /api/clients denied
+// 7. Unauthenticated legacy REST face (POST /api/clients) denied
 {
-  const res = await fetch(`${baseUrl}/api/clients`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: "attacker" }),
-    redirect: "manual",
-  });
-  check(
-    "Unauthenticated POST /api/clients denied",
-    res.status === 401 || res.status === 403,
-    `HTTP ${res.status}`,
-  );
+  const path = REST_FACE[0].path;
+  if (path) {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "attacker" }),
+      redirect: "manual",
+    });
+    check(
+      `Unauthenticated POST ${path} denied`,
+      res.status === 401 || res.status === 403,
+      `HTTP ${res.status}`,
+    );
+  }
 }
 
-// 8. Security headers + Turnstile on /sign-in
+// 8. Enforced security headers + Turnstile on /sign-in
 {
   const res = await fetch(`${baseUrl}/sign-in`, { redirect: "manual" });
   const html = await res.text();
@@ -137,10 +148,7 @@ for (const proc of ["clients/list", "users/list", "audit/list", "keys/list"]) {
   const xcto = res.headers.get("x-content-type-options") ?? "";
   const rp = res.headers.get("referrer-policy") ?? "";
   const pp = res.headers.get("permissions-policy") ?? "";
-  const csp =
-    res.headers.get("content-security-policy") ??
-    res.headers.get("content-security-policy-report-only") ??
-    "";
+  const csp = res.headers.get("content-security-policy") ?? "";
 
   if (baseUrl.startsWith("https://")) {
     check("Strict-Transport-Security header set", hsts.includes("max-age="), hsts || "missing");
@@ -154,25 +162,19 @@ for (const proc of ["clients/list", "users/list", "audit/list", "keys/list"]) {
     pp || "missing",
   );
   check(
-    "Content-Security-Policy with nonce set",
+    "Enforced Content-Security-Policy with nonce set",
     csp.includes("'nonce-"),
-    csp ? "present" : "missing",
+    csp ? "enforced" : "missing or report-only",
   );
 
-  const statusRes = await fetch(`${baseUrl}/api/rpc/setup/status`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ json: {} }),
-  });
-  const parsedStatus = statusRes.ok ? SetupStatusSchema.safeParse(await statusRes.json()) : null;
-  const turnstileEnabled =
-    parsedStatus?.success && parsedStatus.data.json?.turnstileEnabled === true;
+  const cfg = await rpc.public.config({});
+  const turnstileEnabled = Boolean(cfg.turnstileSiteKey);
   check(
     "Cloudflare Turnstile enabled on /sign-in",
     turnstileEnabled ||
       html.includes("challenges.cloudflare.com/turnstile") ||
       html.includes("cf-turnstile"),
-    turnstileEnabled ? "turnstileEnabled=true" : `HTTP ${res.status}`,
+    turnstileEnabled ? "public.config turnstileSiteKey set" : `HTTP ${res.status}`,
   );
 }
 

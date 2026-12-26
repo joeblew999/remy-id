@@ -93,8 +93,8 @@ import {
   repoRoot,
   say,
   stop,
+  adminRpc,
   targetCmd,
-  targetRpc,
   tryWorkerSecretNames,
   walkCmd,
 } from "./_lib";
@@ -460,8 +460,7 @@ function parseLiveStatus(json: unknown): LiveStatus | null {
 async function fetchLiveStatus(): Promise<LiveStatus | null> {
   const origin = remyIdOrigin();
   try {
-    // Behind Cloudflare Access, /api/rpc/setup needs the target's service token (cli/_lib.ts).
-    const status: unknown = await targetRpc(origin).setup.status({});
+    const status: unknown = await adminRpc().setup.status({});
     return parseLiveStatus(status);
   } catch (error) {
     say(`\nwarn live status check failed (${origin}): ${rpcErrorMessage(error)}`);

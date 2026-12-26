@@ -8,4 +8,14 @@
     "REMY_ID_AUDIENCE": "api://remy-id-demo",
     "REMY_ID_CLIENT_ID": "remy-id-demo-app",
   },
+  "env": {
+    "staging": {
+      "name": "remy-id-worker-staging",
+      "vars": {
+        "REMY_ID_ISSUER": "https://remy-id-staging.ubuntusoftware.net/api/auth",
+        "REMY_ID_AUDIENCE": "api://remy-id-demo",
+        "REMY_ID_CLIENT_ID": "remy-id-demo-app",
+      },
+    },
+  },
 }

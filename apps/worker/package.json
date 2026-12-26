@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "deploy:staging": "wrangler deploy --env staging",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "bun test src"

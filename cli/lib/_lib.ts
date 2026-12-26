@@ -36,7 +36,6 @@ import { sigilloClient, sigilloToken, tokenHint } from "./sigillo";
 import type { SigilloClient } from "./sigillo";
 import { deleteWorkerSecret, putWorkerSecret } from "../cloudflare/cloudflare-deploy";
 import {
-  BUNDLE_ENV,
   checkoutProblem,
   checkoutRoot,
   cliCommand,
@@ -146,9 +145,7 @@ export function targetCmd(command: string): string {
  * target, cli/setup.ts): `bun run setup -- --target <name>`.
  */
 export function walkCmd(): string {
-  // Under `remy-id self-host` (its bundle chosen) the walk is self-host's.
-  const walk = process.env[BUNDLE_ENV]?.trim() ? "self-host" : "setup";
-  return cliCommand(`bun run ${walk} -- --target ${cliTarget().name}`);
+  return cliCommand(`bun run setup -- --target ${cliTarget().name}`);
 }
 
 /**

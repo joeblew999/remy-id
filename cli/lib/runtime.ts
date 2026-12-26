@@ -55,7 +55,6 @@ export const CLI_SCRIPTS = [
   "mcp",
   "preflight",
   "secrets-restore",
-  "self-host",
   "setup",
   "setup-app",
   "setup-apple",

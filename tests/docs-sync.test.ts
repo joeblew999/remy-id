@@ -20,7 +20,7 @@ function docFiles(): Array<string> {
   const pageDocs = readdirSync(docsDir)
     .filter((f) => f.endsWith(".md"))
     .map((f) => `src/pages/docs/${f}`);
-  return ["README.md", "SECURITY.md", ...pageDocs];
+  return ["README.md", "SECURITY.md", "cli/README.md", ...pageDocs];
 }
 
 describe("docs sync (no stale commands or scripts)", () => {

@@ -345,7 +345,7 @@ export async function removeCoreSecrets(options: CoreRemoveOptions) {
   if (viaCloudflareApi()) {
     // The release's deploy (cli/bundle-deploy.ts) keeps the Worker's secrets and makes none.
     say(
-      `     Until it is set up again the Worker refuses requests; \`${targetCmd("bun run self-host")}\` keeps it that way.`,
+      `     Until it is set up again the Worker refuses requests; \`${targetCmd("bun run setup")}\` keeps it that way.`,
     );
   } else {
     say(

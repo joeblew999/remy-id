@@ -2,25 +2,24 @@
 
 Nothing in this folder is generated — every file is TypeScript executed by Bun (and bundled into the standalone `remy-id` binary by `cli/cloudflare/build-cli.ts`).
 
-## Top-level entrypoints (`cli/*.ts`)
+Developers and CLI users share the **exact same 5 commands**, each accepting `--target <env>` (`production` or `staging`):
 
-| File                           | Command                            | Purpose                                                                 |
-| ------------------------------ | ---------------------------------- | ----------------------------------------------------------------------- |
-| `admin.ts` + `contract-cli.ts` | `bun run admin`                    | Auto-generated admin CLI straight from `src/contract/` + Zod v4 schemas |
-| `self-host.ts`                 | `remy-id self-host`                | Zero-config Cloudflare provisioning + updates                           |
-| `deploy.ts`                    | `bun run deploy`                   | Gate → deploy → auto-sync missing Worker secrets → live smoke           |
-| `check-live.ts`                | `bun run smoke`                    | Live external smoke test                                                |
-| `verify-security.ts`           | `bun run verify:security`          | Live 19-check security posture audit                                    |
-| `setup.ts`                     | `bun run setup` / `bun run doctor` | Readiness/drift report & provider setup                                 |
-| `backup.ts`                    | `bun run backup`                   | Export D1 database to timestamped `.sql`                                |
-| `logs.ts`                      | `bun run logs`                     | Query structured Cloudflare Workers Logs                                |
-| `mcp.ts`                       | `bun run mcp:connect`              | Connect MCP clients (Claude Code, etc.)                                 |
-| `release.ts`                   | `bun run release`                  | Verify clean `main` + checks + `CHANGELOG.md`, then tag & push          |
-| `remy-id.ts`                   | `remy-id` binary                   | Standalone compiled CLI entrypoint                                      |
-| `target.ts`                    | (runner)                           | Target & secrets runner for all operator scripts                        |
+| File                           | Command (`bun run …` / `remy-id …`) | Purpose                                                                                        |
+| ------------------------------ | ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `setup.ts`                     | `setup`                             | Install, configure, check drift (`setup status`), or tear down (`setup --remove-all`) a target |
+| `status.ts`                    | `status`                            | Live health + OIDC/JWKS + default-deny security + HTTP headers + Turnstile check (no secrets)  |
+| `admin.ts` + `contract-cli.ts` | `admin`                             | Auto-generated admin CLI straight from `src/contract/` + Zod v4 schemas                        |
+| `deploy.ts`                    | `deploy`                            | Gate → deploy → auto-sync missing Worker secrets → restore `void.lock.json` → live check       |
+| `logs.ts`                      | `logs`                              | Query structured Cloudflare Workers Logs (last 7 days)                                         |
+
+Supporting entrypoints:
+
+- `remy-id.ts` — standalone compiled binary dispatcher
+- `target.ts` — target, secrets store, atomic workspace lock, and `void.lock.json` snapshot/restore runner
+- `release.ts` — `bun run release` (verify clean `main` + `bun run ci` + `CHANGELOG.md`, then tag & push)
 
 ## Internal subfolders
 
 - **`cli/cloudflare/`** — Cloudflare API, D1, Turnstile, Worker bundling, preflight, and binary build helpers.
 - **`cli/setup/`** — Google/Apple/Email/MCP/Turnstile setup & teardown wizards.
-- **`cli/lib/`** — Secrets store (`sigillo` + `env`), keychain, instance file, runtime, and terminal helpers.
+- **`cli/lib/`** — Secrets store (`sigillo` + `env`), workspace lock, keychain, instance file, runtime, and terminal helpers.

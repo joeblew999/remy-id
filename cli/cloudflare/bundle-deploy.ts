@@ -305,7 +305,7 @@ export async function deployBundle(options: BundleDeployOptions): Promise<boolea
       api,
       databaseId,
       { version: bundle.version, commit: bundle.commit },
-      "remy-id self-host",
+      "remy-id setup",
     );
     say(`ok   recorded release ${bundle.version} in ${target.database.name}`);
     return true;

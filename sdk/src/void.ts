@@ -310,13 +310,24 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
         code_challenge_method: "S256",
         state,
       });
+      const provider = url.searchParams.get("provider") ?? url.searchParams.get("idp_hint");
+      if (provider === "google" || provider === "apple" || provider === "email") {
+        params.set("idp_hint", provider);
+      }
+      const prompt = url.searchParams.get("prompt");
+      if (prompt === "login" || prompt === "consent" || prompt === "select_account") {
+        params.set("prompt", prompt);
+      }
+      const rawReturnTo = url.searchParams.get("returnTo") ?? "";
+      const returnTo =
+        rawReturnTo.startsWith("/") && !rawReturnTo.startsWith("//") ? rawReturnTo : "/";
       const headers = new Headers({
         location: `${issuer}/oauth2/authorize?${params.toString()}`,
         "cache-control": "no-store",
       });
       headers.append(
         "set-cookie",
-        `${PKCE_COOKIE}=${encodeURIComponent(`${state}.${pkceVerifier}`)}; ${cookieAttr(url.origin, 600)}`,
+        `${PKCE_COOKIE}=${encodeURIComponent(`${state}.${pkceVerifier}.${returnTo}`)}; ${cookieAttr(url.origin, 600)}`,
       );
       return new Response(null, { status: 302, headers });
     }
@@ -328,8 +339,19 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
       if (err) {
         return Response.redirect(`${url.origin}/?error=${encodeURIComponent(err)}`, 302);
       }
-      const saved = readCookie(request, PKCE_COOKIE);
-      const [expectedState, pkceVerifier] = (saved ?? "").split(".", 2);
+      const saved = readCookie(request, PKCE_COOKIE) ?? "";
+      const firstDot = saved.indexOf(".");
+      const secondDot = firstDot === -1 ? -1 : saved.indexOf(".", firstDot + 1);
+      const expectedState = firstDot === -1 ? "" : saved.slice(0, firstDot);
+      const pkceVerifier =
+        firstDot === -1
+          ? ""
+          : secondDot === -1
+            ? saved.slice(firstDot + 1)
+            : saved.slice(firstDot + 1, secondDot);
+      const rawReturnTo = secondDot === -1 ? "/" : saved.slice(secondDot + 1);
+      const returnTo =
+        rawReturnTo.startsWith("/") && !rawReturnTo.startsWith("//") ? rawReturnTo : "/";
       if (!code || !state || !expectedState || state !== expectedState || !pkceVerifier) {
         return Response.redirect(`${url.origin}/?error=invalid_state`, 302);
       }
@@ -351,7 +373,10 @@ export function createRemyAuth(config: RemyAuthConfig): RemyAuth {
           302,
         );
       }
-      const headers = new Headers({ location: `${url.origin}/`, "cache-control": "no-store" });
+      const headers = new Headers({
+        location: `${url.origin}${returnTo}`,
+        "cache-control": "no-store",
+      });
       headers.append("set-cookie", `${PKCE_COOKIE}=; ${cookieAttr(url.origin, 0)}`);
       for (const cookie of tokenCookies(url.origin, exchanged.tokens)) {
         headers.append("set-cookie", cookie);

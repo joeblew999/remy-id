@@ -68,12 +68,18 @@ describe("createRemyAuth + createRemyRpcClient", () => {
       },
     });
 
-    const loginRes = await auth.handleAuth(new Request("https://app.example/auth/login"));
+    const loginRes = await auth.handleAuth(
+      new Request(
+        "https://app.example/auth/login?provider=google&prompt=login&returnTo=%2F%3Ftab%3Ddevice",
+      ),
+    );
     expect(loginRes?.status).toBe(302);
     const location = new URL(loginRes!.headers.get("location")!);
     expect(location.origin + location.pathname).toBe(`${ISSUER}/oauth2/authorize`);
     expect(location.searchParams.get("code_challenge_method")).toBe("S256");
     expect(location.searchParams.get("scope")).toContain("offline_access");
+    expect(location.searchParams.get("idp_hint")).toBe("google");
+    expect(location.searchParams.get("prompt")).toBe("login");
     const pkceCookie = loginRes?.headers.get("set-cookie")?.split(";")[0] ?? "";
     const state = location.searchParams.get("state") ?? "";
 
@@ -83,6 +89,7 @@ describe("createRemyAuth + createRemyRpcClient", () => {
       }),
     );
     expect(cbRes?.status).toBe(302);
+    expect(cbRes?.headers.get("location")).toBe("https://app.example/?tab=device");
     const cookies = cbRes!.headers.getSetCookie();
     expect(cookies.some((c) => c.startsWith("remy_access=fresh_access;"))).toBe(true);
     expect(cookies.some((c) => c.startsWith("remy_refresh=fresh_refresh;"))).toBe(true);

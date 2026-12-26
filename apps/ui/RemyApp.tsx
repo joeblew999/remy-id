@@ -25,7 +25,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import type { ContractRouterClient } from "@orpc/contract";
-import { RemyAppShell } from "../../sdk/src/ui";
+import { RemyAppShell, RemyPageTitle, toast } from "../../sdk/src/ui";
 import type { ShellTab } from "../../sdk/src/ui";
 import type { AppContract, Note, RegisteredDevice } from "../contract";
 
@@ -84,6 +84,14 @@ function errMsg(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function readTabFromUrl(): string {
+  if (typeof window === "undefined") {
+    return "notes";
+  }
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  return TABS.some((t) => t.id === tab) && tab ? tab : "notes";
+}
+
 export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
   const [viewer, setViewer] = useState<ViewerInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -99,8 +107,28 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
   const [plugins, setPlugins] = useState<Array<PluginCheckResult>>([]);
   const [net, setNet] = useState({ connected: true, label: "Online" });
 
+  function selectTab(id: string) {
+    native?.haptic("tap");
+    setActiveTab(id);
+    if (typeof window !== "undefined" && !native) {
+      const next = new URL(window.location.href);
+      if (id === "notes") {
+        next.searchParams.delete("tab");
+      } else {
+        next.searchParams.set("tab", id);
+      }
+      if (next.href !== window.location.href) {
+        window.history.pushState(null, "", next);
+      }
+    }
+  }
+
   function notify(msg: string, kind: "ok" | "error") {
-    setBanner({ text: msg, kind });
+    if (kind === "ok") {
+      toast.ok(msg);
+    } else {
+      toast.error(msg);
+    }
     native?.haptic(kind);
   }
 
@@ -174,9 +202,17 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
       }
     })();
     const unsubscribe = native ? native.subscribeNetwork(setNet) : undefined;
+    const onPopState = () => setActiveTab(readTabFromUrl());
+    if (!native && typeof window !== "undefined") {
+      queueMicrotask(onPopState);
+      window.addEventListener("popstate", onPopState);
+    }
     return () => {
       active = false;
       unsubscribe?.();
+      if (!native && typeof window !== "undefined") {
+        window.removeEventListener("popstate", onPopState);
+      }
     };
   }, [native, rpc]);
 
@@ -219,7 +255,18 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
 
   async function onSignIn(options?: { provider?: "apple" | "google"; prompt?: "login" }) {
     if (!native) {
-      window.location.assign("/auth/login");
+      const login = new URL("/auth/login", window.location.origin);
+      if (options?.provider) {
+        login.searchParams.set("provider", options.provider);
+      }
+      if (options?.prompt) {
+        login.searchParams.set("prompt", options.prompt);
+      }
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current !== "/") {
+        login.searchParams.set("returnTo", current);
+      }
+      window.location.assign(login.toString());
       return;
     }
     native.haptic("tap");
@@ -336,31 +383,27 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
             <button type="button" className="remy-btn primary full" onClick={() => void onSignIn()}>
               Sign in with email
             </button>
-            {native ? (
-              <>
-                <button
-                  type="button"
-                  className="remy-btn full"
-                  onClick={() => void onSignIn({ provider: "apple" })}
-                >
-                  Sign in with Apple
-                </button>
-                <button
-                  type="button"
-                  className="remy-btn full"
-                  onClick={() => void onSignIn({ provider: "google" })}
-                >
-                  Sign in with Google
-                </button>
-                <button
-                  type="button"
-                  className="remy-btn ghost full small"
-                  onClick={() => void onSignIn({ prompt: "login" })}
-                >
-                  Use another account
-                </button>
-              </>
-            ) : null}
+            <button
+              type="button"
+              className="remy-btn full"
+              onClick={() => void onSignIn({ provider: "apple" })}
+            >
+              Sign in with Apple
+            </button>
+            <button
+              type="button"
+              className="remy-btn full"
+              onClick={() => void onSignIn({ provider: "google" })}
+            >
+              Sign in with Google
+            </button>
+            <button
+              type="button"
+              className="remy-btn ghost full small"
+              onClick={() => void onSignIn({ prompt: "login" })}
+            >
+              Use another account
+            </button>
           </section>
         </div>
       </RemyAppShell>
@@ -372,14 +415,12 @@ export function RemyApp({ rpc, native, initialError = null }: RemyAppProps) {
       appName="Remy App"
       tabs={TABS}
       activeTab={activeTab}
-      onSelectTab={(id) => {
-        native?.haptic("tap");
-        setActiveTab(id);
-      }}
+      onSelectTab={selectTab}
       topRight={topRight}
       banner={bannerEl}
       showNav={!locked}
     >
+      <RemyPageTitle>{activeTab === "notes" ? "Notes (D1)" : "Device & Native"}</RemyPageTitle>
       {/* Signed-in identity strip */}
       <section className="remy-card" style={{ padding: "0.75rem 1rem" }}>
         <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{viewer.label}</div>

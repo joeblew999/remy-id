@@ -20,7 +20,7 @@
 import { ACCESS_VAULT_NAMES, SERVICE_TOKEN_HEADERS } from "../src/lib/admin-access";
 import { deployTarget, targetCommand } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
-import { createRpcClient } from "../src/lib/rpc-client";
+import { createRpcClient, createRpcLink } from "../src/lib/rpc-client";
 import { remyIdSite } from "../src/lib/setup-spec";
 import type { RemyIdSite } from "../src/lib/setup-spec";
 import { join } from "node:path";
@@ -542,6 +542,17 @@ export function targetRpc(origin = remyIdOrigin()) {
  * Typed admin oRPC client for CLI commands: signs requests with BETTER_AUTH_SECRET from the target's
  * secrets store, with the target's Access service token when present.
  */
+export function adminRpcLink(origin = remyIdOrigin()) {
+  const headers = accessHeaders(origin);
+  const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  if (!secret) {
+    stop(
+      `BETTER_AUTH_SECRET missing in environment. Run through the target runner with BETTER_AUTH_SECRET in the target's secrets store.`,
+    );
+  }
+  return createRpcLink(origin, { signWith: secret, headers });
+}
+
 export function adminRpc(origin = remyIdOrigin()) {
   const headers = accessHeaders(origin);
   const secret = process.env.BETTER_AUTH_SECRET?.trim();

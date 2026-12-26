@@ -97,17 +97,14 @@ function retryUnanswered(send: FetchLike, delays: ReadonlyArray<number>): FetchL
   };
 }
 
-export function createRpcClient(
-  baseUrl?: string,
-  options: RpcClientOptions = {},
-): ContractRouterClient<Contract> {
+export function createRpcLink(baseUrl?: string, options: RpcClientOptions = {}): RPCLink<object> {
   // Without a base URL: the page's own origin. Server rendering imports the pages (and `rpc` below)
   // but never calls it there (pages call rpc from the browser), so off the browser it gets a name
   // that can't resolve (RFC 2606 .invalid), never a real Remy ID's address.
   const origin =
     baseUrl ?? (typeof window !== "undefined" ? window.location.origin : "https://remy-id.invalid");
   const send: FetchLike = options.fetch ?? ((url, init) => fetch(url, init));
-  const link = new RPCLink({
+  return new RPCLink({
     origin,
     url: "/api/rpc",
     ...(options.headers ? { headers: options.headers } : null),
@@ -121,7 +118,13 @@ export function createRpcClient(
       options.retryDelaysMs ?? RETRY_DELAYS_MS,
     ),
   });
-  return createORPCClient(link);
+}
+
+export function createRpcClient(
+  baseUrl?: string,
+  options: RpcClientOptions = {},
+): ContractRouterClient<Contract> {
+  return createORPCClient(createRpcLink(baseUrl, options));
 }
 
 export const rpc = createRpcClient();

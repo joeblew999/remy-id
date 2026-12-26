@@ -21,8 +21,15 @@ import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
 import { capabilityAccess } from "../src/lib/capability-access";
 import { DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
-import { adminRpc, remyIdOrigin, say, stop } from "./_lib";
+import { adminRpc, adminRpcLink, remyIdOrigin, say, stop } from "./_lib";
 import { ADMIN_CLI_ACTIONS, isUsageError } from "./admin-commands";
+import {
+  buildContractCommands,
+  buildContractInput,
+  formatContractCommandHelp,
+  invokeContractProcedure,
+  matchContractCommand,
+} from "./contract-cli";
 
 function parseArgv(argv: Array<string>) {
   const positionals: Array<string> = [];
@@ -88,6 +95,13 @@ async function whoami() {
 
 async function main() {
   const [area, action, ...args] = positionals;
+  const contractCommands = buildContractCommands();
+  const matchedContract = matchContractCommand(positionals, contractCommands);
+
+  if (flags.has("help") && matchedContract) {
+    say(formatContractCommandHelp(matchedContract.command));
+    return;
+  }
   if (!area || area === "help" || flags.has("help")) {
     printHelp();
     return;
@@ -97,7 +111,7 @@ async function main() {
     return;
   }
   const command = ADMIN_CLI_ACTIONS[`${area} ${action ?? ""}`];
-  if (!command) {
+  if (!command && !matchedContract) {
     printHelp();
     stop(`Unknown command: ${[area, action].filter(Boolean).join(" ")}`);
   }
@@ -105,7 +119,22 @@ async function main() {
   process.stderr.write(`→ ${origin}\n`);
   const rpc = adminRpc(origin);
   try {
-    await command.run({ rpc, args, flags, json: flags.has("json"), print: say });
+    if (command) {
+      await command.run({ rpc, args, flags, json: flags.has("json"), print: say });
+      return;
+    }
+    if (matchedContract) {
+      const built = buildContractInput(matchedContract.command, matchedContract.rest, flags);
+      if (!built.ok) {
+        stop(`${built.error}\n\n${formatContractCommandHelp(matchedContract.command)}`);
+      }
+      const jsonOut = await invokeContractProcedure(
+        adminRpcLink(origin),
+        matchedContract.command.path,
+        built.input,
+      );
+      say(jsonOut);
+    }
   } catch (error) {
     if (isUsageError(error)) {
       stop(error.message);

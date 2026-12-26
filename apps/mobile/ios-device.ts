@@ -230,7 +230,6 @@ if (args.open) {
     "-derivedDataPath",
     derivedData,
     `DEVELOPMENT_TEAM=${teamId}`,
-    `PRODUCT_BUNDLE_IDENTIFIER=${args.bundleId}`,
     "CODE_SIGN_STYLE=Automatic",
     "-allowProvisioningUpdates",
     "-allowProvisioningDeviceRegistration",

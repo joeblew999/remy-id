@@ -127,7 +127,7 @@ bun run --cwd apps/mobile android                # launches on Android Emulator
 bun run --cwd apps/mobile prove                  # runs Maestro end-to-end sign-in tests
 ```
 
-_(First-time physical iPhone setup: run `bun run --cwd apps/mobile ios:device -- --open` once in Xcode to select your Apple Team under **Signing & Capabilities** and register your iPhone; every wireless install after that is a single command.)_
+_(Zero Xcode GUI needed: `ios:device` auto-detects your paired iPhone and Apple Team, registers the device via `-allowProvisioningDeviceRegistration`, builds, signs, installs, and launches over Wi-Fi.)_
 
 Tap **Sign in with email** → tap **Load session, notes & devices** → tap **Create note in Void D1** or **Register push device in Void D1**. Notes and devices created on Mobile appear immediately on Web for the same Remy ID `sub`.
 

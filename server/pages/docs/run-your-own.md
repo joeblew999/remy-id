@@ -20,7 +20,7 @@ Developers and operators use the exact same 5 commands, each accepting `--target
 | `deploy` | Run full CI gate, deploy the Worker, sync missing secrets, and check live status                                         |
 | `logs`   | Read Cloudflare Workers Logs (last 7 days)                                                                               |
 
-## Deploy your own server
+## Deploy your own server (`server/`)
 
 1. Clone the repository and install tools ([mise](https://mise.jdx.dev)):
 
@@ -34,7 +34,17 @@ mise install && bun install
 ```sh
 bun run setup -- --target staging
 bun run deploy -- --target staging
+bun run status -- --target staging
 bun run deploy
+bun run status
+```
+
+3. Register an app and deploy the matching Cloudflare Worker API (`apps/protected-api/`) and mobile app (`apps/mobile/`):
+
+```sh
+bun run setup -- app add my-app --name "My App" --ios com.example.myapp --no-apple --android com.example.myapp --desktop-loopback
+cd apps/protected-api && npm install && npm run deploy
+cd ../mobile && npm install && npm run build && npm run ios
 ```
 
 ## Day-to-day operations (no checkout or Bun needed)

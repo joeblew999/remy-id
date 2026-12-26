@@ -21,7 +21,29 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { UPGRADE_FROM_MARKER, highestFloor, migrationUpgradeFrom } from "../cli/cloudflare/bundle";
+
+const UPGRADE_FROM_MARKER = "-- remy-id:upgrade-from";
+
+function migrationUpgradeFrom(sql: string): string | null {
+  for (const line of sql.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith(UPGRADE_FROM_MARKER)) {
+      const rest = trimmed.slice(UPGRADE_FROM_MARKER.length).trim();
+      return /^\d+\.\d+\.\d+/.test(rest) ? rest : null;
+    }
+  }
+  return null;
+}
+
+function highestFloor(migrations: ReadonlyArray<{ upgradeFrom: string | null }>): string | null {
+  const floors = migrations.flatMap((m) => (m.upgradeFrom ? [m.upgradeFrom] : []));
+  if (floors.length === 0) {
+    return null;
+  }
+  return (
+    [...floors].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1) ?? null
+  );
+}
 
 const MIGRATIONS_DIR =
   process.env.REMY_ID_MIGRATIONS_DIR ?? join(import.meta.dirname, "..", "src", "db", "migrations");

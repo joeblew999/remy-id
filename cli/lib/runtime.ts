@@ -48,7 +48,6 @@ export const INTERNAL_COMMAND = "internal";
 export const CLI_SCRIPTS = [
   "admin",
   "backup",
-  "check-live",
   "deploy",
   "email-setup",
   "logs",
@@ -60,7 +59,6 @@ export const CLI_SCRIPTS = [
   "setup-apple",
   "setup-google",
   "setup-secrets",
-  "setup-selftest",
   "setup-turnstile",
   "status",
 ] as const;

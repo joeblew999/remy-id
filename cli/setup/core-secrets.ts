@@ -37,7 +37,7 @@ import {
   inlineSql,
   parseAdminEmails,
 } from "./core-secrets-plan";
-import { targetApiD1 } from "../cloudflare/bundle-deploy";
+import { targetApiD1 } from "../cloudflare/cloudflare-deploy";
 import { cloudflareApi } from "../cloudflare/cloudflare-api";
 import { viaCloudflareApi } from "../lib/runtime";
 import { workerSecretsOrGone } from "../cloudflare/worker-state";

@@ -30,10 +30,8 @@ jobs:
           cache_key_prefix: mise-v0-bun-node
       - run: bun install --frozen-lockfile
       - run: bun run ci
-      - name: Build the release bundle and remy-id binary for this runner
-        run: |
-          bun run build:bundle
-          bun run build:cli -- --only host
+      - name: Build the remy-id binary for this runner
+        run: bun run build:cli -- --only host
       - name: Run the standalone binary without Bun, outside the checkout
         run: |
           bin="$GITHUB_WORKSPACE/build/cli/remy-id-linux-x64"

@@ -505,7 +505,7 @@ export async function runWalk(flags: WalkFlags = {}): Promise<void> {
   }
 
   heading(10, "smoke");
-  if (runStep("check-live") !== 0) {
+  if (runStep("status") !== 0) {
     pause(`Smoke failed on ${target.name}: see above.`, targetCmd("bun run smoke"));
   }
   say(

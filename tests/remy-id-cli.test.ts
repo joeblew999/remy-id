@@ -24,7 +24,6 @@ import {
   walkGate,
 } from "../cli/lib/remy-id-commands";
 import { CLI_SCRIPTS, binaryCommand, unattendedProblem } from "../cli/lib/runtime";
-import { parseSelftestArgs, walkArgsOf } from "../cli/setup/setup-selftest-plan";
 import { OPTIONAL_STEPS, parseWalkChoices } from "../cli/setup/setup-walk-plan";
 import { TARGET_NAMED_ENV, asksForHelp, runnerEnv } from "../cli/lib/target-args";
 import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
@@ -189,21 +188,6 @@ describe("unattended runs", () => {
     expect(parseWalkChoices("gogle", undefined)).toHaveProperty("error");
     expect(parseWalkChoices("google", "google")).toHaveProperty("error");
     expect(OPTIONAL_STEPS).toEqual(["google", "apple"]);
-  });
-
-  it("hand the walk's flags through --from-nothing, in any order", () => {
-    const argv = ["--with", "google", "--from-nothing", "--without", "apple", "--yes"];
-    expect(parseSelftestArgs(argv)).toMatchObject({ fromNothing: true, yes: true });
-    expect(walkArgsOf([...argv, "--delete-empty-worker", "--admin", "a@b.co"])).toEqual([
-      "--with",
-      "google",
-      "--without",
-      "apple",
-      "--delete-empty-worker",
-      "--admin",
-      "a@b.co",
-    ]);
-    expect(parseSelftestArgs(["--without", "apple"])).toHaveProperty("error");
   });
 
   it("name the flag that answers a question up front", () => {

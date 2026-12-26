@@ -22,7 +22,6 @@
     "logs": "bun cli/target.ts bun cli/logs.ts",
     "release": "bun cli/release.ts",
     "build:cli": "bun cli/cloudflare/build-cli.ts",
-    "build:bundle": "bun cli/cloudflare/build-bundle.ts",
     "client:check": "bun install --frozen-lockfile --cwd clients/js && tsc --noEmit -p clients/js && bun test clients/js/src && bun run --cwd clients/js build && bun install --frozen-lockfile --cwd clients/examples/capacitor-signin && bun run --cwd clients/examples/capacitor-signin build && vp lint clients/js clients/examples/capacitor-signin",
     "client:pack": "bun install --frozen-lockfile --cwd clients/js && bun run --cwd clients/js build && cd clients/js && bun pm pack"
   },

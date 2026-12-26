@@ -433,9 +433,9 @@ describe("the target runner (cli/target.ts)", () => {
       "--",
       "void",
     ]);
-    expect(runnerCommand(ACME_STAGING, false, ["bun", "cli/check-live.ts"])).toEqual([
+    expect(runnerCommand(ACME_STAGING, false, ["bun", "cli/status.ts"])).toEqual([
       "bun",
-      "cli/check-live.ts",
+      "cli/status.ts",
     ]);
     const env = runnerEnv(
       {

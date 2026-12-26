@@ -56,7 +56,7 @@ import { removeAll } from "../cloudflare/environment-plan";
 import type { RemovableStep } from "../cloudflare/environment-plan";
 import { PROJECT_SECRET_NAMES } from "../lib/secret-manifest";
 import { backupDatabase, backupsDir } from "../backup";
-import { apiVoidCommands } from "../cloudflare/bundle-deploy";
+import { apiVoidCommands } from "../cloudflare/cloudflare-deploy";
 import { envStoreFiles, readEnvFile, shownPath } from "../lib/env-store";
 import { instanceHome } from "../lib/instance-file";
 import { viaCloudflareApi } from "../lib/runtime";

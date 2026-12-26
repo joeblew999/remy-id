@@ -59,9 +59,6 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
     await import("./admin");
   },
   backup: async () => (await import("./backup")).backupMain(),
-  "check-live": async () => {
-    await import("./check-live");
-  },
   deploy: async () => (await import("./deploy")).deployMain(),
   "email-setup": async () => {
     await import("./setup/email-setup");
@@ -91,7 +88,6 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   "setup-secrets": async () => {
     await import("./setup/setup-secrets");
   },
-  "setup-selftest": async () => (await import("./setup/setup-selftest")).selftestMain(),
   "setup-turnstile": async () => {
     await import("./setup/setup-turnstile");
   },

@@ -124,8 +124,7 @@ const SCRIPT_MAP: Readonly<Record<string, CliScript>> = {
   google: "setup-google",
   apple: "setup-apple",
   app: "setup-app",
-  smoke: "check-live",
-  selftest: "setup-selftest",
+  smoke: "status",
   // Puts removed values back into the env store or Sigillo (`bun run secrets:restore`).
   "restore-secrets": "secrets-restore",
 };

@@ -578,7 +578,6 @@ export default function SignInPage({ config, appName, signInError }: Props) {
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
-                enterKeyHint="done"
                 className="absolute inset-0 h-full w-full cursor-text bg-transparent text-base text-transparent caret-transparent outline-none selection:bg-transparent"
                 value={otp}
                 onChange={(e) => handleOtpChange(e.target.value)}

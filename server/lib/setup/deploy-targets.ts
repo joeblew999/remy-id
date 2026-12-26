@@ -273,7 +273,7 @@ export function cloudflareTargetConfig(target: DeployTarget, ids: CloudflareIds 
         binding: "DB",
         database_name: target.database.name,
         ...(ids.database ? { database_id: ids.database } : null),
-        migrations_dir: "./src/db/migrations",
+        migrations_dir: "./server/db/migrations",
       },
     ],
     kv_namespaces: [{ binding: "KV", ...(ids.kv ? { id: ids.kv } : null) }],

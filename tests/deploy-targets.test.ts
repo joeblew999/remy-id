@@ -277,7 +277,7 @@ describe("void.config.ts per target", () => {
           binding: "DB",
           database_name: DEFAULT_TARGET.database.name,
           ...(ids.database ? { database_id: ids.database } : null),
-          migrations_dir: "./src/db/migrations",
+          migrations_dir: "./server/db/migrations",
         },
       ]);
       expect(cf.kv_namespaces).toEqual([{ binding: "KV", ...(ids.kv ? { id: ids.kv } : null) }]);

@@ -1,2 +1,3 @@
 # `cap sync` makes this link into node_modules.
 ios/App/CapApp-SPM/symlinks
+artifacts/

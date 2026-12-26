@@ -6,6 +6,7 @@
 // Needs a booted iPhone simulator, an Android emulator, or both.
 // It installs the app (unless `--skip-build`), plays the flows on the phones side by side, then
 // deletes the people it made. The app stays installed and registered, so it can be used by hand.
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { platform as hostPlatform } from "node:os";
 import { join } from "node:path";
 import { TEST_SIGN_IN_CODE } from "../../server/lib/auth/test-sign-in";
@@ -67,11 +68,57 @@ async function inboxCode(email: string): Promise<string | null> {
   return null;
 }
 
-async function play(phone: Phone, flow: string, code = ""): Promise<boolean> {
+function startVideoRecording(phone: Phone, outDir: string): () => Promise<void> {
+  const videoPath = join(outDir, "flow.mp4");
+  if (phone.platform === "ios") {
+    const proc = Bun.spawn(
+      ["xcrun", "simctl", "io", phone.id, "recordVideo", "--codec=h264", "--force", videoPath],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    return async () => {
+      proc.kill("SIGINT");
+      await proc.exited;
+      say(`saved ${phone.platform} video: ${videoPath}`);
+    };
+  }
+  const proc = Bun.spawn(["adb", "-s", phone.id, "shell", "screenrecord", "/sdcard/flow.mp4"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  return async () => {
+    proc.kill("SIGINT");
+    await proc.exited;
+    await run(["adb", "-s", phone.id, "pull", "/sdcard/flow.mp4", videoPath]);
+    await run(["adb", "-s", phone.id, "shell", "rm", "-f", "/sdcard/flow.mp4"]);
+    say(`saved ${phone.platform} video: ${videoPath}`);
+  };
+}
+
+function collectScreenshots(maestroDir: string, outDir: string) {
+  if (!existsSync(maestroDir)) {
+    return;
+  }
+  for (const entry of readdirSync(maestroDir, { withFileTypes: true })) {
+    const full = join(maestroDir, entry.name);
+    if (entry.isDirectory()) {
+      collectScreenshots(full, outDir);
+    } else if (entry.name.endsWith(".png") && maestroDir.endsWith("takeScreenshot")) {
+      copyFileSync(full, join(outDir, entry.name));
+    }
+  }
+}
+
+async function play(phone: Phone, flow: string, outDir: string, code = ""): Promise<boolean> {
   const started = Date.now();
+  const maestroDir = join(outDir, "maestro", flow);
+  rmSync(maestroDir, { recursive: true, force: true });
   const values = ["-e", `EMAIL=${phone.email}`, "-e", `CODE=${code}`];
-  const file = join("flows", `${flow}.yaml`);
-  const played = await run(["maestro", "--device", phone.id, "test", ...values, file], EXAMPLE);
+  const file = join(EXAMPLE, "flows", `${flow}.yaml`);
+  const played = await run(
+    ["maestro", "--device", phone.id, "test", "--debug-output", maestroDir, ...values, file],
+    EXAMPLE,
+  );
+  collectScreenshots(maestroDir, outDir);
   const seconds = Math.round((Date.now() - started) / 1000);
   say(`${played.ok ? "ok  " : "FAIL"} ${phone.platform}: ${flow} (${seconds}s)`);
   if (!played.ok) {
@@ -86,33 +133,36 @@ async function play(phone: Phone, flow: string, code = ""): Promise<boolean> {
 }
 
 async function prove(phone: Phone): Promise<boolean> {
-  const before = STAGING ? null : await inboxCode(phone.email);
-  if (!(await play(phone, "1-ask-for-a-code"))) {
-    return false;
+  const outDir = join(EXAMPLE, "artifacts", phone.platform);
+  mkdirSync(outDir, { recursive: true });
+  const stopVideo = startVideoRecording(phone, outDir);
+  try {
+    const before = STAGING ? null : await inboxCode(phone.email);
+    if (!(await play(phone, "1-ask-for-a-code", outDir))) {
+      return false;
+    }
+    const code = STAGING ? TEST_SIGN_IN_CODE : await inboxCode(phone.email);
+    if (!code || code === before) {
+      say(`FAIL ${phone.platform}: no new code for ${phone.email} in the dev inbox`);
+      return false;
+    }
+    return (
+      (await play(phone, "2-sign-in", outDir, code)) &&
+      (await play(phone, "3-plugins-and-cancel", outDir))
+    );
+  } finally {
+    await stopVideo();
   }
-  const code = STAGING ? TEST_SIGN_IN_CODE : await inboxCode(phone.email);
-  if (!code || code === before) {
-    say(`FAIL ${phone.platform}: no new code for ${phone.email} in the dev inbox`);
-    return false;
-  }
-  return (await play(phone, "2-sign-in", code)) && (await play(phone, "3-plugins-and-cancel"));
 }
 
 async function install(found: Array<Phone>) {
   // One at a time: both builds start by copying the same page into the phone projects.
   for (const phone of found) {
-    say(`building and installing (bun run --cwd apps/mobile ${phone.platform})…`);
-    const built = await run([
-      "bun",
-      "run",
-      "--cwd",
-      "apps/mobile",
-      phone.platform,
-      "--",
-      "--target",
-      phone.id,
-      ...(STAGING ? ["--staging"] : []),
-    ]);
+    say(`building and installing (bun run ${phone.platform})…`);
+    const built = await run(
+      ["bun", "run", phone.platform, "--", "--target", phone.id, ...(STAGING ? ["--staging"] : [])],
+      EXAMPLE,
+    );
     if (!built.ok) {
       fail(built.out.slice(-4000));
     }

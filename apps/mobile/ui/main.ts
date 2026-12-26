@@ -276,6 +276,19 @@ async function signIn(provider?: "apple" | "google") {
 el("email").addEventListener("click", () => void signIn());
 el("apple").addEventListener("click", () => void signIn("apple"));
 el("google").addEventListener("click", () => void signIn("google"));
+el("other").addEventListener("click", () => {
+  tapHaptic();
+  clearBanner();
+  void (async () => {
+    try {
+      await remyId.signIn({ prompt: "login" });
+      showBanner("Signed in.", "ok");
+      await syncSignedInState();
+    } catch (error) {
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
 
 el("out").addEventListener("click", () => {
   tapHaptic();

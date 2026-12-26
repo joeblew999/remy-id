@@ -117,6 +117,8 @@
         padding: 0 0.7rem;
         font-size: 13px;
         margin: 0;
+        white-space: nowrap;
+        flex-shrink: 0;
       }
       button.danger {
         color: var(--danger);
@@ -235,17 +237,43 @@
         <button id="email" class="primary">Sign in with email</button>
         <button id="apple">Sign in with Apple</button>
         <button id="google">Sign in with Google</button>
+        <button
+          id="other"
+          class="muted"
+          style="border: 0; background: transparent; min-height: 36px"
+        >
+          Use another account
+        </button>
       </section>
 
       <!-- Signed-in view -->
       <div id="signed-in" class="hidden">
         <section class="card">
           <div class="row" style="justify-content: space-between">
-            <div>
-              <div id="user-label" style="font-weight: 600">Signed in</div>
-              <div id="user-sub" class="muted" style="font-size: 12px"></div>
+            <div style="min-width: 0; flex: 1">
+              <div
+                id="user-label"
+                style="
+                  font-weight: 600;
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                  white-space: nowrap;
+                "
+              >
+                Signed in
+              </div>
+              <div
+                id="user-sub"
+                class="muted"
+                style="
+                  font-size: 12px;
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                  white-space: nowrap;
+                "
+              ></div>
             </div>
-            <div class="row">
+            <div class="row" style="flex-shrink: 0">
               <button id="lock-toggle" class="small">Lock</button>
               <button id="out" class="small danger">Sign out</button>
             </div>
@@ -295,7 +323,7 @@
             <section class="card">
               <div class="row" style="justify-content: space-between">
                 <strong>Push Devices (Void D1)</strong>
-                <button id="push" class="small primary">Register this iPhone</button>
+                <button id="push" class="small primary">Register this device</button>
               </div>
               <p id="devices-empty" class="muted" style="margin: 0.6rem 0 0">
                 No devices registered yet.

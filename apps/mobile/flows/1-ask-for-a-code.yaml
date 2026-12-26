@@ -1,13 +1,23 @@
-# Signed out, then as far as Remy ID emailing a code (which prove.ts reads).
+# 1. Start signed out, capture screenshot, then request a Remy ID sign-in code.
 appId: net.ubuntusoftware.remyid.example
 ---
 - launchApp:
     clearState: false
-- extendedWaitUntil: { visible: '.*"signedIn".*', timeout: 30000 }
-- tapOn: "Sign out"
-- extendedWaitUntil: { visible: '.*"revoked".*', timeout: 20000 }
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil:
+    visible: "Sign in with Remy ID|Sign out"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Sign out"
+    commands:
+      - tapOn: "Sign out"
+- extendedWaitUntil:
+    visible: "Sign in with Remy ID"
+    timeout: 20000
+- takeScreenshot: 01-signed-out
 - tapOn: "Use another account"
-# Chrome's own first-run questions, on a new emulator.
+# Chrome's own first-run questions, on a new Android emulator.
 - runFlow:
     when: { platform: Android }
     commands:
@@ -21,3 +31,4 @@ appId: net.ubuntusoftware.remyid.example
 - extendedWaitUntil: { visible: "${EMAIL}", timeout: 8000 }
 - pressKey: Enter
 - extendedWaitUntil: { visible: "Check your email", timeout: 20000 }
+- takeScreenshot: 02-sign-in-code

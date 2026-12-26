@@ -1,16 +1,35 @@
-# Every plugin's native half answers, and closing the sign-in page is `cancelled`.
+# 3. Verify Device & Native tab (Push D1, Capgo OTA, Token refresh, all plugins), sign out, and cancel flow.
 appId: net.ubuntusoftware.remyid.example
 ---
-- tapOn: "Check the plugins"
-- extendedWaitUntil: { visible: '.*"keyboard": "ok".*', timeout: 20000 }
-- assertNotVisible: ".*(FAILED|MISSING).*"
+- tapOn: "Device & Native"
+- extendedWaitUntil: { visible: "Push Devices \\(Void D1\\)", timeout: 15000 }
+- tapOn: "Register this device"
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil: { visible: "Device registered.*", timeout: 20000 }
+- tapOn: "Check Capgo OTA update"
+- extendedWaitUntil: { visible: "Up to date.*", timeout: 20000 }
+- tapOn: "Refresh Remy ID access token"
+- extendedWaitUntil: { visible: "Access token refreshed.", timeout: 20000 }
+- tapOn: "Check all"
+- scroll
+- extendedWaitUntil: { visible: ".*Keyboard.*", timeout: 20000 }
+- assertNotVisible: ".*✗.*"
+- takeScreenshot: 05-device-and-plugins
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: UP
+- tapOn: { text: "Remove", optional: true }
+- tapOn: "Sign out"
+- extendedWaitUntil: { visible: "Sign in with Remy ID", timeout: 20000 }
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "Sign in with Remy ID", timeout: 20000 }
 - tapOn: "Use another account"
 - extendedWaitUntil: { visible: "Send sign-in code", timeout: 25000 }
 - runFlow:
     when: { platform: Android }
     commands:
       - back
-# Safari's sheet: its close button, which has no stable name.
 - runFlow:
     when: { platform: iOS }
     commands:

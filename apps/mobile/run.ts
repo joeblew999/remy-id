@@ -9,9 +9,16 @@ if (platform !== "ios" && platform !== "android") {
 }
 
 function step(cmd: Array<string>, cwd = EXAMPLE) {
+  const apiOrigin = STAGING
+    ? "https://remy-id-worker-staging.gedw99.workers.dev"
+    : "https://remy-id-worker.gedw99.workers.dev";
   const done = Bun.spawnSync(cmd, {
     cwd,
-    env: { ...Bun.env, REMY_ID_ORIGIN: ORIGIN },
+    env: {
+      ...Bun.env,
+      REMY_ID_ORIGIN: ORIGIN,
+      PROTECTED_API_ORIGIN: Bun.env.PROTECTED_API_ORIGIN ?? apiOrigin,
+    },
     stdio: ["inherit", "inherit", "inherit"],
   });
   if (done.exitCode !== 0) {

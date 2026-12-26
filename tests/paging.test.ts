@@ -4,8 +4,7 @@
 // stop at COUNT_CAP; the CLI's --all follows nextCursor to the end.
 import { call, createRouterClient } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
-import { ADMIN_CLI_ACTIONS } from "../cli/admin-commands";
-import type { CommandContext } from "../cli/admin-commands";
+import { invokeContractProcedure } from "../cli/contract-cli";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import { registerClient } from "../src/lib/clients";
@@ -312,19 +311,18 @@ describe("the page's place in its URL", () => {
 describe("bun run admin users list --all", () => {
   it("follows nextCursor to the last page", async () => {
     await seedUsers();
-    const lines: Array<string> = [];
-    const ctx: CommandContext = {
-      rpc: createRouterClient(router, cli()),
-      args: [],
-      flags: new Map([
-        ["all", ["true"]],
-        ["limit", ["30"]],
-      ]),
-      json: true,
-      print: (line) => lines.push(line),
-    };
-    await ADMIN_CLI_ACTIONS["users list"].run(ctx);
-    const printed: unknown = JSON.parse(lines.join("\n"));
+    const rpc = createRouterClient(router, cli());
+    const out = await invokeContractProcedure(
+      async (_path, input) =>
+        rpc.users.list({
+          limit: typeof input.limit === "number" ? input.limit : 30,
+          ...(typeof input.cursor === "string" ? { cursor: input.cursor } : null),
+        }),
+      "users.list",
+      { limit: 30 },
+      { all: true },
+    );
+    const printed: unknown = JSON.parse(out);
     expect(printed).toMatchObject({ nextCursor: null, matched: 125 });
     const items =
       typeof printed === "object" && printed !== null && "items" in printed ? printed.items : null;

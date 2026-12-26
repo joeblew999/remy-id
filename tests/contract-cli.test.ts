@@ -42,14 +42,15 @@ describe("contract-driven CLI (cli/contract-cli.ts)", () => {
 
     const deleteCmd = commands.get("clients.delete");
     expect(deleteCmd).toBeDefined();
-    const parsedDelete = buildContractInput(deleteCmd!, ["my-app"], new Map());
+    expect(buildContractInput(deleteCmd!, ["my-app"], new Map()).ok).toBe(false);
+    const parsedDelete = buildContractInput(deleteCmd!, ["my-app"], new Map([["yes", ["true"]]]));
     expect(parsedDelete).toEqual({ ok: true, input: { clientId: "my-app" } });
   });
 
   it("rejects invalid inputs using the procedure's Zod schema before hitting the network", () => {
     const deleteCmd = commands.get("clients.delete");
     expect(deleteCmd).toBeDefined();
-    const missing = buildContractInput(deleteCmd!, [], new Map());
+    const missing = buildContractInput(deleteCmd!, [], new Map([["yes", ["true"]]]));
     expect(missing.ok).toBe(false);
   });
 

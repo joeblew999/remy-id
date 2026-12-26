@@ -1,33 +1,22 @@
-// `bun run admin <area> <action> [args]` — the admin CLI, aligned with the Web admin (/admin/*) and MCP.
-// Every command calls the same typed oRPC procedure as the Web page (cli/admin-commands.ts) with the
-// same staff check; capabilities, labels and status words come from src/lib/admin-catalog.ts.
+// `bun run admin <area> <action> [args]` — contract-driven admin CLI, aligned with Web (/admin/*)
+// and MCP (/api/mcp). Every command is derived from `src/contract/` via `cli/contract-cli.ts`.
 //
 //   bun run admin                                   # help, generated from the capability table
-//   bun run admin login [--no-browser]              # sign in as yourself, in the browser (OIDC)
-//   bun run admin clients list [--json]
-//   bun run admin audit list --outcome failure --url http://localhost:5174
-//
-// Target: --url, else REMY_ID_URL, else the target the runner picked (production, or
-// `bun run admin -- … --target staging`; cli/target.ts).
-//
-// Who the commands act as (cli/_lib.ts adminAuth): the person signed in with `login`, through Remy
-// ID's own OpenID Connect with the target's command-line client (`<worker>-cli`, setup item `cli`;
-// cli/sign-in.ts): their own staff scopes, named in the audit log. Their tokens stay in the sign-in
-// file, `.remy-id/<target>.sign-in.json` beside the instance file (0600), and are refreshed as
-// needed. Without a sign-in, requests are signed with the target's BETTER_AUTH_SECRET, which the
-// runner hands over from the secrets store (src/lib/admin-signature.ts), and act as the first
-// ADMIN_EMAILS entry: that path is for automation (the walk before the client exists, CI).
+//   bun run admin whoami                            # show who signed CLI commands act as
+//   bun run admin -- clients list [--all] [--json]
+//   bun run admin -- clients list --help            # flags & types straight from Zod schema
+//   bun run admin -- audit list --outcome failure --url http://localhost:5174
 import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
 import { capabilityAccess } from "../src/lib/capability-access";
 import { DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
 import { rpcErrorMessage } from "../src/lib/rpc-errors";
 import { adminRpc, adminRpcLink, remyIdOrigin, say, stop } from "./_lib";
-import { ADMIN_CLI_ACTIONS, isUsageError } from "./admin-commands";
 import {
   buildContractCommands,
   buildContractInput,
   formatContractCommandHelp,
   invokeContractProcedure,
+  linkCaller,
   matchContractCommand,
 } from "./contract-cli";
 
@@ -59,7 +48,7 @@ const baseUrl = (flags.get("url")?.at(-1) ?? remyIdOrigin()).replace(/\/$/, "");
 const origin = new URL(baseUrl).origin;
 
 function printHelp() {
-  say("Remy ID admin CLI — same capabilities, labels and data as the Web admin and MCP.");
+  say("Remy ID admin CLI — auto-generated from the oRPC contract (same as Web admin & MCP).");
   say(
     `Target: ${origin}  (bun run admin -- … --target <name> for another environment: ${DEPLOY_TARGET_NAMES.join(", ")}; --url for a local dev server)\n`,
   );
@@ -79,7 +68,7 @@ function printHelp() {
     }
     say("");
   }
-  say("Add --json to any command for the raw procedure output (same JSON as the MCP tools).");
+  say("Pass --help to any command for its schema-derived flags, or --all to follow pagination.");
 }
 
 async function whoami() {
@@ -94,12 +83,12 @@ async function whoami() {
 }
 
 async function main() {
-  const [area, action, ...args] = positionals;
+  const [area] = positionals;
   const contractCommands = buildContractCommands();
-  const matchedContract = matchContractCommand(positionals, contractCommands);
+  const matched = matchContractCommand(positionals, contractCommands);
 
-  if (flags.has("help") && matchedContract) {
-    say(formatContractCommandHelp(matchedContract.command));
+  if (flags.has("help") && matched) {
+    say(formatContractCommandHelp(matched.command));
     return;
   }
   if (!area || area === "help" || flags.has("help")) {
@@ -110,35 +99,25 @@ async function main() {
     await whoami();
     return;
   }
-  const command = ADMIN_CLI_ACTIONS[`${area} ${action ?? ""}`];
-  if (!command && !matchedContract) {
+  if (!matched) {
     printHelp();
-    stop(`Unknown command: ${[area, action].filter(Boolean).join(" ")}`);
+    stop(`Unknown command: ${positionals.join(" ")}`);
   }
-  // Always say which deployment is being changed (stderr, so --json output stays clean).
+  const built = buildContractInput(matched.command, matched.rest, flags);
+  if (!built.ok) {
+    stop(`${built.error}\n\n${formatContractCommandHelp(matched.command)}`);
+  }
+  // Always say which deployment is being changed (stderr, so stdout stays clean JSON).
   process.stderr.write(`→ ${origin}\n`);
-  const rpc = adminRpc(origin);
   try {
-    if (command) {
-      await command.run({ rpc, args, flags, json: flags.has("json"), print: say });
-      return;
-    }
-    if (matchedContract) {
-      const built = buildContractInput(matchedContract.command, matchedContract.rest, flags);
-      if (!built.ok) {
-        stop(`${built.error}\n\n${formatContractCommandHelp(matchedContract.command)}`);
-      }
-      const jsonOut = await invokeContractProcedure(
-        adminRpcLink(origin),
-        matchedContract.command.path,
-        built.input,
-      );
-      say(jsonOut);
-    }
+    const out = await invokeContractProcedure(
+      linkCaller(adminRpcLink(origin)),
+      matched.command.path,
+      built.input,
+      { all: flags.has("all") },
+    );
+    say(out);
   } catch (error) {
-    if (isUsageError(error)) {
-      stop(error.message);
-    }
     stop(rpcErrorMessage(error));
   }
 }

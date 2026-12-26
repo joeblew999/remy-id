@@ -1,12 +1,15 @@
 // Contract-driven CLI generator: walks the oRPC contract (`src/contract/`) and each procedure's
-// Zod v4 input schema to auto-generate CLI commands, --flag parsing/coercion, validation, and
-// --help output directly from the single source of truth.
+// Zod v4 input schema to auto-generate CLI commands, --flag parsing/coercion, validation,
+// --yes destructive confirmation, --all cursor pagination, and --help output directly from the
+// single source of truth.
 //
 // Any procedure added to `src/contract/` is immediately callable via:
-//   bun run admin <dotted.path or space path> [--flag value] [--help] [--json]
+//   bun run admin <dotted.path or space path> [--flag value] [--help] [--json] [--all] [--yes]
 import { z } from "zod";
+import { procedureAccess } from "../src/lib/capability-access";
 import { contractProcedures } from "../src/lib/mcp-tools";
 import type { createRpcLink } from "../src/lib/rpc-client";
+import { scopeInfo } from "../src/lib/scopes";
 
 export type CliScalar = string | number | boolean | null;
 export type CliValue = CliScalar | Array<CliScalar>;
@@ -28,12 +31,34 @@ export interface ContractCommand {
   readonly cliPath: string;
   readonly title: string;
   readonly description: string;
+  readonly destructive: boolean;
+  readonly preset?: Readonly<CliInput>;
   readonly properties: Readonly<Record<string, JsonSchemaProperty>>;
   readonly required: ReadonlySet<string>;
   readonly validate: (
     input: CliInput,
   ) => { ok: true; data: CliInput } | { ok: false; error: string };
 }
+
+/** Short aliases for ergonomic `bun run admin` commands mapped onto oRPC contract procedures. */
+export const ADMIN_CLI_ALIASES: Readonly<
+  Record<string, { readonly rpc: string; readonly preset?: Readonly<CliInput> }>
+> = {
+  "clients disable": { rpc: "clients.update", preset: { disabled: true } },
+  "clients enable": { rpc: "clients.update", preset: { disabled: false } },
+  "clients staff-only": { rpc: "clients.update", preset: { staffOnly: true } },
+  "clients open": { rpc: "clients.update", preset: { staffOnly: false } },
+  "clients rotate": { rpc: "clients.update", preset: { rotateSecret: true } },
+  "clients first-party": { rpc: "clients.update", preset: { firstParty: true } },
+  "clients not-first-party": { rpc: "clients.update", preset: { firstParty: false } },
+  "clients credentials": { rpc: "clients.credentials.list" },
+  "clients issue-credential": { rpc: "clients.credentials.issue" },
+  "clients revoke-credential": { rpc: "clients.credentials.revoke" },
+  "users revoke-sessions": { rpc: "users.revokeSessions" },
+  "staff list": { rpc: "users.staff.list" },
+  "staff add": { rpc: "users.staff.add" },
+  "staff remove": { rpc: "users.staff.remove" },
+};
 
 function toKebab(name: string): string {
   return name.replaceAll(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
@@ -146,25 +171,38 @@ function extractSchemaInfo(inputSchema: unknown): {
   };
 }
 
-/** All procedures from `src/contract/` as CLI commands, keyed by both dotted and space paths. */
+/** All procedures from `src/contract/` + short aliases as CLI commands. */
 export function buildContractCommands(): ReadonlyMap<string, ContractCommand> {
   const map = new Map<string, ContractCommand>();
   for (const { path, procedure } of contractProcedures()) {
     const def = procedure["~orpc"];
     const meta = (def.meta ?? {}) as { tool?: { title?: string; description?: string } };
     const { properties, required, validate } = extractSchemaInfo(def.inputSchemas?.[0]);
+    const access = procedureAccess(path);
+    const destructive = access.scope !== null && scopeInfo(access.scope).kind === "destructive";
     const cliPath = path.replaceAll(".", " ");
     const cmd: ContractCommand = {
       path,
       cliPath,
       title: meta.tool?.title ?? path,
       description: meta.tool?.description ?? "",
+      destructive,
       properties,
       required,
       validate,
     };
     map.set(path, cmd);
     map.set(cliPath, cmd);
+  }
+  for (const [alias, target] of Object.entries(ADMIN_CLI_ALIASES)) {
+    const base = map.get(target.rpc);
+    if (base) {
+      map.set(alias, {
+        ...base,
+        cliPath: alias,
+        ...(target.preset ? { preset: target.preset } : null),
+      });
+    }
   }
   return map;
 }
@@ -190,7 +228,14 @@ export function buildContractInput(
   positionals: ReadonlyArray<string>,
   flags: ReadonlyMap<string, ReadonlyArray<string>>,
 ): { ok: true; input: CliInput } | { ok: false; error: string } {
-  const input: CliInput = {};
+  if (command.destructive && !flags.has("yes")) {
+    return {
+      ok: false,
+      error: `${command.cliPath} is destructive. Re-run with --yes to confirm.`,
+    };
+  }
+
+  const input: CliInput = { ...(command.preset ?? {}) };
   const propKeys = Object.keys(command.properties);
 
   // Map kebab-case and camelCase flags to schema properties.
@@ -214,13 +259,17 @@ export function buildContractInput(
     }
   }
 
-  // If a single required string field wasn't supplied as a flag, accept the first positional arg.
+  // Map positional arguments to missing required string fields in declaration order.
   if (positionals.length > 0) {
     const missingRequired = [...command.required].filter(
       (k) => input[k] === undefined && unwrapType(command.properties[k] ?? {}) === "string",
     );
-    if (missingRequired.length === 1 && missingRequired[0]) {
-      input[missingRequired[0]] = positionals[0];
+    for (let i = 0; i < Math.min(positionals.length, missingRequired.length); i++) {
+      const key = missingRequired[i];
+      const val = positionals[i];
+      if (key && val !== undefined) {
+        input[key] = val;
+      }
     }
   }
 
@@ -252,6 +301,12 @@ export function formatContractCommandHelp(command: ContractCommand): string {
       lines.push(`  ${flag} <${kind}>${req}${desc}`);
     }
   }
+  if (command.destructive) {
+    lines.push("  --yes                  Confirm destructive action (required)");
+  }
+  if ("cursor" in command.properties) {
+    lines.push("  --all                  Follow nextCursor and return every page");
+  }
   lines.push(
     "  --json                 Print raw JSON output",
     "  --url <origin>         Target a specific Remy ID origin",
@@ -259,12 +314,53 @@ export function formatContractCommandHelp(command: ContractCommand): string {
   return lines.join("\n");
 }
 
-/** Dynamically invoke a procedure on the oRPC link by dotted path and return pretty JSON. */
+const PageShape = z.object({
+  items: z.array(z.unknown()),
+  nextCursor: z.string().nullable(),
+});
+
+export type ProcedureOutput = object | CliScalar;
+export type ProcedureCaller = (path: Array<string>, input: CliInput) => Promise<ProcedureOutput>;
+
+/** Invoke a procedure on any oRPC link/caller, following `nextCursor` when `all` is true. */
 export async function invokeContractProcedure(
-  link: RpcLinkLike,
+  call: ProcedureCaller,
   path: string,
   input: CliInput,
+  options: { all?: boolean } = {},
 ): Promise<string> {
-  const result = await link.call(path.split("."), input, { context: {} });
-  return JSON.stringify(result, null, 2);
+  const segments = path.split(".");
+  const first = await call(segments, input);
+  if (!options.all) {
+    return JSON.stringify(first, null, 2);
+  }
+  const firstPage = PageShape.safeParse(first);
+  if (!firstPage.success || firstPage.data.nextCursor === null) {
+    return JSON.stringify(first, null, 2);
+  }
+  const collected = [...firstPage.data.items];
+  let cursor: string | null = firstPage.data.nextCursor;
+  let lastRaw: unknown = first;
+  while (cursor !== null) {
+    lastRaw = await call(segments, { ...input, cursor });
+    const page = PageShape.safeParse(lastRaw);
+    if (!page.success) {
+      break;
+    }
+    collected.push(...page.data.items);
+    cursor = page.data.nextCursor;
+  }
+  const merged =
+    typeof lastRaw === "object" && lastRaw !== null
+      ? { ...lastRaw, items: collected, nextCursor: null }
+      : { items: collected, nextCursor: null };
+  return JSON.stringify(merged, null, 2);
+}
+
+/** Convenience wrapper around an oRPC `RPCLink`. */
+export function linkCaller(link: RpcLinkLike): ProcedureCaller {
+  return async (path, input) => {
+    const out: unknown = await link.call(path, input, { context: {} });
+    return typeof out === "object" && out !== null ? out : String(out);
+  };
 }

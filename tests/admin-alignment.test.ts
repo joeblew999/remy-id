@@ -5,7 +5,7 @@
 // tests/mcp-scopes.test.ts.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
-import { ADMIN_CLI_ACTIONS } from "../cli/admin-commands";
+import { buildContractCommands } from "../cli/contract-cli";
 import {
   AuditCategorySchema,
   AuditOutcomeSchema,
@@ -162,14 +162,12 @@ describe("MCP exposes only read-only tools plus the allow-listed write tools, ma
 
 describe("CLI command table matches the catalog", () => {
   it("dispatches every `bun run admin …` capability under its exact command", () => {
+    const commands = buildContractCommands();
     const cliCaps = ADMIN_CAPABILITIES.filter((c) => c.cli.startsWith("bun run admin "));
-    const expected = Object.fromEntries(
-      cliCaps.map((c) => [c.cli.slice("bun run admin ".length), c.id]),
-    );
-    const actual = Object.fromEntries(
-      Object.entries(ADMIN_CLI_ACTIONS).map(([key, command]) => [key, command.capability]),
-    );
-    expect(actual).toEqual(expected);
+    for (const cap of cliCaps) {
+      const key = cap.cli.slice("bun run admin ".length);
+      expect(commands.get(key)?.path, key).toBe(cap.rpc);
+    }
   });
 
   it("is reachable through package.json scripts", () => {

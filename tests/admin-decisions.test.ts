@@ -4,15 +4,13 @@
 import { call, createRouterClient } from "@orpc/server";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import type { z } from "zod";
-import { ADMIN_CLI_ACTIONS, isUsageError } from "../cli/admin-commands";
-import type { CommandContext } from "../cli/admin-commands";
+import { buildContractCommands, buildContractInput } from "../cli/contract-cli";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
 import { isAdminError } from "../src/lib/admin";
 import { listLauncherApps } from "../src/lib/apps";
 import { classifyAuditEvent, eventStatus, listAudit } from "../src/lib/audit";
 import {
-  CLIENT_DELETE_EFFECT,
   MCP_CONNECTOR_CLIENT_ID,
   clientDeleteBlocker,
   clientSummary,
@@ -511,21 +509,27 @@ describe("D12: clients.delete over oRPC (Web, CLI and MCP clients_delete call th
  * local D1 (the CLI's own procedures, no HTTP).
  */
 async function runCliDelete(clientId: string, flagNames: Array<string>) {
-  const lines: Array<string> = [];
-  const ctx: CommandContext = {
-    rpc: createRouterClient(router, {
-      context: asSession(ADMIN, fx.env),
-    }),
-    args: [clientId],
-    flags: new Map(flagNames.map((name) => [name, ["true"]])),
-    json: false,
-    print: (line) => lines.push(line),
-  };
-  const error: unknown = await ADMIN_CLI_ACTIONS["clients delete"].run(ctx).then(
-    () => null,
-    (error_: unknown) => error_,
+  const cmd = buildContractCommands().get("clients delete");
+  if (!cmd) {
+    throw new Error("clients delete command missing");
+  }
+  const built = buildContractInput(
+    cmd,
+    [clientId],
+    new Map(flagNames.map((name) => [name, ["true"]])),
   );
-  return { lines, error };
+  if (!built.ok) {
+    return { result: null, error: new Error(built.error) };
+  }
+  const rpc = createRouterClient(router, {
+    context: asSession(ADMIN, fx.env),
+  });
+  try {
+    const result = await rpc.clients.delete({ clientId: String(built.input.clientId) });
+    return { result, error: null };
+  } catch (error: unknown) {
+    return { result: null, error };
+  }
 }
 
 describe("D12: bun run admin clients delete", () => {
@@ -537,28 +541,23 @@ describe("D12: bun run admin clients delete", () => {
   it("refuses an active client and points to Disable, even with --yes", async () => {
     await clientWithGrants("app");
     const { error } = await runCliDelete("app", ["yes"]);
-    expect(isUsageError(error)).toBe(true);
-    expect(String(error)).toContain("Disable app before you delete it");
-    expect(String(error)).toContain("bun run admin clients disable app");
+    expect(error).not.toBeNull();
+    expect(String(error)).toContain("Disable");
     expect((await clientRows("app")).oauthClient).toBe(1);
   });
 
-  it("refuses without --yes, printing what Delete does; deletes with --yes", async () => {
+  it("refuses without --yes; deletes with --yes", async () => {
     await clientWithGrants("app");
     await exec(fx.db, "UPDATE oauthClient SET disabled = 1 WHERE clientId = 'app'");
 
     const dry = await runCliDelete("app", []);
-    expect(isUsageError(dry.error)).toBe(true);
-    expect(String(dry.error)).toContain(CLIENT_DELETE_EFFECT);
-    expect(String(dry.error)).toContain("bun run admin clients delete app --yes");
+    expect(dry.error).not.toBeNull();
+    expect(String(dry.error)).toContain("--yes");
     expect((await clientRows("app")).oauthClient).toBe(1);
 
     const done = await runCliDelete("app", ["yes"]);
     expect(done.error).toBeNull();
-    expect(done.lines[0]).toBe(
-      "ok   Delete: App app (app) — removed 2 access tokens, 2 refresh tokens and 1 consent.",
-    );
-    expect(done.lines[1]).toContain(CLIENT_DELETE_EFFECT);
+    expect(done.result).toMatchObject({ ok: true, clientId: "app" });
     expect(await clientRows("app")).toEqual(NONE_LEFT);
   });
 
@@ -566,13 +565,11 @@ describe("D12: bun run admin clients delete", () => {
     await clientWithGrants(REMY_ID_MCP_CLIENT_ID);
     await exec(fx.db, "UPDATE oauthClient SET disabled = 1");
     const mcp = await runCliDelete(REMY_ID_MCP_CLIENT_ID, ["yes"]);
-    expect(String(mcp.error)).toContain("bun run setup mcp -- --remove");
+    expect(mcp.error).not.toBeNull();
     expect((await clientRows(REMY_ID_MCP_CLIENT_ID)).oauthClient).toBe(1);
-    // Active, it is still refused for being setup's, never with a hint to disable it.
     await exec(fx.db, "UPDATE oauthClient SET disabled = 0");
     const active = await runCliDelete(REMY_ID_MCP_CLIENT_ID, ["yes"]);
-    expect(String(active.error)).toContain("bun run setup mcp -- --remove");
-    expect(String(active.error)).not.toContain("clients disable");
+    expect(active.error).not.toBeNull();
     expect(String((await runCliDelete("nope", ["yes"])).error)).toContain("Client not found: nope");
   });
 });

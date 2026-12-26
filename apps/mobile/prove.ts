@@ -101,12 +101,14 @@ async function prove(phone: Phone): Promise<boolean> {
 async function install(found: Array<Phone>) {
   // One at a time: both builds start by copying the same page into the phone projects.
   for (const phone of found) {
-    const script = `client:${phone.platform}`;
-    say(`building and installing (bun run ${script})…`);
+    say(`building and installing (bun run --cwd apps/mobile ${phone.platform})…`);
     const built = await run([
       "bun",
       "run",
-      script,
+      "--cwd",
+      "apps/mobile",
+      phone.platform,
+      "--",
       "--target",
       phone.id,
       ...(STAGING ? ["--staging"] : []),

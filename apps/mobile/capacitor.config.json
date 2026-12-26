@@ -1,6 +1,6 @@
 {
   "appId": "net.ubuntusoftware.remyid.example",
-  "appName": "Remy ID Example",
+  "appName": "Remy App",
   "webDir": "dist",
   "plugins": {
     "SocialLogin": {

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Remy ID Example</string>
+	<string>Remy App</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -40,6 +40,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Scans a QR code.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock Remy App with Face ID.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Finds places near you.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

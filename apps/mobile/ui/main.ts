@@ -14,24 +14,21 @@ import { NativeBiometric } from "@capgo/capacitor-native-biometric";
 import { CapacitorUpdater } from "@capgo/capacitor-updater";
 import { RemyIdError, createRemyId } from "@joeblew999/remy-id-client/capacitor";
 import { createRemyRpcClient } from "@joeblew999/remy-id-client/rpc";
-import type { AppContract } from "../../contract";
+import type { AppContract, Note, RegisteredDevice } from "../../contract";
 
-/** Set by the build (package.json): the Remy ID server and Void app origins. */
 declare const REMY_ID_ORIGIN: string;
 declare const PROTECTED_API_ORIGIN: string;
 
 const APP_BUNDLE_VERSION = "0.1.3";
 
-// Tell Capgo Updater the current bundle booted cleanly (prevents automatic rollback).
+// Confirm bundle booted cleanly so Capgo Updater does not roll back.
 void CapacitorUpdater.notifyAppReady().catch(() => undefined);
 
-// An Android emulator reaches a local server after `adb reverse tcp:5174 tcp:5174`.
 const remyId = createRemyId({
   issuer: `${REMY_ID_ORIGIN}/api/auth`,
   clientId: "remy-id-demo-app",
   redirectUri: "net.ubuntusoftware.remyid.example:/oauth/callback",
   resource: "api://remy-id-demo",
-  // Native buttons: `apple: true`, and `google: { iosClientId, webClientId }`.
 });
 
 // Typed oRPC client using the exact same contract as `apps/web` — zero raw fetch().
@@ -40,133 +37,322 @@ const rpc = createRemyRpcClient<AppContract>({
   auth: remyId,
 });
 
-type Work = () => Promise<object>;
-
-function element(id: string): Element {
-  const found = document.querySelector(`#${id}`);
+function el<T extends HTMLElement = HTMLElement>(id: string): T {
+  const found = document.querySelector<T>(`#${id}`);
   if (!found) {
-    throw new Error(`no #${id} on the page`);
+    throw new Error(`Missing #${id}`);
   }
   return found;
 }
 
-const log = element("log");
-const netBadge = element("net");
+const banner = el("banner");
+const netBadge = el("net");
+const signedOutEl = el("signed-out");
+const signedInEl = el("signed-in");
+const userLabel = el("user-label");
+const userSub = el("user-sub");
+const tabNotes = el("tab-notes");
+const tabDevice = el("tab-device");
+const panelNotes = el("panel-notes");
+const panelDevice = el("panel-device");
+const noteForm = el<HTMLFormElement>("note-form");
+const noteInput = el<HTMLInputElement>("note-input");
+const notesEmpty = el("notes-empty");
+const notesList = el("notes-list");
+const devicesEmpty = el("devices-empty");
+const devicesList = el("devices-list");
+const deviceStatus = el("device-status");
+const pluginPills = el("plugin-pills");
 
-async function updateNetworkBadge(): Promise<void> {
+function haptic() {
+  void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
+}
+
+function showBanner(text: string, kind: "ok" | "error") {
+  banner.textContent = text;
+  banner.className = `banner show ${kind}`;
+}
+
+function clearBanner() {
+  banner.className = "banner";
+  banner.textContent = "";
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof RemyIdError) {
+    return `${error.code}: ${error.message}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function updateNetwork() {
   try {
     const status = await Network.getStatus();
-    netBadge.textContent = status.connected ? `Online (${status.connectionType})` : "Offline";
+    netBadge.textContent = status.connected ? `Online · ${status.connectionType}` : "Offline";
+    netBadge.className = status.connected ? "badge" : "badge offline";
   } catch {
-    netBadge.textContent = "Network: unknown";
+    netBadge.textContent = "Online";
   }
 }
 
-void updateNetworkBadge();
+void updateNetwork();
 void Network.addListener("networkStatusChange", () => {
-  void updateNetworkBadge();
+  void updateNetwork();
 }).catch(() => undefined);
 
-async function show(work: Work): Promise<void> {
-  void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
-  log.textContent = "Working…";
+function renderNotes(items: Array<Note>) {
+  notesEmpty.classList.toggle("hidden", items.length > 0);
+  const rows = items.map((item) => {
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = item.text;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "small danger";
+    del.textContent = "Delete";
+    del.addEventListener("click", () => {
+      haptic();
+      void (async () => {
+        try {
+          await rpc.notes.delete({ id: item.id });
+          renderNotes(await rpc.notes.list());
+        } catch (error) {
+          showBanner(formatError(error), "error");
+        }
+      })();
+    });
+    li.replaceChildren(span, del);
+    return li;
+  });
+  notesList.replaceChildren(...rows);
+}
+
+function renderDevices(items: Array<RegisteredDevice>) {
+  devicesEmpty.classList.toggle("hidden", items.length > 0);
+  const rows = items.map((item) => {
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = `${item.platform.toUpperCase()} · ${item.model}`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "small danger";
+    del.textContent = "Remove";
+    del.addEventListener("click", () => {
+      haptic();
+      void (async () => {
+        try {
+          await rpc.devices.remove({ id: item.id });
+          renderDevices(await rpc.devices.list());
+        } catch (error) {
+          showBanner(formatError(error), "error");
+        }
+      })();
+    });
+    li.replaceChildren(span, del);
+    return li;
+  });
+  devicesList.replaceChildren(...rows);
+}
+
+async function syncSignedInState() {
+  const user = await remyId.currentUser().catch(() => null);
+  if (!user) {
+    signedInEl.classList.add("hidden");
+    signedOutEl.classList.remove("hidden");
+    return;
+  }
+  signedOutEl.classList.add("hidden");
+  signedInEl.classList.remove("hidden");
+  userLabel.textContent = user.email ?? user.name ?? "Signed in";
+  userSub.textContent = `sub: ${user.sub}`;
+
   try {
-    log.textContent = JSON.stringify(await work(), null, 2);
+    const [notes, devices] = await Promise.all([rpc.notes.list(), rpc.devices.list()]);
+    renderNotes(notes);
+    renderDevices(devices);
   } catch (error) {
-    log.textContent =
-      error instanceof RemyIdError ? `${error.code}: ${error.message}` : String(error);
+    showBanner(`Could not load data: ${formatError(error)}`, "error");
   }
 }
 
-function button(id: string, work: Work): void {
-  element(id).addEventListener("click", () => void show(work));
+function setTab(tab: "notes" | "device") {
+  haptic();
+  tabNotes.classList.toggle("active", tab === "notes");
+  tabDevice.classList.toggle("active", tab === "device");
+  panelNotes.classList.toggle("hidden", tab !== "notes");
+  panelDevice.classList.toggle("hidden", tab !== "device");
 }
 
-const signedIn = async () => ({ signedIn: await remyId.currentUser() });
+tabNotes.addEventListener("click", () => setTab("notes"));
+tabDevice.addEventListener("click", () => setTab("device"));
 
-button("google", () => remyId.signIn({ provider: "google" }));
-button("apple", () => remyId.signIn({ provider: "apple" }));
-button("email", () => remyId.signIn());
-button("other", () => remyId.signIn({ prompt: "login" }));
-button("token", async () => {
-  await remyId.accessToken({ forceRefresh: true });
-  return { refreshed: true, ...(await signedIn()) };
-});
-button("api", async () => {
-  const [me, notes, devices] = await Promise.all([rpc.me(), rpc.notes.list(), rpc.devices.list()]);
-  return { me, notes, devices };
-});
-button("note", async () => {
-  const created = await rpc.notes.create({
-    text: `Saved from mobile at ${new Date().toISOString()}`,
-  });
-  return { created, total: (await rpc.notes.list()).length };
-});
-button("push", async () => {
-  const info = await Device.getInfo();
-  const platform: "ios" | "android" = info.platform === "ios" ? "ios" : "android";
-  const perm = await PushNotifications.checkPermissions();
-  const registered = await rpc.devices.registerPush({
-    platform,
-    token: `device-${platform}-${info.model.replaceAll(/\s+/g, "-").toLowerCase()}`,
-    model: `${info.manufacturer} ${info.model}`.trim(),
-  });
-  return { permission: perm.receive, registered };
-});
-button("biometric", async () => {
-  const available = await NativeBiometric.isAvailable();
-  if (!available.isAvailable) {
-    return { available: false, reason: "Biometrics not configured on this device/simulator" };
+async function signIn(provider?: "apple" | "google") {
+  haptic();
+  clearBanner();
+  try {
+    await remyId.signIn(provider ? { provider } : undefined);
+    showBanner("Signed in.", "ok");
+    await syncSignedInState();
+  } catch (error) {
+    showBanner(formatError(error), "error");
   }
-  await NativeBiometric.verifyIdentity({
-    reason: "Confirm your identity to unlock Remy App",
-    title: "Biometric Unlock",
-  });
-  return { verified: true, biometryType: available.biometryType };
-});
-button("ota", async () => {
-  const info = await Device.getInfo();
-  const platform: "ios" | "android" | "web" =
-    info.platform === "ios" || info.platform === "android" ? info.platform : "web";
-  const [current, latest] = await Promise.all([
-    CapacitorUpdater.current().catch(() => null),
-    rpc.updates.latest({ platform, currentVersion: APP_BUNDLE_VERSION }),
-  ]);
-  return { current, latest };
-});
-button("out", () => remyId.signOut());
+}
 
-/** Calls into each plugin's native half without prompting the user for permissions. */
-async function checkPlugins(): Promise<Record<string, string>> {
+el("email").addEventListener("click", () => void signIn());
+el("apple").addEventListener("click", () => void signIn("apple"));
+el("google").addEventListener("click", () => void signIn("google"));
+
+el("out").addEventListener("click", () => {
+  haptic();
+  clearBanner();
+  void (async () => {
+    await remyId.signOut().catch(() => undefined);
+    renderNotes([]);
+    renderDevices([]);
+    showBanner("Signed out.", "ok");
+    await syncSignedInState();
+  })();
+});
+
+noteForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = noteInput.value.trim();
+  if (!text) {
+    return;
+  }
+  haptic();
+  clearBanner();
+  void (async () => {
+    try {
+      await rpc.notes.create({ text });
+      noteInput.value = "";
+      void Keyboard.hide().catch(() => undefined);
+      renderNotes(await rpc.notes.list());
+    } catch (error) {
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
+el("push").addEventListener("click", () => {
+  haptic();
+  clearBanner();
+  void (async () => {
+    try {
+      const info = await Device.getInfo();
+      const platform: "ios" | "android" = info.platform === "ios" ? "ios" : "android";
+      const perm = await PushNotifications.requestPermissions().catch(() => ({
+        receive: "denied",
+      }));
+      const model = `${info.manufacturer} ${info.model}`.trim() || "Mobile";
+      await rpc.devices.registerPush({
+        platform,
+        token: `device-${platform}-${model.replaceAll(/\s+/g, "-").toLowerCase()}`,
+        model,
+      });
+      renderDevices(await rpc.devices.list());
+      showBanner(`Device registered (push permission: ${perm.receive}).`, "ok");
+    } catch (error) {
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
+el("biometric").addEventListener("click", () => {
+  haptic();
+  clearBanner();
+  void (async () => {
+    try {
+      const available = await NativeBiometric.isAvailable();
+      if (!available.isAvailable) {
+        deviceStatus.textContent = "Biometrics not enrolled on this device.";
+        return;
+      }
+      await NativeBiometric.verifyIdentity({
+        reason: "Confirm your identity to unlock Remy App",
+        title: "Biometric Unlock",
+      });
+      deviceStatus.textContent = "Face ID / Touch ID verified.";
+      showBanner("Biometric check passed.", "ok");
+    } catch (error) {
+      deviceStatus.textContent = formatError(error);
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
+el("ota").addEventListener("click", () => {
+  haptic();
+  clearBanner();
+  void (async () => {
+    try {
+      const info = await Device.getInfo();
+      const platform: "ios" | "android" | "web" =
+        info.platform === "ios" || info.platform === "android" ? info.platform : "web";
+      const latest = await rpc.updates.latest({ platform, currentVersion: APP_BUNDLE_VERSION });
+      deviceStatus.textContent = latest.updateAvailable
+        ? `Update available: ${latest.latestVersion} (running ${APP_BUNDLE_VERSION})`
+        : `Up to date on bundle ${APP_BUNDLE_VERSION}.`;
+    } catch (error) {
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
+el("token").addEventListener("click", () => {
+  haptic();
+  clearBanner();
+  void (async () => {
+    try {
+      await remyId.accessToken({ forceRefresh: true });
+      deviceStatus.textContent = "Access token refreshed.";
+      showBanner("Access token refreshed.", "ok");
+    } catch (error) {
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
+async function runPluginCheck() {
   const calls: Record<string, () => Promise<object | void>> = {
-    push: () => PushNotifications.checkPermissions(),
-    location: () => Geolocation.checkPermissions(),
-    share: () => Share.canShare(),
-    network: () => Network.getStatus(),
-    device: () => Device.getInfo(),
-    haptics: () => Haptics.impact({ style: ImpactStyle.Light }),
-    biometric: () => NativeBiometric.isAvailable(),
-    updater: () => CapacitorUpdater.current(),
-    stripe: () => Stripe.initialize({ publishableKey: "pk_test_example" }),
-    statusBar: () => StatusBar.getInfo(),
-    splashScreen: () => SplashScreen.hide(),
-    keyboard: () => Keyboard.hide(),
+    Push: () => PushNotifications.checkPermissions(),
+    Location: () => Geolocation.checkPermissions(),
+    Share: () => Share.canShare(),
+    Network: () => Network.getStatus(),
+    Device: () => Device.getInfo(),
+    Haptics: () => Haptics.impact({ style: ImpactStyle.Light }),
+    Biometric: () => NativeBiometric.isAvailable(),
+    Updater: () => CapacitorUpdater.current(),
+    Stripe: () => Stripe.initialize({ publishableKey: "pk_test_example" }),
+    StatusBar: () => StatusBar.getInfo(),
+    SplashScreen: () => SplashScreen.hide(),
+    Keyboard: () => Keyboard.hide(),
   };
-  const found: Record<string, string> = {
-    scanner:
-      typeof CapacitorBarcodeScanner.scanBarcode === "function" &&
-      Capacitor.isPluginAvailable("CapacitorBarcodeScanner")
-        ? "ok (installed)"
-        : "MISSING",
+
+  const pills: Array<HTMLElement> = [];
+  const scannerOk =
+    typeof CapacitorBarcodeScanner.scanBarcode === "function" &&
+    Capacitor.isPluginAvailable("CapacitorBarcodeScanner");
+  const addPill = (name: string, ok: boolean, detail?: string) => {
+    const span = document.createElement("span");
+    span.className = ok ? "pill" : "pill fail";
+    span.textContent = ok ? `✓ ${name}` : `✗ ${name}${detail ? `: ${detail}` : ""}`;
+    pills.push(span);
+    pluginPills.replaceChildren(...pills);
   };
+  addPill("QR Scanner", scannerOk);
+
   for (const [name, call] of Object.entries(calls)) {
-    found[name] = await call().then(
-      () => "ok",
-      (error: unknown) => `FAILED ${String(error)}`,
+    await call().then(
+      () => addPill(name, true),
+      (error: unknown) => addPill(name, false, formatError(error)),
     );
   }
-  return found;
 }
 
-button("plugins", checkPlugins);
-void show(signedIn);
+el("plugins").addEventListener("click", () => {
+  haptic();
+  void runPluginCheck();
+});
+
+void syncSignedInState();

@@ -12,5 +12,12 @@
       "@schema": ["./src/db/schema.ts"]
     }
   },
-  "include": ["src", "../contract.ts", "targets.ts", "void.config.ts", ".void/types/**/*.d.ts"]
+  "include": [
+    "src",
+    "../contract.ts",
+    "../ui",
+    "targets.ts",
+    "void.config.ts",
+    ".void/types/**/*.d.ts"
+  ]
 }

@@ -22,7 +22,7 @@
     "logs": "bun cli/target.ts bun cli/logs.ts",
     "release": "bun cli/release.ts",
     "build:cli": "bun cli/cloudflare/build-cli.ts",
-    "client:check": "bun install --frozen-lockfile --cwd sdk && tsc --noEmit -p sdk && bun test sdk/src && bun run --cwd sdk build && bun install --cwd apps/web && bun run --cwd apps/web check && bun run --cwd apps/web build && bun install --cwd apps/mobile && bun run --cwd apps/mobile build && vp lint sdk apps/mobile apps/web/src",
+    "client:check": "bun install --frozen-lockfile --cwd sdk && tsc --noEmit -p sdk && bun test sdk/src && bun run --cwd sdk build && bun install --cwd apps/web && bun run --cwd apps/web check && bun run --cwd apps/web build && bun install --cwd apps/mobile && bun run --cwd apps/mobile build && vp lint sdk apps/ui apps/mobile apps/web/src",
     "client:pack": "bun install --frozen-lockfile --cwd sdk && bun run --cwd sdk build && cd sdk && bun pm pack"
   },
   "dependencies": {

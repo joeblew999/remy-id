@@ -1,0 +1,408 @@
+/* Reusable Remy App Shell — same layout geometry as remy-sport:
+ * - h-svh outer frame so chrome never scrolls away and content never pans sideways
+ * - Sticky 56px frosted top bar respecting env(safe-area-inset-top)
+ * - Fixed 56px frosted bottom tab bar on compact screens (<768px) respecting env(safe-area-inset-bottom)
+ * - Clean 240px sidebar on desktop (>=768px)
+ */
+:root {
+  --remy-bg: #f8fafc;
+  --remy-surface: #ffffff;
+  --remy-surface-glass: rgba(255, 255, 255, 0.88);
+  --remy-border: #e2e8f0;
+  --remy-text: #0f172a;
+  --remy-muted: #64748b;
+  --remy-accent: #0f172a;
+  --remy-accent-fg: #ffffff;
+  --remy-danger: #dc2626;
+  --remy-danger-bg: #fef2f2;
+  --remy-danger-border: #fecaca;
+  --remy-ok-bg: #dcfce7;
+  --remy-ok-fg: #166534;
+  --remy-radius: 14px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--remy-bg);
+  color: var(--remy-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.remy-shell {
+  display: flex;
+  height: 100svh;
+  width: 100%;
+  overflow: hidden;
+  background: var(--remy-bg);
+}
+
+/* Desktop sidebar (>= 768px) */
+.remy-sidebar {
+  display: none;
+  width: 240px;
+  flex-shrink: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--remy-border);
+  background: var(--remy-surface);
+  padding: 1rem 0.75rem;
+}
+
+.remy-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+  padding: 0.35rem 0.6rem 1rem;
+}
+
+.remy-sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1;
+}
+
+.remy-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--remy-muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.remy-nav-item:hover {
+  background: var(--remy-bg);
+  color: var(--remy-text);
+}
+
+.remy-nav-item.active {
+  background: var(--remy-accent);
+  color: var(--remy-accent-fg);
+}
+
+/* Main column */
+.remy-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Stuck frosted top bar */
+.remy-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: calc(56px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 1rem 0;
+  background: var(--remy-surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--remy-border);
+  flex-shrink: 0;
+}
+
+.remy-topbar-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remy-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+/* Scrollable page body (never pans sideways) */
+.remy-page {
+  flex: 1;
+  overflow-x: clip;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 1rem 1rem calc(76px + env(safe-area-inset-bottom, 0px));
+}
+
+.remy-container {
+  max-width: 640px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+/* Stuck frosted bottom tab bar (compact screens < 768px) */
+.remy-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  align-items: stretch;
+  border-top: 1px solid var(--remy-border);
+  background: var(--remy-surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.remy-tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 56px;
+  border: 0;
+  background: transparent;
+  color: var(--remy-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.remy-tab.active {
+  color: var(--remy-text);
+  font-weight: 600;
+}
+
+@media (min-width: 768px) {
+  .remy-sidebar {
+    display: flex;
+  }
+  .remy-tabbar {
+    display: none;
+  }
+  .remy-page {
+    padding: 1.5rem 1.5rem 2.5rem;
+  }
+}
+
+/* Reusable cards, buttons, inputs, pills */
+.remy-card {
+  background: var(--remy-surface);
+  border: 1px solid var(--remy-border);
+  border-radius: var(--remy-radius);
+  padding: 1rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.remy-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.remy-card-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.remy-muted {
+  color: var(--remy-muted);
+  font-size: 0.85rem;
+}
+
+.remy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--remy-ok-bg);
+  color: var(--remy-ok-fg);
+  white-space: nowrap;
+}
+
+.remy-badge.offline {
+  background: var(--remy-danger-bg);
+  color: var(--remy-danger);
+}
+
+.remy-banner {
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.remy-banner.ok {
+  background: var(--remy-ok-bg);
+  color: var(--remy-ok-fg);
+}
+
+.remy-banner.error {
+  background: var(--remy-danger-bg);
+  color: var(--remy-danger);
+}
+
+.remy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--remy-border);
+  background: var(--remy-surface);
+  color: var(--remy-text);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.remy-btn.full {
+  width: 100%;
+}
+
+.remy-btn.primary {
+  background: var(--remy-accent);
+  border-color: var(--remy-accent);
+  color: var(--remy-accent-fg);
+}
+
+.remy-btn.small {
+  min-height: 34px;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+}
+
+.remy-btn.danger {
+  color: var(--remy-danger);
+  border-color: var(--remy-danger-border);
+}
+
+.remy-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--remy-muted);
+}
+
+.remy-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--remy-border);
+  background: var(--remy-surface);
+  color: var(--remy-text);
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.remy-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.remy-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.remy-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.remy-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.remy-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--remy-border);
+  border-radius: 10px;
+  background: var(--remy-surface);
+}
+
+.remy-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.remy-pill {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--remy-ok-bg);
+  color: var(--remy-ok-fg);
+}
+
+.remy-pill.fail {
+  background: var(--remy-danger-bg);
+  color: var(--remy-danger);
+}
+
+.remy-auth-wrap {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1rem;
+}
+
+.remy-auth-card {
+  width: 100%;
+  max-width: 400px;
+}

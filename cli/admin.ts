@@ -47,10 +47,14 @@ function parseArgv(argv: Array<string>) {
 }
 
 const { positionals, flags } = parseArgv(process.argv.slice(2));
-const baseUrl = (flags.get("url")?.at(-1) ?? remyIdOrigin()).replace(/\/$/, "");
-const origin = new URL(baseUrl).origin;
+const explicitUrl = flags.get("url")?.at(-1);
+function resolveOrigin(): string {
+  const raw = (explicitUrl ?? remyIdOrigin()).replace(/\/$/, "");
+  return new URL(raw).origin;
+}
 
 function printHelp(contractCommands: ReadonlyMap<string, ContractCommand>) {
+  const origin = resolveOrigin();
   say("Remy ID admin CLI — auto-generated from the oRPC contract (same as Web admin & MCP).");
   say(
     cliCommand(
@@ -85,6 +89,7 @@ function printHelp(contractCommands: ReadonlyMap<string, ContractCommand>) {
 }
 
 async function whoami() {
+  const origin = resolveOrigin();
   const me = await adminRpc(origin)
     .account.me({})
     .catch((error: unknown) =>
@@ -121,6 +126,7 @@ async function main() {
     stop(`${built.error}\n\n${formatContractCommandHelp(matched.command)}`);
   }
   // Always say which deployment is being changed (stderr, so stdout stays clean JSON).
+  const origin = resolveOrigin();
   process.stderr.write(`→ ${origin}\n`);
   try {
     const out = await invokeContractProcedure(

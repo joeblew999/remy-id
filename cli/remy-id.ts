@@ -207,9 +207,26 @@ async function main() {
     const { initMain } = await import("./lib/instance-init");
     process.exit(await initMain(given));
   }
-  // `remy-id status --url https://...` needs no instance file at all.
-  if (first === "status" && given.some((arg) => arg === "--url" || arg.startsWith("--url="))) {
+  // `remy-id status --url https://...` and `remy-id status --help` need no instance file.
+  if (
+    first === "status" &&
+    given.some(
+      (arg) => arg === "--url" || arg.startsWith("--url=") || arg === "--help" || arg === "-h",
+    )
+  ) {
     await runScript("status", given);
+    return;
+  }
+  // `remy-id admin <subcommand> --help` reads only the compiled-in oRPC contract: no instance needed.
+  if (
+    first === "admin" &&
+    given.some((arg) => arg === "--help" || arg === "-h") &&
+    given.some((arg) => !arg.startsWith("-"))
+  ) {
+    await runScript(
+      "admin",
+      given.map((arg) => (arg === "-h" ? "--help" : arg)),
+    );
     return;
   }
   // The instance, before any module reads it (cli/instance-file.ts).

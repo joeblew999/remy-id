@@ -31,6 +31,19 @@ const say = (line: string) => {
 };
 
 const explicitUrl = flagValue("--url");
+if (process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h")) {
+  say("Usage: remy-id status [--url <origin>] [--target <name>]");
+  say("");
+  say("Checks a live Remy ID target from outside (needs no secrets): /health, public pages, OIDC");
+  say("discovery, Ed25519 JWKS, default-deny on MCP/Admin/oRPC/REST, forged-token rejection,");
+  say("enforced HTTP security headers, and Turnstile on /sign-in.");
+  say("");
+  say("Options:");
+  say("  --url <origin>         check any Remy ID URL directly (no instance file required)");
+  say("  --target <name>        target from remy-id.instance.json (production or staging)");
+  say("  --help, --version");
+  process.exit(0);
+}
 if (!explicitUrl) {
   const { answerHelpOrVersion } = await import("./lib/remy-id-commands");
   if (answerHelpOrVersion("status", process.argv.slice(2))) {

@@ -2,6 +2,12 @@
 
 Passwordless OpenID Connect / OAuth 2.1 identity provider on Cloudflare Workers. Answers one question — _who is this person?_ — with 6-digit email codes, passkeys, Google, and Apple across 27 languages. Roles and permissions stay in your app, keyed by `sub`.
 
+**Try it live:**
+
+- **Production:** [Sign in](https://remy-id.ubuntusoftware.net/sign-in) · [Live Docs](https://remy-id.ubuntusoftware.net/docs) · [Health](https://remy-id.ubuntusoftware.net/health) · [OIDC Discovery](https://remy-id.ubuntusoftware.net/.well-known/openid-configuration)
+- **Staging:** [Sign in](https://remy-id-staging.ubuntusoftware.net/sign-in) · [Live Docs](https://remy-id-staging.ubuntusoftware.net/docs) · [Health](https://remy-id-staging.ubuntusoftware.net/health) · [OIDC Discovery](https://remy-id-staging.ubuntusoftware.net/.well-known/openid-configuration)
+- **Verify live security yourself (zero setup):** `remy-id status --url https://remy-id.ubuntusoftware.net`
+
 ```mermaid
 flowchart LR
   U["User (Web / iOS / Android)"] -->|"Email code / Passkey / Google / Apple"| ID["Remy ID (Cloudflare Worker + D1)"]
@@ -48,17 +54,17 @@ Full client SDK docs: [`clients/README.md`](clients/README.md). Working mobile a
 
 ## 2. Operators — 5 commands total
 
-Download the standalone `remy-id` binary from [GitHub Releases](https://github.com/joeblew999/remy-id/releases) (no Bun or Node required).
+Manage or audit any live instance with the standalone `remy-id` binary from [GitHub Releases](https://github.com/joeblew999/remy-id/releases) (no Bun, Node, or checkout required) or via the `/admin` web UI. To deploy server code to your own Cloudflare account, clone this repo and run the exact same `setup` / `deploy` commands (`mise install && bun install`).
 
-| Command                              | What it does                                                                                                                                |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `remy-id setup --domain example.com` | Install or update Remy ID from nothing (writes `remy-id.instance.json`, provisions Cloudflare, deploys, configures email/secrets/Turnstile) |
-| `remy-id status`                     | Check a live instance: `/health`, public pages, OIDC/JWKS, default-deny security, HTTP headers, and Turnstile (needs no secrets)            |
-| `remy-id admin <area> <action>`      | Manage apps, clients, users, keys, and audit log (auto-generated from the oRPC contract; pass `--help` to any command)                      |
-| `remy-id deploy`                     | Deploy an update (`--target staging` first, then production)                                                                                |
-| `remy-id logs`                       | Read Cloudflare Workers Logs (last 7 days)                                                                                                  |
+| Command                            | What it does                                                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `remy-id setup --target staging`   | Provision/configure Cloudflare resources, email, secrets, Turnstile, Google/Apple/MCP, or tear down (`--remove-all`)                  |
+| `remy-id status --url https://...` | Check any live instance (zero config/secrets): `/health`, public pages, OIDC/JWKS, default-deny security, HTTP headers, and Turnstile |
+| `remy-id admin <area> <action>`    | Manage apps, clients, users, keys, and audit log (auto-generated from the oRPC contract; pass `--help` to any command)                |
+| `remy-id deploy --target staging`  | Deploy an update from a checkout (`--target staging` first, then production)                                                          |
+| `remy-id logs --target staging`    | Read Cloudflare Workers Logs (last 7 days)                                                                                            |
 
-Every command accepts `--target <name>` (`production` or `staging`) and `--help`. Security details: [`SECURITY.md`](SECURITY.md).
+Every command accepts `--target <name>` (`production` or `staging`) and `--help`. Full guide: [`src/pages/docs/run-your-own.md`](src/pages/docs/run-your-own.md). Security proof: [`SECURITY.md`](SECURITY.md).
 
 ---
 

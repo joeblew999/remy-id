@@ -1,163 +1,101 @@
-# Remy ID clients
+# `@joeblew999/remy-id-client`
 
-The app-side half of Remy ID: one package every Remy app imports to sign people in. An app
-supplies only its own ids; the protocol, the keychain, refresh and sign-out are written once here.
-Decisions behind it: [`plans/apps-on-remy-id.md`](../plans/apps-on-remy-id.md),
-[`plans/native-apps.md`](../plans/native-apps.md), [`plans/mobile-sign-in.md`](../plans/mobile-sign-in.md).
+The official Remy ID client SDK for **mobile apps (Capacitor 9 on iOS & Android)** and **backend APIs (Node 20+, Cloudflare Workers, Deno, Bun)**. Zero passwords, Ed25519 JWKS verification, OAuth 2.1 + PKCE (`S256`), and OS keychain/keystore refresh-token storage.
 
-| Part                                                      | What it is                                                                                                                                            |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`capacitor/`](capacitor)                                 | Sign in through Remy ID for Capacitor 9 apps on iPhone and Android (system browser + native Apple/Google token exchange + Keychain/Keystore storage). |
-| [`examples/capacitor-signin/`](examples/capacitor-signin) | Example Capacitor 9 app (iOS + Android) with Maestro end-to-end proofs against local or staging Remy ID.                                              |
-| [`js/`](js)                                               | TypeScript API verification (`remy-id-verify`: `createAccessTokenVerifier`, checking JWT access tokens locally against Remy ID's JWKS).               |
+| Folder                                                    | What it is                                                                                                                                       |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`js/`](js)                                               | `@joeblew999/remy-id-client` package (`./capacitor` for mobile sign-in, `./verify` for API JWT verification — zero Capacitor deps on `./verify`) |
+| [`examples/capacitor-signin/`](examples/capacitor-signin) | Working Capacitor 9 app (iOS & Android) with Maestro end-to-end sign-in tests                                                                    |
 
-## How sign-in looks on each platform
+---
 
-|                       | Sign in                                                                                                                                         | "Sign in with Apple"                                                                   | "Sign in with Google"                 | Session kept in                                                     |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------- |
-| macOS, Windows, Linux | Remy ID's page in the system browser; the redirect comes back by deep link (bundled app / registered scheme) or else by loopback on `127.0.0.1` | Remy ID's page with `idp_hint=apple`                                                   | Remy ID's page with `idp_hint=google` | Keychain / Credential Manager / Secret Service                      |
-| iPhone, iPad          | `ASWebAuthenticationSession` sheet                                                                                                              | Apple's own sheet (Face ID) with `nativeApple: true`, else Remy ID's page in the sheet | Remy ID's page in the sheet           | iOS Keychain                                                        |
-| Android               | Auth Tab (Chrome 137+), Custom Tab on older browsers                                                                                            | Remy ID's page in the sheet                                                            | Remy ID's page in the sheet           | SharedPreferences sealed with an Android Keystore key (AES-256-GCM) |
+## Install
 
-- Only the refresh token is stored, as `{v, issuer, client_id, sub, refresh_token}` under the
-  bundle identifier. Access tokens live in memory.
-- `signIn({ prompt: "login" })` ("use another account") makes the phone sheet ephemeral, so the
-  browser's Remy ID session is not reused.
-- A refresh Remy ID refuses (rotation replay, revoked, client gone) means signed out: the stored
-  session is deleted. A network error or a 5xx keeps the session.
-- Native Google (Credential Manager / Google Sign-In) is not built. The `NativeProviders` seam takes
-  it later without changing apps.
-
-## The server side
-
-This folder is what apps install. What it talks to lives in Remy ID's `src/`: sign-in in `src/auth.ts`, discovery in
-`src/routes/.well-known/`, keys at `/api/auth/jwks` (`src/lib/keys.ts`), app registration at `POST /api/clients`, and
-notices to apps in `src/lib/security-events.ts`. The full map is "What other apps use" in [`../AGENTS.md`](../AGENTS.md).
-
-## Adding Remy ID to an app
-
-**1. Register the app's native client** (staff, once per app; `bun run admin` in this repo):
+Published to GitHub Packages and attached as a `.tgz` on every [GitHub Release](https://github.com/joeblew999/remy-id/releases).
 
 ```sh
-bun run admin clients register --name "<App>" --type native --client-id <app>-native \
-  --redirect <bundle id, lowercased>:/oauth/callback --redirect http://127.0.0.1/callback
+# .npmrc
+@joeblew999:registry=https://npm.pkg.github.com
 ```
-
-Native clients are public: there is no secret, and PKCE is required. Remove one with
-`bun run admin clients disable <client id>`, then `bun run admin clients delete <client id> --yes`.
-
-Add `--first-party` only for an app the operator runs itself: only first-party clients receive the `staff` claim
-(`bun run admin clients first-party <client id>` marks one later). Every client registered before 2026-12-24 was marked
-first party when the flag arrived, so no existing app lost the claim. The library doesn't read `staff`; an app that
-does finds it in the ID token's extra claims, and finds it missing for a client that isn't first party.
-
-If the app's own setup script registers its client, staff issue it a **registration credential** instead of handing
-it Remy ID's `BETTER_AUTH_SECRET`:
 
 ```sh
-bun run admin clients issue-credential <client id> --label "<App> setup script"
+npm install @joeblew999/remy-id-client
+# or: pnpm add @joeblew999/remy-id-client
 ```
 
-The script sends it as `Authorization: Bearer <credential>` on `POST /api/clients`. (`bun run register:client` is
-staff's own tool: it signs with the target's secret through the contract and needs no credential.) It registers or
-updates that one client and nothing else; `bun run admin clients revoke-credential <credential id> --yes` stops it. The request and its answers are on
-[Add sign-in to your app](../src/pages/docs/add-sign-in.md#register-from-a-setup-script).
+---
 
-**2. Capacitor app setup:** see [`capacitor/README.md`](capacitor/README.md) and [`examples/capacitor-signin/`](examples/capacitor-signin).
+## 1. Register your app
 
-**3. TypeScript access-token verifier.** Built as a tarball by `bun run client:pack` (`clients/js/remy-id-verify-<version>.tgz`).
+Register your app once in the Remy ID Admin UI (`/admin/apps`) or with the `remy-id` CLI:
 
-## Checking access tokens in your API
+```sh
+remy-id admin clients register \
+  --name "My App" \
+  --application-type native \
+  --client-id my-app-native \
+  --redirect-uris "com.example.myapp:/oauth/callback"
+```
 
-Set `resource` to the app's resource, `api://<app id>`. `bun run setup app` prints it and
-`/admin/apps` shows it; Remy ID creates it when the app is added (an app added before this gets it
-from `bun run setup app update <app> --name "<App>"`). Every sign-in and refresh then asks for it,
-and the access token is a JWT (RFC 9068) that your API checks itself against Remy ID's JWKS, with
-no call to Remy ID per request. Without `resource` the token stays opaque, as before, and only
-Remy ID can check it. A web client (server side) gets the same by sending
-`resource=api://<app id>` on its authorize and token requests. Only the app's own clients may ask
-for its resource; Remy ID refuses others with `invalid_target`.
+Native clients are public (no secret, PKCE `S256` required). Add `--first-party` only for apps you operate yourself.
 
-What the token carries: header `typ: at+jwt`, `alg: EdDSA`, `kid`. Claims: `iss` (Remy ID's
-issuer, `https://remy-id.ubuntusoftware.net/api/auth`), `sub` (the person: Remy ID's user id, the
-same in every app, so link your records by it), `aud` (your resource, plus Remy ID's userinfo URL
-when `openid` was granted), `client_id` and `azp` (which of your app's clients), `scope`, `sid`
-(the Remy ID session), `iat`, `exp` (15 minutes) and `jti`. There is no email or name: those come
-from userinfo (the id_token carries neither).
+---
 
-TypeScript (Cloudflare Workers, Bun, Node 20+, Deno; WebCrypto Ed25519, no dependencies):
+## 2. Sign in on iOS & Android (`@joeblew999/remy-id-client/capacitor`)
+
+Uses `ASWebAuthenticationSession` on iOS, Auth Tab / Custom Tab on Android, native Sign in with Apple (Face ID) when enabled, and stores only the refresh token in iOS Keychain / Android Keystore (access tokens stay in memory).
 
 ```ts
-import { createAccessTokenVerifier, hasScope } from "remy-id-verify";
+import { createRemyId } from "@joeblew999/remy-id-client/capacitor";
 
-const verifier = createAccessTokenVerifier({
-  issuer: "https://remy-id.ubuntusoftware.net",
-  audience: "api://<app id>",
+export const auth = createRemyId({
+  issuer: "https://remy-id.ubuntusoftware.net/api/auth",
+  clientId: "my-app-native",
+  redirectUri: "com.example.myapp:/oauth/callback",
+  resource: "api://my-app", // requests a JWT access token your API can verify locally
 });
-// for each request; rejects with a RemyIdError: code "access_token" → 401,
-// "network" or "discovery" → 503
-const claims = await verifier.verify(bearer);
+
+const session = await auth.signIn();
+const accessToken = await auth.getAccessToken(); // refreshes automatically
+await auth.signOut();
 ```
 
-Create one verifier and share it. It finds the JWKS through discovery, keeps it 5 minutes, fetches
-it again when a token names a key it doesn't have (Remy ID rotated; at most once every 30 seconds,
-so made-up `kid`s can't make it hammer Remy ID), and keeps using the last copy while Remy ID is
-down. It allows 60 seconds of clock skew. All three can be changed (`with_jwks_ttl`,
-`with_refetch_cooldown`, `with_leeway`; `jwksTtlSeconds`, `refetchCooldownSeconds`,
-`leewaySeconds`). Which scopes or clients an endpoint accepts is your API's decision, made on the
-claims.
+- **iOS:** enable the _Sign in with Apple_ capability on your App ID and register your bundle ID in `/admin/apps`.
+- **Android:** register your redirect scheme's intent filter in `AndroidManifest.xml`.
 
-**What local checking can't see.** A JWT stays good until `exp`. After sign-out, a staff disable
-or a revoked refresh token, Remy ID refuses the next refresh at once, but a token already issued
-still passes local checks for up to 15 minutes plus the 60-second leeway. A signing key Remy ID
-revokes stops passing once the verifier fetches the JWKS again: within 5 minutes by default.
-Where that gap matters (deleting data, payments), ask Remy ID live: userinfo with the token
-(refused as soon as its `sid` session has ended), or introspection by the app's web client
-(`POST /api/auth/oauth2/introspect` with its secret). Identity notices (RFC 8417) reach the app's
-server when a person is disabled or deleted. Revoking a JWT access token at `/oauth2/revoke` is
-refused (`unsupported_token_type`); sign-out revokes the refresh token, which is what ends the
-session.
+---
 
-## Platform notes
+## 3. Verify access tokens in your API (`@joeblew999/remy-id-client/verify`)
 
-- **iPhone**: the App ID needs the Sign in with Apple capability in the Apple Developer account for
-  native Apple sign-in, and Remy ID's token-exchange grant on the app's client (`bun run setup app add <app> --ios <bundle id>`). Where discovery doesn't list the grant, the button opens Remy ID's page instead.
-- **Android**: the session key lives in the Android Keystore. A restored backup cannot decrypt it,
-  so after a device move the person signs in again. Register the redirect scheme's intent filter in
-  `AndroidManifest.xml`.
+Works on **Cloudflare Workers, Node 20+, Deno, and Bun** using WebCrypto Ed25519 — zero runtime dependencies, zero calls to Remy ID per request.
 
-## Security
+```ts
+import { createAccessTokenVerifier, hasScope } from "@joeblew999/remy-id-client/verify";
 
-- Public client with PKCE S256 and `state`. The id_token's `iss`, `aud`, `exp`, `nonce` and
-  signature are checked against Remy ID's discovery and JWKS. The `iss` on the redirect is checked
-  (RFC 9207).
-- Redirects: private-use scheme or `127.0.0.1` loopback only. No embedded webview ever shows the
-  sign-in page.
-- Native Apple: a fresh nonce per sign-in. Apple gets its SHA-256, Remy ID gets the raw value and
-  checks both. Apple's authorization code is exchanged at Remy ID, never kept.
-- Access tokens for the app's API (with `resource`): `typ` must be `at+jwt` (an id_token can't pass
-  as one), EdDSA only, `iss` exact, `aud` must hold the app's resource, `exp`/`nbf`/`iat` with
-  60 seconds of leeway, signed by a key in the current JWKS.
-- Tokens and nonces are redacted from `Debug` output and logs.
+const verifier = createAccessTokenVerifier({
+  issuer: "https://remy-id.ubuntusoftware.net/api/auth",
+  audience: "api://my-app",
+});
 
-## Scripts (from the repo root)
+// Per request: rejects with RemyIdError ("access_token" -> 401, "network"/"discovery" -> 503)
+const claims = await verifier.verify(bearerToken);
+const userId = claims.sub; // stable across every Remy app
+const canWrite = hasScope(claims, "write");
+```
 
-| Script                                 | What it does                                                                                                                       |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run client:check`                 | TS typecheck, `client:test`, Capacitor checks, and lint                                                                            |
-| `bun run client:test`                  | TS verifier tests (`clients/js`)                                                                                                   |
-| `bun run client:ios`, `client:android` | builds the Capacitor example and opens it on a simulator or emulator, registered with the local Remy ID                            |
-| `bun run client:prove`                 | the Capacitor example end to end on every running simulator and emulator: sign-in, refresh, restore, sign-out, the plugins, cancel |
-| `bun run client:pack`                  | builds the `remy-id-verify` TS tarball                                                                                             |
+Share one verifier instance per process/Worker: it caches JWKS for 5 minutes, refetches automatically on key rotation (30s cooldown), keeps the last good JWKS during outages, and allows 60s clock skew.
 
-`bun run check` covers the TS parts (lint and format, typecheck, `clients/js` tests). Capacitor
-checks run in `client:check`.
+---
 
-## Not built yet
+## Security guarantees
 
-- **Native Google** on phones (the seam is there).
-- **A native Apple run** on a device needs the paid Apple team.
+- OAuth 2.1 public client with PKCE `S256`, `state`, `nonce`, and `iss` validation (RFC 9207).
+- Never renders sign-in inside an embedded webview.
+- Access tokens require `typ: "at+jwt"`, `alg: "EdDSA"`, exact `iss`, matching `aud`, and valid `exp`/`nbf`/`iat`.
+- Refresh-token revocation or replay signs the user out immediately and clears stored credentials; transient network errors preserve the session.
+
+---
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [`LICENSE`](LICENSE).

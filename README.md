@@ -13,10 +13,10 @@ flowchart LR
 ## 1. App developers — add sign-in in 3 steps
 
 1. **Register your app** in `/admin/apps` (or via CLI: `remy-id admin clients register --name "My App" --redirect-uris "https://app.example.com/callback"`).
-2. **Install the client package:**
+2. **Install the client package (works in Node 20+, Cloudflare Workers, Deno, Bun, and Capacitor 9):**
    ```sh
    # .npmrc: @joeblew999:registry=https://npm.pkg.github.com
-   bun add @joeblew999/remy-id-client
+   npm install @joeblew999/remy-id-client
    ```
 3. **Sign in (mobile/Capacitor) & verify tokens (API):**
    ```ts
@@ -27,21 +27,22 @@ flowchart LR
      issuer: "https://remy-id.ubuntusoftware.net/api/auth",
      clientId: "your-client-id",
      redirectUri: "myapp://auth/callback",
+     resource: "api://your-app",
    });
    const session = await auth.signIn();
    ```
    ```ts
-   // Backend API (Cloudflare Workers / Node / Bun — zero Capacitor deps)
+   // Backend API (Cloudflare Workers / Node 20+ / Deno / Bun — zero Capacitor deps)
    import { createAccessTokenVerifier } from "@joeblew999/remy-id-client/verify";
 
-   const verify = createAccessTokenVerifier({
+   const verifier = createAccessTokenVerifier({
      issuer: "https://remy-id.ubuntusoftware.net/api/auth",
-     audience: "your-client-id",
+     audience: "api://your-app",
    });
-   const { sub, email } = await verify(bearerToken);
+   const { sub } = await verifier.verify(bearerToken);
    ```
 
-Working mobile example: [`clients/examples/capacitor-signin/`](clients/examples/capacitor-signin). Web OIDC guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
+Full client SDK docs: [`clients/README.md`](clients/README.md). Working mobile app: [`clients/examples/capacitor-signin/`](clients/examples/capacitor-signin). Web OIDC guide: [`src/pages/docs/add-sign-in.md`](src/pages/docs/add-sign-in.md).
 
 ---
 

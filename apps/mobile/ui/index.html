@@ -114,7 +114,7 @@
       button.small {
         width: auto;
         min-height: 34px;
-        padding: 0 0.75rem;
+        padding: 0 0.7rem;
         font-size: 13px;
         margin: 0;
       }
@@ -147,6 +147,17 @@
         gap: 0.5rem;
         align-items: center;
       }
+      .actions-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.5rem;
+        margin-top: 0.65rem;
+      }
+      .actions-grid button {
+        margin: 0;
+        min-height: 40px;
+        font-size: 13px;
+      }
       input[type="text"] {
         flex: 1;
         min-height: 44px;
@@ -159,7 +170,7 @@
       ul.list {
         list-style: none;
         padding: 0;
-        margin: 0.6rem 0 0;
+        margin: 0.7rem 0 0;
         display: grid;
         gap: 0.5rem;
       }
@@ -167,11 +178,20 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
-        gap: 0.6rem;
+        gap: 0.5rem;
         padding: 0.65rem 0.8rem;
         border: 1px solid var(--border);
         border-radius: 10px;
         background: #fff;
+      }
+      ul.list li span {
+        word-break: break-word;
+        flex: 1;
+      }
+      .note-btns {
+        display: flex;
+        gap: 0.35rem;
+        flex-shrink: 0;
       }
       .pills {
         display: flex;
@@ -225,60 +245,81 @@
               <div id="user-label" style="font-weight: 600">Signed in</div>
               <div id="user-sub" class="muted" style="font-size: 12px"></div>
             </div>
-            <button id="out" class="small danger">Sign out</button>
+            <div class="row">
+              <button id="lock-toggle" class="small">Lock</button>
+              <button id="out" class="small danger">Sign out</button>
+            </div>
           </div>
         </section>
 
-        <nav class="tabs">
-          <button id="tab-notes" class="active">Notes (D1)</button>
-          <button id="tab-device">Device &amp; Native</button>
-        </nav>
-
-        <!-- Tab 1: Notes -->
-        <section id="panel-notes" class="card">
-          <form id="note-form" class="row">
-            <input
-              id="note-input"
-              type="text"
-              placeholder="Write a note to Void D1…"
-              maxlength="280"
-            />
-            <button type="submit" class="primary small" style="min-height: 44px">Add</button>
-          </form>
-          <p id="notes-empty" class="muted" style="margin: 0.8rem 0 0">
-            No notes yet. Add one above — it appears on Web immediately.
-          </p>
-          <ul id="notes-list" class="list"></ul>
+        <!-- Face ID lock screen -->
+        <section
+          id="locked-panel"
+          class="card hidden"
+          style="text-align: center; padding: 2rem 1rem"
+        >
+          <p style="margin: 0 0 0.5rem; font-weight: 600">Notes locked</p>
+          <p class="muted" style="margin: 0 0 1rem">Use Face ID or Touch ID to view your data.</p>
+          <button id="unlock-btn" class="primary">Unlock with Face ID</button>
         </section>
 
-        <!-- Tab 2: Device & Native -->
-        <div id="panel-device" class="hidden">
-          <section class="card">
-            <div class="row" style="justify-content: space-between">
-              <strong>Push Devices (Void D1)</strong>
-              <button id="push" class="small primary">Register this iPhone</button>
+        <div id="unlocked-body">
+          <nav class="tabs">
+            <button id="tab-notes" class="active">Notes (D1)</button>
+            <button id="tab-device">Device &amp; Native</button>
+          </nav>
+
+          <!-- Tab 1: Notes + Live Camera QR + GPS + Share -->
+          <section id="panel-notes" class="card">
+            <form id="note-form" class="row">
+              <input
+                id="note-input"
+                type="text"
+                placeholder="Write a note to Void D1…"
+                maxlength="280"
+              />
+              <button type="submit" class="primary small" style="min-height: 44px">Add</button>
+            </form>
+            <div class="actions-grid">
+              <button id="scan-qr" type="button">Scan QR → Note</button>
+              <button id="gps-checkin" type="button">GPS Check-in → Note</button>
             </div>
-            <p id="devices-empty" class="muted" style="margin: 0.6rem 0 0">
-              No devices registered yet.
+            <p id="notes-empty" class="muted" style="margin: 0.8rem 0 0">
+              No notes yet. Add one, scan a QR code, or tag your GPS location.
             </p>
-            <ul id="devices-list" class="list"></ul>
+            <ul id="notes-list" class="list"></ul>
           </section>
 
-          <section class="card">
-            <strong>Security &amp; Updates</strong>
-            <button id="biometric">Verify Face ID / Touch ID</button>
-            <button id="ota">Check Capgo OTA update</button>
-            <button id="token">Refresh Remy ID access token</button>
-            <div id="device-status" class="muted" style="margin-top: 0.5rem"></div>
-          </section>
+          <!-- Tab 2: Device & Native -->
+          <div id="panel-device" class="hidden">
+            <section class="card">
+              <div class="row" style="justify-content: space-between">
+                <strong>Push Devices (Void D1)</strong>
+                <button id="push" class="small primary">Register this iPhone</button>
+              </div>
+              <p id="devices-empty" class="muted" style="margin: 0.6rem 0 0">
+                No devices registered yet.
+              </p>
+              <ul id="devices-list" class="list"></ul>
+            </section>
 
-          <section class="card">
-            <div class="row" style="justify-content: space-between">
-              <strong>Native Plugins</strong>
-              <button id="plugins" class="small">Check all</button>
-            </div>
-            <div id="plugin-pills" class="pills"></div>
-          </section>
+            <section class="card">
+              <strong>Payments, Security &amp; OTA</strong>
+              <button id="apple-pay">Check Apple Pay hardware (Stripe)</button>
+              <button id="biometric">Verify Face ID / Touch ID</button>
+              <button id="ota">Check Capgo OTA update</button>
+              <button id="token">Refresh Remy ID access token</button>
+              <div id="device-status" class="muted" style="margin-top: 0.5rem"></div>
+            </section>
+
+            <section class="card">
+              <div class="row" style="justify-content: space-between">
+                <strong>All Native Plugins</strong>
+                <button id="plugins" class="small">Check all</button>
+              </div>
+              <div id="plugin-pills" class="pills"></div>
+            </section>
+          </div>
         </div>
       </div>
     </div>

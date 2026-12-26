@@ -1,9 +1,12 @@
 import { Stripe } from "@capacitor-community/stripe";
-import { CapacitorBarcodeScanner } from "@capacitor/barcode-scanner";
+import {
+  CapacitorBarcodeScanner,
+  CapacitorBarcodeScannerTypeHint,
+} from "@capacitor/barcode-scanner";
 import { Capacitor } from "@capacitor/core";
 import { Device } from "@capacitor/device";
 import { Geolocation } from "@capacitor/geolocation";
-import { Haptics, ImpactStyle } from "@capacitor/haptics";
+import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
 import { Keyboard } from "@capacitor/keyboard";
 import { Network } from "@capacitor/network";
 import { PushNotifications } from "@capacitor/push-notifications";
@@ -51,6 +54,9 @@ const signedOutEl = el("signed-out");
 const signedInEl = el("signed-in");
 const userLabel = el("user-label");
 const userSub = el("user-sub");
+const lockToggle = el("lock-toggle");
+const lockedPanel = el("locked-panel");
+const unlockedBody = el("unlocked-body");
 const tabNotes = el("tab-notes");
 const tabDevice = el("tab-device");
 const panelNotes = el("panel-notes");
@@ -64,13 +70,22 @@ const devicesList = el("devices-list");
 const deviceStatus = el("device-status");
 const pluginPills = el("plugin-pills");
 
-function haptic() {
+let locked = false;
+
+function tapHaptic() {
   void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
+}
+
+function notifyHaptic(ok: boolean) {
+  void Haptics.notification({
+    type: ok ? NotificationType.Success : NotificationType.Error,
+  }).catch(() => undefined);
 }
 
 function showBanner(text: string, kind: "ok" | "error") {
   banner.textContent = text;
   banner.className = `banner show ${kind}`;
+  notifyHaptic(kind === "ok");
 }
 
 function clearBanner() {
@@ -83,6 +98,13 @@ function formatError(error: unknown): string {
     return `${error.code}: ${error.message}`;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+function setLocked(next: boolean) {
+  locked = next;
+  lockedPanel.classList.toggle("hidden", !locked);
+  unlockedBody.classList.toggle("hidden", locked);
+  lockToggle.textContent = locked ? "Unlock" : "Lock";
 }
 
 async function updateNetwork() {
@@ -106,12 +128,31 @@ function renderNotes(items: Array<Note>) {
     const li = document.createElement("li");
     const span = document.createElement("span");
     span.textContent = item.text;
+
+    const btns = document.createElement("div");
+    btns.className = "note-btns";
+
+    const share = document.createElement("button");
+    share.type = "button";
+    share.className = "small";
+    share.textContent = "Share";
+    share.addEventListener("click", () => {
+      tapHaptic();
+      void Share.share({
+        title: "Remy App Note",
+        text: item.text,
+        dialogTitle: "Share note",
+      }).catch((error: unknown) => {
+        showBanner(formatError(error), "error");
+      });
+    });
+
     const del = document.createElement("button");
     del.type = "button";
     del.className = "small danger";
     del.textContent = "Delete";
     del.addEventListener("click", () => {
-      haptic();
+      tapHaptic();
       void (async () => {
         try {
           await rpc.notes.delete({ id: item.id });
@@ -121,7 +162,9 @@ function renderNotes(items: Array<Note>) {
         }
       })();
     });
-    li.replaceChildren(span, del);
+
+    btns.replaceChildren(share, del);
+    li.replaceChildren(span, btns);
     return li;
   });
   notesList.replaceChildren(...rows);
@@ -138,7 +181,7 @@ function renderDevices(items: Array<RegisteredDevice>) {
     del.className = "small danger";
     del.textContent = "Remove";
     del.addEventListener("click", () => {
-      haptic();
+      tapHaptic();
       void (async () => {
         try {
           await rpc.devices.remove({ id: item.id });
@@ -157,6 +200,7 @@ function renderDevices(items: Array<RegisteredDevice>) {
 async function syncSignedInState() {
   const user = await remyId.currentUser().catch(() => null);
   if (!user) {
+    setLocked(false);
     signedInEl.classList.add("hidden");
     signedOutEl.classList.remove("hidden");
     return;
@@ -176,7 +220,7 @@ async function syncSignedInState() {
 }
 
 function setTab(tab: "notes" | "device") {
-  haptic();
+  tapHaptic();
   tabNotes.classList.toggle("active", tab === "notes");
   tabDevice.classList.toggle("active", tab === "device");
   panelNotes.classList.toggle("hidden", tab !== "notes");
@@ -186,8 +230,39 @@ function setTab(tab: "notes" | "device") {
 tabNotes.addEventListener("click", () => setTab("notes"));
 tabDevice.addEventListener("click", () => setTab("device"));
 
+async function unlockWithFaceId() {
+  tapHaptic();
+  clearBanner();
+  try {
+    const available = await NativeBiometric.isAvailable();
+    if (!available.isAvailable) {
+      setLocked(false);
+      showBanner("Biometrics not enrolled on this device — unlocked.", "ok");
+      return;
+    }
+    await NativeBiometric.verifyIdentity({
+      reason: "Unlock your Remy App notes",
+      title: "Unlock Remy App",
+    });
+    setLocked(false);
+    showBanner("Unlocked with Face ID / Touch ID.", "ok");
+  } catch (error) {
+    showBanner(formatError(error), "error");
+  }
+}
+
+lockToggle.addEventListener("click", () => {
+  if (locked) {
+    void unlockWithFaceId();
+  } else {
+    tapHaptic();
+    setLocked(true);
+  }
+});
+el("unlock-btn").addEventListener("click", () => void unlockWithFaceId());
+
 async function signIn(provider?: "apple" | "google") {
-  haptic();
+  tapHaptic();
   clearBanner();
   try {
     await remyId.signIn(provider ? { provider } : undefined);
@@ -203,7 +278,7 @@ el("apple").addEventListener("click", () => void signIn("apple"));
 el("google").addEventListener("click", () => void signIn("google"));
 
 el("out").addEventListener("click", () => {
-  haptic();
+  tapHaptic();
   clearBanner();
   void (async () => {
     await remyId.signOut().catch(() => undefined);
@@ -220,7 +295,7 @@ noteForm.addEventListener("submit", (event) => {
   if (!text) {
     return;
   }
-  haptic();
+  tapHaptic();
   clearBanner();
   void (async () => {
     try {
@@ -228,6 +303,53 @@ noteForm.addEventListener("submit", (event) => {
       noteInput.value = "";
       void Keyboard.hide().catch(() => undefined);
       renderNotes(await rpc.notes.list());
+      showBanner("Saved to Void D1.", "ok");
+    } catch (error) {
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
+// Interactive QR / Barcode Scanner -> saves directly into Void D1
+el("scan-qr").addEventListener("click", () => {
+  tapHaptic();
+  clearBanner();
+  void (async () => {
+    try {
+      const result = await CapacitorBarcodeScanner.scanBarcode({
+        hint: CapacitorBarcodeScannerTypeHint.ALL,
+        scanInstructions: "Point camera at a QR code or barcode",
+      });
+      const scanned = result.ScanResult.trim();
+      if (!scanned) {
+        return;
+      }
+      await rpc.notes.create({ text: `QR: ${scanned.slice(0, 260)}` });
+      renderNotes(await rpc.notes.list());
+      showBanner(`Scanned & saved: ${scanned.slice(0, 60)}`, "ok");
+    } catch (error) {
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
+// Interactive GPS Check-in -> saves real lat/lng into Void D1
+el("gps-checkin").addEventListener("click", () => {
+  tapHaptic();
+  clearBanner();
+  void (async () => {
+    try {
+      await Geolocation.requestPermissions().catch(() => undefined);
+      const pos = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: true,
+        timeout: 10_000,
+      });
+      const lat = pos.coords.latitude.toFixed(5);
+      const lng = pos.coords.longitude.toFixed(5);
+      const acc = Math.round(pos.coords.accuracy);
+      await rpc.notes.create({ text: `Check-in @ ${lat}, ${lng} (±${acc}m)` });
+      renderNotes(await rpc.notes.list());
+      showBanner(`Checked in at ${lat}, ${lng}`, "ok");
     } catch (error) {
       showBanner(formatError(error), "error");
     }
@@ -235,7 +357,7 @@ noteForm.addEventListener("submit", (event) => {
 });
 
 el("push").addEventListener("click", () => {
-  haptic();
+  tapHaptic();
   clearBanner();
   void (async () => {
     try {
@@ -251,15 +373,32 @@ el("push").addEventListener("click", () => {
         model,
       });
       renderDevices(await rpc.devices.list());
-      showBanner(`Device registered (push permission: ${perm.receive}).`, "ok");
+      showBanner(`Device registered (push: ${perm.receive}).`, "ok");
     } catch (error) {
       showBanner(formatError(error), "error");
     }
   })();
 });
 
+// Interactive Stripe Apple Pay hardware check
+el("apple-pay").addEventListener("click", () => {
+  tapHaptic();
+  clearBanner();
+  void (async () => {
+    try {
+      await Stripe.initialize({ publishableKey: "pk_test_example" });
+      await Stripe.isApplePayAvailable();
+      deviceStatus.textContent = "Apple Pay hardware is available on this iPhone.";
+      showBanner("Apple Pay ready on this device.", "ok");
+    } catch (error) {
+      deviceStatus.textContent = `Apple Pay check: ${formatError(error)}`;
+      showBanner(formatError(error), "error");
+    }
+  })();
+});
+
 el("biometric").addEventListener("click", () => {
-  haptic();
+  tapHaptic();
   clearBanner();
   void (async () => {
     try {
@@ -269,8 +408,8 @@ el("biometric").addEventListener("click", () => {
         return;
       }
       await NativeBiometric.verifyIdentity({
-        reason: "Confirm your identity to unlock Remy App",
-        title: "Biometric Unlock",
+        reason: "Confirm your identity in Remy App",
+        title: "Biometric Verification",
       });
       deviceStatus.textContent = "Face ID / Touch ID verified.";
       showBanner("Biometric check passed.", "ok");
@@ -282,17 +421,22 @@ el("biometric").addEventListener("click", () => {
 });
 
 el("ota").addEventListener("click", () => {
-  haptic();
+  tapHaptic();
   clearBanner();
   void (async () => {
     try {
       const info = await Device.getInfo();
       const platform: "ios" | "android" | "web" =
         info.platform === "ios" || info.platform === "android" ? info.platform : "web";
-      const latest = await rpc.updates.latest({ platform, currentVersion: APP_BUNDLE_VERSION });
+      const [current, latest] = await Promise.all([
+        CapacitorUpdater.current().catch(() => null),
+        rpc.updates.latest({ platform, currentVersion: APP_BUNDLE_VERSION }),
+      ]);
+      const bundleId = current?.bundle.id ?? "builtin";
       deviceStatus.textContent = latest.updateAvailable
-        ? `Update available: ${latest.latestVersion} (running ${APP_BUNDLE_VERSION})`
-        : `Up to date on bundle ${APP_BUNDLE_VERSION}.`;
+        ? `Update available: ${latest.latestVersion} (running ${APP_BUNDLE_VERSION}, bundle ${bundleId})`
+        : `Up to date on v${APP_BUNDLE_VERSION} (bundle: ${bundleId}).`;
+      showBanner(deviceStatus.textContent, "ok");
     } catch (error) {
       showBanner(formatError(error), "error");
     }
@@ -300,7 +444,7 @@ el("ota").addEventListener("click", () => {
 });
 
 el("token").addEventListener("click", () => {
-  haptic();
+  tapHaptic();
   clearBanner();
   void (async () => {
     try {
@@ -351,7 +495,7 @@ async function runPluginCheck() {
 }
 
 el("plugins").addEventListener("click", () => {
-  haptic();
+  tapHaptic();
   void runPluginCheck();
 });
 

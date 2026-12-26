@@ -266,7 +266,7 @@ describe("the target runner's choice and merge (cli/target-args.ts)", () => {
     expect(merged.env).not.toHaveProperty("NOT_LISTED");
     // Required names stop the command; warn names are named; ignore names are silent.
     expect(merged.missing).toEqual(["CLOUDFLARE_ACCOUNT_ID"]);
-    expect(merged.warned).toContain("GOOGLE_CLIENT_ID");
+    expect(merged.warned).toEqual([]);
     expect(merged.warned).not.toContain("CLOUDFLARE_OBSERVABILITY_TOKEN");
     expect(merged.warned).not.toContain("BETTER_AUTH_SECRET");
   });

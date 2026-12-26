@@ -9,6 +9,24 @@ tag is `vX.Y.Z`; the release workflow checks that it matches the `version` in `p
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+### Security
+
+- **Locked down `setup.status`:** changed from anonymous to `requires("setup:read")`, closing a 14 KB unauthenticated infrastructure/readiness leak.
+- **Enforced Content-Security-Policy:** switched `csp.reportOnly` from `true` to `false` in `void.config.ts` so nonce-based CSP and `frame-ancestors 'none'` are enforced on every page.
+- **Added `SECURITY.md` and `bun run verify:security`:** 19-check live security audit proving OIDC/JWKS, default-deny on MCP/oRPC/Admin/Clients, enforced CSP, HTTP security headers, and Turnstile against any deployment.
+
+### Changed
+
+- **Contract-driven admin CLI (`cli/contract-cli.ts`):** deleted 1,030 lines of hand-written `cli/admin-commands.ts`; every oRPC procedure in `src/contract/` now auto-generates CLI commands, Zod-validated flags, `--yes` destructive confirmation, `--all` pagination, and `--help` directly from the contract.
+- **Unified folder layout:** organized `cli/` into 13 top-level entrypoints + `cli/{cloudflare,setup,lib}/` and `src/lib/` into `src/lib/{auth,account,admin,setup,shared}/`.
+- **Faster, quieter SDLC:** added `bun run check:fast` (~1–3s inner loop), switched `bun run test` to `--silent=passed-only --reporter=dot`, silenced warning spam for unconfigured optional secrets, and switched `fnox.toml` from NodeWarden to the `remy-secrets` Lua plugin (`https://remy-secrets.ubuntusoftware.net`).
+
+### Upgrade notes
+
+No database migrations. Re-deploy with `bun run deploy -- --target staging` then `bun run deploy`, and verify with `bun run verify:security`.
+
 ## [0.1.0] - 2026-12-25
 
 The first versioned release, 0.1.0. Everything below is what exists today.

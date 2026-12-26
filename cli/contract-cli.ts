@@ -19,6 +19,7 @@ export type RpcLinkLike = ReturnType<typeof createRpcLink>;
 export interface JsonSchemaProperty {
   type?: string | Array<string>;
   enum?: Array<string | number | boolean>;
+  default?: CliValue;
   description?: string;
   items?: JsonSchemaProperty;
   anyOf?: Array<JsonSchemaProperty>;
@@ -147,7 +148,9 @@ function extractSchemaInfo(inputSchema: unknown): {
         properties = parsed.data.properties;
       }
       if (parsed.data.required) {
-        required = new Set(parsed.data.required);
+        required = new Set(
+          parsed.data.required.filter((k) => properties[k]?.default === undefined),
+        );
       }
     }
   } catch {
@@ -296,7 +299,11 @@ export function formatContractCommandHelp(command: ContractCommand): string {
     for (const [key, prop] of entries) {
       const flag = `--${toKebab(key)}`;
       const kind = unwrapType(prop);
-      const req = command.required.has(key) ? " (required)" : "";
+      const req = command.required.has(key)
+        ? " (required)"
+        : prop.default !== undefined
+          ? ` (default: ${String(prop.default)})`
+          : "";
       const desc = prop.description ? `  ${prop.description}` : "";
       lines.push(`  ${flag} <${kind}>${req}${desc}`);
     }

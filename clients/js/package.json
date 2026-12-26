@@ -1,6 +1,6 @@
 {
   "name": "@joeblew999/remy-id-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Remy ID client library: Capacitor 9 sign-in for iOS/Android (./capacitor) and local JWT access-token verification for APIs (./verify)",
   "license": "MIT",
   "repository": {

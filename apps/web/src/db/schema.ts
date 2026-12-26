@@ -7,3 +7,13 @@ export const notes = sqliteTable("notes", {
   text: text("text").notNull(),
   createdAt: integer("created_at").notNull(),
 });
+
+/** Registered mobile push notification devices (APNs / FCM) keyed by Remy ID `sub`. */
+export const devices = sqliteTable("devices", {
+  id: text("id").primaryKey(),
+  userSub: text("user_sub").notNull(),
+  platform: text("platform").notNull(),
+  token: text("token").notNull(),
+  model: text("model").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});

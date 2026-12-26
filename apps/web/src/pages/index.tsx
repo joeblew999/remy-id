@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import type { Note } from "../../../contract";
+import type { Note, RegisteredDevice } from "../../../contract";
 import { rpc } from "../rpc";
 
 interface Viewer {
@@ -14,6 +14,7 @@ interface Viewer {
 export default function HomePage() {
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [notes, setNotes] = useState<Array<Note>>([]);
+  const [devices, setDevices] = useState<Array<RegisteredDevice>>([]);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(() => {
@@ -29,15 +30,17 @@ export default function HomePage() {
     void (async () => {
       try {
         const me = await rpc.me();
-        const list = await rpc.notes.list();
+        const [list, deviceList] = await Promise.all([rpc.notes.list(), rpc.devices.list()]);
         if (active) {
           setViewer(me);
           setNotes(list);
+          setDevices(deviceList);
         }
       } catch {
         if (active) {
           setViewer(null);
           setNotes([]);
+          setDevices([]);
         }
       } finally {
         if (active) {
@@ -71,6 +74,16 @@ export default function HomePage() {
     try {
       await rpc.notes.delete({ id });
       setNotes((prev) => prev.filter((n) => n.id !== id));
+    } catch (error_) {
+      setError(error_ instanceof Error ? error_.message : String(error_));
+    }
+  }
+
+  async function onRemoveDevice(id: string) {
+    setError(null);
+    try {
+      await rpc.devices.remove({ id });
+      setDevices((prev) => prev.filter((d) => d.id !== id));
     } catch (error_) {
       setError(error_ instanceof Error ? error_.message : String(error_));
     }
@@ -192,6 +205,46 @@ export default function HomePage() {
                     }}
                   >
                     Delete
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h2 style={{ marginTop: "2rem", fontSize: "1.1rem" }}>Registered Mobile Devices</h2>
+          {devices.length === 0 ? (
+            <p style={{ color: "#666" }}>
+              No push devices registered yet. Tap &ldquo;Register push device&rdquo; in{" "}
+              <code>apps/mobile</code>.
+            </p>
+          ) : (
+            <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: "0.5rem" }}>
+              {devices.map((device) => (
+                <li
+                  key={device.id}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    border: "1px solid #e5e7eb",
+                    borderRadius: 8,
+                    padding: "0.65rem 0.9rem",
+                  }}
+                >
+                  <span>
+                    <strong>{device.platform.toUpperCase()}</strong> · {device.model}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void onRemoveDevice(device.id)}
+                    style={{
+                      background: "transparent",
+                      border: 0,
+                      color: "#b91c1c",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Remove
                   </button>
                 </li>
               ))}

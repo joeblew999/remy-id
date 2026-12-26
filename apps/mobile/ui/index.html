@@ -3,41 +3,77 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Remy ID App</title>
+    <title>Remy App</title>
     <style>
       body {
         font:
-          17px system-ui,
+          16px system-ui,
           sans-serif;
         margin: 0;
-        padding: calc(env(safe-area-inset-top) + 2rem) 1.25rem 1.25rem;
+        padding: calc(env(safe-area-inset-top) + 1.5rem) 1.25rem 2rem;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 0.75rem;
+      }
+      #net {
+        font-size: 13px;
+        padding: 0.25rem 0.6rem;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #1e3a8a;
+      }
+      h2 {
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #666;
+        margin: 1.25rem 0 0.35rem;
       }
       button {
         display: block;
         width: 100%;
-        min-height: 48px;
-        margin: 0.5rem 0;
+        min-height: 44px;
+        margin: 0.4rem 0;
         font: inherit;
       }
       pre {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         font-size: 13px;
+        background: #f8fafc;
+        padding: 0.75rem;
+        border-radius: 8px;
       }
     </style>
     <script type="module" src="main.js"></script>
   </head>
   <body>
-    <h1>Remy ID App</h1>
+    <header>
+      <h1 style="margin: 0">Remy App</h1>
+      <span id="net">Checking…</span>
+    </header>
+
+    <h2>Remy ID Sign-in</h2>
     <button id="google">Sign in with Google</button>
     <button id="apple">Sign in with Apple</button>
     <button id="email">Sign in with email</button>
     <button id="other">Use another account</button>
-    <button id="token">Refresh the access token</button>
-    <button id="api">Call typed oRPC (me + notes.list)</button>
-    <button id="note">Create note in Void D1 (notes.create)</button>
-    <button id="plugins">Check the plugins</button>
+    <button id="token">Refresh access token</button>
     <button id="out">Sign out</button>
+
+    <h2>Typed oRPC + Void D1</h2>
+    <button id="api">Load session, notes &amp; devices (me + list)</button>
+    <button id="note">Create note in Void D1 (notes.create)</button>
+    <button id="push">Register push device in Void D1 (devices.registerPush)</button>
+
+    <h2>Capgo &amp; Native Capabilities</h2>
+    <button id="biometric">Biometric unlock (Face ID / Touch ID)</button>
+    <button id="ota">Check Capgo OTA update (updates.latest)</button>
+    <button id="plugins">Verify all native plugins (Stripe, GPS, QR, etc.)</button>
+
     <pre id="log">Checking…</pre>
   </body>
 </html>

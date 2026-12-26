@@ -16,6 +16,15 @@ export const NoteSchema = z.object({
 
 export type Note = z.infer<typeof NoteSchema>;
 
+export const DeviceSchema = z.object({
+  id: z.string(),
+  platform: z.enum(["ios", "android"]),
+  model: z.string(),
+  updatedAt: z.number(),
+});
+
+export type RegisteredDevice = z.infer<typeof DeviceSchema>;
+
 export const appContract = {
   health: oc.output(
     z.object({
@@ -40,6 +49,37 @@ export const appContract = {
     delete: oc
       .input(z.object({ id: z.string().min(1) }))
       .output(z.object({ deleted: z.boolean() })),
+  },
+  devices: {
+    registerPush: oc
+      .input(
+        z.object({
+          platform: z.enum(["ios", "android"]),
+          token: z.string().min(1).max(512),
+          model: z.string().min(1).max(120),
+        }),
+      )
+      .output(DeviceSchema),
+    list: oc.output(z.array(DeviceSchema)),
+    remove: oc
+      .input(z.object({ id: z.string().min(1) }))
+      .output(z.object({ removed: z.boolean() })),
+  },
+  updates: {
+    latest: oc
+      .input(
+        z.object({
+          platform: z.enum(["ios", "android", "web"]),
+          currentVersion: z.string().min(1).max(64),
+        }),
+      )
+      .output(
+        z.object({
+          latestVersion: z.string(),
+          updateAvailable: z.boolean(),
+          bundleUrl: z.string().nullable(),
+        }),
+      ),
   },
 };
 

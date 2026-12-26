@@ -19,7 +19,7 @@ import { CapacitorUpdater } from "@capgo/capacitor-updater";
 import { createRemyId } from "@joeblew999/remy-id-client/capacitor";
 import { createRemyRpcClient } from "@joeblew999/remy-id-client/rpc";
 import type { AppContract } from "../../contract";
-import "../../ui/shell.css";
+import "@joeblew999/remy-id-client/ui.css";
 import { RemyApp } from "../../ui/RemyApp";
 import type { NativeBridge, PluginCheckResult } from "../../ui/RemyApp";
 

@@ -1,4 +1,4 @@
-import "../../../ui/shell.css";
+import "@joeblew999/remy-id-client/ui.css";
 import { RemyApp } from "../../../ui/RemyApp";
 import { rpc } from "../rpc";
 

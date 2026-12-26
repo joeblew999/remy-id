@@ -25,9 +25,9 @@ import {
   WifiOff,
 } from "lucide-react";
 import type { ContractRouterClient } from "@orpc/contract";
+import { RemyAppShell } from "../../sdk/src/ui";
+import type { ShellTab } from "../../sdk/src/ui";
 import type { AppContract, Note, RegisteredDevice } from "../contract";
-import { RemyAppShell } from "./RemyAppShell";
-import type { ShellTab } from "./RemyAppShell";
 
 export interface ViewerInfo {
   sub: string;

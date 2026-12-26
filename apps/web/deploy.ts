@@ -25,6 +25,11 @@ process.stdout.write(`Deploying ${target.workerName} (${target.name}) -> ${targe
 process.stdout.write(`  Issuer:   ${target.issuer}\n`);
 process.stdout.write(`  Audience: ${target.audience}\n`);
 
+// Ensure shared R2 media bucket exists (idempotent; succeeds or already exists).
+spawnSync("bunx", ["wrangler@4", "r2", "bucket", "create", "remy-id-media"], {
+  stdio: "ignore",
+});
+
 try {
   const res = spawnSync("bunx", ["void", "deploy", "--platform", "cloudflare"], {
     stdio: "inherit",

@@ -169,43 +169,99 @@ async function install(found: Array<Phone>) {
   }
 }
 
-const stopServer = await ensureLocalRemyId();
-try {
-  await readyRemyId();
-  const found = await phones();
-  if (found.length === 0) {
-    fail("No phone is running: boot an iPhone simulator or an Android emulator first.");
-  }
-  if (Bun.argv.includes("--skip-build")) {
-    const bundle = Bun.file(join(EXAMPLE, "dist", "main.js"));
-    if (!(await bundle.exists()) || !(await bundle.text()).includes(ORIGIN)) {
-      fail(
-        `--skip-build cannot be used: dist/main.js was not built for ${ORIGIN}. ` +
-          `Run without --skip-build to rebuild.`,
-      );
-    }
-  } else {
-    await install(found);
-  }
-  if (!STAGING && found.some((phone) => phone.platform === "android")) {
-    await run(["adb", "reverse", "tcp:5174", "tcp:5174"]);
-  }
+const MEDIA_BUCKET = "remy-id-media";
+const MEDIA_ORIGIN = "https://remy-id-worker.gedw99.workers.dev/media";
+const PUBLISH = Bun.argv.includes("--publish") || Bun.argv.includes("--publish-only");
+const PUBLISH_ONLY = Bun.argv.includes("--publish-only");
 
-  let passed = false;
-  try {
-    passed = (await Promise.all(found.map(prove))).every(Boolean);
-  } finally {
-    // Their sessions and consents go with them (foreign keys).
-    // Staging keeps its two test people: there is no local database to delete them from.
-    if (!STAGING) {
-      const emails = found.map(({ email }) => `'${email}'`).join(", ");
-      await sql(`DELETE FROM user WHERE email IN (${emails})`);
+async function publishArtifacts(): Promise<void> {
+  const platforms: Array<"ios" | "android"> = ["ios", "android"];
+  const files = [
+    { name: "01-signed-out.png", contentType: "image/png" },
+    { name: "02-sign-in-code.png", contentType: "image/png" },
+    { name: "03-signed-in.png", contentType: "image/png" },
+    { name: "04-note-saved.png", contentType: "image/png" },
+    { name: "05-device-and-plugins.png", contentType: "image/png" },
+    { name: "flow.mp4", contentType: "video/mp4" },
+  ];
+  let uploaded = 0;
+  for (const platform of platforms) {
+    const dir = join(EXAMPLE, "artifacts", platform);
+    for (const file of files) {
+      const localPath = join(dir, file.name);
+      if (!existsSync(localPath)) {
+        continue;
+      }
+      const key = `${platform}/${file.name}`;
+      const res = await run([
+        "bunx",
+        "wrangler@4",
+        "r2",
+        "object",
+        "put",
+        `${MEDIA_BUCKET}/${key}`,
+        "--file",
+        localPath,
+        "--content-type",
+        file.contentType,
+        "--remote",
+      ]);
+      if (!res.ok) {
+        fail(`Failed to upload ${key} to R2:\n${res.out}`);
+      }
+      say(`published ${MEDIA_ORIGIN}/${key}`);
+      uploaded += 1;
     }
   }
-  if (!passed) {
-    fail("\nFAILED");
+  if (uploaded === 0) {
+    fail("No artifacts found in apps/mobile/artifacts/{ios,android}/ to publish.");
   }
-  say("\nALL PASS");
-} finally {
-  stopServer();
+}
+
+if (PUBLISH_ONLY) {
+  await publishArtifacts();
+} else {
+  const stopServer = await ensureLocalRemyId();
+  try {
+    await readyRemyId();
+    const found = await phones();
+    if (found.length === 0) {
+      fail("No phone is running: boot an iPhone simulator or an Android emulator first.");
+    }
+    if (Bun.argv.includes("--skip-build")) {
+      const bundle = Bun.file(join(EXAMPLE, "dist", "main.js"));
+      if (!(await bundle.exists()) || !(await bundle.text()).includes(ORIGIN)) {
+        fail(
+          `--skip-build cannot be used: dist/main.js was not built for ${ORIGIN}. ` +
+            `Run without --skip-build to rebuild.`,
+        );
+      }
+    } else {
+      await install(found);
+    }
+    if (!STAGING && found.some((phone) => phone.platform === "android")) {
+      await run(["adb", "reverse", "tcp:5174", "tcp:5174"]);
+    }
+
+    let passed = false;
+    try {
+      passed = (await Promise.all(found.map(prove))).every(Boolean);
+    } finally {
+      // Their sessions and consents go with them (foreign keys).
+      // Staging keeps its two test people: there is no local database to delete them from.
+      if (!STAGING) {
+        const emails = found.map(({ email }) => `'${email}'`).join(", ");
+        await sql(`DELETE FROM user WHERE email IN (${emails})`);
+      }
+    }
+    if (!passed) {
+      fail("\nFAILED");
+    }
+    if (PUBLISH) {
+      await publishArtifacts();
+    }
+    say("\nALL PASS");
+  } finally {
+    stopServer();
+  }
 }

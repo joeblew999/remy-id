@@ -43,6 +43,8 @@ export default defineConfig({
     directives: {
       frameSrc: ["https://challenges.cloudflare.com"],
       frameAncestors: ["'none'"],
+      imgSrc: ["'self'", "data:", "https://*.workers.dev"],
+      mediaSrc: ["'self'", "https://*.workers.dev"],
     },
   },
   head: {

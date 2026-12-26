@@ -10,6 +10,12 @@
         "database_name": "remy-id-worker-db",
         "migrations_dir": "./src/db/migrations"
       }
+    ],
+    "r2_buckets": [
+      {
+        "binding": "STORAGE",
+        "bucket_name": "remy-id-media"
+      }
     ]
   },
   "resolved": {
@@ -24,7 +30,13 @@
         "database_id": "be698eec-3ed1-44bc-a460-988728fb30d8"
       }
     ],
+    "r2_buckets": [
+      {
+        "binding": "STORAGE",
+        "bucket_name": "remy-id-media"
+      }
+    ],
     "account_id": "7384af54e33b8a54ff240371ea368440"
   },
-  "text": "{\n  \"name\": \"remy-id-worker\",\n  \"workers_dev\": true,\n  \"preview_urls\": false,\n  \"d1_databases\": [\n    {\n      \"binding\": \"DB\",\n      \"database_name\": \"remy-id-worker-db\",\n      \"migrations_dir\": \"./src/db/migrations\",\n      \"database_id\": \"be698eec-3ed1-44bc-a460-988728fb30d8\"\n    }\n  ],\n  \"account_id\": \"7384af54e33b8a54ff240371ea368440\"\n}\n"
+  "text": "{\n  \"name\": \"remy-id-worker\",\n  \"workers_dev\": true,\n  \"preview_urls\": false,\n  \"d1_databases\": [\n    {\n      \"binding\": \"DB\",\n      \"database_name\": \"remy-id-worker-db\",\n      \"migrations_dir\": \"./src/db/migrations\",\n      \"database_id\": \"be698eec-3ed1-44bc-a460-988728fb30d8\"\n    }\n  ],\n  \"r2_buckets\": [\n    {\n      \"binding\": \"STORAGE\",\n      \"bucket_name\": \"remy-id-media\"\n    }\n  ],\n  \"account_id\": \"7384af54e33b8a54ff240371ea368440\"\n}\n"
 }

@@ -32,3 +32,42 @@
 .void-md .table-of-contents ul {
   list-style-type: none;
 }
+
+.void-md .media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0;
+}
+
+.void-md .media-grid figure {
+  margin: 0;
+  text-align: center;
+}
+
+.void-md .media-grid img {
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--vmd-border);
+}
+
+.void-md .media-grid figcaption {
+  font-size: 0.8rem;
+  color: var(--vmd-text-muted);
+  margin-top: 0.4rem;
+}
+
+.void-md .video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0;
+}
+
+.void-md .video-grid video {
+  width: 100%;
+  max-height: 480px;
+  border-radius: 12px;
+  border: 1px solid var(--vmd-border);
+  background: #000;
+}

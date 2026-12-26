@@ -33,5 +33,11 @@ export default defineConfig({
         migrations_dir: "./src/db/migrations",
       },
     ],
+    r2_buckets: [
+      {
+        binding: "STORAGE",
+        bucket_name: "remy-id-media",
+      },
+    ],
   },
 });

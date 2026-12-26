@@ -1,62 +1,60 @@
 ---
 title: Remy ID documentation
-description: Add Remy ID sign-in to an app with any OpenID Connect library, receive notices about people, and run your own Remy ID.
+description: Passwordless OpenID Connect / OAuth 2.1 identity provider on Cloudflare Workers + Void + oRPC, with Capacitor 9 mobile SDK and live demos.
 order: 0
 nav: Overview
 ---
 
 # Remy ID documentation
 
-Remy ID is a small, standard OpenID Connect provider. People sign in with a code sent to their email, with passkeys,
-with Google, or with Apple, on the web and in native apps. Apps get a verified identity, and keep their own roles,
-teams and permissions.
+Remy ID answers one question — **who is this person?** — with 6-digit email codes, passkeys, Google, and Apple across 27 languages. Roles, teams, and app data stay in your app's Void D1 database, keyed by `sub`.
 
-**Try the live end-to-end demo:** [Remy ID Protected API](https://remy-id-worker.gedw99.workers.dev) (OAuth 2.1 + PKCE sign-in against live Remy ID → local Ed25519 JWT verification on Cloudflare Workers).
+**Try it live right now:**
 
-These pages are for developers who connect an app to a Remy ID, and for the people who run one. They are in
-English.
+- **Production IdP:** [Sign in](https://remy-id.ubuntusoftware.net/sign-in) · [Health](https://remy-id.ubuntusoftware.net/health) · [OIDC Discovery](https://remy-id.ubuntusoftware.net/.well-known/openid-configuration)
+- **Live Reference App (Void + oRPC + D1):** [Production App](https://remy-id-worker.gedw99.workers.dev) · [Staging App](https://remy-id-worker-staging.gedw99.workers.dev)
 
-## Start here
+## Live Mobile & Web Proof (automated Maestro runs)
 
-| If you want to                                                                 | Read                                         |
-| ------------------------------------------------------------------------------ | -------------------------------------------- |
-| Add sign-in to a web app or a server, with any OpenID Connect library          | [Add sign-in to your app](/docs/add-sign-in) |
-| Add sign-in to an iPhone, Android or desktop app                               | [Native apps](/docs/native-apps)             |
-| Hear when a person is disabled, deleted, merged or changes their email address | [Notices to your app](/docs/notices)         |
-| Run Remy ID for your own apps                                                  | [Run your own Remy ID](/docs/run-your-own)   |
-| Look after a Remy ID as a member of staff                                      | [Staff guide](/docs/staff-guide)             |
-| Understand how Remy ID protects accounts                                       | [Security model](/docs/security)             |
+Every release is verified end-to-end on real iOS Simulator and Android Emulator (`bun run --cwd apps/mobile prove -- --staging --publish`) — signing in, creating D1 notes, surviving restart, registering push devices, checking Capgo OTA, and verifying all native plugins:
 
-## In five minutes
+<div class="media-grid">
+  <figure>
+    <img src="https://remy-id-worker.gedw99.workers.dev/media/ios/01-signed-out.png" alt="iOS Sign-in screen" loading="lazy" />
+    <figcaption>iOS · Signed out</figcaption>
+  </figure>
+  <figure>
+    <img src="https://remy-id-worker.gedw99.workers.dev/media/ios/04-note-saved.png" alt="iOS Notes synced to Void D1" loading="lazy" />
+    <figcaption>iOS · Void D1 Notes + QR &amp; GPS</figcaption>
+  </figure>
+  <figure>
+    <img src="https://remy-id-worker.gedw99.workers.dev/media/android/05-device-and-plugins.png" alt="Android Device and Native Plugins" loading="lazy" />
+    <figcaption>Android · Push D1 + All 13 Plugins</figcaption>
+  </figure>
+</div>
 
-In these pages, `https://id.example.com` stands for the address of the Remy ID you use. If you are reading this on
-a Remy ID site, it is the address in your browser.
+<div class="video-grid">
+  <figure>
+    <video controls playsinline preload="metadata" poster="https://remy-id-worker.gedw99.workers.dev/media/ios/01-signed-out.png">
+      <source src="https://remy-id-worker.gedw99.workers.dev/media/ios/flow.mp4" type="video/mp4" />
+    </video>
+    <figcaption>Full iOS end-to-end proof (H.264 MP4)</figcaption>
+  </figure>
+  <figure>
+    <video controls playsinline preload="metadata" poster="https://remy-id-worker.gedw99.workers.dev/media/android/01-signed-out.png">
+      <source src="https://remy-id-worker.gedw99.workers.dev/media/android/flow.mp4" type="video/mp4" />
+    </video>
+    <figcaption>Full Android end-to-end proof (H.264 MP4)</figcaption>
+  </figure>
+</div>
 
-1. **Register your app.** Ask the Remy ID's staff to register it, with its name, type (web, native or service) and
-   redirect URIs. You get a client ID, and a client secret for an app with a server.
-2. **Set the issuer** in your OpenID Connect library to `https://id.example.com/api/auth`, exactly. The bare
-   address fails the library's issuer check.
-3. **Sign in** with the authorization code flow, PKCE (S256) and the scopes `openid profile email offline_access`.
-   Web apps authenticate with HTTP Basic.
-4. **Read the person:** their ID (`sub`) from the ID token, their email address and name from the userinfo
-   endpoint.
+## Guides
 
-## Common questions
-
-**Does Remy ID store passwords?** No. There are no passwords: people sign in with an email code, Google or Apple.
-
-**What does my app learn about a person?** Their Remy ID (`sub`, the same in every app on that Remy ID), email
-address and whether it is verified, display name and language. An app the operator runs itself (first party) also
-learns whether they are on the Remy ID's staff. Nothing about which other apps they use.
-
-**Can my app get roles or permissions from Remy ID?** No. Remy ID answers only who the person is. Roles, teams and
-permissions stay in your app, keyed by `sub`.
-
-**Which languages do people see?** The sign-in pages and emails are in 27 languages, including Arabic, Persian and
-Urdu written right to left. Your app can ask for one with `ui_locales`, and the person's choice reaches your app
-as the `locale` claim.
-
-**Which libraries work?** Any that supports EdDSA (Ed25519) signatures. See the
-[list we checked](/docs/add-sign-in#signing-algorithm).
-
-**Is there a library for my app?** Yes: `@joeblew999/remy-id-client` (`sdk/` in the repo) covers Capacitor 9 mobile apps (`./capacitor`) and Node 20+ / Cloudflare Workers / Deno / Bun API JWT verification (`./verify`). See [Native apps](/docs/native-apps) and the working apps in `apps/worker/` and `apps/mobile/`. Everyone else uses a standard OpenID Connect library.
+| What you want to do                                                                | Guide                                        |
+| ---------------------------------------------------------------------------------- | -------------------------------------------- |
+| Connect a Void + oRPC web app (or any OIDC client) to Remy ID                      | [Add sign-in to your app](/docs/add-sign-in) |
+| Build and deploy a Capacitor 9 iOS & Android app with `@joeblew999/remy-id-client` | [Native apps](/docs/native-apps)             |
+| Handle user disable, delete, merge, or email change webhooks                       | [Notices to your app](/docs/notices)         |
+| Deploy and operate your own Remy ID (5 CLI commands)                               | [Run your own Remy ID](/docs/run-your-own)   |
+| Manage apps, users, keys, and audit logs as staff                                  | [Staff guide](/docs/staff-guide)             |
+| Review the security model, key rotation, and token rules                           | [Security model](/docs/security)             |

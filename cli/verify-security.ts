@@ -106,14 +106,14 @@ say(`Verifying security posture of ${baseUrl}\n`);
 }
 
 // 6. Unauthenticated admin oRPC procedures denied (default-deny, including setup.status)
-for (const [name, call] of [
-  ["setup.status", rpc.setup.status({})],
-  ["clients.list", rpc.clients.list({})],
-  ["users.list", rpc.users.list({})],
-  ["audit.list", rpc.audit.list({})],
-  ["keys.list", rpc.keys.list({})],
+for (const [name, invoke] of [
+  ["setup.status", () => rpc.setup.status({})],
+  ["clients.list", () => rpc.clients.list({})],
+  ["users.list", () => rpc.users.list({})],
+  ["audit.list", () => rpc.audit.list({})],
+  ["keys.list", () => rpc.keys.list({})],
 ] as const) {
-  const code = await refusalCode(call);
+  const code = await refusalCode(invoke());
   check(
     `Unauthenticated oRPC ${name} denied`,
     code === "UNAUTHORIZED" || code === "FORBIDDEN",

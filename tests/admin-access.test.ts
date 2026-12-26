@@ -329,11 +329,12 @@ describe("the built Worker with Access on", () => {
     });
 
   it("refuses the staff pages and procedures without a token, in plain words", async () => {
-    for (const res of [
-      await get("/admin"),
-      await get("/admin/clients"),
-      await call("clients/list"),
+    for (const send of [
+      () => get("/admin"),
+      () => get("/admin/clients"),
+      () => call("clients/list"),
     ]) {
+      const res = await send();
       expect(res.status).toBe(403);
       expect(res.headers.get("cache-control")).toMatch(/no-store/);
       expect(await res.text()).toBe(ACCESS_REFUSALS.missing);

@@ -43,6 +43,8 @@
 // never needs a secret. With fnox or Sigillo nothing fnox.toml manages comes from the shell.
 // Rules: cli/target-args.ts; tests/deploy-targets.test.ts fails when a script skips the runner or a
 // staging-only script comes back.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { SECRETS_ORIGIN, SHARED_SECRETS } from "../src/lib/setup/deploy-targets";
 import type { DeployTarget } from "../src/lib/setup/deploy-targets";
 import { INSTANCE } from "../src/lib/setup/instance";
@@ -54,6 +56,8 @@ import { instanceHome, installInstance } from "./lib/instance-file";
 import { macKeychain } from "./lib/keychain";
 import { alignLockSender } from "./cloudflare/lock-sender";
 import { COMPILED, checkoutRoot, interactive } from "./lib/runtime";
+import { acquireWorkspaceLock } from "./lib/workspace-lock";
+import type { WorkspaceLock } from "./lib/workspace-lock";
 import { pickStore, storeOverride } from "./lib/secret-store";
 import { SigilloError, sigilloClient, sigilloToken } from "./lib/sigillo";
 import { PromptCancelledError, ask } from "./lib/terminal";
@@ -286,76 +290,113 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
     );
   }
 
-  // Only commands that invoke Void in a checkout need void.lock.json aligned (read-only commands
-  // like smoke, logs, admin, and doctor must not dirty tracked git files).
+  // Only commands that invoke Void in a checkout need the workspace lock and void.lock.json aligned
+  // (read-only commands like smoke, logs, admin, and doctor never touch tracked git files).
   const root = checkoutRoot();
   const touchesVoid =
     program === "void" ||
     program === "vp" ||
     rest.some((arg) => /(?:^|\/)(?:deploy|email-setup|setup|setup-secrets)\.ts$/.test(arg));
+  let workspaceLock: WorkspaceLock | null = null;
+  let savedVoidLock: { path: string; content: string } | null = null;
   if (root && touchesVoid) {
+    if (process.env.REMY_ID_WORKSPACE_LOCKED !== "1") {
+      const acquired = acquireWorkspaceLock(root, `${program} ${rest.join(" ")}`.trim());
+      if (!acquired.ok) {
+        return {
+          refused: `Another Void command is already running in this checkout: ${acquired.holder}. Wait for it to finish before running ${program} (Void shares .void-wrangler.jsonc and void.lock.json per checkout).`,
+        };
+      }
+      workspaceLock = acquired.lock;
+    }
+    // Snapshot void.lock.json before non-default target runs (e.g. staging) so we always restore
+    // production's tracked lockfile on exit instead of leaving git dirty.
+    if (!target.isDefault) {
+      const lockPath = join(root, "void.lock.json");
+      if (existsSync(lockPath)) {
+        savedVoidLock = { path: lockPath, content: readFileSync(lockPath, "utf8") };
+      }
+    }
     alignLockSender(root, target);
   }
 
-  let env: Record<string, string | undefined>;
-  if (vault === "env") {
-    const fromStore = await envStoreRun(target, pick.explicit, accountFlag.account);
-    if ("refused" in fromStore) {
-      return fromStore;
+  const cleanupWorkspace = () => {
+    if (savedVoidLock) {
+      try {
+        writeFileSync(savedVoidLock.path, savedVoidLock.content);
+      } catch {
+        // Best-effort restore.
+      }
     }
-    env = fromStore.env;
-  } else {
-    // Every name fnox.toml manages is dropped from the shell's environment first: only the target's
-    // own profile (or its Sigillo environment) hands values to the command.
-    env = runnerEnv(process.env, target, vault !== "none", MANAGED_SECRET_NAMES, pick.explicit);
-  }
-  if (vault === "fnox") {
-    env[VAULT_ENV] = "nodewarden";
-  } else if (vault === "sigillo" && tokens.project && tokens.shared) {
-    let downloaded: [Record<string, string>, Record<string, string>];
-    try {
-      downloaded = await Promise.all([
-        sigilloClient(target.secrets, tokens.project).download(),
-        sigilloClient(SHARED_SECRETS, tokens.shared).download(),
-      ]);
-    } catch (error) {
+    workspaceLock?.release();
+  };
+
+  try {
+    let env: Record<string, string | undefined>;
+    if (vault === "env") {
+      const fromStore = await envStoreRun(target, pick.explicit, accountFlag.account);
+      if ("refused" in fromStore) {
+        return fromStore;
+      }
+      env = fromStore.env;
+    } else {
+      // Every name fnox.toml manages is dropped from the shell's environment first: only the target's
+      // own profile (or its Sigillo environment) hands values to the command.
+      env = runnerEnv(process.env, target, vault !== "none", MANAGED_SECRET_NAMES, pick.explicit);
+    }
+    if (workspaceLock || process.env.REMY_ID_WORKSPACE_LOCKED === "1") {
+      env.REMY_ID_WORKSPACE_LOCKED = "1";
+    }
+    if (vault === "fnox") {
+      env[VAULT_ENV] = "nodewarden";
+    } else if (vault === "sigillo" && tokens.project && tokens.shared) {
+      let downloaded: [Record<string, string>, Record<string, string>];
+      try {
+        downloaded = await Promise.all([
+          sigilloClient(target.secrets, tokens.project).download(),
+          sigilloClient(SHARED_SECRETS, tokens.shared).download(),
+        ]);
+      } catch (error) {
+        return {
+          refused: `${error instanceof SigilloError ? error.message : String(error)}\nNothing ran. (Without Sigillo's tokens in the keychain the runner reads fnox.)`,
+        };
+      }
+      const values = sigilloValues(targetSecretSpecs(target), ...downloaded);
+      const at = `Sigillo ${target.secrets.project}/${target.secrets.environment} or ${SHARED_SECRETS.project}/${SHARED_SECRETS.environment}`;
+      if (values.missing.length > 0) {
+        return {
+          refused: `Missing in ${at}: ${values.missing.join(", ")}. Nothing ran. Add them in Remy Secrets (${SECRETS_ORIGIN}) or run with REMY_ID_VAULT=env.`,
+        };
+      }
+      if (values.warned.length > 0) {
+        process.stderr.write(`warn not in ${at}: ${values.warned.join(", ")}\n`);
+      }
+      Object.assign(env, values.env, {
+        [VAULT_ENV]: "sigillo",
+        REMY_ID_TARGET: target.name,
+      });
+      if (accountFlag.account) {
+        env.CLOUDFLARE_ACCOUNT_ID = accountFlag.account;
+      }
+    }
+    const command = runnerCommand(target, vault === "fnox", [program, ...rest]);
+    if (vault === "fnox" && !Bun.which("fnox")) {
       return {
-        refused: `${error instanceof SigilloError ? error.message : String(error)}\nNothing ran. (Without Sigillo's tokens in the keychain the runner reads fnox.)`,
+        refused: `This reads ${target.name}'s secrets through fnox, and fnox is not installed here. Install it (https://fnox.jdx.dev), store Sigillo's tokens in this Mac's keychain (plans/secrets.md), or use the env store: ${VAULT_ENV}=env for this run, or "secrets": { "store": "env" } in the instance file. Nothing ran.`,
       };
     }
-    const values = sigilloValues(targetSecretSpecs(target), ...downloaded);
-    const at = `Sigillo ${target.secrets.project}/${target.secrets.environment} or ${SHARED_SECRETS.project}/${SHARED_SECRETS.environment}`;
-    if (values.missing.length > 0) {
-      return {
-        refused: `Missing in ${at}: ${values.missing.join(", ")}. Nothing ran. Add them in Remy Secrets (${SECRETS_ORIGIN}) or run with REMY_ID_VAULT=env.`,
-      };
-    }
-    if (values.warned.length > 0) {
-      process.stderr.write(`warn not in ${at}: ${values.warned.join(", ")}\n`);
-    }
-    Object.assign(env, values.env, {
-      [VAULT_ENV]: "sigillo",
-      REMY_ID_TARGET: target.name,
+    const child = Bun.spawn(command, {
+      env,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
     });
-    if (accountFlag.account) {
-      env.CLOUDFLARE_ACCOUNT_ID = accountFlag.account;
-    }
+    // Ctrl+C reaches the child through the terminal; the runner just waits and passes its code on.
+    process.on("SIGINT", () => {});
+    return await child.exited;
+  } finally {
+    cleanupWorkspace();
   }
-  const command = runnerCommand(target, vault === "fnox", [program, ...rest]);
-  if (vault === "fnox" && !Bun.which("fnox")) {
-    return {
-      refused: `This reads ${target.name}'s secrets through fnox, and fnox is not installed here. Install it (https://fnox.jdx.dev), store Sigillo's tokens in this Mac's keychain (plans/secrets.md), or use the env store: ${VAULT_ENV}=env for this run, or "secrets": { "store": "env" } in the instance file. Nothing ran.`,
-    };
-  }
-  const child = Bun.spawn(command, {
-    env,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  // Ctrl+C reaches the child through the terminal; the runner just waits and passes its code on.
-  process.on("SIGINT", () => {});
-  return child.exited;
 }
 
 /**

@@ -1,6 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import cloudflare from "@cloudflare/oxlint-config/vite-plus";
+import { compile as compileParaglide } from "@inlang/paraglide-js";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 import { voidPlugin } from "void";
@@ -8,6 +9,42 @@ import { voidMarkdown } from "@void/md/plugin";
 import { voidReact } from "@void/react/plugin";
 import { buildStamp, stampDefines } from "./cli/cloudflare/build-stamp";
 import { docsTextPlugin } from "./cli/setup/docs-text";
+
+/** Compiles `messages/*.json` into `src/paraglide/` automatically whenever missing or stale. */
+function paraglideAutoCompile(root: string) {
+  let compiled = false;
+  async function ensureFresh() {
+    if (compiled) {
+      return;
+    }
+    compiled = true;
+    const outFile = join(root, "src/paraglide/messages.d.ts");
+    const messagesDir = join(root, "messages");
+    if (existsSync(outFile) && existsSync(messagesDir)) {
+      const outMtime = statSync(outFile).mtimeMs;
+      const latestMsg = Math.max(
+        ...readdirSync(messagesDir).map((f) => statSync(join(messagesDir, f)).mtimeMs),
+      );
+      if (outMtime >= latestMsg) {
+        return;
+      }
+    }
+    await compileParaglide({
+      project: join(root, "project.inlang"),
+      outdir: join(root, "src/paraglide"),
+      strategy: ["baseLocale"],
+      messageModuleSize: 50,
+      emitTsDeclarations: true,
+    });
+  }
+  return {
+    name: "remy-id:paraglide-auto-compile",
+    enforce: "pre" as const,
+    async config() {
+      await ensureFresh();
+    },
+  };
+}
 
 export default defineConfig({
   // The version and commit /health and the MCP server report (src/lib/version.ts).
@@ -53,6 +90,7 @@ export default defineConfig({
   },
   test: { include: ["tests/**/*.test.ts"], testTimeout: 30_000, hookTimeout: 60_000 },
   plugins: [
+    paraglideAutoCompile(import.meta.dirname),
     tailwindcss(),
     voidPlugin(),
     voidReact({ react: { compiler: true } }),

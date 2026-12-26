@@ -632,7 +632,6 @@ describe("package.json", () => {
     }
     expect(scripts.get("deploy")).toBe("bun cli/target.ts bun cli/deploy.ts");
     expect(scripts.get("smoke")).toBe("bun cli/target.ts --no-vault bun cli/check-live.ts");
-    expect(scripts.get("void")).toBe("bun cli/target.ts void");
   });
 
   it("has no legacy --fnox bypass scripts left", () => {

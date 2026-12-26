@@ -11,14 +11,17 @@ import { capabilityAccess } from "../src/lib/admin/capability-access";
 import { DEPLOY_TARGET_NAMES } from "../src/lib/setup/deploy-targets";
 import { rpcErrorMessage } from "../src/lib/shared/rpc-errors";
 import { adminRpc, adminRpcLink, remyIdOrigin, say, stop } from "./lib/_lib";
+import { cliCommand } from "./lib/runtime";
 import {
   buildContractCommands,
   buildContractInput,
   formatContractCommandHelp,
+  formatContractCommandSignature,
   invokeContractProcedure,
   linkCaller,
   matchContractCommand,
 } from "./contract-cli";
+import type { ContractCommand } from "./contract-cli";
 
 function parseArgv(argv: Array<string>) {
   const positionals: Array<string> = [];
@@ -47,13 +50,15 @@ const { positionals, flags } = parseArgv(process.argv.slice(2));
 const baseUrl = (flags.get("url")?.at(-1) ?? remyIdOrigin()).replace(/\/$/, "");
 const origin = new URL(baseUrl).origin;
 
-function printHelp() {
+function printHelp(contractCommands: ReadonlyMap<string, ContractCommand>) {
   say("Remy ID admin CLI — auto-generated from the oRPC contract (same as Web admin & MCP).");
   say(
-    `Target: ${origin}  (bun run admin -- … --target <name> for another environment: ${DEPLOY_TARGET_NAMES.join(", ")}; --url for a local dev server)\n`,
+    cliCommand(
+      `Target: ${origin}  (bun run admin -- … --target <name> for another environment: ${DEPLOY_TARGET_NAMES.join(", ")}; --url for a local dev server)\n`,
+    ),
   );
   say("Auth:");
-  say("  bun run admin whoami");
+  say(cliCommand("  bun run admin whoami"));
   say("      Show who the commands act as");
   say(
     "  Commands are signed with the target's BETTER_AUTH_SECRET and act as the first ADMIN_EMAILS entry.\n",
@@ -63,7 +68,15 @@ function printHelp() {
     for (const cap of ADMIN_CAPABILITIES.filter((c) => c.area === area.id)) {
       const tool = capabilityAccess(cap).mcp;
       const mcp = tool ? `  [MCP: ${tool}]` : "";
-      say(`  ${cap.cli}${cap.args ? ` ${cap.args}` : ""}`);
+      let line = cliCommand(`${cap.cli}${cap.args ? ` ${cap.args}` : ""}`);
+      if (cap.cli.startsWith("bun run admin ")) {
+        const sub = cap.cli.slice("bun run admin ".length).trim();
+        const cmd = contractCommands.get(sub) ?? contractCommands.get(cap.rpc);
+        if (cmd) {
+          line = formatContractCommandSignature(cmd);
+        }
+      }
+      say(`  ${line}`);
       say(`      ${cap.label}${mcp}`);
     }
     say("");
@@ -92,7 +105,7 @@ async function main() {
     return;
   }
   if (!area || area === "help" || flags.has("help")) {
-    printHelp();
+    printHelp(contractCommands);
     return;
   }
   if (area === "whoami") {
@@ -100,7 +113,7 @@ async function main() {
     return;
   }
   if (!matched) {
-    printHelp();
+    printHelp(contractCommands);
     stop(`Unknown command: ${positionals.join(" ")}`);
   }
   const built = buildContractInput(matched.command, matched.rest, flags);

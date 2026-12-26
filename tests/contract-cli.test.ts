@@ -3,6 +3,7 @@ import {
   buildContractCommands,
   buildContractInput,
   formatContractCommandHelp,
+  formatContractCommandSignature,
   matchContractCommand,
 } from "../cli/contract-cli";
 import { contractProcedures } from "../src/lib/admin/mcp-tools";
@@ -54,12 +55,20 @@ describe("contract-driven CLI (cli/contract-cli.ts)", () => {
     expect(missing.ok).toBe(false);
   });
 
-  it("generates --help straight from the contract metadata and Zod schema", () => {
+  it("generates --help and signatures straight from the contract metadata and Zod schema", () => {
     const cmd = commands.get("clients.list");
     expect(cmd).toBeDefined();
     const help = formatContractCommandHelp(cmd!);
     expect(help).toContain("Usage: bun run admin -- clients list [options]");
-    expect(help).toContain("--limit");
+    expect(help).toContain("--limit <integer> (default: 50)");
     expect(help).toContain("--json");
+
+    const reg = commands.get("clients.register");
+    expect(reg).toBeDefined();
+    expect(formatContractCommandHelp(reg!)).toContain("--redirect-uris <array> (default: [])");
+    const sig = formatContractCommandSignature(reg!);
+    expect(sig).toContain("--application-type");
+    expect(sig).toContain("--redirect-uris");
+    expect(sig).not.toContain("--type ");
   });
 });

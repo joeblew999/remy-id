@@ -10,6 +10,7 @@ import { procedureAccess } from "../src/lib/admin/capability-access";
 import { contractProcedures } from "../src/lib/admin/mcp-tools";
 import type { createRpcLink } from "../src/lib/shared/rpc-client";
 import { scopeInfo } from "../src/lib/admin/scopes";
+import { cliCommand } from "./lib/runtime";
 
 export type CliScalar = string | number | boolean | null;
 export type CliValue = CliScalar | Array<CliScalar>;
@@ -283,10 +284,44 @@ export function buildContractInput(
   return { ok: true, input: validated.data };
 }
 
+function formatDefault(value: CliValue): string {
+  return Array.isArray(value) ? JSON.stringify(value) : String(value);
+}
+
+/** One-line CLI signature derived straight from the contract's Zod schema (never drifts). */
+export function formatContractCommandSignature(command: ContractCommand): string {
+  const parts: Array<string> = [`bun run admin -- ${command.cliPath}`];
+  const presetKeys = new Set(Object.keys(command.preset ?? {}));
+  const entries = Object.entries(command.properties).filter(([k]) => !presetKeys.has(k));
+  const positionalStrings = [...command.required].filter(
+    (k) => !presetKeys.has(k) && unwrapType(command.properties[k] ?? {}) === "string",
+  );
+  for (const key of positionalStrings) {
+    parts.push(`<${key}>`);
+  }
+  const positionalSet = new Set(positionalStrings);
+  for (const [key, prop] of entries) {
+    if (positionalSet.has(key)) {
+      continue;
+    }
+    const flag = `--${toKebab(key)}`;
+    const kind = unwrapType(prop);
+    const val = kind === "array" ? `<${unwrapType(prop.items ?? {})}>...` : `<${kind}>`;
+    parts.push(command.required.has(key) ? `${flag} ${val}` : `[${flag} ${val}]`);
+  }
+  if ("cursor" in command.properties) {
+    parts.push("[--all]");
+  }
+  if (command.destructive) {
+    parts.push("--yes");
+  }
+  return cliCommand(parts.join(" "));
+}
+
 /** Render --help for a single contract command straight from its Zod schema and metadata. */
 export function formatContractCommandHelp(command: ContractCommand): string {
   const lines: Array<string> = [
-    `Usage: bun run admin -- ${command.cliPath} [options]`,
+    cliCommand(`Usage: bun run admin -- ${command.cliPath} [options]`),
     "",
     command.title,
   ];
@@ -302,7 +337,7 @@ export function formatContractCommandHelp(command: ContractCommand): string {
       const req = command.required.has(key)
         ? " (required)"
         : prop.default !== undefined
-          ? ` (default: ${String(prop.default)})`
+          ? ` (default: ${formatDefault(prop.default)})`
           : "";
       const desc = prop.description ? `  ${prop.description}` : "";
       lines.push(`  ${flag} <${kind}>${req}${desc}`);

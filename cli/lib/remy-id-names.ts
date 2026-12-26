@@ -9,6 +9,7 @@ export const COMMAND_NAMES = [
   "doctor",
   "admin",
   "smoke",
+  "verify-security",
   "logs",
   "deploy",
   "backup",
@@ -25,6 +26,8 @@ export const COMMAND_SUMMARIES: Readonly<Record<CommandName, string>> = {
   doctor: "Report what is set up on a target, and the next command to run",
   admin: "Manage apps, OAuth clients, users, the audit log and signing keys (as /admin does)",
   smoke: "Check a live target from outside, as an app and a person would",
+  "verify-security":
+    "Audit a live target's security posture (OIDC/JWKS, default-deny, headers, Turnstile)",
   logs: "Read the target's logs (Cloudflare Workers Logs, the last 7 days)",
   deploy: "Deploy the Worker: a release bundle, or from source after the gate (in a checkout)",
   backup: "Export the target's D1 database to a timestamped .sql file",

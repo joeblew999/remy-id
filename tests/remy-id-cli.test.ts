@@ -232,6 +232,10 @@ describe("remy-id from the checkout (never reaching a vault)", () => {
     expect(help.out).toMatch(/^Usage: bun run setup/);
     expect(help.err).not.toContain("==>");
     expect(remyId(["logs", "-h"]).out).toMatch(/^Usage: bun run logs/);
+    expect(remyId(["verify-security", "--help"]).out).toMatch(/^Usage: bun run verify-security/);
+    expect(remyId(["admin", "users", "list", "--help"]).out).toContain(
+      "Usage: bun run admin -- users list [options]",
+    );
     expect(remyId(["doctor", "--version"]).out).toMatch(/^remy-id /);
   });
 

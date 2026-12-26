@@ -7,6 +7,11 @@ import { z } from "zod";
 import { REST_FACE } from "../src/lib/admin/rest-face-spec";
 import { createRpcClient } from "../src/lib/shared/rpc-client";
 import { cliSite, say } from "./lib/_lib";
+import { answerHelpOrVersion } from "./lib/remy-id-commands";
+
+if (answerHelpOrVersion("verify-security", process.argv.slice(2))) {
+  process.exit(0);
+}
 
 function flagValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);

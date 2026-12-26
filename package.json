@@ -41,6 +41,7 @@
     "register:client": "bun cli/target.ts bun cli/setup/register-client.ts",
     "admin": "bun cli/target.ts bun cli/admin.ts",
     "smoke": "bun cli/target.ts --no-vault bun cli/check-live.ts",
+    "verify-security": "bun cli/target.ts --no-vault bun cli/verify-security.ts",
     "verify:security": "bun cli/target.ts --no-vault bun cli/verify-security.ts",
     "mcp": "bun cli/target.ts --no-vault bun cli/mcp.ts",
     "mcp:connect": "bun cli/target.ts --no-vault bun cli/mcp.ts connect",

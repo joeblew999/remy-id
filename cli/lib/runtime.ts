@@ -63,6 +63,7 @@ export const CLI_SCRIPTS = [
   "setup-secrets",
   "setup-selftest",
   "setup-turnstile",
+  "verify-security",
 ] as const;
 export type CliScript = (typeof CLI_SCRIPTS)[number];
 
@@ -161,6 +162,8 @@ const BINARY_FORMS: Readonly<Record<string, string>> = {
   doctor: "doctor",
   admin: "admin",
   smoke: "smoke",
+  "verify-security": "verify-security",
+  "verify:security": "verify-security",
   logs: "logs",
   deploy: "deploy",
   "self-host": "self-host",

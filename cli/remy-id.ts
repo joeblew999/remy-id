@@ -96,6 +96,9 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   "setup-turnstile": async () => {
     await import("./setup/setup-turnstile");
   },
+  "verify-security": async () => {
+    await import("./verify-security");
+  },
 };
 
 function out(text: string) {
@@ -129,10 +132,10 @@ async function printHelp(c: Commands, name: CommandName, args: ReadonlyArray<str
     fail(pick.error);
   }
   process.env.REMY_ID_TARGET = pick.target.name;
-  await runScript("admin", [
-    "help",
-    ...pick.rest.filter((arg) => arg !== "--help" && arg !== "-h"),
-  ]);
+  await runScript(
+    "admin",
+    pick.rest.map((arg) => (arg === "-h" ? "--help" : arg)),
+  );
 }
 
 /** Refuses what can't run before anything reaches a vault: no checkout, or a walk nobody named. */

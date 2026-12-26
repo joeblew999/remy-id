@@ -1,15 +1,20 @@
-// `bun run verify:security [-- --target <name>] [-- --url <https://...>]`
-// Live security audit for any deployed Remy ID instance: proves OIDC/JWKS health,
-// default-deny on MCP/oRPC/Admin/Clients, forged-token rejection, enforced HTTP security headers,
-// and Turnstile presence on /sign-in.
-
+// `bun run status [-- --target <name>] [-- --url <https://...>]`
+// `remy-id status [--target <name>] [--url <https://...>]`
+//
+// ONE live health & security check for any Remy ID instance (needs no secrets):
+//   - /health (version & commit) and public pages (/sign-in, /consent, /account, /docs)
+//   - OIDC discovery & Ed25519 JWKS
+//   - default-deny on /api/mcp (RFC 9728), /admin, admin oRPC procedures, and POST /api/clients
+//   - forged bearer token rejection
+//   - enforced HTTP security headers (HSTS, nonce CSP, X-Frame-Options, nosniff, Permissions-Policy)
+//   - Cloudflare Turnstile presence on /sign-in
 import { z } from "zod";
 import { REST_FACE } from "../src/lib/admin/rest-face-spec";
 import { createRpcClient } from "../src/lib/shared/rpc-client";
 import { cliSite, say } from "./lib/_lib";
 import { answerHelpOrVersion } from "./lib/remy-id-commands";
 
-if (answerHelpOrVersion("verify-security", process.argv.slice(2))) {
+if (answerHelpOrVersion("status", process.argv.slice(2))) {
   process.exit(0);
 }
 
@@ -17,6 +22,12 @@ function flagValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);
   return idx >= 0 ? process.argv[idx + 1] : undefined;
 }
+
+const HealthSchema = z.object({
+  ok: z.boolean(),
+  version: z.string(),
+  commit: z.string().nullable().optional(),
+});
 
 const DiscoverySchema = z.object({
   issuer: z.string().min(1),
@@ -51,12 +62,29 @@ async function refusalCode(call: Promise<unknown>): Promise<string> {
   );
 }
 
-say(`Verifying security posture of ${baseUrl}\n`);
+say(`Checking Remy ID at ${baseUrl}\n`);
 
-// 1. Health endpoint
+// 1. Health & public pages
 {
   const res = await fetch(`${baseUrl}/health`, { redirect: "manual" });
-  check("GET /health responds 200", res.status === 200, `HTTP ${res.status}`);
+  const parsed = res.ok ? HealthSchema.safeParse(await res.json()) : null;
+  check(
+    "GET /health responds 200",
+    res.status === 200 && Boolean(parsed?.success && parsed.data.ok),
+    parsed?.success
+      ? `v${parsed.data.version}${parsed.data.commit ? ` (${parsed.data.commit})` : ""}`
+      : `HTTP ${res.status}`,
+  );
+}
+
+for (const [path, expected] of [
+  ["/sign-in", 200],
+  ["/consent", 200],
+  ["/account", 302],
+  ["/docs", 200],
+] as const) {
+  const res = await fetch(`${baseUrl}${path}`, { redirect: "manual" });
+  check(`GET ${path} responds ${expected}`, res.status === expected, `HTTP ${res.status}`);
 }
 
 // 2. OIDC discovery + Ed25519 JWKS
@@ -79,7 +107,7 @@ say(`Verifying security posture of ${baseUrl}\n`);
   );
 }
 
-// 3. Unauthenticated MCP denied with RFC 9728 WWW-Authenticate
+// 3. Unauthenticated MCP denied with RFC 9728 WWW-Authenticate + forged token rejected
 {
   const res = await fetch(`${baseUrl}/api/mcp`, { redirect: "manual" });
   const wwwAuth = res.headers.get("www-authenticate") ?? "";
@@ -88,18 +116,15 @@ say(`Verifying security posture of ${baseUrl}\n`);
     res.status === 401 && wwwAuth.includes("resource_metadata="),
     `HTTP ${res.status}`,
   );
-}
 
-// 4. Forged bearer token on MCP rejected
-{
-  const res = await fetch(`${baseUrl}/api/mcp`, {
+  const forged = await fetch(`${baseUrl}/api/mcp`, {
     headers: { Authorization: "Bearer forged.jwt.token" },
     redirect: "manual",
   });
-  check("Forged bearer token on /api/mcp rejected", res.status === 401, `HTTP ${res.status}`);
+  check("Forged bearer token on /api/mcp rejected", forged.status === 401, `HTTP ${forged.status}`);
 }
 
-// 5. Unauthenticated /admin redirects to /sign-in
+// 4. Unauthenticated /admin redirects to /sign-in
 {
   const res = await fetch(`${baseUrl}/admin`, { redirect: "manual" });
   const loc = res.headers.get("location") ?? "";
@@ -110,7 +135,7 @@ say(`Verifying security posture of ${baseUrl}\n`);
   );
 }
 
-// 6. Unauthenticated admin oRPC procedures denied (default-deny, including setup.status)
+// 5. Unauthenticated admin oRPC procedures denied (default-deny, including setup.status)
 for (const [name, invoke] of [
   ["setup.status", () => rpc.setup.status({})],
   ["clients.list", () => rpc.clients.list({})],
@@ -126,7 +151,7 @@ for (const [name, invoke] of [
   );
 }
 
-// 7. Unauthenticated legacy REST face (POST /api/clients) denied
+// 6. Unauthenticated legacy REST face (POST /api/clients) denied
 {
   const path = REST_FACE[0].path;
   if (path) {
@@ -144,7 +169,7 @@ for (const [name, invoke] of [
   }
 }
 
-// 8. Enforced security headers + Turnstile on /sign-in
+// 7. Enforced HTTP security headers + Turnstile on /sign-in
 {
   const res = await fetch(`${baseUrl}/sign-in`, { redirect: "manual" });
   const html = await res.text();

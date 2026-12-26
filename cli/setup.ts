@@ -770,12 +770,7 @@ async function main() {
   const yes = args.includes("--yes");
   const keepData = args.includes("--keep-data");
   const noBackup = args.includes("--no-backup");
-  const helpOf = args.includes("--remove-all")
-    ? "remove"
-    : sub === "status" || sub === "doctor"
-      ? "doctor"
-      : "setup";
-  if (answerHelpOrVersion(helpOf, args)) {
+  if (answerHelpOrVersion("setup", args)) {
     return;
   }
 

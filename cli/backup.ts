@@ -100,7 +100,7 @@ export async function backupDatabase(
 
 /** `bun run backup` / `remy-id backup`. */
 export async function backupMain(args: ReadonlyArray<string> = process.argv.slice(2)) {
-  if (answerHelpOrVersion("backup", args)) {
+  if (answerHelpOrVersion("setup", args)) {
     return;
   }
   const outIndex = args.indexOf("--out");

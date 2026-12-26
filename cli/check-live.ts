@@ -60,7 +60,7 @@ async function askStaffCall(origin: string): Promise<EdgeAnswer> {
   }
 }
 
-if (answerHelpOrVersion("smoke", process.argv.slice(2))) {
+if (answerHelpOrVersion("status", process.argv.slice(2))) {
   process.exit(0);
 }
 

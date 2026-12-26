@@ -36,7 +36,7 @@ jobs:
             exit 1
           fi
       - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: bun run ci
       - name: The release notes (its CHANGELOG.md section)
         run: bun cli/lib/release-notes.ts "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
       - name: Build remy-id for every OS and CPU

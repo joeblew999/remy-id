@@ -50,7 +50,7 @@ export function printPreflight(report: PreflightReport, rerun = true) {
 
 /** `remy-id preflight` / `bun run preflight`. */
 export async function preflightMain(args: ReadonlyArray<string> = process.argv.slice(2)) {
-  if (answerHelpOrVersion("preflight", args)) {
+  if (answerHelpOrVersion("setup", args)) {
     return;
   }
   const json = args.includes("--json");

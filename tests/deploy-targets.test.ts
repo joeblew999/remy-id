@@ -597,7 +597,7 @@ describe("package.json", () => {
   const LOCAL_ONLY = new Set([
     // The gate: production unless the runner already picked a target (cli/lock-sender.ts).
     "check",
-    "check:fast",
+    "ci",
     "test:fast",
     "upgrade:check",
     "fake:providers",
@@ -631,7 +631,7 @@ describe("package.json", () => {
       }
     }
     expect(scripts.get("deploy")).toBe("bun cli/target.ts bun cli/deploy.ts");
-    expect(scripts.get("smoke")).toBe("bun cli/target.ts --no-vault bun cli/check-live.ts");
+    expect(scripts.get("status")).toBe("bun cli/target.ts --no-vault bun cli/status.ts");
   });
 
   it("has no legacy --fnox bypass scripts left", () => {

@@ -35,7 +35,7 @@ function flagValue(args: ReadonlyArray<string>, name: string): string | undefine
 
 /** `remy-id self-host` / `bun run self-host`. */
 export async function selfHostMain(args: ReadonlyArray<string> = process.argv.slice(2)) {
-  if (answerHelpOrVersion("self-host", args)) {
+  if (answerHelpOrVersion("setup", args)) {
     return;
   }
   const target = cliTarget();

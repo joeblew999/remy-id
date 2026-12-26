@@ -96,8 +96,8 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   "setup-turnstile": async () => {
     await import("./setup/setup-turnstile");
   },
-  "verify-security": async () => {
-    await import("./verify-security");
+  status: async () => {
+    await import("./status");
   },
 };
 
@@ -224,8 +224,8 @@ async function main() {
       out(helpWithoutInstance(installed.missing));
       return;
     }
-    // `remy-id self-host [--domain example.com]` works in one step with no separate `init`.
-    if (first === "self-host") {
+    // `remy-id setup --domain example.com` (or `self-host`) works in one step with no separate `init`.
+    if (first === "setup" || first === "self-host") {
       const { initArgs, restArgs } = splitSelfHostInitArgs(given);
       const { initMain } = await import("./lib/instance-init");
       const code = await initMain(initArgs);

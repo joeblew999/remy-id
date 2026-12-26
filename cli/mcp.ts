@@ -41,11 +41,11 @@ async function liveClientState(): Promise<string | null> {
 async function main() {
   const args = process.argv.slice(2);
   const [sub] = args.filter((arg) => !arg.startsWith("--"));
-  if (answerHelpOrVersion("mcp", args)) {
+  if (answerHelpOrVersion("setup", args)) {
     return;
   }
   if (sub !== "connect") {
-    answerHelpOrVersion("mcp", ["--help"]);
+    answerHelpOrVersion("setup", ["--help"]);
     if (sub !== undefined) {
       stop(`Unknown mcp command: ${sub}. Use: bun run mcp:connect`);
     }

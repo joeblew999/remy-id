@@ -93,10 +93,8 @@ describe("the commands", () => {
       expect(help, name).toContain("--help");
       const binary = binaryCommand(help);
       expect(binary, name).toMatch(new RegExp(`^Usage: remy-id ${name}\\b`));
-      // Only checkout-only commands stay `bun run …` (the gate inside a deploy).
-      expect(binary.match(/bun run [\w:]+/g) ?? [], name).toEqual(
-        name === "deploy" ? ["bun run check"] : [],
-      );
+      // Only checkout-only commands stay `bun run …`.
+      expect(binary.match(/bun run [\w:]+/g) ?? [], name).toEqual([]);
     }
     expect(commandHelp("setup")).toContain("--with <steps>");
   });
@@ -107,7 +105,9 @@ describe("binaryCommand", () => {
     expect(binaryCommand("bun run setup google -- --wizard --target trial")).toBe(
       "remy-id setup google --wizard --target trial",
     );
-    expect(binaryCommand("bun run doctor -- --target trial")).toBe("remy-id doctor --target trial");
+    expect(binaryCommand("bun run doctor -- --target trial")).toBe(
+      "remy-id setup status --target trial",
+    );
     expect(
       binaryCommand("Then run it again: bun run setup -- --target trial (done steps are skipped)."),
     ).toBe("Then run it again: remy-id setup --target trial (done steps are skipped).");
@@ -115,7 +115,7 @@ describe("binaryCommand", () => {
       "Run `remy-id admin login --no-browser` first",
     );
     expect(binaryCommand("bun run mcp:connect -- --apply --target trial")).toBe(
-      "remy-id mcp connect --apply --target trial",
+      "remy-id setup mcp --apply --target trial",
     );
     expect(binaryCommand("bun run setup:selftest -- --from-nothing")).toBe(
       "remy-id setup selftest --from-nothing",
@@ -126,7 +126,7 @@ describe("binaryCommand", () => {
     expect(binaryCommand("bun run email:setup")).toBe("remy-id setup email");
     // Two commands in one sentence: each is its own.
     expect(binaryCommand("bun run doctor, then bun run setup mcp -- --grant x")).toBe(
-      "remy-id doctor, then remy-id setup mcp --grant x",
+      "remy-id setup status, then remy-id setup mcp --grant x",
     );
   });
 
@@ -232,11 +232,11 @@ describe("remy-id from the checkout (never reaching a vault)", () => {
     expect(help.out).toMatch(/^Usage: bun run setup/);
     expect(help.err).not.toContain("==>");
     expect(remyId(["logs", "-h"]).out).toMatch(/^Usage: bun run logs/);
-    expect(remyId(["verify-security", "--help"]).out).toMatch(/^Usage: bun run verify-security/);
+    expect(remyId(["status", "--help"]).out).toMatch(/^Usage: bun run status/);
     expect(remyId(["admin", "users", "list", "--help"]).out).toContain(
       "Usage: bun run admin -- users list [options]",
     );
-    expect(remyId(["doctor", "--version"]).out).toMatch(/^remy-id /);
+    expect(remyId(["status", "--version"]).out).toMatch(/^remy-id /);
   });
 
   it("never starts the walk on a bare setup", () => {

@@ -110,9 +110,8 @@ function main() {
   say(`ok   version ${version} matches clients/js/package.json and CHANGELOG.md`);
 
   if (!skipCheck) {
-    say("\n...  running bun run check && bun run client:check");
-    runInherit(["bun", "run", "check"]);
-    runInherit(["bun", "run", "client:check"]);
+    say("\n...  running bun run ci");
+    runInherit(["bun", "run", "ci"]);
   }
 
   if (dryRun) {

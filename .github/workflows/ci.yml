@@ -29,7 +29,7 @@ jobs:
         with:
           cache_key_prefix: mise-v0-bun-node
       - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: bun run ci
       - name: Build the release bundle and remy-id binary for this runner
         run: |
           bun run build:bundle

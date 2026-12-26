@@ -241,8 +241,8 @@ export async function runDeploy(options: DeployOptions): Promise<boolean> {
     return options.smoke ? runSmoke(target) : true;
   }
   if (options.gate) {
-    say("\n...  the gate: bun run check");
-    if (runInherit(["bun", "run", "check"], withoutFnox()) !== 0) {
+    say("\n...  the gate: bun run ci");
+    if (runInherit(["bun", "run", "ci"], withoutFnox()) !== 0) {
       say("\nThe gate failed: nothing was deployed.");
       return false;
     }

@@ -5,14 +5,14 @@
 // the path without a queue is what tests/identity-lifecycle.test.ts and tests/token-exchange.test.ts
 // already cover.
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { sendNotices } from "../src/lib/identity-lifecycle";
-import type { LifecycleDeps } from "../src/lib/identity-lifecycle";
+import { sendNotices } from "../src/lib/account/identity-lifecycle";
+import type { LifecycleDeps } from "../src/lib/account/identity-lifecycle";
 import {
   queueProviderRevocation,
   retryRevocationMessages,
   sweepProviderRevocations,
-} from "../src/lib/provider-revocations";
-import type { RevocationMessage } from "../src/lib/provider-revocations";
+} from "../src/lib/auth/provider-revocations";
+import type { RevocationMessage } from "../src/lib/auth/provider-revocations";
 import {
   CLAIM_TOLERANCE_MS,
   DELIVERY_FAILED_ACTION,
@@ -23,8 +23,8 @@ import {
   queueNotices,
   setClientEventsUri,
   sweepNotices,
-} from "../src/lib/security-events";
-import type { FetchLike, NoticeMessage, PreparedNotices } from "../src/lib/security-events";
+} from "../src/lib/auth/security-events";
+import type { FetchLike, NoticeMessage, PreparedNotices } from "../src/lib/auth/security-events";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import { FakeQueue, batchOf, bindQueue } from "./_fake-queue";
 import type { Decision } from "./_fake-queue";

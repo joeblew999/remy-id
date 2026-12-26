@@ -35,7 +35,7 @@ import type { Feedback, NoticeTone } from "../../components/Notice";
 import { Button } from "../../components/ui/button";
 import type { ProviderSetup, SetupStatus, SetupStep } from "../../contract";
 import type { AccountMe } from "../../contract/account";
-import { adminArea } from "../../lib/admin-catalog";
+import { adminArea } from "../../lib/admin/admin-catalog";
 import {
   DOCTOR_COMMAND,
   SETUP_COMMAND,
@@ -44,11 +44,11 @@ import {
   SETUP_TIERS,
   SETUP_TIER_TITLE,
   tierCounts,
-} from "../../lib/setup-checklist";
-import type { SetupStatusWord } from "../../lib/setup-checklist";
-import { rpc } from "../../lib/rpc-client";
-import { cn } from "../../lib/utils";
-import { can } from "../../lib/viewer";
+} from "../../lib/setup/setup-checklist";
+import type { SetupStatusWord } from "../../lib/setup/setup-checklist";
+import { rpc } from "../../lib/shared/rpc-client";
+import { cn } from "../../lib/shared/utils";
+import { can } from "../../lib/auth/viewer";
 import type { Props } from "./setup.server";
 
 const AREA = adminArea("setup");

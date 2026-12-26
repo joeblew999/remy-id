@@ -2,7 +2,7 @@
 // HTML 5xx from Cloudflare's edge or a Worker refusing before the contract runs. A procedure's own
 // failure (JSON) is never sent again.
 import { describe, expect, it } from "vite-plus/test";
-import { createRpcClient, unansweredByContract } from "../src/lib/rpc-client";
+import { createRpcClient, unansweredByContract } from "../src/lib/shared/rpc-client";
 
 const ORIGIN = "https://remy-id.test";
 const HTML_500 = () =>

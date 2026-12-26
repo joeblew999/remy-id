@@ -3,7 +3,7 @@
 // (src/lib/health.ts). Reads D1 on indexes, counts bounded: the same cost at any traffic.
 import { defineScheduled } from "void";
 import { logger } from "void/log";
-import { checkHealthAndAlert } from "../lib/health";
+import { checkHealthAndAlert } from "../lib/setup/health";
 
 export const cron = "*/5 * * * *";
 

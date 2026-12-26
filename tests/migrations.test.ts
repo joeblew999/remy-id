@@ -21,7 +21,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { UPGRADE_FROM_MARKER, highestFloor, migrationUpgradeFrom } from "../cli/bundle";
+import { UPGRADE_FROM_MARKER, highestFloor, migrationUpgradeFrom } from "../cli/cloudflare/bundle";
 
 const MIGRATIONS_DIR =
   process.env.REMY_ID_MIGRATIONS_DIR ?? join(import.meta.dirname, "..", "src", "db", "migrations");

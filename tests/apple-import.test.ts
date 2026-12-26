@@ -10,13 +10,13 @@ import {
   expandHome,
   keyIdFromFileName,
   prepareAppleImport,
-} from "../cli/apple-import";
+} from "../cli/setup/apple-import";
 import {
   appleKeyThumbprint,
   probeAppleSetup,
   readAppleSettings,
   resetAppleCachesForTests,
-} from "../src/lib/apple";
+} from "../src/lib/auth/apple";
 import { createFakeApple } from "./_fake-apple";
 
 const RETURN_URL = "https://remy-id.example/api/auth/callback/apple";

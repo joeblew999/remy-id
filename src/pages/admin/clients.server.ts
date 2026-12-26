@@ -5,8 +5,8 @@
 import { defineHandler, defineHead } from "void";
 import type { InferProps } from "void";
 import { pageRead, pageRpc, pageViewer } from "../../app/page-rpc";
-import { adminArea } from "../../lib/admin-catalog";
-import { PAGE_DEFAULT_LIMIT, pageAt } from "../../lib/paging";
+import { adminArea } from "../../lib/admin/admin-catalog";
+import { PAGE_DEFAULT_LIMIT, pageAt } from "../../lib/shared/paging";
 
 export type Props = InferProps<typeof loader>;
 

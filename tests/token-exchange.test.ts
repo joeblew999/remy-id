@@ -7,20 +7,23 @@
 import { createHash, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import type { D1Row } from "../cli/d1";
-import { resetAppleCachesForTests } from "../src/lib/apple";
-import { addApp, removeApp } from "../src/lib/app-registry";
-import { appResource } from "../src/lib/app-resource";
-import { registerClient, updateClient } from "../src/lib/clients";
-import { deleteUserByAdmin, disableUser } from "../src/lib/identity-lifecycle";
-import { listProviderRevocations, retryProviderRevocations } from "../src/lib/provider-revocations";
-import { setClientStaffOnly } from "../src/lib/policy";
+import type { D1Row } from "../cli/cloudflare/d1";
+import { resetAppleCachesForTests } from "../src/lib/auth/apple";
+import { addApp, removeApp } from "../src/lib/admin/app-registry";
+import { appResource } from "../src/lib/admin/app-resource";
+import { registerClient, updateClient } from "../src/lib/admin/clients";
+import { deleteUserByAdmin, disableUser } from "../src/lib/account/identity-lifecycle";
+import {
+  listProviderRevocations,
+  retryProviderRevocations,
+} from "../src/lib/auth/provider-revocations";
+import { setClientStaffOnly } from "../src/lib/admin/policy";
 import {
   ACCESS_TOKEN_TYPE,
   APPLE_CODE_TOKEN_TYPE,
   ID_TOKEN_TOKEN_TYPE,
-} from "../src/lib/token-exchange";
-import { TOKEN_EXCHANGE_GRANT } from "../src/lib/app-registry";
+} from "../src/lib/auth/token-exchange";
+import { TOKEN_EXCHANGE_GRANT } from "../src/lib/admin/app-registry";
 import { BASE, SCOPE, authWorld } from "./auth-harness";
 import type { AuthWorld } from "./auth-harness";
 import { createFakeApple } from "./_fake-apple";

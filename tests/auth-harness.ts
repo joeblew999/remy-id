@@ -11,9 +11,9 @@ import { createDb } from "void/db";
 import { createEmailTestHarness } from "void/email/testing";
 import type { EmailTestHarness } from "void/email/testing";
 import { adapterSchema } from "../.void/better-auth-schema";
-import type { D1DatabaseLike } from "../cli/d1";
-import { setClientFirstParty, setClientStaffOnly } from "../src/lib/policy";
-import { storedTokenHash } from "../src/lib/staff-gate";
+import type { D1DatabaseLike } from "../cli/cloudflare/d1";
+import { setClientFirstParty, setClientStaffOnly } from "../src/lib/admin/policy";
+import { storedTokenHash } from "../src/lib/admin/staff-gate";
 import { TEST_SECRET, exec } from "./_env";
 import type { Fixture, TestWorkerEnv } from "./_env";
 

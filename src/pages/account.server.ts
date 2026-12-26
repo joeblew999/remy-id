@@ -5,10 +5,10 @@
 import { defineHandler, defineHead } from "void";
 import type { InferProps } from "void";
 import { pageRead, pageRpc, pageViewer } from "../app/page-rpc";
-import { HISTORY_FIRST_PAGE } from "../lib/account-data-types";
-import { AUDIT_RETENTION_DAYS } from "../lib/admin-catalog";
-import { m } from "../lib/i18n";
-import { can } from "../lib/viewer";
+import { HISTORY_FIRST_PAGE } from "../lib/account/account-data-types";
+import { AUDIT_RETENTION_DAYS } from "../lib/admin/admin-catalog";
+import { m } from "../lib/shared/i18n";
+import { can } from "../lib/auth/viewer";
 
 export type Props = InferProps<typeof loader>;
 

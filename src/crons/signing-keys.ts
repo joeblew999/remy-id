@@ -7,8 +7,8 @@
 // mint are tidied by the next one). Void starts every `db` operation of a job on the D1 primary.
 // Local dev: POST /__void/scheduled with {"cron":"41 * * * *"} and the x-void-dev-trigger header.
 import { defineScheduled } from "void";
-import { logJob } from "../lib/log";
-import { rotateSigningKeys } from "../lib/keys";
+import { logJob } from "../lib/shared/log";
+import { rotateSigningKeys } from "../lib/auth/keys";
 
 /** Minute 41 of every hour, away from the other schedules (cleanup 03:17, notices every 5 minutes). */
 export const cron = "41 * * * *";

@@ -10,11 +10,11 @@ import type { JSONWebKeySet } from "jose";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { verifyAccessToken as clientVerify } from "../clients/js/src/verify";
-import { addApp, removeApp } from "../src/lib/app-registry";
-import { APP_ACCESS_TOKEN_SECONDS, appResource } from "../src/lib/app-resource";
-import { updateClient } from "../src/lib/clients";
-import { disableUser } from "../src/lib/identity-lifecycle";
-import { revokeKey } from "../src/lib/keys";
+import { addApp, removeApp } from "../src/lib/admin/app-registry";
+import { APP_ACCESS_TOKEN_SECONDS, appResource } from "../src/lib/admin/app-resource";
+import { updateClient } from "../src/lib/admin/clients";
+import { disableUser } from "../src/lib/account/identity-lifecycle";
+import { revokeKey } from "../src/lib/auth/keys";
 import { Browser, Mailbox, authWorld, insertClient, pkce } from "./auth-harness";
 import type { AuthWorld, Pkce } from "./auth-harness";
 import { exec, row, rows, setupTestEnv } from "./_env";
@@ -423,9 +423,9 @@ describe("the resource follows the app", () => {
   it("an app from before (no resource row) says so, and apps.update creates it", async () => {
     const t = await world();
     await exec(fx.db, "DELETE FROM oauthResource WHERE identifier = ?", RESOURCE);
-    const { updateApp } = await import("../src/lib/app-registry");
+    const { updateApp } = await import("../src/lib/admin/app-registry");
     const ctx = { env: t.w.env, actorEmail: ADMIN, meta: META, origin: BASE };
-    const { appView, readApp } = await import("../src/lib/app-registry");
+    const { appView, readApp } = await import("../src/lib/admin/app-registry");
     const before = await readApp(APP_ID);
     expect(before).not.toBeNull();
     if (!before) {

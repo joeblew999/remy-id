@@ -16,10 +16,10 @@ import {
   STAFF_NO_ACCOUNT_LABEL,
   STAFF_REMOVE_EFFECT,
   capabilityLabel,
-} from "../lib/admin-catalog";
-import { rpc } from "../lib/rpc-client";
-import { rpcErrorMessage } from "../lib/rpc-errors";
-import { can } from "../lib/viewer";
+} from "../lib/admin/admin-catalog";
+import { rpc } from "../lib/shared/rpc-client";
+import { rpcErrorMessage } from "../lib/shared/rpc-errors";
+import { can } from "../lib/auth/viewer";
 import { ListCard, fieldClass, metaLine, useWhen } from "./AdminKit";
 import { ConfirmAction } from "./ConfirmAction";
 import { FeedbackNotice, InlineNotice, useFeedback } from "./Notice";

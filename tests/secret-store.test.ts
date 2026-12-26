@@ -22,14 +22,20 @@ import {
   parseEnvFile,
   readEnvFile,
   renderEnvFile,
-} from "../cli/env-store";
-import { memoryKeychain } from "../cli/keychain";
-import { envStore, fnoxStore, pickStore, sigilloStore, storeOverride } from "../cli/secret-store";
-import type { Spawned } from "../cli/secret-store";
-import { REMOVED_SERVICE, removedAccount, sigilloClient } from "../cli/sigillo";
-import { pickVault } from "../cli/target-args";
-import { vaultKind, vaultWords } from "../cli/vault-words";
-import { INSTANCE } from "../src/lib/instance";
+} from "../cli/lib/env-store";
+import { memoryKeychain } from "../cli/lib/keychain";
+import {
+  envStore,
+  fnoxStore,
+  pickStore,
+  sigilloStore,
+  storeOverride,
+} from "../cli/lib/secret-store";
+import type { Spawned } from "../cli/lib/secret-store";
+import { REMOVED_SERVICE, removedAccount, sigilloClient } from "../cli/lib/sigillo";
+import { pickVault } from "../cli/lib/target-args";
+import { vaultKind, vaultWords } from "../cli/lib/vault-words";
+import { INSTANCE } from "../src/lib/setup/instance";
 import { FAKE_SIGILLO_ORIGIN, fakeSigillo } from "./_fake-sigillo";
 import { ACME_STAGING } from "./_instance";
 

@@ -1,6 +1,6 @@
 // oRPC `keys.*` — logic in src/lib/keys.ts. `list` is also the MCP `keys_list` tool.
 // Access: keys:read / keys:write / keys:prune / keys:revoke (src/contract/admin.ts), enforced by `os`.
-import { listKeys, pruneKeys, retireKey, revokeKey } from "../../lib/keys";
+import { listKeys, pruneKeys, retireKey, revokeKey } from "../../lib/auth/keys";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const keysRouter = {

@@ -7,9 +7,9 @@ import { getMcpToolMeta } from "@orpc/mcp";
 import { describe, expect, it } from "vite-plus/test";
 import { getAccessRule } from "../src/contract/access";
 import { NextCursorSchema, PAGED_TOOL_NOTE, PageInputSchema } from "../src/contract/paging";
-import { contractProcedures, mcpToolAccess } from "../src/lib/mcp-tools";
-import { PAGE_MAX_LIMIT } from "../src/lib/paging";
-import { scopeInfo } from "../src/lib/scopes";
+import { contractProcedures, mcpToolAccess } from "../src/lib/admin/mcp-tools";
+import { PAGE_MAX_LIMIT } from "../src/lib/shared/paging";
+import { scopeInfo } from "../src/lib/admin/scopes";
 
 /** Lists that stay small whatever the number of people, each with why. Keep it short. */
 const BOUNDED: Readonly<Record<string, string>> = {

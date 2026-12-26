@@ -7,20 +7,20 @@ import type { z } from "zod";
 import { buildContractCommands, buildContractInput } from "../cli/contract-cli";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
-import { isAdminError } from "../src/lib/admin";
-import { listLauncherApps } from "../src/lib/apps";
-import { classifyAuditEvent, eventStatus, listAudit } from "../src/lib/audit";
+import { isAdminError } from "../src/lib/admin/admin";
+import { listLauncherApps } from "../src/lib/admin/apps";
+import { classifyAuditEvent, eventStatus, listAudit } from "../src/lib/admin/audit";
 import {
   MCP_CONNECTOR_CLIENT_ID,
   clientDeleteBlocker,
   clientSummary,
-} from "../src/lib/admin-catalog";
-import { deleteClient, listClients, registerClient } from "../src/lib/clients";
-import { listKeys, pruneKeys, retireKey, serializeKeys } from "../src/lib/keys";
-import { PAGE_DEFAULT_LIMIT } from "../src/lib/paging";
-import { setClientStaffOnly } from "../src/lib/policy";
-import { REMY_ID_MCP_CLIENT_ID } from "../src/lib/setup-spec";
-import { listUsers, revokeUserSessions } from "../src/lib/users";
+} from "../src/lib/admin/admin-catalog";
+import { deleteClient, listClients, registerClient } from "../src/lib/admin/clients";
+import { listKeys, pruneKeys, retireKey, serializeKeys } from "../src/lib/auth/keys";
+import { PAGE_DEFAULT_LIMIT } from "../src/lib/shared/paging";
+import { setClientStaffOnly } from "../src/lib/admin/policy";
+import { REMY_ID_MCP_CLIENT_ID } from "../src/lib/setup/setup-spec";
+import { listUsers, revokeUserSessions } from "../src/lib/account/users";
 import { asSession } from "./_callers";
 import { exec, row, setupTestEnv } from "./_env";
 

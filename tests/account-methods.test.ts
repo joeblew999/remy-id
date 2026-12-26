@@ -13,12 +13,12 @@ import {
   LAST_WAY_IN_MESSAGE,
   RELAY_NEEDS_APPLE_MESSAGE,
   STALE_DISCONNECT_MESSAGE,
-} from "../src/lib/account-methods";
-import { resetAppleCachesForTests } from "../src/lib/apple";
-import { disableUser } from "../src/lib/identity-lifecycle";
-import { setClientEventsUri, setSignerFromAuth } from "../src/lib/security-events";
-import { securityEventUri } from "../src/lib/security-event-types";
-import { setEmailOtpEnabled } from "../src/lib/settings";
+} from "../src/lib/account/account-methods";
+import { resetAppleCachesForTests } from "../src/lib/auth/apple";
+import { disableUser } from "../src/lib/account/identity-lifecycle";
+import { setClientEventsUri, setSignerFromAuth } from "../src/lib/auth/security-events";
+import { securityEventUri } from "../src/lib/auth/security-event-types";
+import { setEmailOtpEnabled } from "../src/lib/setup/settings";
 import { asSignedCli } from "./_callers";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import {

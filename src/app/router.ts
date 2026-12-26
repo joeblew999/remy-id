@@ -5,14 +5,19 @@
 // Never returns secret values over HTTP — only key names, booleans, the public GCP project prefix and
 // the Apple key's public thumbprint.
 import type { ProviderSetup } from "../contract";
-import { credentialEmail } from "../lib/access";
-import { ACCESS_WORKER_NAMES, accessSwitch } from "../lib/admin-access";
-import { appleSetupFacts, appleSetupHealth } from "../lib/apple-setup";
-import { APP_COMMAND, listApps, registryAppleBundleIds, summarizeApps } from "../lib/app-registry";
-import { adminArea } from "../lib/admin-catalog";
-import { readAppleSettings } from "../lib/apple";
-import { DEV_PROVIDERS_STRAY, devProviders, storedDevProviders } from "../lib/dev-providers";
-import type { AppleSetupFacts, AppleSetupHealth } from "../lib/apple-setup";
+import { credentialEmail } from "../lib/auth/access";
+import { ACCESS_WORKER_NAMES, accessSwitch } from "../lib/admin/admin-access";
+import { appleSetupFacts, appleSetupHealth } from "../lib/auth/apple-setup";
+import {
+  APP_COMMAND,
+  listApps,
+  registryAppleBundleIds,
+  summarizeApps,
+} from "../lib/admin/app-registry";
+import { adminArea } from "../lib/admin/admin-catalog";
+import { readAppleSettings } from "../lib/auth/apple";
+import { DEV_PROVIDERS_STRAY, devProviders, storedDevProviders } from "../lib/auth/dev-providers";
+import type { AppleSetupFacts, AppleSetupHealth } from "../lib/auth/apple-setup";
 import {
   EMAIL_OTP_DETAIL,
   orderChecks,
@@ -21,8 +26,8 @@ import {
   setupCheck,
   setupItem,
   setupProgress,
-} from "../lib/setup-checklist";
-import type { SetupCheck } from "../lib/setup-checklist";
+} from "../lib/setup/setup-checklist";
+import type { SetupCheck } from "../lib/setup/setup-checklist";
 // Admin procedures (clients, users, audit, keys) live in ./routers — see plans/alignment.md.
 import { adminRouter } from "./routers";
 import { accountRouter } from "./routers/account";
@@ -31,16 +36,16 @@ import { publicRouter } from "./routers/public";
 import { setupRemove } from "./routers/setup-remove";
 import { setupRestore } from "./routers/setup-restore";
 import { assemble, nameProcedures, os } from "./rpc";
-import { isEmailOtpEnabled } from "../lib/settings";
-import { MCP_TOOL_NAMES } from "../lib/mcp-tools";
-import { MCP_CLIENT_DETAIL, mcpClientState } from "../lib/setup-mcp";
+import { isEmailOtpEnabled } from "../lib/setup/settings";
+import { MCP_TOOL_NAMES } from "../lib/admin/mcp-tools";
+import { MCP_CLIENT_DETAIL, mcpClientState } from "../lib/setup/setup-mcp";
 import {
   appleGuide,
   googleGuide,
   probeGoogleSetup,
   removalGuide,
   toNumberedSteps,
-} from "../lib/setup-providers";
+} from "../lib/setup/setup-providers";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
@@ -49,9 +54,9 @@ import {
   providerSecretNames,
   readStringProp,
   siteCommand,
-} from "../lib/setup-spec";
-import type { RemyIdSite } from "../lib/setup-spec";
-import { requestSite } from "../lib/worker-site";
+} from "../lib/setup/setup-spec";
+import type { RemyIdSite } from "../lib/setup/setup-spec";
+import { requestSite } from "../lib/setup/worker-site";
 
 function readEnvValue(env: unknown, key: string): string {
   return readStringProp(env, key);

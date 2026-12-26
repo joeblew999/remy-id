@@ -7,10 +7,10 @@ import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
 import type { AccountCaller } from "../src/app/rpc";
-import { activityQuery, signInPageQuery } from "../src/lib/account-data";
-import { EXPORT_FORMAT, EXPORT_LIMITS } from "../src/lib/account-data-types";
-import { AUDIT_RETENTION_DAYS } from "../src/lib/admin-catalog";
-import { INVALID_CURSOR } from "../src/lib/keyset";
+import { activityQuery, signInPageQuery } from "../src/lib/account/account-data";
+import { EXPORT_FORMAT, EXPORT_LIMITS } from "../src/lib/account/account-data-types";
+import { AUDIT_RETENTION_DAYS } from "../src/lib/admin/admin-catalog";
+import { INVALID_CURSOR } from "../src/lib/shared/keyset";
 import { asCaller } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 

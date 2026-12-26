@@ -6,7 +6,12 @@
 // of all) can pull a whole table in one call. Counts beside a list stop at COUNT_CAP.
 // tests/paging-contract.test.ts fails on a list procedure without this shape.
 import { z } from "zod";
-import { COUNT_CAP, CURSOR_MAX_LENGTH, PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT } from "../lib/paging";
+import {
+  COUNT_CAP,
+  CURSOR_MAX_LENGTH,
+  PAGE_DEFAULT_LIMIT,
+  PAGE_MAX_LIMIT,
+} from "../lib/shared/paging";
 import type { ToolText } from "./access";
 
 /** The input every paged list takes (extended with its own filters). */

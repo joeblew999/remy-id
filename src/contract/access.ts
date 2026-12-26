@@ -9,8 +9,8 @@
 import { defineMeta } from "@orpc/contract";
 import type { AnyMetaPlugin, Meta } from "@orpc/contract";
 import { mcp } from "@orpc/mcp";
-import { SCOPES, annotationsFor } from "../lib/scopes";
-import type { BearerScope, NonBearerScope, Scope, ScopeKind } from "../lib/scopes";
+import { SCOPES, annotationsFor } from "../lib/admin/scopes";
+import type { BearerScope, NonBearerScope, Scope, ScopeKind } from "../lib/admin/scopes";
 
 /**
  * What a write or destructive procedure's audit row names as its target (plans/void-follow-ups.md

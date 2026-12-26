@@ -8,9 +8,9 @@ import { Link } from "@void/react";
 import { KeyRound, ScrollText, ShieldCheck, Smartphone, Users, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ADMIN_AREAS } from "../lib/admin-catalog";
-import type { AdminAreaId, AdminPage } from "../lib/admin-catalog";
-import { cn } from "../lib/utils";
+import { ADMIN_AREAS } from "../lib/admin/admin-catalog";
+import type { AdminAreaId, AdminPage } from "../lib/admin/admin-catalog";
+import { cn } from "../lib/shared/utils";
 import { buttonVariants } from "./ui/button";
 
 const AREA_ICONS: Record<AdminAreaId, LucideIcon> = {

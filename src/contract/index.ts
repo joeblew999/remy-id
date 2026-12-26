@@ -9,9 +9,9 @@ import {
   SETUP_RESTORE_VIA,
   SETUP_STATUSES,
   SETUP_TIERS,
-} from "../lib/setup-checklist";
-import { SECRETS_STORE_KINDS } from "../lib/instance-schema";
-import { MCP_CLIENT_STATES } from "../lib/setup-spec";
+} from "../lib/setup/setup-checklist";
+import { SECRETS_STORE_KINDS } from "../lib/setup/instance-schema";
+import { MCP_CLIENT_STATES } from "../lib/setup/setup-spec";
 // Who may call each procedure (scopes in src/lib/scopes.ts) — see src/contract/access.ts.
 import { audits, requires } from "./access";
 // Admin capabilities (clients, users, audit, keys) — see src/contract/admin.ts.

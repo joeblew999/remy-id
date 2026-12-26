@@ -17,16 +17,20 @@ import { oc } from "@orpc/contract";
 import { auditLog } from "@schema";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
-import { EXPORT_FORMAT, SIGN_IN_METHODS, SIGN_IN_OUTCOMES } from "../lib/account-data-types";
+import {
+  EXPORT_FORMAT,
+  SIGN_IN_METHODS,
+  SIGN_IN_OUTCOMES,
+} from "../lib/account/account-data-types";
 import {
   ADDRESS_BLOCKERS,
   CONNECTABLE_PROVIDERS,
   DISCONNECT_BLOCKERS,
   EMAIL_CODE_REASONS,
   DISPLAY_NAME_MAX,
-} from "../lib/sign-in-method-types";
-import { locales } from "../lib/locale";
-import { PASSKEY_BLOCKERS, PASSKEY_NAME_MAX } from "../lib/passkey-types";
+} from "../lib/auth/sign-in-method-types";
+import { locales } from "../lib/shared/locale";
+import { PASSKEY_BLOCKERS, PASSKEY_NAME_MAX } from "../lib/auth/passkey-types";
 import { anonymous, audits, requires } from "./access";
 import { AccountDeleteInputSchema, ProviderRevokeSchema, UserDeleteResultSchema } from "./identity";
 import { PageInputSchema, pageOf } from "./paging";

@@ -2,15 +2,15 @@
 // `check` are also the MCP tools apps_list and apps_check; `remove` is apps_remove (opt-in); add and
 // update are never on a token. Access: the contract's rules (apps:read / apps:write / apps:remove).
 // On a local Remy ID with `bun run fake:providers` running, Apple is the fake (src/lib/dev-providers.ts).
-import { isLocalRemyId } from "../../lib/admin";
-import { readAppleSettings } from "../../lib/apple-protocol";
-import type { AppleFetch, AppleSettings } from "../../lib/apple-protocol";
-import { addApp, checkApp, listApps, removeApp, updateApp } from "../../lib/app-registry";
-import type { AppWriteContext } from "../../lib/app-registry";
-import type { AuditNote } from "../../lib/audit";
-import { devProviderFetch, devProviders } from "../../lib/dev-providers";
-import { remyIdEnv } from "../../lib/env";
-import { requestSite } from "../../lib/worker-site";
+import { isLocalRemyId } from "../../lib/admin/admin";
+import { readAppleSettings } from "../../lib/auth/apple-protocol";
+import type { AppleFetch, AppleSettings } from "../../lib/auth/apple-protocol";
+import { addApp, checkApp, listApps, removeApp, updateApp } from "../../lib/admin/app-registry";
+import type { AppWriteContext } from "../../lib/admin/app-registry";
+import type { AuditNote } from "../../lib/admin/audit";
+import { devProviderFetch, devProviders } from "../../lib/auth/dev-providers";
+import { remyIdEnv } from "../../lib/shared/env";
+import { requestSite } from "../../lib/setup/worker-site";
 import { adminOf, os, runAdminAsync } from "../rpc";
 import type { AdminScope, RpcContext } from "../rpc";
 

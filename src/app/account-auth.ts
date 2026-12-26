@@ -17,9 +17,9 @@
 // plugin's own pair, called the same way: `/email-otp/request-email-change` sends a code to the new
 // address (none to an address another Remy ID has, with the same answer), and
 // `/email-otp/change-email` checks it and changes the address, refreshing the session cookie.
-import type { LinkStarter } from "../lib/account-methods";
-import type { EmailChanger } from "../lib/email-change";
-import type { ConnectableProvider } from "../lib/sign-in-method-types";
+import type { LinkStarter } from "../lib/account/account-methods";
+import type { EmailChanger } from "../lib/account/email-change";
+import type { ConnectableProvider } from "../lib/auth/sign-in-method-types";
 
 const NO_CHANGE_EMAIL = "Better Auth's emailOTP plugin has no change-email endpoints (src/auth.ts)";
 

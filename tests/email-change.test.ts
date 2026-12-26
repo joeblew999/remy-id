@@ -7,13 +7,13 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vite-plus
 import { accountAuthPort } from "../src/app/account-auth";
 import { router } from "../src/app/router";
 import type { RpcContext } from "../src/app/rpc";
-import { refusalReason } from "../src/lib/account-refusal";
-import { AUTH_LIMITERS } from "../src/lib/auth-rate-limits";
-import type { AuthLimiterEnv } from "../src/lib/auth-rate-limits";
-import { findUser, purgeIdentity } from "../src/lib/identity-lifecycle";
-import { setClientEventsUri } from "../src/lib/security-events";
-import { securityEventUri } from "../src/lib/security-event-types";
-import { setEmailOtpEnabled } from "../src/lib/settings";
+import { refusalReason } from "../src/lib/account/account-refusal";
+import { AUTH_LIMITERS } from "../src/lib/auth/auth-rate-limits";
+import type { AuthLimiterEnv } from "../src/lib/auth/auth-rate-limits";
+import { findUser, purgeIdentity } from "../src/lib/account/identity-lifecycle";
+import { setClientEventsUri } from "../src/lib/auth/security-events";
+import { securityEventUri } from "../src/lib/auth/security-event-types";
+import { setEmailOtpEnabled } from "../src/lib/setup/settings";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import {
   BASE,

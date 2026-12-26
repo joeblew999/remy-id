@@ -46,14 +46,14 @@ import {
   clientTestSignInText,
   clientDeleteBlocker,
   clientSummary,
-} from "../../lib/admin-catalog";
-import type { ClientType } from "../../lib/admin-catalog";
-import { pagerQueries } from "../../lib/paging";
-import type { PageQuery } from "../../lib/paging";
-import { rpc } from "../../lib/rpc-client";
-import { rpcErrorMessage } from "../../lib/rpc-errors";
-import { cn } from "../../lib/utils";
-import { can } from "../../lib/viewer";
+} from "../../lib/admin/admin-catalog";
+import type { ClientType } from "../../lib/admin/admin-catalog";
+import { pagerQueries } from "../../lib/shared/paging";
+import type { PageQuery } from "../../lib/shared/paging";
+import { rpc } from "../../lib/shared/rpc-client";
+import { rpcErrorMessage } from "../../lib/shared/rpc-errors";
+import { cn } from "../../lib/shared/utils";
+import { can } from "../../lib/auth/viewer";
 import type { Props } from "./clients.server";
 
 const AREA = adminArea("clients");

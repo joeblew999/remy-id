@@ -5,7 +5,7 @@
 // `.github/workflows/release.yml` (binaries, Worker bundle, and `@joeblew999/remy-id-client`).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { changelogSection } from "./release-notes";
+import { changelogSection } from "./lib/release-notes";
 
 const ROOT = join(import.meta.dir, "..");
 

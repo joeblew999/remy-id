@@ -10,7 +10,7 @@ import { defineHandler, defineHead } from "void";
 import type { InferProps } from "void";
 import { getAuth } from "void/auth";
 import { pageRpc, pageViewer } from "../app/page-rpc";
-import { m } from "../lib/i18n";
+import { m } from "../lib/shared/i18n";
 
 export type Props = InferProps<typeof loader>;
 

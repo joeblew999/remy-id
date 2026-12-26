@@ -17,7 +17,7 @@ import {
   requestSignals,
   savedLocale,
   uiLocalesList,
-} from "../src/lib/locale";
+} from "../src/lib/shared/locale";
 
 function pageRequest(path: string, headers: Record<string, string> = {}) {
   return new Request(`http://localhost:5174${path}`, { headers });

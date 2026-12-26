@@ -15,45 +15,49 @@ import {
 import { emailOTP, jwt } from "better-auth/plugins";
 import { waitUntil } from "void";
 import { defineAuth } from "void/auth";
-import { isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin";
-import { AUDIT_ACTIONS } from "./lib/admin-catalog";
+import { isLocalRemyId, webHttpRedirectAllowed } from "./lib/admin/admin";
+import { AUDIT_ACTIONS } from "./lib/admin/admin-catalog";
 import {
   appleAudiences,
   appleClientSecret,
   currentAppleClientSecret,
   readAppleSettings,
-} from "./lib/apple-protocol";
-import { appleNotifications } from "./lib/apple-notifications-plugin";
-import { devSocialSignIn } from "./lib/dev-social";
-import type { RemyIdEnv } from "./lib/admin";
-import { extractRequestMeta, logAudit } from "./lib/audit";
-import { assertAuthSecret } from "./lib/auth-secret";
-import { databaseIndexes } from "./lib/db-indexes-plugin";
-import { honestDiscovery } from "./lib/discovery-plugin";
-import { TOKEN_ENDPOINT_AUTH_METHODS } from "./lib/discovery-spec";
-import { SIGNING_JWKS, signingKeyring } from "./lib/jwt-keyring";
-import { authRequestLocale } from "./lib/locale";
-import { passkeyRelyingParty } from "./lib/passkey-site";
+} from "./lib/auth/apple-protocol";
+import { appleNotifications } from "./lib/auth/apple-notifications-plugin";
+import { devSocialSignIn } from "./lib/auth/dev-social";
+import type { RemyIdEnv } from "./lib/admin/admin";
+import { extractRequestMeta, logAudit } from "./lib/admin/audit";
+import { assertAuthSecret } from "./lib/auth/auth-secret";
+import { databaseIndexes } from "./lib/shared/db-indexes-plugin";
+import { honestDiscovery } from "./lib/auth/discovery-plugin";
+import { TOKEN_ENDPOINT_AUTH_METHODS } from "./lib/auth/discovery-spec";
+import { SIGNING_JWKS, signingKeyring } from "./lib/auth/jwt-keyring";
+import { authRequestLocale } from "./lib/shared/locale";
+import { passkeyRelyingParty } from "./lib/auth/passkey-site";
 import {
   PASSKEY_ERROR,
   PASSKEY_METHOD,
   PASSKEY_NAME_MAX,
   PASSKEY_PATHS,
-} from "./lib/passkey-types";
-import { requestPlace, sessionPlaceHook } from "./lib/place";
-import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/settings";
-import { APPLE_TRUSTED_ORIGIN, REMY_ID_MCP_CLIENT_NAME, readStringProp } from "./lib/setup-spec";
-import { staffClaim, staffClaimFor, tokenClientId } from "./lib/staff-claim";
-import { enforceStaffOnlyClients } from "./lib/staff-gate";
-import { TEST_SIGN_IN_CODE, enforceTestSignIn, isTestIdentity } from "./lib/test-sign-in";
-import { isAccountDisabledRefusal } from "./lib/account-disabled";
-import { remyBearer } from "./lib/bearer-plugin";
-import { tokenExchangeGrant } from "./lib/token-exchange-plugin";
-import { refuseForeignMcpCallback } from "./lib/mcp-callback-gate";
-import { BEARER_SCOPES, OIDC_SCOPES } from "./lib/scopes";
-import { requestSite } from "./lib/worker-site";
-import { LINK_CONFLICT_CODE, PROVIDER_NAME } from "./lib/sign-in-method-types";
-import { localeClaim, setUserLocaleIfUnset } from "./lib/user-locale";
+} from "./lib/auth/passkey-types";
+import { requestPlace, sessionPlaceHook } from "./lib/shared/place";
+import { EMAIL_OTP_OFF_MESSAGE, isEmailOtpEnabled, isEmailOtpPath } from "./lib/setup/settings";
+import {
+  APPLE_TRUSTED_ORIGIN,
+  REMY_ID_MCP_CLIENT_NAME,
+  readStringProp,
+} from "./lib/setup/setup-spec";
+import { staffClaim, staffClaimFor, tokenClientId } from "./lib/admin/staff-claim";
+import { enforceStaffOnlyClients } from "./lib/admin/staff-gate";
+import { TEST_SIGN_IN_CODE, enforceTestSignIn, isTestIdentity } from "./lib/auth/test-sign-in";
+import { isAccountDisabledRefusal } from "./lib/account/account-disabled";
+import { remyBearer } from "./lib/auth/bearer-plugin";
+import { tokenExchangeGrant } from "./lib/auth/token-exchange-plugin";
+import { refuseForeignMcpCallback } from "./lib/admin/mcp-callback-gate";
+import { BEARER_SCOPES, OIDC_SCOPES } from "./lib/admin/scopes";
+import { requestSite } from "./lib/setup/worker-site";
+import { LINK_CONFLICT_CODE, PROVIDER_NAME } from "./lib/auth/sign-in-method-types";
+import { localeClaim, setUserLocaleIfUnset } from "./lib/account/user-locale";
 import { m } from "./paraglide/messages.js";
 
 /** How long a sign-in code works. Every translation of the code email says 10 minutes. */
@@ -340,7 +344,7 @@ export default defineAuth(({ defaults, env, origin }) => {
       // A provider account that is already another Remy ID is never linked to this one: refused as
       // `link_conflict` (naming the other Remy ID, masked) and audited, so staff can merge the two.
       validateUserInfo: async (data, ctx) => {
-        const { refuseLinkConflict } = await import("./lib/account-methods");
+        const { refuseLinkConflict } = await import("./lib/account/account-methods");
         return refuseLinkConflict(data, { meta: extractRequestMeta(ctx?.headers ?? null) });
       },
       // The person's language (one of src/lib/locale.ts's codes), sent to apps as the `locale`
@@ -371,7 +375,7 @@ export default defineAuth(({ defaults, env, origin }) => {
       user: {
         create: {
           after: async (user) => {
-            const { rememberNewIdentity } = await import("./lib/account-notices");
+            const { rememberNewIdentity } = await import("./lib/account/account-notices");
             rememberNewIdentity(user.id);
           },
         },
@@ -379,7 +383,7 @@ export default defineAuth(({ defaults, env, origin }) => {
       account: {
         create: {
           after: async (account) => {
-            const { noticeMethodLinked } = await import("./lib/account-notices");
+            const { noticeMethodLinked } = await import("./lib/account/account-notices");
             await noticeMethodLinked(env, account);
           },
         },
@@ -391,7 +395,7 @@ export default defineAuth(({ defaults, env, origin }) => {
           // A disabled Remy ID gets no session, so no sign-in by any method (email code, Google,
           // Apple: all create one) works (src/lib/identity-lifecycle.ts); then the place.
           before: async (session, ctx) => {
-            const { refuseDisabledSession } = await import("./lib/identity-lifecycle");
+            const { refuseDisabledSession } = await import("./lib/account/identity-lifecycle");
             await refuseDisabledSession(session.userId, {
               env,
               headers: ctx?.headers ?? null,
@@ -431,8 +435,8 @@ export default defineAuth(({ defaults, env, origin }) => {
             await refuseForeignMcpCallback(ctx, local);
           }
           const gateDeps = { env };
-          const { enforceIdentityGate } = await import("./lib/identity-lifecycle");
-          const { enforceAppResources } = await import("./lib/app-resource-gate");
+          const { enforceIdentityGate } = await import("./lib/account/identity-lifecycle");
+          const { enforceAppResources } = await import("./lib/admin/app-resource-gate");
           return (
             (await enforceIdentityGate(ctx, gateDeps)) ??
             (await enforceAppResources(ctx)) ??
@@ -469,7 +473,7 @@ export default defineAuth(({ defaults, env, origin }) => {
           if (!session) {
             return; // Better Auth refuses it (a session is required)
           }
-          const passkeys = await import("./lib/passkeys");
+          const passkeys = await import("./lib/auth/passkeys");
           await passkeys.refusePasskeyLimit(session.user.id);
           if (ctx.path === PASSKEY_PATHS.register) {
             if ((requestPasskeyName(ctx.body)?.length ?? 0) > PASSKEY_NAME_MAX) {
@@ -485,10 +489,10 @@ export default defineAuth(({ defaults, env, origin }) => {
 
         // Block disabled users before Better Auth's passkey verification mutates passkey.counter.
         if (ctx.path === PASSKEY_PATHS.signIn) {
-          const { passkeyOwnerId } = await import("./lib/passkeys");
+          const { passkeyOwnerId } = await import("./lib/auth/passkeys");
           const ownerId = await passkeyOwnerId(requestCredentialId(ctx.body));
           if (ownerId) {
-            const { refuseDisabledSession } = await import("./lib/identity-lifecycle");
+            const { refuseDisabledSession } = await import("./lib/account/identity-lifecycle");
             await refuseDisabledSession(ownerId, { env, headers: ctx.headers ?? null });
           }
           return;
@@ -531,7 +535,7 @@ export default defineAuth(({ defaults, env, origin }) => {
           // What sendVerificationOTP's send really did (src/lib/sign-in-code-email.ts): audited as
           // it happened, and a lasting failure is the page's error (Better Auth swallows a throw
           // from sendVerificationOTP, so the after hook is where the person can be told).
-          const codes = await import("./lib/sign-in-code-email");
+          const codes = await import("./lib/auth/sign-in-code-email");
           const outcome =
             codes.takeCodeSend() ??
             (usesTestCode(email) ? { kind: "test-identity" as const } : null);
@@ -585,7 +589,7 @@ export default defineAuth(({ defaults, env, origin }) => {
           if (!session) {
             return;
           }
-          const { noticePasskeyAdded } = await import("./lib/passkeys");
+          const { noticePasskeyAdded } = await import("./lib/auth/passkeys");
           waitUntil(
             noticePasskeyAdded(env, {
               userId: session.user.id,
@@ -603,7 +607,7 @@ export default defineAuth(({ defaults, env, origin }) => {
             return; // audited as auth.sign_in_blocked
           }
           const failed = failedResult(ctx.context.returned);
-          const { passkeyOwnerEmail } = await import("./lib/passkeys");
+          const { passkeyOwnerEmail } = await import("./lib/auth/passkeys");
           const email = failed
             ? await passkeyOwnerEmail(requestCredentialId(ctx.body))
             : (ctx.context.newSession?.user?.email?.toLowerCase() ?? null);
@@ -751,8 +755,8 @@ export default defineAuth(({ defaults, env, origin }) => {
             if (!userId) {
               return;
             }
-            const codes = await import("./lib/sign-in-code-email");
-            const { noticeLocale } = await import("./lib/account-notices");
+            const codes = await import("./lib/auth/sign-in-code-email");
+            const { noticeLocale } = await import("./lib/account/account-notices");
             // In the person's own language, through the same mail path and retry queue.
             codes.rememberCodeSend(
               await codes.sendSignInCode({
@@ -771,7 +775,7 @@ export default defineAuth(({ defaults, env, origin }) => {
           if (type !== "sign-in" || usesTestCode(email)) {
             return;
           }
-          const codes = await import("./lib/sign-in-code-email");
+          const codes = await import("./lib/auth/sign-in-code-email");
           // Awaited, in the language of the screen the code was asked for (plans/languages.md):
           // sent, queued for retries, or refused; hooks.after audits it and tells the page.
           codes.rememberCodeSend(
@@ -811,7 +815,7 @@ export default defineAuth(({ defaults, env, origin }) => {
           appleSettings
             ? appleAudiences(
                 appleSettings.servicesId,
-                await (await import("./lib/app-registry")).registryAppleBundleIds(),
+                await (await import("./lib/admin/app-registry")).registryAppleBundleIds(),
               )
             : null,
         defer: waitUntil,

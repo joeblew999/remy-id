@@ -5,8 +5,8 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { usePageTime, utcStamp } from "../src/lib/page-time";
-import type { TimeValue } from "../src/lib/page-time";
+import { usePageTime, utcStamp } from "../src/lib/shared/page-time";
+import type { TimeValue } from "../src/lib/shared/page-time";
 
 const AT = Date.UTC(2026, 11, 24, 15, 4, 30);
 const savedTz = process.env.TZ;

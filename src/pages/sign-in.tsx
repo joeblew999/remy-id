@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { LanguagePicker } from "../components/LanguagePicker";
 import { Button } from "../components/ui/button";
-import { authClient } from "../lib/auth-client";
+import { authClient } from "../lib/auth/auth-client";
 import {
   around,
   authErrorText,
@@ -13,17 +13,17 @@ import {
   m,
   serverOr,
   turnstileLanguage,
-} from "../lib/i18n";
+} from "../lib/shared/i18n";
 import {
   autoStartProvider,
   focusedMethod,
   isTestAddress,
   readIdpHint,
   readLoginHint,
-} from "../lib/sign-in-hints";
-import { useHydrated } from "../lib/page-time";
-import type { SignInError } from "../lib/sign-in-errors";
-import { cn } from "../lib/utils";
+} from "../lib/auth/sign-in-hints";
+import { useHydrated } from "../lib/shared/page-time";
+import type { SignInError } from "../lib/auth/sign-in-errors";
+import { cn } from "../lib/shared/utils";
 import type { Props } from "./sign-in.server";
 
 interface TurnstileApi {

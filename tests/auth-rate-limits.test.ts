@@ -9,8 +9,8 @@ import {
   refusedFor,
   requestIp,
   tooManyRequests,
-} from "../src/lib/auth-rate-limits";
-import type { AuthLimiterEnv, RateLimiterBinding } from "../src/lib/auth-rate-limits";
+} from "../src/lib/auth/auth-rate-limits";
+import type { AuthLimiterEnv, RateLimiterBinding } from "../src/lib/auth/auth-rate-limits";
 
 const ORIGIN = "https://remy-id.test";
 const IP = "198.51.100.7";

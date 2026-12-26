@@ -1,5 +1,5 @@
 import { buttonVariants } from "../components/ui/button";
-import { m } from "../lib/i18n";
+import { m } from "../lib/shared/i18n";
 import type { Props } from "./index.server";
 
 export default function HomePage({ signedIn }: Props) {

@@ -5,10 +5,10 @@
 import { ORPCError } from "@orpc/server";
 import { waitUntil } from "void";
 import { logger } from "void/log";
-import type { AuditNote, RequestMeta } from "../lib/audit";
-import { remyIdEnv } from "../lib/env";
-import type { LifecycleDeps } from "../lib/identity-lifecycle";
-import { setSignerFromAuth } from "../lib/security-events";
+import type { AuditNote, RequestMeta } from "../lib/admin/audit";
+import { remyIdEnv } from "../lib/shared/env";
+import type { LifecycleDeps } from "../lib/account/identity-lifecycle";
+import { setSignerFromAuth } from "../lib/auth/security-events";
 import type { RpcContext } from "./rpc";
 
 export function lifecycleDeps(

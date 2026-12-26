@@ -10,10 +10,10 @@ import {
   planSelftest,
   targetError,
   walkArgsOf,
-} from "../cli/setup-selftest-plan";
-import type { SelftestStep } from "../cli/setup-selftest-plan";
-import { classifyTurnstileSiteverify } from "../cli/turnstile";
-import { SETUP_ITEMS, setupItem } from "../src/lib/setup-checklist";
+} from "../cli/setup/setup-selftest-plan";
+import type { SelftestStep } from "../cli/setup/setup-selftest-plan";
+import { classifyTurnstileSiteverify } from "../cli/cloudflare/turnstile";
+import { SETUP_ITEMS, setupItem } from "../src/lib/setup/setup-checklist";
 
 const PROD = { live: true, includeCoreSecrets: false, only: null } as const;
 const LOCAL = { live: false, includeCoreSecrets: false, only: null } as const;

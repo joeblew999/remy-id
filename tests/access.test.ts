@@ -15,9 +15,9 @@ import {
 import type { RpcContext } from "../src/app/rpc";
 import { getAccessRule } from "../src/contract/access";
 import type { AccessRule } from "../src/contract/access";
-import { contractProcedures } from "../src/lib/mcp-tools";
-import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../src/lib/scopes";
-import type { Scope } from "../src/lib/scopes";
+import { contractProcedures } from "../src/lib/admin/mcp-tools";
+import { ADMIN_SCOPES, BEARER_SCOPES, SCOPES } from "../src/lib/admin/scopes";
+import type { Scope } from "../src/lib/admin/scopes";
 import {
   asAnonymous,
   asLegacyHmac,

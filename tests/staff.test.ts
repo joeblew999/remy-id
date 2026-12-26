@@ -4,9 +4,12 @@
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
-import { STAFF_ADDED_MAX, staffBootstrapRefusal, userRole } from "../src/lib/admin-catalog";
-import { STAFF_SELF_REMOVE_MESSAGE, STAFF_TEST_ADDRESS_MESSAGE } from "../src/lib/staff-admin";
-import { isAddedStaff, isStaff, staffKey } from "../src/lib/staff";
+import { STAFF_ADDED_MAX, staffBootstrapRefusal, userRole } from "../src/lib/admin/admin-catalog";
+import {
+  STAFF_SELF_REMOVE_MESSAGE,
+  STAFF_TEST_ADDRESS_MESSAGE,
+} from "../src/lib/admin/staff-admin";
+import { isAddedStaff, isStaff, staffKey } from "../src/lib/admin/staff";
 import { asSession, asToken } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 

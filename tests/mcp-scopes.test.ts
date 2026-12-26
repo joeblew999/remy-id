@@ -5,11 +5,11 @@
 // and no account/public procedure is ever a tool.
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { serveMcp } from "../src/app/mcp-door";
-import type { D1DatabaseLike } from "../cli/d1";
-import { bearerFacts, mcpBearerDecision, mcpScopesSupported } from "../src/lib/bearer";
-import type { BearerFacts } from "../src/lib/bearer";
-import { registerClient } from "../src/lib/clients";
-import { MCP_TOOLS } from "../src/lib/mcp-tools";
+import type { D1DatabaseLike } from "../cli/cloudflare/d1";
+import { bearerFacts, mcpBearerDecision, mcpScopesSupported } from "../src/lib/auth/bearer";
+import type { BearerFacts } from "../src/lib/auth/bearer";
+import { registerClient } from "../src/lib/admin/clients";
+import { MCP_TOOLS } from "../src/lib/admin/mcp-tools";
 import {
   BEARER_SCOPES,
   DEFAULT_CONNECTOR_SCOPES,
@@ -17,14 +17,14 @@ import {
   annotationsFor,
   connectorScopes,
   scopeInfo,
-} from "../src/lib/scopes";
-import { mcpClientState, mcpRegisteredScopes } from "../src/lib/setup-mcp";
+} from "../src/lib/admin/scopes";
+import { mcpClientState, mcpRegisteredScopes } from "../src/lib/setup/setup-mcp";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
   remyIdSite,
-} from "../src/lib/setup-spec";
-import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
+} from "../src/lib/setup/setup-spec";
+import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
 
 const REMY_ID_MCP_URL = remyIdSite(DEFAULT_TARGET).mcpUrl;
 import { exec, row, setupTestEnv } from "./_env";

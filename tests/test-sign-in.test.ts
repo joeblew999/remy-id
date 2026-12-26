@@ -6,11 +6,11 @@ import { call } from "@orpc/server";
 import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
-import { listClients, registerClient } from "../src/lib/clients";
-import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
-import { remyIdSite } from "../src/lib/setup-spec";
-import { TEST_SIGN_IN_CODE, isTestIdentity } from "../src/lib/test-sign-in";
-import { listUsers } from "../src/lib/users";
+import { listClients, registerClient } from "../src/lib/admin/clients";
+import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
+import { remyIdSite } from "../src/lib/setup/setup-spec";
+import { TEST_SIGN_IN_CODE, isTestIdentity } from "../src/lib/auth/test-sign-in";
+import { listUsers } from "../src/lib/account/users";
 import { asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 import {

@@ -5,7 +5,7 @@
 import { providerRevocation, securityEventDelivery } from "@schema";
 import { createSelectSchema } from "void/drizzle-zod";
 import { z } from "zod";
-import { DELIVERY_STATUSES, SECURITY_EVENT_TYPES } from "../lib/security-event-types";
+import { DELIVERY_STATUSES, SECURITY_EVENT_TYPES } from "../lib/auth/security-event-types";
 import { CappedCountSchema, PageInputSchema, pageOf } from "./paging";
 
 const AppRefSchema = z.object({ clientId: z.string(), name: z.string() });

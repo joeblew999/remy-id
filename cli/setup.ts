@@ -52,12 +52,12 @@
 // Never prints secret values — only key names, booleans, the public GCP project prefix and the Apple
 // key's public thumbprint.
 import { z } from "zod";
-import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../src/lib/apple-setup";
+import { appleSetupFacts, appleSetupHealth, shortThumbprint } from "../src/lib/auth/apple-setup";
 import {
   parseGcpProjectNumber,
   providerRedirectUris,
   providerSecretNames,
-} from "../src/lib/setup-spec";
+} from "../src/lib/setup/setup-spec";
 import {
   EMAIL_OTP_DETAIL,
   SETUP_ITEMS,
@@ -70,20 +70,20 @@ import {
   setupCheck,
   setupItem,
   tierCounts,
-} from "../src/lib/setup-checklist";
-import type { SetupCheck, SetupItemId, SetupStatusWord } from "../src/lib/setup-checklist";
+} from "../src/lib/setup/setup-checklist";
+import type { SetupCheck, SetupItemId, SetupStatusWord } from "../src/lib/setup/setup-checklist";
 import {
   classifyGoogleAuthorize,
   fetchLiveGoogleAuthorizeUrl,
   googleProbeWarning,
   googleSecretWarning,
   probeGoogleClientSecret,
-} from "../src/lib/setup-providers";
-import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
-import type { GoogleProbeResult } from "../src/lib/setup-providers";
-import { ACCESS_WORKER_NAMES } from "../src/lib/admin-access";
-import { createRpcClient } from "../src/lib/rpc-client";
-import { rpcErrorMessage } from "../src/lib/rpc-errors";
+} from "../src/lib/setup/setup-providers";
+import { MCP_CLIENT_DETAIL } from "../src/lib/setup/setup-spec";
+import type { GoogleProbeResult } from "../src/lib/setup/setup-providers";
+import { ACCESS_WORKER_NAMES } from "../src/lib/admin/admin-access";
+import { createRpcClient } from "../src/lib/shared/rpc-client";
+import { rpcErrorMessage } from "../src/lib/shared/rpc-errors";
 import {
   accessHeaders,
   cliSite,
@@ -97,22 +97,22 @@ import {
   targetCmd,
   tryWorkerSecretNames,
   walkCmd,
-} from "./_lib";
-import { answerHelpOrVersion, isWalk, walkGate } from "./remy-id-commands";
-import { interactive, scriptCommand } from "./runtime";
-import type { CliScript } from "./runtime";
-import { TARGET_NAMED_ENV } from "./target-args";
-import { cloudflareApi } from "./cloudflare-api";
-import { CORE_SYNC_COMMAND } from "./core-secrets";
+} from "./lib/_lib";
+import { answerHelpOrVersion, isWalk, walkGate } from "./lib/remy-id-commands";
+import { interactive, scriptCommand } from "./lib/runtime";
+import type { CliScript } from "./lib/runtime";
+import { TARGET_NAMED_ENV } from "./lib/target-args";
+import { cloudflareApi } from "./cloudflare/cloudflare-api";
+import { CORE_SYNC_COMMAND } from "./setup/core-secrets";
 import { runDeploy } from "./deploy";
-import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./remove-all";
-import { setupEmailOtp } from "./setup-email-otp";
-import { removeItem, setupMcp } from "./setup-remove";
-import { ensureEmailSending, runWalk, walkFlags } from "./setup-walk";
-import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./turnstile";
-import { readTurnstileWidget, storedTurnstileKeys } from "./turnstile-widget";
-import type { TurnstileKeys } from "./turnstile-widget";
-import { workerProblem, workerState } from "./worker-state";
+import { removeDeploymentItem, removeEmailItem, runRemoveAll } from "./setup/remove-all";
+import { setupEmailOtp } from "./setup/setup-email-otp";
+import { removeItem, setupMcp } from "./setup/setup-remove";
+import { ensureEmailSending, runWalk, walkFlags } from "./setup/setup-walk";
+import { liveTurnstileSiteKey, probeTurnstileSecret, shortSiteKey } from "./cloudflare/turnstile";
+import { readTurnstileWidget, storedTurnstileKeys } from "./cloudflare/turnstile-widget";
+import type { TurnstileKeys } from "./cloudflare/turnstile-widget";
+import { workerProblem, workerState } from "./cloudflare/worker-state";
 
 // Rows, order, labels, status words and commands come from src/lib/setup-checklist.ts — the same
 // module the Worker uses for /admin/setup and the setup_status MCP tool. This file only supplies

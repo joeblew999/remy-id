@@ -13,8 +13,8 @@ import {
   noticeTime,
   retryAccountNotices,
   tellPerson,
-} from "../src/lib/account-notices";
-import type { AccountNotice, AccountNoticeMessage } from "../src/lib/account-notices";
+} from "../src/lib/account/account-notices";
+import type { AccountNotice, AccountNoticeMessage } from "../src/lib/account/account-notices";
 import { rows, setupTestEnv } from "./_env";
 import { Mailbox } from "./auth-harness";
 import { FakeQueue, batchOf, bindQueue } from "./_fake-queue";

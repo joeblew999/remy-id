@@ -6,11 +6,19 @@
 // own request scope (`fx.run`), which ends once that work is done.
 import { describe, expect, it } from "vite-plus/test";
 import { kv } from "void/kv";
-import { readClientStaffOnly, readClientTestSignIn, setClientStaffOnly } from "../src/lib/policy";
-import { cachedDiscovery } from "../src/lib/public-cache";
-import { readPublicConfig } from "../src/lib/public-config";
-import { requestMemo } from "../src/lib/request-memo";
-import { EMAIL_OTP_SETTING_KEY, isEmailOtpEnabled, setEmailOtpEnabled } from "../src/lib/settings";
+import {
+  readClientStaffOnly,
+  readClientTestSignIn,
+  setClientStaffOnly,
+} from "../src/lib/admin/policy";
+import { cachedDiscovery } from "../src/lib/shared/public-cache";
+import { readPublicConfig } from "../src/lib/setup/public-config";
+import { requestMemo } from "../src/lib/shared/request-memo";
+import {
+  EMAIL_OTP_SETTING_KEY,
+  isEmailOtpEnabled,
+  setEmailOtpEnabled,
+} from "../src/lib/setup/settings";
 import { exec, setupTestEnv } from "./_env";
 
 const fx = setupTestEnv();

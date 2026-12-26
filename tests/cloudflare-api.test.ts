@@ -2,7 +2,7 @@
 // domains, Queues) send `"errors": null` rather than `[]`, and the first real remove-all on staging
 // (2026-12-24) read those good answers as "HTTP 200" failures.
 import { describe, expect, it } from "vite-plus/test";
-import { cloudflareApi, listAll } from "../cli/cloudflare-api";
+import { cloudflareApi, listAll } from "../cli/cloudflare/cloudflare-api";
 
 const env = { CLOUDFLARE_API_TOKEN: "test-token", CLOUDFLARE_ACCOUNT_ID: "acct" };
 

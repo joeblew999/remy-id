@@ -3,8 +3,8 @@
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { m } from "../lib/i18n";
-import { cn } from "../lib/utils";
+import { m } from "../lib/shared/i18n";
+import { cn } from "../lib/shared/utils";
 
 /** success: it worked · error: it failed · info: neither (e.g. "run this in a terminal"). */
 export type NoticeTone = "success" | "error" | "info";

@@ -18,8 +18,8 @@
 import { afterAll, aroundEach, beforeAll, beforeEach } from "vite-plus/test";
 import { createTestEnv } from "void/testing";
 import type { TestEnv } from "void/testing";
-import type { D1DatabaseLike, D1Row } from "../cli/d1";
-import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
+import type { D1DatabaseLike, D1Row } from "../cli/cloudflare/d1";
+import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
 
 /** BETTER_AUTH_SECRET in every test env: long enough for Better Auth, never a real one. */
 export const TEST_SECRET = "remy-id-test-secret-0123456789abcdefghijklmnopqrst";

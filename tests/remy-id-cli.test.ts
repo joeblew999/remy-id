@@ -8,21 +8,27 @@
 //     `remy-id …` in the binary (binaryCommand) and `bun run …` in the checkout.
 // The spawned runs use Bun from the checkout, with stdin not a terminal, and never reach the runner.
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp } from "void/testing";
 import type { TestApp } from "void/testing";
 import { z } from "zod";
-import { BUILD_TARGETS, assetName } from "../cli/build-cli";
-import { changelogSection } from "../cli/release-notes";
-import { COMMANDS, COMMAND_NAMES, commandHelp, isWalk, walkGate } from "../cli/remy-id-commands";
-import { CLI_SCRIPTS, binaryCommand, unattendedProblem } from "../cli/runtime";
-import { parseSelftestArgs, walkArgsOf } from "../cli/setup-selftest-plan";
-import { OPTIONAL_STEPS, parseWalkChoices } from "../cli/setup-walk-plan";
-import { TARGET_NAMED_ENV, asksForHelp, runnerEnv } from "../cli/target-args";
-import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
-import { REMY_ID_VERSION } from "../src/lib/version";
+import { BUILD_TARGETS, assetName } from "../cli/cloudflare/build-cli";
+import { changelogSection } from "../cli/lib/release-notes";
+import {
+  COMMANDS,
+  COMMAND_NAMES,
+  commandHelp,
+  isWalk,
+  walkGate,
+} from "../cli/lib/remy-id-commands";
+import { CLI_SCRIPTS, binaryCommand, unattendedProblem } from "../cli/lib/runtime";
+import { parseSelftestArgs, walkArgsOf } from "../cli/setup/setup-selftest-plan";
+import { OPTIONAL_STEPS, parseWalkChoices } from "../cli/setup/setup-walk-plan";
+import { TARGET_NAMED_ENV, asksForHelp, runnerEnv } from "../cli/lib/target-args";
+import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
+import { REMY_ID_VERSION } from "../src/lib/setup/version";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -49,12 +55,22 @@ function remyId(args: ReadonlyArray<string>, file = "cli/remy-id.ts") {
   return { code: done.status, out: done.stdout, err: done.stderr };
 }
 
+function cliScriptRelPath(script: string): string {
+  for (const sub of ["", "setup", "cloudflare", "lib"]) {
+    const rel = sub ? `cli/${sub}/${script}.ts` : `cli/${script}.ts`;
+    if (existsSync(join(ROOT, rel))) {
+      return rel;
+    }
+  }
+  return `cli/${script}.ts`;
+}
+
 describe("the commands", () => {
   it("are package.json's operator scripts, through the same target runner", () => {
     for (const name of COMMAND_NAMES) {
       const spec = COMMANDS[name];
       const runner = spec.vault ? "bun cli/target.ts" : "bun cli/target.ts --no-vault";
-      const command = [runner, "bun", `cli/${spec.script}.ts`, ...spec.prefix].join(" ");
+      const command = [runner, "bun", cliScriptRelPath(spec.script), ...spec.prefix].join(" ");
       expect(pkg.scripts[name], name).toBe(command);
     }
   });
@@ -62,8 +78,10 @@ describe("the commands", () => {
   it("each run a script the binary carries", () => {
     const dispatcher = read("cli/remy-id.ts");
     for (const script of CLI_SCRIPTS) {
-      expect(readdirSync(join(ROOT, "cli")), script).toContain(`${script}.ts`);
-      expect(dispatcher, script).toContain(`import("./${script}")`);
+      const rel = cliScriptRelPath(script);
+      expect(existsSync(join(ROOT, rel)), script).toBe(true);
+      const importSpec = `./${rel.slice("cli/".length, -".ts".length)}`;
+      expect(dispatcher, script).toContain(`import("${importSpec}")`);
     }
   });
 

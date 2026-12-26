@@ -8,24 +8,24 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { readInstanceState } from "../cli/cloudflare-ids";
-import { AUTH_LIMITERS } from "../src/lib/auth-rate-limits";
-import { DEPLOY_TARGETS, deriveTarget, targetRateLimits } from "../src/lib/deploy-targets";
+import { readInstanceState } from "../cli/cloudflare/cloudflare-ids";
+import { AUTH_LIMITERS } from "../src/lib/auth/auth-rate-limits";
+import { DEPLOY_TARGETS, deriveTarget, targetRateLimits } from "../src/lib/setup/deploy-targets";
 import {
   INSTANCE,
   RATE_LIMIT_BLOCK,
   derivedRateLimitOffset,
   parseInstance,
-} from "../src/lib/instance";
-import { instanceStateFile } from "../src/lib/instance-state";
-import { WORKER_INSTANCE_VAR } from "../src/lib/deploy-targets";
-import { workerInstance } from "../src/lib/worker-site";
+} from "../src/lib/setup/instance";
+import { instanceStateFile } from "../src/lib/setup/instance-state";
+import { WORKER_INSTANCE_VAR } from "../src/lib/setup/deploy-targets";
+import { workerInstance } from "../src/lib/setup/worker-site";
 import {
   REMY_ID_PRIVACY_URL,
   claudeCodeCommand,
   remyIdSite,
   secretsStoreFacts,
-} from "../src/lib/setup-spec";
+} from "../src/lib/setup/setup-spec";
 import { ACME, ACME_PRODUCTION, ACME_STAGING, ODD, ODD_LIVE, ODD_PRODUCTION } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -358,7 +358,10 @@ describe("a Worker's instance (src/lib/worker-site.ts workerInstance)", () => {
 describe("no code names our deployment", () => {
   // Opaque namespace names on the shared surface (AGENTS.md): apps compare them as strings, so
   // they stay as they are on every instance. They are names, not addresses.
-  const NAMESPACES = new Set(["src/lib/grant-types.ts", "src/lib/security-event-types.ts"]);
+  const NAMESPACES = new Set([
+    "src/lib/auth/grant-types.ts",
+    "src/lib/auth/security-event-types.ts",
+  ]);
 
   it("our domain and workers.dev subdomain live only in remy-id.instance.json", () => {
     for (const file of [...codeFiles("src"), ...codeFiles("cli"), "void.config.ts"]) {

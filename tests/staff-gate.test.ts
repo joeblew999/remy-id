@@ -6,7 +6,7 @@
 // signed in (the usual case) got a code, because the old gate read the session before Better Auth
 // had loaded it.
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { STAFF_ONLY_DENIED_ACTION, STAFF_ONLY_MESSAGE } from "../src/lib/staff-gate";
+import { STAFF_ONLY_DENIED_ACTION, STAFF_ONLY_MESSAGE } from "../src/lib/admin/staff-gate";
 import {
   BASE,
   Browser,

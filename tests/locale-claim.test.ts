@@ -7,7 +7,7 @@
 import { base64url } from "jose";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { SIGNIN_LOCALE_COOKIE } from "../src/lib/locale";
+import { SIGNIN_LOCALE_COOKIE } from "../src/lib/shared/locale";
 import { m } from "../src/paraglide/messages.js";
 import { Browser, Mailbox, authWorld, insertClient, location, pkce, redeem } from "./auth-harness";
 import type { AuthWorld, Client } from "./auth-harness";

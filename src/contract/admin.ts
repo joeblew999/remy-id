@@ -26,7 +26,7 @@ import {
   REGISTRATION_CREDENTIAL_STATUSES,
   REGISTRATION_LABEL_MAX,
   STAFF_CHANGE_OUTCOMES,
-} from "../lib/admin-catalog";
+} from "../lib/admin/admin-catalog";
 import { audits, requires } from "./access";
 import { HealthReportSchema } from "./health";
 import {

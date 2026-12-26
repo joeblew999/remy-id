@@ -4,9 +4,9 @@
 // and Turnstile presence on /sign-in.
 
 import { z } from "zod";
-import { REST_FACE } from "../src/lib/rest-face-spec";
-import { createRpcClient } from "../src/lib/rpc-client";
-import { cliSite, say } from "./_lib";
+import { REST_FACE } from "../src/lib/admin/rest-face-spec";
+import { createRpcClient } from "../src/lib/shared/rpc-client";
+import { cliSite, say } from "./lib/_lib";
 
 function flagValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);

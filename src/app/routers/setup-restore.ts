@@ -1,8 +1,8 @@
 // oRPC `setup.restore`: set one removed setup item up again, the counterpart of `setup.remove`.
-import { setupItem } from "../../lib/setup-checklist";
-import { setEmailOtpEnabled } from "../../lib/settings";
-import { siteCommand } from "../../lib/setup-spec";
-import { requestSite } from "../../lib/worker-site";
+import { setupItem } from "../../lib/setup/setup-checklist";
+import { setEmailOtpEnabled } from "../../lib/setup/settings";
+import { siteCommand } from "../../lib/setup/setup-spec";
+import { requestSite } from "../../lib/setup/worker-site";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const setupRestore = os.setup.restore.handler(({ context, input }) =>

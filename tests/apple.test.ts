@@ -33,8 +33,8 @@ import {
   resetAppleCachesForTests,
   revokeAppleForUser,
   verifyAppleNotification,
-} from "../src/lib/apple";
-import type { AppleFetch, AppleNotificationType, AppleSettings } from "../src/lib/apple";
+} from "../src/lib/auth/apple";
+import type { AppleFetch, AppleNotificationType, AppleSettings } from "../src/lib/auth/apple";
 import { exec, row, setupTestEnv } from "./_env";
 import { createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";

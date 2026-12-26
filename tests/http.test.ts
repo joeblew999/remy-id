@@ -33,8 +33,8 @@ import {
   WORKER_INSTANCE_VAR,
   WORKER_TARGET_VAR,
   deployTarget,
-} from "../src/lib/deploy-targets";
-import { createRpcClient } from "../src/lib/rpc-client";
+} from "../src/lib/setup/deploy-targets";
+import { createRpcClient } from "../src/lib/shared/rpc-client";
 import { toBase64 } from "./_bytes";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 

@@ -69,7 +69,7 @@ describe("what may load database code", () => {
     const reached = databaseCodeReachedFrom(["cli"]).filter(
       // The one CLI path that reaches D1 while the Worker refuses requests: SQL text, run by
       // `void db execute` (cli/core-secrets.ts), never a module of src/.
-      (chain) => !chain.startsWith("cli/core-secrets"),
+      (chain) => !chain.startsWith("cli/setup/core-secrets"),
     );
     expect(reached).toEqual([]);
   });

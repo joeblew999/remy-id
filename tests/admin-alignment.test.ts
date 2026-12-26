@@ -14,7 +14,7 @@ import {
   KeyStatusSchema,
   RegisterClientInputSchema,
 } from "../src/contract/admin";
-import { isAdminError } from "../src/lib/admin";
+import { isAdminError } from "../src/lib/admin/admin";
 import {
   ADMIN_CAPABILITIES,
   AUDIT_CATEGORIES,
@@ -34,11 +34,11 @@ import {
   KEY_STATUS_LABEL,
   USER_ROLES,
   USER_ROLE_LABEL,
-} from "../src/lib/admin-catalog";
-import { capabilityAccess } from "../src/lib/capability-access";
-import { registerClient } from "../src/lib/clients";
-import { MCP_TOOL_NAMES, MCP_WRITE_TOOLS, MCP_WRITE_TOOL_RULES } from "../src/lib/mcp-tools";
-import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/rpc-errors";
+} from "../src/lib/admin/admin-catalog";
+import { capabilityAccess } from "../src/lib/admin/capability-access";
+import { registerClient } from "../src/lib/admin/clients";
+import { MCP_TOOL_NAMES, MCP_WRITE_TOOLS, MCP_WRITE_TOOL_RULES } from "../src/lib/admin/mcp-tools";
+import { rpcAccessProblem, rpcErrorMessage } from "../src/lib/shared/rpc-errors";
 import { setupTestEnv } from "./_env";
 
 const ADMIN = "admin@remy-id.test";

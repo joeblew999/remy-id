@@ -6,7 +6,7 @@
 // for the person signing in at accounts.google.com, and https://oauth2.googleapis.com/token
 // redeems the code for an ID token, as Better Auth's Google provider expects.
 import { randomBytes } from "node:crypto";
-import type { ProviderFetch } from "../src/lib/provider-id-token";
+import type { ProviderFetch } from "../src/lib/auth/provider-id-token";
 import { toBase64Url } from "./_bytes";
 
 export const FAKE_GOOGLE_ISSUER = "https://accounts.google.com";

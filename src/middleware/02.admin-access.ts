@@ -13,10 +13,10 @@
 import { defineMiddleware } from "void";
 import { getSession } from "void/auth";
 import { env } from "void/env";
-import { ACCESS_REFUSALS, accessCerts, accessSwitch, checkAccess } from "../lib/admin-access";
-import type { AccessVerdict } from "../lib/admin-access";
-import { logEvent } from "../lib/log";
-import { isStaff } from "../lib/staff";
+import { ACCESS_REFUSALS, accessCerts, accessSwitch, checkAccess } from "../lib/admin/admin-access";
+import type { AccessVerdict } from "../lib/admin/admin-access";
+import { logEvent } from "../lib/shared/log";
+import { isStaff } from "../lib/admin/staff";
 
 // Literal, as Void reads `paths` without running the file; they are adminAccessMiddlewarePaths()
 // (tests/admin-access.test.ts compares them). Without `satisfies MiddlewarePaths`: the procedure

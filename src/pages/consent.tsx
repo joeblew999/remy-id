@@ -1,9 +1,9 @@
 import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "../components/ui/button";
-import { authClient } from "../lib/auth-client";
-import { consentText } from "../lib/consent-text";
-import { around, m, serverOr } from "../lib/i18n";
+import { authClient } from "../lib/auth/auth-client";
+import { consentText } from "../lib/auth/consent-text";
+import { around, m, serverOr } from "../lib/shared/i18n";
 import type { Props } from "./consent.server";
 
 const DEFAULT_SCOPES = ["openid", "profile", "email"];

@@ -16,27 +16,27 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp } from "void/testing";
 import type { TestApp } from "void/testing";
 import { z } from "zod";
-import { docsTextFiles } from "../cli/docs-text";
+import { docsTextFiles } from "../cli/setup/docs-text";
 import { CODE_MINUTES, REFRESH_REUSE_SECONDS } from "../src/auth";
-import { APP_ACCESS_TOKEN_SECONDS } from "../src/lib/app-resource";
-import { registerClient } from "../src/lib/clients";
+import { APP_ACCESS_TOKEN_SECONDS } from "../src/lib/admin/app-resource";
+import { registerClient } from "../src/lib/admin/clients";
 import {
   DiscoveryDocumentSchema,
   INTROSPECTION_AUTH_METHODS,
   JWT_AUTH_ALG_FIELDS,
   TOKEN_ENDPOINT_AUTH_METHODS,
-} from "../src/lib/discovery-spec";
-import { JWKS_GRACE_DAYS, KEY_PREPUBLISH_HOURS, KEY_ROTATION_DAYS } from "../src/lib/key-spec";
-import { AUDIT_RETENTION_DAYS } from "../src/lib/retention";
-import { OIDC_SCOPES } from "../src/lib/scopes";
+} from "../src/lib/auth/discovery-spec";
+import { JWKS_GRACE_DAYS, KEY_PREPUBLISH_HOURS, KEY_ROTATION_DAYS } from "../src/lib/auth/key-spec";
+import { AUDIT_RETENTION_DAYS } from "../src/lib/admin/retention";
+import { OIDC_SCOPES } from "../src/lib/admin/scopes";
 import {
   DELIVERY_RETRY_HOURS,
   SECURITY_EVENT_TYPES,
   SET_JWT_TYP,
   SET_MEDIA_TYPE,
   securityEventUri,
-} from "../src/lib/security-event-types";
-import { IDP_HINTS } from "../src/lib/sign-in-hints";
+} from "../src/lib/auth/security-event-types";
+import { IDP_HINTS } from "../src/lib/auth/sign-in-hints";
 import { Browser, Mailbox, authWorld, insertClient, pkce, redeem } from "./auth-harness";
 import { rows, setupTestEnv } from "./_env";
 

@@ -5,7 +5,7 @@
 import { Link } from "@void/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Href } from "void/routes";
-import { cn } from "../lib/utils";
+import { cn } from "../lib/shared/utils";
 import { buttonVariants } from "./ui/button";
 
 export function Pager({

@@ -4,8 +4,8 @@
 // through remy-id's REAL src/auth.ts (tests/auth-harness.ts, over Void's local D1) with and
 // without a Cloudflare-shaped request, and reads the session row.
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { deviceLabel } from "../src/lib/device";
-import { countryName, placeFromCf, placeLabel, requestPlace } from "../src/lib/place";
+import { deviceLabel } from "../src/lib/auth/device";
+import { countryName, placeFromCf, placeLabel, requestPlace } from "../src/lib/shared/place";
 import { BASE, Mailbox, authWorld } from "./auth-harness";
 import type { AuthWorld } from "./auth-harness";
 import { rows, setupTestEnv } from "./_env";

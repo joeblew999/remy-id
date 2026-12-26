@@ -6,28 +6,28 @@
 // Each client's events URL (where Remy ID pushes notices about its people; src/lib/security-events.ts,
 // plans/identity-lifecycle.md) is kept beside the client and joined in here.
 import type { OAuthClient, UpdateClientInput } from "../../contract/admin";
-import { isLocalRemyId } from "../../lib/admin";
-import type { RedirectContext } from "../../lib/admin";
-import { forgetAppClient } from "../../lib/app-registry";
+import { isLocalRemyId } from "../../lib/admin/admin";
+import type { RedirectContext } from "../../lib/admin/admin";
+import { forgetAppClient } from "../../lib/admin/app-registry";
 import {
   deleteDisabledClient,
   findClient,
   listClients,
   registerClient,
   updateClient,
-} from "../../lib/clients";
+} from "../../lib/admin/clients";
 import {
   issueRegistrationCredential,
   listRegistrationCredentials,
   revokeRegistrationCredential,
-} from "../../lib/registration-credentials";
+} from "../../lib/admin/registration-credentials";
 import {
   deleteClientEventRows,
   getClientEventsUri,
   getClientEventsUriMap,
   parseEventsUriInput,
   saveClientEventsUri,
-} from "../../lib/security-events";
+} from "../../lib/auth/security-events";
 import { adminOf, os, runAdminAsync } from "../rpc";
 import type { RpcContext } from "../rpc";
 

@@ -7,7 +7,7 @@ import pages from "@void/md/pages";
 import type { VoidMdPage } from "@void/md/pages";
 import { useRouter } from "@void/react";
 import type { ReactNode } from "react";
-import { cn } from "../../lib/utils";
+import { cn } from "../../lib/shared/utils";
 import "./docs.css";
 
 /** Where a page sits in the list: its frontmatter `order` (pages without one go last). */

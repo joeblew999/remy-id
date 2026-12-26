@@ -6,8 +6,8 @@ import { defineConfig } from "vite-plus";
 import { voidPlugin } from "void";
 import { voidMarkdown } from "@void/md/plugin";
 import { voidReact } from "@void/react/plugin";
-import { buildStamp, stampDefines } from "./cli/build-stamp";
-import { docsTextPlugin } from "./cli/docs-text";
+import { buildStamp, stampDefines } from "./cli/cloudflare/build-stamp";
+import { docsTextPlugin } from "./cli/setup/docs-text";
 
 export default defineConfig({
   // The version and commit /health and the MCP server report (src/lib/version.ts).

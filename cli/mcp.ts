@@ -3,10 +3,15 @@
 // own add command and the facts any other client needs (cli/mcp-connect.ts), or runs the command
 // with --apply. remy-id-mcp is a public client: the person signs in as staff in the browser when
 // the client first connects, and Remy ID asks them to allow the connector's permissions.
-import { MCP_CLIENT_DETAIL } from "../src/lib/setup-spec";
-import { cliSite, remyIdOrigin, say, stop, targetCmd, targetRpc } from "./_lib";
-import { isClaudeCodeScope, mcpConnectPlan, serverNameProblem, shellLine } from "./mcp-connect";
-import { answerHelpOrVersion } from "./remy-id-commands";
+import { MCP_CLIENT_DETAIL } from "../src/lib/setup/setup-spec";
+import { cliSite, remyIdOrigin, say, stop, targetCmd, targetRpc } from "./lib/_lib";
+import {
+  isClaudeCodeScope,
+  mcpConnectPlan,
+  serverNameProblem,
+  shellLine,
+} from "./setup/mcp-connect";
+import { answerHelpOrVersion } from "./lib/remy-id-commands";
 
 function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
   const index = args.indexOf(name);

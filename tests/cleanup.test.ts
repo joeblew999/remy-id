@@ -1,7 +1,7 @@
 // The daily cleanup job (src/crons/cleanup.ts → src/lib/retention.ts) on Void's local D1: it deletes
 // only what is due, in batches, keeps going across batches and tables, and stops at its budget.
 import { describe, expect, it } from "vite-plus/test";
-import { AUDIT_RETENTION_DAYS, CLEANUP_TABLES, runCleanup } from "../src/lib/retention";
+import { AUDIT_RETENTION_DAYS, CLEANUP_TABLES, runCleanup } from "../src/lib/admin/retention";
 import { insertClient } from "./auth-harness";
 import { exec, row, setupTestEnv } from "./_env";
 

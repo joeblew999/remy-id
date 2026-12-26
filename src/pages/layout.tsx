@@ -3,11 +3,11 @@ import "./app.css";
 import { useRouter, useShared } from "@void/react";
 import type { ReactNode } from "react";
 import { LanguagePicker } from "../components/LanguagePicker";
-import { m } from "../lib/i18n";
-import type { Locale } from "../lib/locale";
-import type { PageShared } from "../lib/page-shared";
-import { rpc } from "../lib/rpc-client";
-import { cn } from "../lib/utils";
+import { m } from "../lib/shared/i18n";
+import type { Locale } from "../lib/shared/locale";
+import type { PageShared } from "../lib/shared/page-shared";
+import { rpc } from "../lib/shared/rpc-client";
+import { cn } from "../lib/shared/utils";
 
 export function BrandMark() {
   return (

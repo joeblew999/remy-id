@@ -5,13 +5,13 @@
 import { call } from "@orpc/server";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
-import { checkHealthAndAlert, readHealth } from "../src/lib/health";
+import { checkHealthAndAlert, readHealth } from "../src/lib/setup/health";
 import {
   HEALTH_ALERT_COOLDOWN_MINUTES,
   HEALTH_WINDOW_MINUTES,
   judgeHealth,
-} from "../src/lib/health-spec";
-import type { HealthCounts } from "../src/lib/health-spec";
+} from "../src/lib/setup/health-spec";
+import type { HealthCounts } from "../src/lib/setup/health-spec";
 import { Mailbox } from "./auth-harness";
 import { asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";

@@ -6,11 +6,11 @@
 //   bun run admin -- clients list [--all] [--json]
 //   bun run admin -- clients list --help            # flags & types straight from Zod schema
 //   bun run admin -- audit list --outcome failure --url http://localhost:5174
-import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin-catalog";
-import { capabilityAccess } from "../src/lib/capability-access";
-import { DEPLOY_TARGET_NAMES } from "../src/lib/deploy-targets";
-import { rpcErrorMessage } from "../src/lib/rpc-errors";
-import { adminRpc, adminRpcLink, remyIdOrigin, say, stop } from "./_lib";
+import { ADMIN_AREAS, ADMIN_CAPABILITIES } from "../src/lib/admin/admin-catalog";
+import { capabilityAccess } from "../src/lib/admin/capability-access";
+import { DEPLOY_TARGET_NAMES } from "../src/lib/setup/deploy-targets";
+import { rpcErrorMessage } from "../src/lib/shared/rpc-errors";
+import { adminRpc, adminRpcLink, remyIdOrigin, say, stop } from "./lib/_lib";
 import {
   buildContractCommands,
   buildContractInput,

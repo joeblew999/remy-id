@@ -3,7 +3,7 @@
 import { defineHandler, defineHead } from "void";
 import type { InferProps } from "void";
 import { pageRead, pageRpc, pageViewer } from "../../app/page-rpc";
-import { adminArea } from "../../lib/admin-catalog";
+import { adminArea } from "../../lib/admin/admin-catalog";
 
 export type Props = InferProps<typeof loader>;
 

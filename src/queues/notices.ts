@@ -5,8 +5,8 @@
 // that is down only delays its own notices.
 import { defineQueue } from "void";
 import { logger } from "void/log";
-import { deliverNoticeMessages } from "../lib/security-events";
-import type { NoticeMessage } from "../lib/security-events";
+import { deliverNoticeMessages } from "../lib/auth/security-events";
+import type { NoticeMessage } from "../lib/auth/security-events";
 
 export const maxBatchSize = 10;
 export const maxBatchTimeout = 2;

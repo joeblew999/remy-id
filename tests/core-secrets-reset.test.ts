@@ -18,11 +18,15 @@ import {
   firstStatementRows,
   inlineSql,
   sqlLiteral,
-} from "../cli/core-secrets-plan";
-import type { D1DatabaseLike } from "../cli/d1";
-import { JWKS_GRACE_DAYS, JWKS_GRACE_SECONDS, NEW_SECRET_KEYS_DETAIL } from "../src/lib/key-spec";
-import { listKeys } from "../src/lib/keys";
-import { setupItem } from "../src/lib/setup-checklist";
+} from "../cli/setup/core-secrets-plan";
+import type { D1DatabaseLike } from "../cli/cloudflare/d1";
+import {
+  JWKS_GRACE_DAYS,
+  JWKS_GRACE_SECONDS,
+  NEW_SECRET_KEYS_DETAIL,
+} from "../src/lib/auth/key-spec";
+import { listKeys } from "../src/lib/auth/keys";
+import { setupItem } from "../src/lib/setup/setup-checklist";
 import { exec, row, rows, setupTestEnv } from "./_env";
 
 const SECRET_A = "secret-A-0123456789abcdefghijklmnopqrstuvwxyz";

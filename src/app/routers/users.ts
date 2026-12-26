@@ -3,20 +3,20 @@
 // (`users.staff.*`) users:read / staff:write / staff:remove (src/contract/admin.ts), enforced by
 // `os`. disable/enable/delete: src/lib/identity-lifecycle.ts (plans/identity-lifecycle.md); merge:
 // src/lib/identity-merge.ts (plans/mobile-sign-in.md); staff: src/lib/staff-admin.ts.
-import { remyIdEnv } from "../../lib/env";
+import { remyIdEnv } from "../../lib/shared/env";
 import {
   countDisabledUsers,
   deleteUserByAdmin,
   disableUser,
   enableUser,
   withDisabledState,
-} from "../../lib/identity-lifecycle";
-import { mergeUsers } from "../../lib/identity-merge";
-import { readStringProp } from "../../lib/setup-spec";
-import { addStaff, listStaff, removeStaff } from "../../lib/staff-admin";
-import type { StaffDeps } from "../../lib/staff-admin";
-import { listUsers, revokeUserSessions } from "../../lib/users";
-import { requestSite } from "../../lib/worker-site";
+} from "../../lib/account/identity-lifecycle";
+import { mergeUsers } from "../../lib/account/identity-merge";
+import { readStringProp } from "../../lib/setup/setup-spec";
+import { addStaff, listStaff, removeStaff } from "../../lib/admin/staff-admin";
+import type { StaffDeps } from "../../lib/admin/staff-admin";
+import { listUsers, revokeUserSessions } from "../../lib/account/users";
+import { requestSite } from "../../lib/setup/worker-site";
 import { lifecycleDeps } from "../lifecycle";
 import { adminOf, os, runAdminAsync } from "../rpc";
 import type { RpcContext } from "../rpc";

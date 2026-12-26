@@ -1,7 +1,7 @@
 // `audit.health`'s answer (src/lib/health.ts): each check from src/lib/health-spec.ts with its value,
 // threshold and whether it tripped. Computed, not a table, so plain zod.
 import { z } from "zod";
-import { HEALTH_CHECK_IDS } from "../lib/health-spec";
+import { HEALTH_CHECK_IDS } from "../lib/setup/health-spec";
 
 export const HealthCheckSchema = z.object({
   id: z.enum(HEALTH_CHECK_IDS),

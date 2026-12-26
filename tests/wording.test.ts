@@ -34,7 +34,7 @@ const ERROR_SCREENS = [
   "src/pages/_not-found.tsx",
   "src/pages/_error.tsx",
   "src/components/ErrorScreen.tsx",
-  "src/lib/error-page.ts",
+  "src/lib/shared/error-page.ts",
 ];
 
 /** Names of Remy ID's own machinery: never in words a person signing in reads. */

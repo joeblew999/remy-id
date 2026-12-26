@@ -6,10 +6,10 @@
 // Any procedure added to `src/contract/` is immediately callable via:
 //   bun run admin <dotted.path or space path> [--flag value] [--help] [--json] [--all] [--yes]
 import { z } from "zod";
-import { procedureAccess } from "../src/lib/capability-access";
-import { contractProcedures } from "../src/lib/mcp-tools";
-import type { createRpcLink } from "../src/lib/rpc-client";
-import { scopeInfo } from "../src/lib/scopes";
+import { procedureAccess } from "../src/lib/admin/capability-access";
+import { contractProcedures } from "../src/lib/admin/mcp-tools";
+import type { createRpcLink } from "../src/lib/shared/rpc-client";
+import { scopeInfo } from "../src/lib/admin/scopes";
 
 export type CliScalar = string | number | boolean | null;
 export type CliValue = CliScalar | Array<CliScalar>;

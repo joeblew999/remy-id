@@ -1,7 +1,7 @@
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 import { router } from "../src/app/router";
-import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
+import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
 import {
   decodeJwtExp,
   hasNonEmptyStringProp,
@@ -10,7 +10,7 @@ import {
   providerRedirectUris,
   providerSecretNames,
   remyIdSite,
-} from "../src/lib/setup-spec";
+} from "../src/lib/setup/setup-spec";
 import {
   SETUP_ITEMS,
   SETUP_STATUS_LABEL,
@@ -21,7 +21,7 @@ import {
   setupProgress,
   tierCounts,
   removeCommand,
-} from "../src/lib/setup-checklist";
+} from "../src/lib/setup/setup-checklist";
 import {
   APPLE_KEY_NAME,
   appleGuide,
@@ -38,7 +38,7 @@ import {
   googleProbeWarning,
   removalGuide,
   toNumberedSteps,
-} from "../src/lib/setup-providers";
+} from "../src/lib/setup/setup-providers";
 import { asSession } from "./_callers";
 import { toBase64Url } from "./_bytes";
 import { rows, setupTestEnv } from "./_env";

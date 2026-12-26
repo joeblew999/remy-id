@@ -28,11 +28,11 @@ import {
   adminAccessNames,
   checkAccess,
   normalizeTeamDomain,
-} from "../src/lib/admin-access";
-import type { AccessConfig } from "../src/lib/admin-access";
-import { procedureAccess } from "../src/lib/capability-access";
-import { contractProcedures } from "../src/lib/mcp-tools";
-import { scopeInfo } from "../src/lib/scopes";
+} from "../src/lib/admin/admin-access";
+import type { AccessConfig } from "../src/lib/admin/admin-access";
+import { procedureAccess } from "../src/lib/admin/capability-access";
+import { contractProcedures } from "../src/lib/admin/mcp-tools";
+import { scopeInfo } from "../src/lib/admin/scopes";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
 const ROOT = join(import.meta.dirname, "..");

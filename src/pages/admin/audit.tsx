@@ -28,20 +28,20 @@ import {
   AUDIT_RETENTION_DAYS,
   adminArea,
   capabilityLabel,
-} from "../../lib/admin-catalog";
-import type { AuditCategoryWord, AuditOutcomeWord } from "../../lib/admin-catalog";
-import { COUNT_CAP, countText, pagerQueries } from "../../lib/paging";
-import type { PageQuery } from "../../lib/paging";
-import { rpc } from "../../lib/rpc-client";
+} from "../../lib/admin/admin-catalog";
+import type { AuditCategoryWord, AuditOutcomeWord } from "../../lib/admin/admin-catalog";
+import { COUNT_CAP, countText, pagerQueries } from "../../lib/shared/paging";
+import type { PageQuery } from "../../lib/shared/paging";
+import { rpc } from "../../lib/shared/rpc-client";
 import {
   DELIVERY_RETRY_HOURS,
   DELIVERY_STATUSES,
   DELIVERY_STATUS_LABEL,
   SECURITY_EVENT_LABEL,
-} from "../../lib/security-event-types";
-import { rpcErrorMessage } from "../../lib/rpc-errors";
-import { cn } from "../../lib/utils";
-import { can } from "../../lib/viewer";
+} from "../../lib/auth/security-event-types";
+import { rpcErrorMessage } from "../../lib/shared/rpc-errors";
+import { cn } from "../../lib/shared/utils";
+import { can } from "../../lib/auth/viewer";
 import type { Props } from "./audit.server";
 
 type CategoryFilter = "all" | AuditCategoryWord;

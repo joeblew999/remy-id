@@ -11,19 +11,19 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { pickAccount, tokenAccounts } from "../cli/cloudflare-api";
+import { pickAccount, tokenAccounts } from "../cli/cloudflare/cloudflare-api";
 import {
   INSTANCE_ENV,
   findInstanceFile,
   loadInstanceFile,
   missingInstanceMessage,
   takeInstanceFlag,
-} from "../cli/instance-file";
-import { starterInstance } from "../cli/instance-init";
-import { takeAccountFlag } from "../cli/target-args";
-import { clipboardCommand, openerCommand, treeKillPlan } from "../cli/terminal";
-import { INSTANCE_FILE, parseInstance } from "../src/lib/instance";
-import { deriveTarget } from "../src/lib/deploy-targets";
+} from "../cli/lib/instance-file";
+import { starterInstance } from "../cli/lib/instance-init";
+import { takeAccountFlag } from "../cli/lib/target-args";
+import { clipboardCommand, openerCommand, treeKillPlan } from "../cli/lib/terminal";
+import { INSTANCE_FILE, parseInstance } from "../src/lib/setup/instance";
+import { deriveTarget } from "../src/lib/setup/deploy-targets";
 
 const ROOT = join(import.meta.dirname, "..");
 const ACCOUNT = "0123456789abcdef0123456789abcdef";

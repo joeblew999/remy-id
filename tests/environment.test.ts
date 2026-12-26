@@ -1,15 +1,15 @@
 // Pure unit tests for environment teardown ordering, protection rules, and helper parsing
 // (cli/environment-plan.ts, cli/environment.ts).
 import { describe, expect, it } from "vite-plus/test";
-import type { CfApi } from "../cli/cloudflare-api";
-import { findWorkersDevSubdomain, secretNamesIn } from "../cli/environment";
-import type { StepReport } from "../cli/environment";
+import type { CfApi } from "../cli/cloudflare/cloudflare-api";
+import { findWorkersDevSubdomain, secretNamesIn } from "../cli/cloudflare/environment";
+import type { StepReport } from "../cli/cloudflare/environment";
 import {
   ENVIRONMENT_REMOVE_ORDER,
   ENVIRONMENT_SETUP_ORDER,
   removeAll,
-} from "../cli/environment-plan";
-import type { RemovableStep } from "../cli/environment-plan";
+} from "../cli/cloudflare/environment-plan";
+import type { RemovableStep } from "../cli/cloudflare/environment-plan";
 import { ACME_PRODUCTION, ACME_STAGING, ODD_LIVE, ODD_PRODUCTION } from "./_instance";
 
 const STAGING = ACME_STAGING;

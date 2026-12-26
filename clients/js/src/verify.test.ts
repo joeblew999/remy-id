@@ -3,7 +3,7 @@ import type { KeyObject } from "node:crypto";
 
 import { beforeAll, describe, expect, it } from "bun:test";
 
-import { RemyIdError } from "./index";
+import { RemyIdError } from ".";
 import { AccessTokenError, createAccessTokenVerifier, hasScope, verifyAccessToken } from "./verify";
 import type { AccessTokenClaims, Json, Jwk, Jwks } from "./verify";
 

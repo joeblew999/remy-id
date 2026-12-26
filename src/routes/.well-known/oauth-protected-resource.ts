@@ -5,9 +5,9 @@
 // The resource and issuer are those of the target this Worker answers for (src/lib/worker-site.ts
 // requestSite): staging names staging's own /api/mcp, never production's or another instance's.
 import { defineHandler } from "void";
-import { NO_STORE_HEADERS } from "../../lib/rest-admin";
-import { mcpRegisteredScopes } from "../../lib/setup-mcp";
-import { requestSite } from "../../lib/worker-site";
+import { NO_STORE_HEADERS } from "../../lib/admin/rest-admin";
+import { mcpRegisteredScopes } from "../../lib/setup/setup-mcp";
+import { requestSite } from "../../lib/setup/worker-site";
 
 export const GET = defineHandler(async (c) => {
   const site = requestSite(c.req.url, c.env);

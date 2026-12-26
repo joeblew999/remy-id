@@ -10,11 +10,11 @@
 // send it (cli/_lib.ts accessHeaders). `bun run smoke` alone runs without the vault: it then checks
 // that the staff paths are behind Access and skips the checks only staff can make.
 import { z } from "zod";
-import { ADMIN_ACCESS_PREFIXES } from "../src/lib/admin-access";
-import { createRpcClient } from "../src/lib/rpc-client";
-import { accessHeaders, cliSite, isDeployedTarget, remyIdOrigin, say } from "./_lib";
-import { readLiveConfig } from "./live-config";
-import { answerHelpOrVersion } from "./remy-id-commands";
+import { ADMIN_ACCESS_PREFIXES } from "../src/lib/admin/admin-access";
+import { createRpcClient } from "../src/lib/shared/rpc-client";
+import { accessHeaders, cliSite, isDeployedTarget, remyIdOrigin, say } from "./lib/_lib";
+import { readLiveConfig } from "./lib/live-config";
+import { answerHelpOrVersion } from "./lib/remy-id-commands";
 
 type EdgeAnswer = "access" | "refused" | "open" | "unreachable";
 

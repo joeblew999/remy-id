@@ -9,7 +9,7 @@ import {
   focusedMethod,
   readIdpHint,
   readLoginHint,
-} from "../src/lib/sign-in-hints";
+} from "../src/lib/auth/sign-in-hints";
 import { Browser, Mailbox, SCOPE, authWorld, insertClient, location, pkce } from "./auth-harness";
 import { setupTestEnv } from "./_env";
 

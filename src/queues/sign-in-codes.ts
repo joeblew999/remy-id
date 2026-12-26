@@ -13,10 +13,10 @@
 import { defineQueue } from "void";
 import type { QueueMessage } from "void";
 import { logger } from "void/log";
-import { isNoticeMessage, retryAccountNotices } from "../lib/account-notices";
-import type { AccountNoticeMessage } from "../lib/account-notices";
-import { retrySignInCodes } from "../lib/sign-in-code-email";
-import type { SignInCodeMessage } from "../lib/sign-in-code-email";
+import { isNoticeMessage, retryAccountNotices } from "../lib/account/account-notices";
+import type { AccountNoticeMessage } from "../lib/account/account-notices";
+import { retrySignInCodes } from "../lib/auth/sign-in-code-email";
+import type { SignInCodeMessage } from "../lib/auth/sign-in-code-email";
 
 export const maxBatchSize = 10;
 /** A retry is already late: deliver as soon as its delay is over. */

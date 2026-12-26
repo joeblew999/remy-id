@@ -20,8 +20,8 @@ import type { RouterClient } from "@orpc/server";
 import { HTTPException } from "hono/http-exception";
 import type { CloudContext } from "void";
 import type { AccountMe } from "../contract/account";
-import { rpcAccessProblem, rpcErrorMessage } from "../lib/rpc-errors";
-import "../lib/page-shared";
+import { rpcAccessProblem, rpcErrorMessage } from "../lib/shared/rpc-errors";
+import "../lib/shared/page-shared";
 import { rpcCaller, rpcContext } from "./callers";
 import { router } from "./router";
 

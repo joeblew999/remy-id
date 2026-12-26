@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { CLOUDFLARE_IDS_FILE, readInstanceState } from "../cli/cloudflare-ids";
+import { CLOUDFLARE_IDS_FILE, readInstanceState } from "../cli/cloudflare/cloudflare-ids";
 import {
   fnoxManagedNames,
   fnoxProjectNames,
@@ -31,8 +31,8 @@ import {
   pickTarget,
   runnerCommand,
   runnerEnv,
-} from "../cli/target-args";
-import { AUTH_LIMITERS } from "../src/lib/auth-rate-limits";
+} from "../cli/lib/target-args";
+import { AUTH_LIMITERS } from "../src/lib/auth/auth-rate-limits";
 import {
   DEFAULT_TARGET,
   DEPLOY_TARGETS,
@@ -44,10 +44,10 @@ import {
   deriveTarget,
   targetCommand,
   targetOrigins,
-} from "../src/lib/deploy-targets";
-import { INSTANCE } from "../src/lib/instance";
-import { parseInstanceState, renderInstanceState } from "../src/lib/instance-state";
-import { remyIdSite } from "../src/lib/setup-spec";
+} from "../src/lib/setup/deploy-targets";
+import { INSTANCE } from "../src/lib/setup/instance";
+import { parseInstanceState, renderInstanceState } from "../src/lib/setup/instance-state";
+import { remyIdSite } from "../src/lib/setup/setup-spec";
 import {
   ACME_PRODUCTION,
   ACME_STAGING,
@@ -163,7 +163,7 @@ describe("the naming convention", () => {
   });
 
   it("names no environment, domain or id itself: those are the instance's", () => {
-    const source = codeOf("src/lib/deploy-targets.ts");
+    const source = codeOf("src/lib/setup/deploy-targets.ts");
     expect(source).not.toMatch(/"staging"|=== "production"|ubuntusoftware|gedw99/);
     // No D1 or KV id either: those are looked up by name (src/lib/instance-state.ts).
     expect(source).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-|[0-9a-f]{32}/);
@@ -645,7 +645,7 @@ describe("package.json", () => {
       const code = codeOf(file);
       expect(code, file).not.toMatch(/ubuntusoftware\.net|Projects\/remy-id|gedw99/);
       // The runner itself names the profile it runs under.
-      if (file !== "cli/target-args.ts" && file !== "cli/target.ts") {
+      if (file !== "cli/lib/target-args.ts" && file !== "cli/target.ts") {
         expect(code, file).not.toMatch(/DEPLOY_TARGETS\.(production|staging)|fnox -P|fnox exec/);
       }
     }

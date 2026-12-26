@@ -7,9 +7,15 @@ import { describe, expect, it } from "vite-plus/test";
 import { invokeContractProcedure } from "../cli/contract-cli";
 import { router } from "../src/app/router";
 import { RegisterClientInputSchema } from "../src/contract/admin";
-import { registerClient } from "../src/lib/clients";
-import { INVALID_CURSOR } from "../src/lib/keyset";
-import { COUNT_CAP, PAGE_MAX_LIMIT, countText, pageAt, pagerQueries } from "../src/lib/paging";
+import { registerClient } from "../src/lib/admin/clients";
+import { INVALID_CURSOR } from "../src/lib/shared/keyset";
+import {
+  COUNT_CAP,
+  PAGE_MAX_LIMIT,
+  countText,
+  pageAt,
+  pagerQueries,
+} from "../src/lib/shared/paging";
 import { asSignedCli } from "./_callers";
 import { exec, rows, setupTestEnv } from "./_env";
 

@@ -9,16 +9,16 @@
 // last 30 days, or this file into an empty database.
 import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { DeployTarget } from "../src/lib/deploy-targets";
-import { cliTarget, say, stop } from "./_lib";
-import { recordedIds } from "./cloudflare-ids";
-import { cloudflareApi } from "./cloudflare-api";
-import type { CfApi } from "./cloudflare-api";
-import { exportD1 } from "./cloudflare-deploy";
-import { findDatabases } from "./environment";
-import { ENV_STORE_DIR, shownPath } from "./env-store";
-import { instanceHome } from "./instance-file";
-import { answerHelpOrVersion } from "./remy-id-commands";
+import type { DeployTarget } from "../src/lib/setup/deploy-targets";
+import { cliTarget, say, stop } from "./lib/_lib";
+import { recordedIds } from "./cloudflare/cloudflare-ids";
+import { cloudflareApi } from "./cloudflare/cloudflare-api";
+import type { CfApi } from "./cloudflare/cloudflare-api";
+import { exportD1 } from "./cloudflare/cloudflare-deploy";
+import { findDatabases } from "./cloudflare/environment";
+import { ENV_STORE_DIR, shownPath } from "./lib/env-store";
+import { instanceHome } from "./lib/instance-file";
+import { answerHelpOrVersion } from "./lib/remy-id-commands";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 

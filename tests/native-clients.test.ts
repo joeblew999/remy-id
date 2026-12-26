@@ -8,9 +8,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { RegisterClientInputSchema } from "../src/contract/admin";
-import { isAdminError, validateRedirectUri } from "../src/lib/admin";
-import { listLauncherApps } from "../src/lib/apps";
-import { listClients, registerClient } from "../src/lib/clients";
+import { isAdminError, validateRedirectUri } from "../src/lib/admin/admin";
+import { listLauncherApps } from "../src/lib/admin/apps";
+import { listClients, registerClient } from "../src/lib/admin/clients";
 import { Browser, Mailbox, authWorld } from "./auth-harness";
 import { exec, row, setupTestEnv } from "./_env";
 

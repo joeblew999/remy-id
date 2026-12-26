@@ -4,9 +4,9 @@
 // Better Auth's own Apple calls use the global fetch, so it is pointed at the fake for each test.
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { APPLE_AUTHORIZE_URL, resetAppleCachesForTests } from "../src/lib/apple";
-import { addApp } from "../src/lib/app-registry";
-import { deleteOwnIdentity, isUserDisabled } from "../src/lib/identity-lifecycle";
+import { APPLE_AUTHORIZE_URL, resetAppleCachesForTests } from "../src/lib/auth/apple";
+import { addApp } from "../src/lib/admin/app-registry";
+import { deleteOwnIdentity, isUserDisabled } from "../src/lib/account/identity-lifecycle";
 import { row, setupTestEnv } from "./_env";
 import { BASE, Browser, Mailbox, authWorld, location } from "./auth-harness";
 import { createFakeApple } from "./_fake-apple";

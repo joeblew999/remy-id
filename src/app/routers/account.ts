@@ -6,27 +6,27 @@
 // `selfOf(context).caller`: the session's own user and session id, never input. The staff-only
 // launcher rule and the grant audit live in the lib functions (src/lib/apps.ts, src/lib/grants.ts).
 import { ORPCError } from "@orpc/server";
-import { meOf } from "../../lib/access";
-import { updateOwnName } from "../../lib/account";
-import { exportOwnData, listOwnSignIns } from "../../lib/account-data";
+import { meOf } from "../../lib/auth/access";
+import { updateOwnName } from "../../lib/account/account";
+import { exportOwnData, listOwnSignIns } from "../../lib/account/account-data";
 import {
   disconnectMethod,
   listMethods,
   startConnect,
   useMethodAddress,
-} from "../../lib/account-methods";
-import { isAccountRefusal } from "../../lib/account-refusal";
-import type { AccountRefusalStatus } from "../../lib/account-refusal";
-import { listLauncherApps } from "../../lib/apps";
-import { confirmEmailChange, limiterEnv, startEmailChange } from "../../lib/email-change";
-import type { EmailChangeDeps } from "../../lib/email-change";
-import { remyIdEnv } from "../../lib/env";
-import { listGrants, revokeGrant } from "../../lib/grants";
-import { deleteOwnIdentity, sessionSignedInAt } from "../../lib/identity-lifecycle";
-import { listOwnPasskeys, removeOwnPasskey, renameOwnPasskey } from "../../lib/passkeys";
-import { listOwnSessions, revokeOtherOwnSessions, revokeOwnSession } from "../../lib/sessions";
-import { staffCheck } from "../../lib/staff";
-import { setUserLocale } from "../../lib/user-locale";
+} from "../../lib/account/account-methods";
+import { isAccountRefusal } from "../../lib/account/account-refusal";
+import type { AccountRefusalStatus } from "../../lib/account/account-refusal";
+import { listLauncherApps } from "../../lib/admin/apps";
+import { confirmEmailChange, limiterEnv, startEmailChange } from "../../lib/account/email-change";
+import type { EmailChangeDeps } from "../../lib/account/email-change";
+import { remyIdEnv } from "../../lib/shared/env";
+import { listGrants, revokeGrant } from "../../lib/auth/grants";
+import { deleteOwnIdentity, sessionSignedInAt } from "../../lib/account/identity-lifecycle";
+import { listOwnPasskeys, removeOwnPasskey, renameOwnPasskey } from "../../lib/auth/passkeys";
+import { listOwnSessions, revokeOtherOwnSessions, revokeOwnSession } from "../../lib/auth/sessions";
+import { staffCheck } from "../../lib/admin/staff";
+import { setUserLocale } from "../../lib/account/user-locale";
 import type { AccountAuthPort } from "../account-auth";
 import { lifecycleDeps } from "../lifecycle";
 import { os, runAdminAsync, selfOf } from "../rpc";

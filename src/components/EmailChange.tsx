@@ -5,10 +5,10 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { InlineNotice } from "./Notice";
 import { Button } from "./ui/button";
-import { refusalReason } from "../lib/account-refusal";
-import { m, serverOr } from "../lib/i18n";
-import { rpc } from "../lib/rpc-client";
-import { rpcErrorMessage } from "../lib/rpc-errors";
+import { refusalReason } from "../lib/account/account-refusal";
+import { m, serverOr } from "../lib/shared/i18n";
+import { rpc } from "../lib/shared/rpc-client";
+import { rpcErrorMessage } from "../lib/shared/rpc-errors";
 
 /** A refusal in the page's language; anything else as `fallback` (the server's words in English). */
 function refusalText(error: unknown, fallback: string): string {

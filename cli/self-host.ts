@@ -20,13 +20,13 @@
 // which to install first.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { cliTarget, readLine, say, stop } from "./_lib";
-import { compareVersions } from "./bundle";
-import { downloadReleaseBundle, loadBundleFile, releasesDir } from "./bundle-deploy";
-import { answerHelpOrVersion } from "./remy-id-commands";
-import { BUNDLE_ENV, cliCommand, cliVersion } from "./runtime";
-import { preflightStep, runWalk, walkFlags } from "./setup-walk";
-import { TARGET_NAMED_ENV } from "./target-args";
+import { cliTarget, readLine, say, stop } from "./lib/_lib";
+import { compareVersions } from "./cloudflare/bundle";
+import { downloadReleaseBundle, loadBundleFile, releasesDir } from "./cloudflare/bundle-deploy";
+import { answerHelpOrVersion } from "./lib/remy-id-commands";
+import { BUNDLE_ENV, cliCommand, cliVersion } from "./lib/runtime";
+import { preflightStep, runWalk, walkFlags } from "./setup/setup-walk";
+import { TARGET_NAMED_ENV } from "./lib/target-args";
 
 function flagValue(args: ReadonlyArray<string>, name: string): string | undefined {
   const index = args.indexOf(name);

@@ -11,14 +11,14 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import type { PasskeyItem, PasskeyList } from "../contract/account";
-import { refusalReason } from "../lib/account-refusal";
-import { authClient } from "../lib/auth-client";
-import { deviceParts } from "../lib/device";
-import { m, serverOr } from "../lib/i18n";
-import { PASSKEY_ERROR, PASSKEY_NAME_MAX } from "../lib/passkey-types";
-import { useHydrated } from "../lib/page-time";
-import { rpc } from "../lib/rpc-client";
-import { rpcErrorMessage } from "../lib/rpc-errors";
+import { refusalReason } from "../lib/account/account-refusal";
+import { authClient } from "../lib/auth/auth-client";
+import { deviceParts } from "../lib/auth/device";
+import { m, serverOr } from "../lib/shared/i18n";
+import { PASSKEY_ERROR, PASSKEY_NAME_MAX } from "../lib/auth/passkey-types";
+import { useHydrated } from "../lib/shared/page-time";
+import { rpc } from "../lib/shared/rpc-client";
+import { rpcErrorMessage } from "../lib/shared/rpc-errors";
 
 const AT = "passkeys";
 

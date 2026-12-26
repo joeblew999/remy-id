@@ -9,8 +9,8 @@
 // are public screens in the person's language (src/pages/_error.server.ts).
 import type { MiddlewarePaths } from "void/routes";
 import { defineMiddleware } from "void";
-import { baseLocale } from "../lib/locale";
-import { chooseLocale, personLocale } from "../lib/request-locale";
+import { baseLocale } from "../lib/shared/locale";
+import { chooseLocale, personLocale } from "../lib/shared/request-locale";
 
 /** Pages and the APIs that answer in words; static assets skip the Worker (Void's `paths`). */
 export const paths = [

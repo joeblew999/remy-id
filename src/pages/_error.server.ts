@@ -3,8 +3,8 @@
 // page renders (src/lib/request-locale.ts).
 import { defineHead } from "void";
 import type { ErrorPageProps } from "void/pages";
-import { errorScreenKind, errorTitle } from "../lib/error-page";
-import { errorPageLocale } from "../lib/request-locale";
+import { errorScreenKind, errorTitle } from "../lib/shared/error-page";
+import { errorPageLocale } from "../lib/shared/request-locale";
 
 export const head = defineHead<ErrorPageProps>((c, { error }) => {
   const htmlAttrs = errorPageLocale(c);

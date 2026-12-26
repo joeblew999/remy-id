@@ -10,7 +10,7 @@ import { LanguagePicker } from "../components/LanguagePicker";
 import { FeedbackNotice, InlineNotice, useFeedback } from "../components/Notice";
 import { Passkeys } from "../components/Passkeys";
 import { Card } from "../components/ui/card";
-import { DISPLAY_NAME_MAX } from "../lib/sign-in-method-types";
+import { DISPLAY_NAME_MAX } from "../lib/auth/sign-in-method-types";
 import type {
   AccountSession,
   SignInEvent,
@@ -18,9 +18,9 @@ import type {
   SignInMethodList,
 } from "../contract/account";
 import type { UserDeleteResult } from "../contract/identity";
-import { HISTORY_MORE_PAGE } from "../lib/account-data-types";
-import { authClient } from "../lib/auth-client";
-import { deviceParts } from "../lib/device";
+import { HISTORY_MORE_PAGE } from "../lib/account/account-data-types";
+import { authClient } from "../lib/auth/auth-client";
+import { deviceParts } from "../lib/auth/device";
 import {
   around,
   formatCount,
@@ -30,21 +30,21 @@ import {
   m,
   pageLocale,
   serverOr,
-} from "../lib/i18n";
-import type { Locale } from "../lib/locale";
-import { useHydrated, usePageTime } from "../lib/page-time";
-import type { TimeValue } from "../lib/page-time";
-import { countryName, placeLabel } from "../lib/place";
-import { rpc } from "../lib/rpc-client";
-import { rpcErrorMessage } from "../lib/rpc-errors";
+} from "../lib/shared/i18n";
+import type { Locale } from "../lib/shared/locale";
+import { useHydrated, usePageTime } from "../lib/shared/page-time";
+import type { TimeValue } from "../lib/shared/page-time";
+import { countryName, placeLabel } from "../lib/shared/place";
+import { rpc } from "../lib/shared/rpc-client";
+import { rpcErrorMessage } from "../lib/shared/rpc-errors";
 import {
   LINK_CONFLICT_CODE,
   METHODS_ANCHOR,
   isConnectableProvider,
   isMaskedEmail,
-} from "../lib/sign-in-method-types";
-import type { ConnectableProvider } from "../lib/sign-in-method-types";
-import { can } from "../lib/viewer";
+} from "../lib/auth/sign-in-method-types";
+import type { ConnectableProvider } from "../lib/auth/sign-in-method-types";
+import { can } from "../lib/auth/viewer";
 import type { Props } from "./account.server";
 
 /** An oRPC failure in words: the server's own on an English page, the page's language otherwise. */

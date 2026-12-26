@@ -5,7 +5,7 @@
 // src/lib/error-page.ts.
 import type { ErrorPageProps } from "@void/react";
 import { ErrorScreen } from "../components/ErrorScreen";
-import { errorScreenKind } from "../lib/error-page";
+import { errorScreenKind } from "../lib/shared/error-page";
 
 export default function ErrorPage({ error }: ErrorPageProps) {
   return <ErrorScreen kind={errorScreenKind(error.status)} reference={error.id} />;

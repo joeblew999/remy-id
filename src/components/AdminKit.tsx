@@ -5,10 +5,10 @@ import { useRouter } from "@void/react";
 import { RefreshCw, Search } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { usePageTime } from "../lib/page-time";
-import { countText } from "../lib/paging";
-import type { TimeValue } from "../lib/page-time";
-import { cn } from "../lib/utils";
+import { usePageTime } from "../lib/shared/page-time";
+import { countText } from "../lib/shared/paging";
+import type { TimeValue } from "../lib/shared/page-time";
+import { cn } from "../lib/shared/utils";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 

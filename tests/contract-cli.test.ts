@@ -5,7 +5,7 @@ import {
   formatContractCommandHelp,
   matchContractCommand,
 } from "../cli/contract-cli";
-import { contractProcedures } from "../src/lib/mcp-tools";
+import { contractProcedures } from "../src/lib/admin/mcp-tools";
 
 describe("contract-driven CLI (cli/contract-cli.ts)", () => {
   const commands = buildContractCommands();

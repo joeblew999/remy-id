@@ -4,10 +4,10 @@
 // the page in it.
 import { Languages } from "lucide-react";
 import { useId, useState } from "react";
-import { m, pageLocale, rememberLocaleChoice } from "../lib/i18n";
-import type { Locale } from "../lib/locale";
-import { LOCALE_NAMES, directionOf, locales } from "../lib/locale";
-import { cn } from "../lib/utils";
+import { m, pageLocale, rememberLocaleChoice } from "../lib/shared/i18n";
+import type { Locale } from "../lib/shared/locale";
+import { LOCALE_NAMES, directionOf, locales } from "../lib/shared/locale";
+import { cn } from "../lib/shared/utils";
 
 /**
  * The picker's order: each language by its own name, Latin script A–Z first, then the other

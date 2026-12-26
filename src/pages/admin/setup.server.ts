@@ -5,9 +5,9 @@ import { HTTPException } from "hono/http-exception";
 import { defineHandler, defineHead } from "void";
 import type { InferProps } from "void";
 import { pageRead, pageRpc, pageViewer } from "../../app/page-rpc";
-import { adminArea } from "../../lib/admin-catalog";
-import { ADMIN_MESSAGES } from "../../lib/admin";
-import { can } from "../../lib/viewer";
+import { adminArea } from "../../lib/admin/admin-catalog";
+import { ADMIN_MESSAGES } from "../../lib/admin/admin";
+import { can } from "../../lib/auth/viewer";
 
 export type Props = InferProps<typeof loader>;
 

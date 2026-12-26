@@ -5,8 +5,8 @@
 // jobs (guide/jobs.md), so the timing is logged here.
 // Local dev: POST /__void/scheduled with {"cron":"17 3 * * *"} and the x-void-dev-trigger header.
 import { defineScheduled } from "void";
-import { logJob } from "../lib/log";
-import { runCleanup } from "../lib/retention";
+import { logJob } from "../lib/shared/log";
+import { runCleanup } from "../lib/admin/retention";
 
 /** 03:17 UTC, away from the hour when other schedules run. */
 export const cron = "17 3 * * *";

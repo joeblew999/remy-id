@@ -10,10 +10,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { getMcpToolMeta } from "@orpc/mcp";
 import { getAccessRule } from "../src/contract/access";
-import { ADMIN_CAPABILITIES, ALL_CAPABILITIES, SELF_CAPABILITIES } from "../src/lib/admin-catalog";
-import { capabilityAccess } from "../src/lib/capability-access";
-import { REST_FACE, restDoor } from "../src/lib/rest-face-spec";
-import { contractProcedures } from "../src/lib/mcp-tools";
+import {
+  ADMIN_CAPABILITIES,
+  ALL_CAPABILITIES,
+  SELF_CAPABILITIES,
+} from "../src/lib/admin/admin-catalog";
+import { capabilityAccess } from "../src/lib/admin/capability-access";
+import { REST_FACE, restDoor } from "../src/lib/admin/rest-face-spec";
+import { contractProcedures } from "../src/lib/admin/mcp-tools";
 import {
   ADMIN_SCOPES,
   ALL_SCOPES,
@@ -26,7 +30,7 @@ import {
   annotationsFor,
   consentFor,
   isBearerScope,
-} from "../src/lib/scopes";
+} from "../src/lib/admin/scopes";
 
 const ROOT = new URL("../", import.meta.url);
 const RATCHET =
@@ -194,7 +198,7 @@ describe("pages and components", () => {
 
   it("use Better Auth's client only for sign-in, sign-out and consent (ratchet)", () => {
     const files = filesUnder("src", TS).filter(
-      (file) => !file.startsWith("src/paraglide/") && file !== "src/lib/auth-client.ts",
+      (file) => !file.startsWith("src/paraglide/") && file !== "src/lib/auth/auth-client.ts",
     );
     const calls = findings(files, /\bauthClient\.([\w.]+)\(/g, (m) => m[1]);
     const other = calls.filter((entry) => !PROTOCOL_AUTH_CALLS.has(entry.split(" → ")[1]));
@@ -207,7 +211,7 @@ describe("pages and components", () => {
 // ---------------------------------------------------------------------------------------------
 
 /** cli/_lib.ts reads NodeWarden's own /api/config, not Remy ID's. */
-const CLI_FILES = filesUnder("cli", TS).filter((file) => file !== "cli/_lib.ts");
+const CLI_FILES = filesUnder("cli", TS).filter((file) => file !== "cli/lib/_lib.ts");
 
 /** RATCHET: CLI scripts that call a Remy ID legacy REST route or the raw rpc URL (none left). */
 const CLI_REST_CALLS: Array<string> = [];

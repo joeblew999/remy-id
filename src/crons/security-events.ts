@@ -7,9 +7,9 @@
 // stale. `env` carries BETTER_AUTH_SECRET and the Apple settings the revokes need.
 // Local dev: POST /__void/scheduled with {"cron":"*/5 * * * *"} and the x-void-dev-trigger header.
 import { defineScheduled } from "void";
-import { logJob } from "../lib/log";
-import { sweepProviderRevocations } from "../lib/provider-revocations";
-import { pruneSecurityEvents, sweepNotices } from "../lib/security-events";
+import { logJob } from "../lib/shared/log";
+import { sweepProviderRevocations } from "../lib/auth/provider-revocations";
+import { pruneSecurityEvents, sweepNotices } from "../lib/auth/security-events";
 
 export const cron = "*/5 * * * *";
 

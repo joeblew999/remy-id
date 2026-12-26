@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { alignLockSender } from "../cli/lock-sender";
+import { alignLockSender } from "../cli/cloudflare/lock-sender";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 
 // Another operator's instance (tests/_instance.ts).

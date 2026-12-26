@@ -4,10 +4,10 @@
 // leaves the app showing the client as missing). Plus `bun run setup app` argument parsing.
 import { createRouterClient } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
-import { parseAppCommand } from "../cli/app-args";
+import { parseAppCommand } from "../cli/setup/app-args";
 import { router } from "../src/app/router";
-import { TOKEN_EXCHANGE_GRANT, registryAppleBundleIds } from "../src/lib/app-registry";
-import { staffClaimFor } from "../src/lib/staff-claim";
+import { TOKEN_EXCHANGE_GRANT, registryAppleBundleIds } from "../src/lib/admin/app-registry";
+import { staffClaimFor } from "../src/lib/admin/staff-claim";
 import { asSession } from "./_callers";
 import { rows, setupTestEnv } from "./_env";
 

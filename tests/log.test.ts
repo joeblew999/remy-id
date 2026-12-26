@@ -5,8 +5,8 @@ import { call } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { MockInstance } from "vite-plus/test";
 import { router } from "../src/app/router";
-import { logAudit } from "../src/lib/audit";
-import { logEvent, logJob, logLabel, logPayload } from "../src/lib/log";
+import { logAudit } from "../src/lib/admin/audit";
+import { logEvent, logJob, logLabel, logPayload } from "../src/lib/shared/log";
 import { asSignedCli } from "./_callers";
 import { row, setupTestEnv } from "./_env";
 

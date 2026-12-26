@@ -12,8 +12,8 @@ import { defineMiddleware } from "void";
 import { requireAuth } from "void/auth";
 import { env } from "void/env";
 import type { MiddlewarePaths } from "void/routes";
-import { isStaff } from "../lib/staff";
-import "../lib/page-shared";
+import { isStaff } from "../lib/admin/staff";
+import "../lib/shared/page-shared";
 
 export const paths = ["/account", "/admin/**"] satisfies MiddlewarePaths;
 

@@ -8,8 +8,8 @@
 // Apple settings the revokes need.
 import { defineQueue } from "void";
 import { logger } from "void/log";
-import { retryRevocationMessages } from "../lib/provider-revocations";
-import type { RevocationMessage } from "../lib/provider-revocations";
+import { retryRevocationMessages } from "../lib/auth/provider-revocations";
+import type { RevocationMessage } from "../lib/auth/provider-revocations";
 
 export const maxBatchSize = 10;
 export const maxBatchTimeout = 5;

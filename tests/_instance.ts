@@ -7,9 +7,9 @@
 //         (production protected, staging not), so CLI tests read as they do for us.
 //   ODD   names that say nothing: a protected "live" first, then an unprotected "production", and
 //         no workers.dev subdomain, Sigillo or privacy policy. Nothing may lean on a name.
-import { defaultTargetOf, instanceTargets } from "../src/lib/deploy-targets";
-import type { DeployTarget } from "../src/lib/deploy-targets";
-import { parseInstance } from "../src/lib/instance";
+import { defaultTargetOf, instanceTargets } from "../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../src/lib/setup/deploy-targets";
+import { parseInstance } from "../src/lib/setup/instance";
 
 export const ACME = parseInstance(
   {

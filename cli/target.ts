@@ -43,20 +43,20 @@
 // never needs a secret. With fnox or Sigillo nothing fnox.toml manages comes from the shell.
 // Rules: cli/target-args.ts; tests/deploy-targets.test.ts fails when a script skips the runner or a
 // staging-only script comes back.
-import { SECRETS_ORIGIN, SHARED_SECRETS } from "../src/lib/deploy-targets";
-import type { DeployTarget } from "../src/lib/deploy-targets";
-import { INSTANCE } from "../src/lib/instance";
-import { pickAccount, tokenAccounts } from "./cloudflare-api";
-import { permissionsFor, tokenAdvice } from "./cloudflare-permissions";
-import { envStoreEnv, envStoreFiles, readEnvFile, shownPath } from "./env-store";
-import { MANAGED_SECRET_NAMES, targetSecretSpecs } from "./secret-manifest";
-import { instanceHome, installInstance } from "./instance-file";
-import { macKeychain } from "./keychain";
-import { alignLockSender } from "./lock-sender";
-import { COMPILED, checkoutRoot, interactive } from "./runtime";
-import { pickStore, storeOverride } from "./secret-store";
-import { SigilloError, sigilloClient, sigilloToken } from "./sigillo";
-import { PromptCancelledError, ask } from "./terminal";
+import { SECRETS_ORIGIN, SHARED_SECRETS } from "../src/lib/setup/deploy-targets";
+import type { DeployTarget } from "../src/lib/setup/deploy-targets";
+import { INSTANCE } from "../src/lib/setup/instance";
+import { pickAccount, tokenAccounts } from "./cloudflare/cloudflare-api";
+import { permissionsFor, tokenAdvice } from "./cloudflare/cloudflare-permissions";
+import { envStoreEnv, envStoreFiles, readEnvFile, shownPath } from "./lib/env-store";
+import { MANAGED_SECRET_NAMES, targetSecretSpecs } from "./lib/secret-manifest";
+import { instanceHome, installInstance } from "./lib/instance-file";
+import { macKeychain } from "./lib/keychain";
+import { alignLockSender } from "./cloudflare/lock-sender";
+import { COMPILED, checkoutRoot, interactive } from "./lib/runtime";
+import { pickStore, storeOverride } from "./lib/secret-store";
+import { SigilloError, sigilloClient, sigilloToken } from "./lib/sigillo";
+import { PromptCancelledError, ask } from "./lib/terminal";
 import {
   ACCOUNT_FLAG,
   TARGET_NAMED_ENV,
@@ -68,8 +68,8 @@ import {
   runnerEnv,
   sigilloValues,
   takeAccountFlag,
-} from "./target-args";
-import type { RunnerOptions } from "./target-args";
+} from "./lib/target-args";
+import type { RunnerOptions } from "./lib/target-args";
 
 /** Nothing ran, and why. */
 interface Refused {

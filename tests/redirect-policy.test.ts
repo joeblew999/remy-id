@@ -16,15 +16,15 @@ import {
   isLocalRemyId,
   validateRedirectUri,
   webHttpRedirectAllowed,
-} from "../src/lib/admin";
-import { registerClient } from "../src/lib/clients";
-import { setClientStaffOnly } from "../src/lib/policy";
+} from "../src/lib/admin/admin";
+import { registerClient } from "../src/lib/admin/clients";
+import { setClientStaffOnly } from "../src/lib/admin/policy";
 import {
   REMY_ID_MCP_CLIENT_ID,
   REMY_ID_MCP_REDIRECT_URIS,
   remyIdSite,
-} from "../src/lib/setup-spec";
-import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
+} from "../src/lib/setup/setup-spec";
+import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
 import { asSignedCli } from "./_callers";
 import { exec, setupTestEnv } from "./_env";
 import { Browser, Mailbox, authWorld, location, pkce } from "./auth-harness";

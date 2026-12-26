@@ -4,7 +4,7 @@
 // requests never run Better Auth, and sent with a public max-age of the same length.
 import { defineHandler } from "void";
 import { getAuth } from "void/auth";
-import { DISCOVERY_TTL_SECONDS, cachedDiscovery } from "../../lib/public-cache";
+import { DISCOVERY_TTL_SECONDS, cachedDiscovery } from "../../lib/shared/public-cache";
 
 export const GET = defineHandler(async (c) => {
   const url = new URL("/api/auth/.well-known/openid-configuration", c.req.raw.url);

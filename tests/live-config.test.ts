@@ -1,7 +1,7 @@
 // cli/live-config.ts: the CLI reads a deploy's public config through oRPC `public.config` only (the
 // legacy GET /api/config fallback went with plans/scopes.md step 12).
 import { describe, expect, it } from "vite-plus/test";
-import { readLiveConfig } from "../cli/live-config";
+import { readLiveConfig } from "../cli/lib/live-config";
 
 const ORIGIN = "https://remy-id.example.test";
 const SERVED = {

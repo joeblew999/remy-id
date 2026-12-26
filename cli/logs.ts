@@ -16,8 +16,8 @@
 // CLOUDFLARE_ACCOUNT_ID, all through fnox (package.json). The token is never printed.
 // Live tail instead (every line as it happens, no history): bun run logs:tail.
 import { parseArgs } from "node:util";
-import { cliTarget, humanOutputToStderr, say, stop } from "./_lib";
-import { answerHelpOrVersion } from "./remy-id-commands";
+import { cliTarget, humanOutputToStderr, say, stop } from "./lib/_lib";
+import { answerHelpOrVersion } from "./lib/remy-id-commands";
 
 if (answerHelpOrVersion("logs", process.argv.slice(2))) {
   process.exit(0);

@@ -3,7 +3,7 @@
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 import { backupFileName } from "../cli/backup";
-import { cloudflareAssetHash } from "../cli/build-bundle";
+import { cloudflareAssetHash } from "../cli/cloudflare/build-bundle";
 import {
   BUNDLE_FORMAT,
   fillObject,
@@ -13,10 +13,10 @@ import {
   planUpdate,
   readBundle,
   sha256Hex,
-} from "../cli/bundle";
-import type { BundleMigration, WorkerBundle } from "../cli/bundle";
-import { CF_API, cfApiBase, str } from "../cli/cloudflare-api";
-import { parseInstance } from "../src/lib/instance";
+} from "../cli/cloudflare/bundle";
+import type { BundleMigration, WorkerBundle } from "../cli/cloudflare/bundle";
+import { CF_API, cfApiBase, str } from "../cli/cloudflare/cloudflare-api";
+import { parseInstance } from "../src/lib/setup/instance";
 import { ACME, ACME_STAGING, ODD_LIVE } from "./_instance";
 
 const migration = (

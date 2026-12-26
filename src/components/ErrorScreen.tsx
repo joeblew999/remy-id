@@ -1,9 +1,9 @@
 // One error screen, inside the site's layout (src/pages/_error.tsx, _not-found.tsx): a heading, a
 // sentence, the ways back, and for an unexpected failure the reference to send an administrator.
 import { useRouter } from "@void/react";
-import { errorBody, errorTitle } from "../lib/error-page";
-import type { ErrorScreenKind } from "../lib/error-page";
-import { around, m } from "../lib/i18n";
+import { errorBody, errorTitle } from "../lib/shared/error-page";
+import type { ErrorScreenKind } from "../lib/shared/error-page";
+import { around, m } from "../lib/shared/i18n";
 import { Button, buttonVariants } from "./ui/button";
 
 export function ErrorScreen({ kind, reference }: { kind: ErrorScreenKind; reference?: string }) {

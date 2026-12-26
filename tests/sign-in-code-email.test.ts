@@ -11,16 +11,16 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import type { SendEmailErrorCode, SendEmailResult } from "void/email";
 import { accountAuthPort } from "../src/app/account-auth";
 import { router } from "../src/app/router";
-import { DEPLOY_TARGETS } from "../src/lib/deploy-targets";
-import { INSTANCE } from "../src/lib/instance";
+import { DEPLOY_TARGETS } from "../src/lib/setup/deploy-targets";
+import { INSTANCE } from "../src/lib/setup/instance";
 import {
   CODE_RETRY_DELAYS_S,
   classifySendResult,
   codeSendAudit,
   codeSendError,
   retrySignInCodes,
-} from "../src/lib/sign-in-code-email";
-import type { SignInCodeMessage } from "../src/lib/sign-in-code-email";
+} from "../src/lib/auth/sign-in-code-email";
+import type { SignInCodeMessage } from "../src/lib/auth/sign-in-code-email";
 import { rows, setupTestEnv } from "./_env";
 import { BASE, Browser, Mailbox, authWorld } from "./auth-harness";
 import { FakeQueue, batchOf, bindQueue } from "./_fake-queue";

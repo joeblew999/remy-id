@@ -5,7 +5,7 @@
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
-import { cn } from "../lib/utils";
+import { cn } from "../lib/shared/utils";
 import { fieldClass } from "./AdminKit";
 import { Button } from "./ui/button";
 

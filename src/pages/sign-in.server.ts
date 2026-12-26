@@ -14,11 +14,11 @@ import type { CloudContext, InferProps } from "void";
 import { getAuth } from "void/auth";
 import { pageRpc, pageViewer } from "../app/page-rpc";
 import type { PublicConfig } from "../contract/public";
-import { m } from "../lib/i18n";
-import { logEvent } from "../lib/log";
-import { failureReference, signInErrorKind } from "../lib/sign-in-errors";
-import type { SignInError } from "../lib/sign-in-errors";
-import { signedOAuthQuery } from "../lib/signed-oauth-query";
+import { m } from "../lib/shared/i18n";
+import { logEvent } from "../lib/shared/log";
+import { failureReference, signInErrorKind } from "../lib/auth/sign-in-errors";
+import type { SignInError } from "../lib/auth/sign-in-errors";
+import { signedOAuthQuery } from "../lib/auth/signed-oauth-query";
 
 export type Props = InferProps<typeof loader>;
 

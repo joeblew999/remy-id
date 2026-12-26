@@ -1,10 +1,10 @@
 // oRPC `setup.remove`: undo one setup item.
-import { setupItem, removeCommand } from "../../lib/setup-checklist";
-import { setEmailOtpEnabled } from "../../lib/settings";
-import { deleteMcpClient } from "../../lib/setup-mcp";
-import { removalGuide, toNumberedSteps } from "../../lib/setup-providers";
-import { REMY_ID_MCP_CLIENT_ID, readStringProp, siteCommand } from "../../lib/setup-spec";
-import { requestSite } from "../../lib/worker-site";
+import { setupItem, removeCommand } from "../../lib/setup/setup-checklist";
+import { setEmailOtpEnabled } from "../../lib/setup/settings";
+import { deleteMcpClient } from "../../lib/setup/setup-mcp";
+import { removalGuide, toNumberedSteps } from "../../lib/setup/setup-providers";
+import { REMY_ID_MCP_CLIENT_ID, readStringProp, siteCommand } from "../../lib/setup/setup-spec";
+import { requestSite } from "../../lib/setup/worker-site";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const setupRemove = os.setup.remove.handler(({ context, input }) =>

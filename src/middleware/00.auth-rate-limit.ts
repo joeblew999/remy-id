@@ -3,7 +3,7 @@
 // (src/lib/auth-rate-limits.ts says which and why), and over a limit it gets Better Auth's own 429.
 // Better Auth's limiter is off (src/auth.ts `rateLimit.enabled: false`): it counted per IP, in D1.
 import { defineMiddleware } from "void";
-import { authLimitChecks, refusedFor, tooManyRequests } from "../lib/auth-rate-limits";
+import { authLimitChecks, refusedFor, tooManyRequests } from "../lib/auth/auth-rate-limits";
 
 // Literal, without `satisfies MiddlewarePaths`: /api/auth is Better Auth's (served by Void), not a
 // generated route, so the check would refuse it.

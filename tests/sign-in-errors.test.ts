@@ -3,9 +3,9 @@
 // (src/lib/signed-oauth-query.ts), and which error screen a status gets (src/lib/error-page.ts).
 // Over HTTP, as a person sees them: tests/public-screens.test.ts.
 import { describe, expect, it } from "vite-plus/test";
-import { errorScreenKind } from "../src/lib/error-page";
-import { failureReference, signInErrorKind } from "../src/lib/sign-in-errors";
-import { signedOAuthQuery } from "../src/lib/signed-oauth-query";
+import { errorScreenKind } from "../src/lib/shared/error-page";
+import { failureReference, signInErrorKind } from "../src/lib/auth/sign-in-errors";
+import { signedOAuthQuery } from "../src/lib/auth/signed-oauth-query";
 
 describe("signInErrorKind", () => {
   it("sorts the codes Better Auth, Google, Apple and Remy ID send back", () => {

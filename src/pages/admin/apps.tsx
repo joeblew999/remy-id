@@ -31,11 +31,11 @@ import {
   FIRST_PARTY_LABEL,
   adminArea,
   capabilityLabel,
-} from "../../lib/admin-catalog";
-import { rpc } from "../../lib/rpc-client";
-import { rpcErrorMessage } from "../../lib/rpc-errors";
-import { cn } from "../../lib/utils";
-import { can } from "../../lib/viewer";
+} from "../../lib/admin/admin-catalog";
+import { rpc } from "../../lib/shared/rpc-client";
+import { rpcErrorMessage } from "../../lib/shared/rpc-errors";
+import { cn } from "../../lib/shared/utils";
+import { can } from "../../lib/auth/viewer";
 import type { Props } from "./apps.server";
 
 const AREA = adminArea("apps");

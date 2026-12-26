@@ -23,7 +23,7 @@
 // binary) and under `remy-id self-host`, steps 3 and 4 are the release's instead: no gate (the
 // release ran it in CI) and no Void, but the release bundle deployed through Cloudflare's API
 // (cli/bundle-deploy.ts), after the same preflight and ids.
-import type { DeployTarget } from "../src/lib/deploy-targets";
+import type { DeployTarget } from "../src/lib/setup/deploy-targets";
 import {
   cliTarget,
   cliVault,
@@ -35,19 +35,25 @@ import {
   stop,
   targetCmd,
   tryWorkerSecretNames,
-} from "./_lib";
-import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare-ids";
-import { cloudflareApi } from "./cloudflare-api";
-import { findWorkersDevSubdomain, resolveStorage } from "./environment";
-import { MANAGED_SECRET_NAMES, WORKER_SECRET_NAMES } from "./secret-manifest";
-import { deployBundle } from "./bundle-deploy";
-import { gitCommit } from "./build-stamp";
-import { recordInstalledRelease } from "./cloudflare-deploy";
-import { alignLockSender } from "./lock-sender";
-import { answerHelpOrVersion } from "./remy-id-commands";
-import { BUNDLE_ENV, checkoutRoot, cliVersion, scriptCommand, viaCloudflareApi } from "./runtime";
-import { runnerEnv } from "./target-args";
-import { deleteEmptyWorker, workerState } from "./worker-state";
+} from "./lib/_lib";
+import { CLOUDFLARE_IDS_FILE, recordIds, recordedIds } from "./cloudflare/cloudflare-ids";
+import { cloudflareApi } from "./cloudflare/cloudflare-api";
+import { findWorkersDevSubdomain, resolveStorage } from "./cloudflare/environment";
+import { MANAGED_SECRET_NAMES, WORKER_SECRET_NAMES } from "./lib/secret-manifest";
+import { deployBundle } from "./cloudflare/bundle-deploy";
+import { gitCommit } from "./cloudflare/build-stamp";
+import { recordInstalledRelease } from "./cloudflare/cloudflare-deploy";
+import { alignLockSender } from "./cloudflare/lock-sender";
+import { answerHelpOrVersion } from "./lib/remy-id-commands";
+import {
+  BUNDLE_ENV,
+  checkoutRoot,
+  cliVersion,
+  scriptCommand,
+  viaCloudflareApi,
+} from "./lib/runtime";
+import { runnerEnv } from "./lib/target-args";
+import { deleteEmptyWorker, workerState } from "./cloudflare/worker-state";
 
 export interface DeployOptions {
   /** Run `bun run check` first (every deploy does; the flag exists for tests of this module). */

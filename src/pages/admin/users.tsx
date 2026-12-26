@@ -40,12 +40,12 @@ import {
   userDisableBlockerText,
   userMergeBlockerText,
   userRole,
-} from "../../lib/admin-catalog";
-import { countText, pagerQueries } from "../../lib/paging";
-import type { PageQuery } from "../../lib/paging";
-import { rpc } from "../../lib/rpc-client";
-import { rpcErrorMessage } from "../../lib/rpc-errors";
-import { can } from "../../lib/viewer";
+} from "../../lib/admin/admin-catalog";
+import { countText, pagerQueries } from "../../lib/shared/paging";
+import type { PageQuery } from "../../lib/shared/paging";
+import { rpc } from "../../lib/shared/rpc-client";
+import { rpcErrorMessage } from "../../lib/shared/rpc-errors";
+import { can } from "../../lib/auth/viewer";
 import type { Props } from "./users.server";
 
 const AREA = adminArea("users");

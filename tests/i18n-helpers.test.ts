@@ -2,9 +2,15 @@
 // src/lib/device.ts (plans/languages.md). Outside a request Paraglide is in English, the base
 // language; other languages are passed explicitly.
 import { describe, expect, it } from "vite-plus/test";
-import { deviceLabel, deviceParts } from "../src/lib/device";
-import { around, authErrorText, formatCount, intlLocale, turnstileLanguage } from "../src/lib/i18n";
-import { placeLabel } from "../src/lib/place";
+import { deviceLabel, deviceParts } from "../src/lib/auth/device";
+import {
+  around,
+  authErrorText,
+  formatCount,
+  intlLocale,
+  turnstileLanguage,
+} from "../src/lib/shared/i18n";
+import { placeLabel } from "../src/lib/shared/place";
 import { m } from "../src/paraglide/messages.js";
 
 describe("authErrorText", () => {

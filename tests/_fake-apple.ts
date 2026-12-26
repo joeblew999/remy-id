@@ -19,7 +19,11 @@
 //   on the authorize page; Apple tolerates no iat in the future (the strictest choice).
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AppleFetch, AppleNotificationType, AppleSettings } from "../src/lib/apple-protocol";
+import type {
+  AppleFetch,
+  AppleNotificationType,
+  AppleSettings,
+} from "../src/lib/auth/apple-protocol";
 import { fromBase64Url, textOfBase64Url, toBase64, toBase64Url } from "./_bytes";
 
 export const FAKE_APPLE_ORIGIN = "https://appleid.apple.com";

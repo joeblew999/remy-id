@@ -12,11 +12,11 @@ import {
   AUDIT_ACTIONS,
   MCP_CONNECTOR_CLIENT_ID,
   registrationActor,
-} from "../src/lib/admin-catalog";
+} from "../src/lib/admin/admin-catalog";
 import {
   REGISTRATION_TOKEN_PREFIX,
   hashRegistrationToken,
-} from "../src/lib/registration-credentials";
+} from "../src/lib/admin/registration-credentials";
 import { asSignedCli } from "./_callers";
 import { TEST_SECRET, row, rows, setupTestEnv } from "./_env";
 

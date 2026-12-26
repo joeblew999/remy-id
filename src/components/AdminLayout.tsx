@@ -3,7 +3,7 @@
 // exact same pixel positions when switching tabs or while data loads. The footer names the version
 // and commit this Worker was built from (src/lib/version.ts), as /health does.
 import type { ReactNode } from "react";
-import { REMY_ID_COMMIT, REMY_ID_VERSION } from "../lib/version";
+import { REMY_ID_COMMIT, REMY_ID_VERSION } from "../lib/setup/version";
 import { AdminNav } from "./AdminNav";
 import type { AdminPath } from "./AdminNav";
 

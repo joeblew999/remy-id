@@ -5,7 +5,7 @@
 // gets (cli/vault-words.ts). No value ever appears in a message.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
-import { memoryKeychain } from "../cli/keychain";
+import { memoryKeychain } from "../cli/lib/keychain";
 import {
   REMOVED_SERVICE,
   TOKEN_SERVICE,
@@ -14,22 +14,22 @@ import {
   restoreSecret,
   sigilloClient,
   sigilloToken,
-} from "../cli/sigillo";
+} from "../cli/lib/sigillo";
 import {
   MANAGED_SECRET_NAMES,
   PROJECT_SECRET_NAMES,
   targetSecretSpecs,
-} from "../cli/secret-manifest";
+} from "../cli/lib/secret-manifest";
 import {
   fnoxManagedNames,
   fnoxProjectNames,
   fnoxTargetSecrets,
   pickVault,
   sigilloValues,
-} from "../cli/target-args";
-import type { FnoxSecret } from "../cli/target-args";
-import { vaultKind, vaultWords } from "../cli/vault-words";
-import { SHARED_SECRETS } from "../src/lib/deploy-targets";
+} from "../cli/lib/target-args";
+import type { FnoxSecret } from "../cli/lib/target-args";
+import { vaultKind, vaultWords } from "../cli/lib/vault-words";
+import { SHARED_SECRETS } from "../src/lib/setup/deploy-targets";
 import { FAKE_SIGILLO_ORIGIN, fakeSigillo } from "./_fake-sigillo";
 import { ACME_PRODUCTION, ACME_STAGING } from "./_instance";
 

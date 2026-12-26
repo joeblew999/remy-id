@@ -10,18 +10,18 @@
 // scopes unlock (src/lib/mcp-tools.ts derives them from the contract), never secret values.
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import { McpRegistrar } from "@orpc/mcp";
-import { credentialEmail, effectiveScopes } from "../lib/access";
-import type { Credential } from "../lib/access";
-import { mcpBearerDecision } from "../lib/bearer";
-import type { BearerFacts } from "../lib/bearer";
-import { remyIdEnv } from "../lib/env";
-import { MCP_TOOLS, isExposedMcpTool } from "../lib/mcp-tools";
-import { NO_STORE_HEADERS } from "../lib/rest-admin";
-import { mcpRegisteredScopes } from "../lib/setup-mcp";
-import type { RemyIdSite } from "../lib/setup-spec";
-import { staffCheck } from "../lib/staff";
-import { REMY_ID_VERSION } from "../lib/version";
-import { requestSite } from "../lib/worker-site";
+import { credentialEmail, effectiveScopes } from "../lib/auth/access";
+import type { Credential } from "../lib/auth/access";
+import { mcpBearerDecision } from "../lib/auth/bearer";
+import type { BearerFacts } from "../lib/auth/bearer";
+import { remyIdEnv } from "../lib/shared/env";
+import { MCP_TOOLS, isExposedMcpTool } from "../lib/admin/mcp-tools";
+import { NO_STORE_HEADERS } from "../lib/admin/rest-admin";
+import { mcpRegisteredScopes } from "../lib/setup/setup-mcp";
+import type { RemyIdSite } from "../lib/setup/setup-spec";
+import { staffCheck } from "../lib/admin/staff";
+import { REMY_ID_VERSION } from "../lib/setup/version";
+import { requestSite } from "../lib/setup/worker-site";
 import { router } from "./router";
 
 // One registry for every request (@orpc/mcp caches routes; plans/scopes.md R8): each request's

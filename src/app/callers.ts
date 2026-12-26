@@ -2,13 +2,13 @@
 // credential (src/lib/access.ts). Worker-only: reads Void's per-request Better Auth session.
 import type { CloudContext } from "void";
 import { getAuth, getSession } from "void/auth";
-import { ANONYMOUS, firstAdminEmail } from "../lib/access";
-import type { Credential } from "../lib/access";
-import { hasAdminSignature, verifyAdminRequest } from "../lib/admin-signature";
-import type { AdminSignatureCheck } from "../lib/admin-signature";
-import { remyIdEnv } from "../lib/env";
-import { NO_STORE_HEADERS } from "../lib/rest-admin";
-import { readStringProp } from "../lib/setup-spec";
+import { ANONYMOUS, firstAdminEmail } from "../lib/auth/access";
+import type { Credential } from "../lib/auth/access";
+import { hasAdminSignature, verifyAdminRequest } from "../lib/admin/admin-signature";
+import type { AdminSignatureCheck } from "../lib/admin/admin-signature";
+import { remyIdEnv } from "../lib/shared/env";
+import { NO_STORE_HEADERS } from "../lib/admin/rest-admin";
+import { readStringProp } from "../lib/setup/setup-spec";
 import { accountAuthPort } from "./account-auth";
 import type { RpcContext } from "./rpc";
 

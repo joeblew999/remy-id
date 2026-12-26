@@ -3,18 +3,18 @@
 // unlink / sign out / disable through identity-lifecycle, audit). The Better Auth route itself is
 // covered in tests/apple-auth.test.ts.
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { appleJwks, resetAppleCachesForTests } from "../src/lib/apple";
-import type { AppleNotificationType } from "../src/lib/apple";
+import { appleJwks, resetAppleCachesForTests } from "../src/lib/auth/apple";
+import type { AppleNotificationType } from "../src/lib/auth/apple";
 import {
   APPLE_NOTICE_AUDIT_ACTION,
   APPLE_NOTIFICATIONS_PATH,
   handleAppleNotification,
-} from "../src/lib/apple-notifications";
-import { DEFAULT_TARGET } from "../src/lib/deploy-targets";
-import { remyIdSite } from "../src/lib/setup-spec";
+} from "../src/lib/auth/apple-notifications";
+import { DEFAULT_TARGET } from "../src/lib/setup/deploy-targets";
+import { remyIdSite } from "../src/lib/setup/setup-spec";
 
 const SITE = remyIdSite(DEFAULT_TARGET);
-import { isUserDisabled } from "../src/lib/identity-lifecycle";
+import { isUserDisabled } from "../src/lib/account/identity-lifecycle";
 import { exec, row, rows, setupTestEnv } from "./_env";
 import { createFakeApple } from "./_fake-apple";
 import type { FakeApple } from "./_fake-apple";

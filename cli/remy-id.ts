@@ -23,9 +23,9 @@
 //
 // Help and the version never reach a vault. Neither does a bare `setup`: it prints help, and the
 // walk refuses to start, before the runner, when no target was named and no terminal can ask.
-import { installInstance } from "./instance-file";
-import { COMMAND_NAMES, COMMAND_SUMMARIES, INIT_SUMMARY } from "./remy-id-names";
-import type { CommandName } from "./remy-id-names";
+import { installInstance } from "./lib/instance-file";
+import { COMMAND_NAMES, COMMAND_SUMMARIES, INIT_SUMMARY } from "./lib/remy-id-names";
+import type { CommandName } from "./lib/remy-id-names";
 import {
   BINARY_NAME,
   COMPILED,
@@ -37,14 +37,14 @@ import {
   isCliScript,
   selfCommand,
   versionLine,
-} from "./runtime";
-import type { CliScript } from "./runtime";
+} from "./lib/runtime";
+import type { CliScript } from "./lib/runtime";
 
 /** The modules that read the instance, loaded once it is found. */
 async function loadCommands() {
   const [commands, args] = await Promise.all([
-    import("./remy-id-commands"),
-    import("./target-args"),
+    import("./lib/remy-id-commands"),
+    import("./lib/target-args"),
   ]);
   return { ...commands, asksForHelp: args.asksForHelp, pickTarget: args.pickTarget };
 }
@@ -64,7 +64,7 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   },
   deploy: async () => (await import("./deploy")).deployMain(),
   "email-setup": async () => {
-    await import("./email-setup");
+    await import("./setup/email-setup");
   },
   logs: async () => {
     await import("./logs");
@@ -72,29 +72,29 @@ const SCRIPTS: Readonly<Record<CliScript, () => Promise<void>>> = {
   mcp: async () => {
     await import("./mcp");
   },
-  preflight: async () => (await import("./preflight")).preflightMain(),
+  preflight: async () => (await import("./cloudflare/preflight")).preflightMain(),
   "secrets-restore": async () => {
-    await import("./secrets-restore");
+    await import("./setup/secrets-restore");
   },
   "self-host": async () => (await import("./self-host")).selfHostMain(),
   setup: async () => {
     await import("./setup");
   },
   "setup-app": async () => {
-    await import("./setup-app");
+    await import("./setup/setup-app");
   },
   "setup-apple": async () => {
-    await import("./setup-apple");
+    await import("./setup/setup-apple");
   },
   "setup-google": async () => {
-    await import("./setup-google");
+    await import("./setup/setup-google");
   },
   "setup-secrets": async () => {
-    await import("./setup-secrets");
+    await import("./setup/setup-secrets");
   },
-  "setup-selftest": async () => (await import("./setup-selftest")).selftestMain(),
+  "setup-selftest": async () => (await import("./setup/setup-selftest")).selftestMain(),
   "setup-turnstile": async () => {
-    await import("./setup-turnstile");
+    await import("./setup/setup-turnstile");
   },
 };
 
@@ -207,7 +207,7 @@ async function main() {
     return;
   }
   if (first === "init") {
-    const { initMain } = await import("./instance-init");
+    const { initMain } = await import("./lib/instance-init");
     process.exit(await initMain(given));
   }
   // The instance, before any module reads it (cli/instance-file.ts).
@@ -224,7 +224,7 @@ async function main() {
     // `remy-id self-host [--domain example.com]` works in one step with no separate `init`.
     if (first === "self-host") {
       const { initArgs, restArgs } = splitSelfHostInitArgs(given);
-      const { initMain } = await import("./instance-init");
+      const { initMain } = await import("./lib/instance-init");
       const code = await initMain(initArgs);
       if (code !== 0) {
         process.exit(code);

@@ -1,18 +1,18 @@
 // The self-host selftest's own rules (cli/self-host-selftest.ts): its options, the later releases it
 // makes, and the check that a release bundle carries nothing of the instance that built it.
 import { describe, expect, it } from "vite-plus/test";
-import { WorkerBundleSchema } from "../cli/bundle";
+import { WorkerBundleSchema } from "../cli/cloudflare/bundle";
 import {
   SELFTEST_SERVICE,
   bundleLeaks,
   laterBundle,
   nextPatch,
   parseSelftestOptions,
-} from "../cli/self-host-selftest";
-import { deriveTarget } from "../src/lib/deploy-targets";
-import { APPLE_CODE_TOKEN_TYPE } from "../src/lib/grant-types";
-import { INSTANCE } from "../src/lib/instance";
-import { REMY_ID_EVENT_TYPE_BASE } from "../src/lib/security-event-types";
+} from "../cli/lib/self-host-selftest";
+import { deriveTarget } from "../src/lib/setup/deploy-targets";
+import { APPLE_CODE_TOKEN_TYPE } from "../src/lib/auth/grant-types";
+import { INSTANCE } from "../src/lib/setup/instance";
+import { REMY_ID_EVENT_TYPE_BASE } from "../src/lib/auth/security-event-types";
 
 // ASCII only, as every text here is.
 const b64 = (text: string) => btoa(text);

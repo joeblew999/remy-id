@@ -2,10 +2,10 @@
 // Access: audit:read / audit:prune (src/contract/admin.ts), enforced by `os`. `notices` lists the
 // notices sent to apps (src/lib/security-events.ts), plus the Apple revokes a deletion is still
 // retrying (src/lib/provider-revocations.ts), and is the MCP `audit_notices` tool.
-import { listAudit, pruneAuditLogged } from "../../lib/audit";
-import { readHealth } from "../../lib/health";
-import { listProviderRevocations } from "../../lib/provider-revocations";
-import { listDeliveries } from "../../lib/security-events";
+import { listAudit, pruneAuditLogged } from "../../lib/admin/audit";
+import { readHealth } from "../../lib/setup/health";
+import { listProviderRevocations } from "../../lib/auth/provider-revocations";
+import { listDeliveries } from "../../lib/auth/security-events";
 import { adminOf, os, runAdminAsync } from "../rpc";
 
 export const auditRouter = {

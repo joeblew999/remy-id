@@ -13,11 +13,12 @@ import { RemyIdError, createRemyId } from "@joeblew999/remy-id-client/capacitor"
 declare const REMY_ID_ORIGIN: string;
 declare const PROTECTED_API_ORIGIN: string;
 
-// An Android emulator reaches the local one after `adb reverse tcp:5174 tcp:5174`.
+// An Android emulator reaches a local server after `adb reverse tcp:5174 tcp:5174`.
 const remyId = createRemyId({
   issuer: `${REMY_ID_ORIGIN}/api/auth`,
-  clientId: "remy-id-example",
+  clientId: "remy-id-demo-app",
   redirectUri: "net.ubuntusoftware.remyid.example:/oauth/callback",
+  resource: "api://remy-id-demo",
   // Native buttons: `apple: true`, and `google: { iosClientId, webClientId }`.
 });
 

@@ -65,10 +65,19 @@ async function makeSignedJwt(payload: JwtPayload) {
 }
 
 describe("apps/protected-api Cloudflare Worker API", () => {
-  it("answers 200 on /health", async () => {
-    const res = await handleRequest(new Request("https://api.example/health"), ENV);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, service: "remy-id-worker-api" });
+  it("answers 200 on /health and serves live sign-in HTML on /", async () => {
+    const health = await handleRequest(new Request("https://api.example/health"), ENV);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({
+      ok: true,
+      service: "remy-id-protected-api",
+      issuer: ISSUER,
+      audience: AUDIENCE,
+    });
+
+    const page = await handleRequest(new Request("https://api.example/"), ENV);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Sign in with Remy ID");
   });
 
   it("rejects missing and forged bearer tokens with 401", async () => {

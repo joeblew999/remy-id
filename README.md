@@ -2,6 +2,16 @@
 
 Shared OpenID Connect / OAuth 2.1 identity provider on Cloudflare Workers. Answers one question — _who is this person?_ — with passwordless sign-in (6-digit email codes, Google, Apple, passkeys) across 27 languages. Roles, teams, and permissions stay in each app, keyed by `sub`.
 
+```mermaid
+flowchart LR
+  U["End User<br/>(Web / iOS / Android)"] -->|"Passwordless sign-in<br/>(Email code / Passkey / Google / Apple)"| ID["Remy ID<br/>Cloudflare Worker + D1<br/>Ed25519 JWKS"]
+  ID -->|"OAuth 2.1 + PKCE<br/>ID & Access Tokens"| APP["Your App<br/>(@joeblew999/remy-id-client)"]
+  ID -.->|"Signed lifecycle notices<br/>(disable / purge)"| APP
+  STAFF["Staff / Operator"] -->|"OIDC + Staff-only"| ID
+```
+
+**Security & live proof:** See [`SECURITY.md`](SECURITY.md) and run `bun run verify:security` (or `bun run verify:security -- --url https://id.example.com`) to verify OIDC/JWKS, default-deny on MCP/oRPC/Admin, HTTP security headers, and Turnstile live.
+
 ---
 
 ## 1. End users
@@ -63,6 +73,7 @@ Prerequisites: [mise](https://mise.jdx.dev) (`mise install && bun install`).
 bun run dev                            # local server (with target secrets); no secrets needed with `bunx vp dev`
 bun run check                          # format, lint, typecheck, build, and all server/CLI/JS tests
 bun run client:check                   # JS verifier + Capacitor checks and lint
+bun run verify:security                # live security audit against production (or -- --target staging / --url ...)
 ```
 
 ### Mobile E2E proof (Capacitor iOS & Android)

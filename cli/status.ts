@@ -11,16 +11,31 @@
 import { z } from "zod";
 import { REST_FACE } from "../src/lib/admin/rest-face-spec";
 import { createRpcClient } from "../src/lib/shared/rpc-client";
-import { cliSite, say } from "./lib/_lib";
-import { answerHelpOrVersion } from "./lib/remy-id-commands";
-
-if (answerHelpOrVersion("status", process.argv.slice(2))) {
-  process.exit(0);
-}
 
 function flagValue(flag: string): string | undefined {
-  const idx = process.argv.indexOf(flag);
-  return idx >= 0 ? process.argv[idx + 1] : undefined;
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === flag) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
+const say = (line: string) => {
+  process.stdout.write(`${line}\n`);
+};
+
+const explicitUrl = flagValue("--url");
+if (!explicitUrl) {
+  const { answerHelpOrVersion } = await import("./lib/remy-id-commands");
+  if (answerHelpOrVersion("status", process.argv.slice(2))) {
+    process.exit(0);
+  }
 }
 
 const HealthSchema = z.object({
@@ -38,7 +53,8 @@ const JwksSchema = z.object({
   keys: z.array(z.object({ kty: z.string() })),
 });
 
-const baseUrl = (flagValue("--url") ?? cliSite().origin).replace(/\/+$/, "");
+const rawUrl = explicitUrl ?? (await import("./lib/_lib")).cliSite().origin;
+const baseUrl = rawUrl.replace(/\/+$/, "");
 const rpc = createRpcClient(baseUrl);
 
 let passed = 0;

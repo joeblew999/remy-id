@@ -24,7 +24,7 @@
 // Help and the version never reach a vault. Neither does a bare `setup`: it prints help, and the
 // walk refuses to start, before the runner, when no target was named and no terminal can ask.
 import { installInstance } from "./lib/instance-file";
-import { COMMAND_NAMES, COMMAND_SUMMARIES, INIT_SUMMARY } from "./lib/remy-id-names";
+import { COMMAND_NAMES, COMMAND_SUMMARIES } from "./lib/remy-id-names";
 import type { CommandName } from "./lib/remy-id-names";
 import {
   BINARY_NAME,
@@ -162,14 +162,13 @@ function preflight(c: Commands, name: CommandName, args: ReadonlyArray<string>) 
  * that names environments needs one).
  */
 function helpWithoutInstance(missing: string): string {
-  const width = Math.max(...[...COMMAND_NAMES, "init"].map((name) => name.length));
+  const width = Math.max(...COMMAND_NAMES.map((name) => name.length));
   return [
-    `Remy ID ${cliVersion()}: set up, check and run a Remy ID identity provider.`,
+    `Remy ID ${cliVersion()} — shared passwordless identity provider on Cloudflare Workers.`,
     "",
     `Usage: ${BINARY_NAME} <command> [options] [--target <name>] [--instance <path>]`,
     "",
     "Commands:",
-    `  ${"init".padEnd(width)}  ${INIT_SUMMARY}`,
     ...COMMAND_NAMES.map((name) => `  ${name.padEnd(width)}  ${COMMAND_SUMMARIES[name]}`),
     "",
     missing,
@@ -207,6 +206,11 @@ async function main() {
   if (first === "init") {
     const { initMain } = await import("./lib/instance-init");
     process.exit(await initMain(given));
+  }
+  // `remy-id status --url https://...` needs no instance file at all.
+  if (first === "status" && given.some((arg) => arg === "--url" || arg.startsWith("--url="))) {
+    await runScript("status", given);
+    return;
   }
   // The instance, before any module reads it (cli/instance-file.ts).
   let installed = installInstance(given);

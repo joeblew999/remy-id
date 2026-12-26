@@ -6,7 +6,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { memoryKeychain } from "../cli/keychain";
-import { compareSecrets, moveSecrets } from "../cli/secrets-move-plan";
 import {
   REMOVED_SERVICE,
   TOKEN_SERVICE,
@@ -270,98 +269,6 @@ describe("the target runner's choice and merge (cli/target-args.ts)", () => {
     expect(merged.warned).toContain("GOOGLE_CLIENT_ID");
     expect(merged.warned).not.toContain("CLOUDFLARE_OBSERVABILITY_TOKEN");
     expect(merged.warned).not.toContain("BETTER_AUTH_SECRET");
-  });
-});
-
-describe("the move (cli/secrets-move-plan.ts)", () => {
-  const listed = fnoxTargetSecrets(FNOX_TOML, STAGING.fnoxProfile);
-  const fnoxEnv = {
-    BETTER_AUTH_SECRET: SECRET,
-    ADMIN_EMAILS: "a@example.com",
-    CLOUDFLARE_API_TOKEN: "cf-token",
-    CLOUDFLARE_ACCOUNT_ID: "acct",
-    REMY_ID_TARGET: "staging",
-    TEST_SIGN_IN: "on",
-    PATH: "/bin",
-  };
-
-  function run(w: ReturnType<typeof world>, options = { check: false, overwrite: false }) {
-    const lines: Array<string> = [];
-    const done = moveSecrets(
-      { listed, fnox: fnoxEnv, project: w.staging, shared: w.shared, say: (l) => lines.push(l) },
-      options,
-    );
-    return { done, lines };
-  }
-
-  it("copies every value into its place, then finds them the same", async () => {
-    const w = world();
-    const first = run(w);
-    const result = await first.done;
-    expect(result.ok).toBe(true);
-    expect(w.sigillo.secrets("acme-id", "staging")).toEqual({
-      ADMIN_EMAILS: "a@example.com",
-      BETTER_AUTH_SECRET: SECRET,
-    });
-    expect(w.sigillo.secrets("shared", "production")).toEqual({
-      CLOUDFLARE_ACCOUNT_ID: "acct",
-      CLOUDFLARE_API_TOKEN: "cf-token",
-    });
-    // Defaults stay in fnox.toml; nothing else of the environment goes.
-    expect(result.wrote.sort()).toEqual([
-      "ADMIN_EMAILS",
-      "BETTER_AUTH_SECRET",
-      "CLOUDFLARE_ACCOUNT_ID",
-      "CLOUDFLARE_API_TOKEN",
-    ]);
-    expect(result.comparison.neither).toContain("GOOGLE_CLIENT_ID");
-    expect(first.lines.join("\n")).not.toContain(SECRET);
-    expect(first.lines.join("\n")).not.toContain("cf-token");
-
-    // Again: nothing to write, still the same.
-    const events = w.sigillo.events.length;
-    const again = await run(w).done;
-    expect(again).toMatchObject({ ok: true, wrote: [] });
-    expect(w.sigillo.events).toHaveLength(events);
-  });
-
-  it("keeps and reports a value Sigillo holds differently, unless told to overwrite", async () => {
-    const w = world();
-    await w.staging.set({ ADMIN_EMAILS: "b@example.com", EXTRA: "x" });
-    const kept = run(w);
-    const result = await kept.done;
-    expect(result.ok).toBe(false);
-    expect(result.comparison.differ).toEqual(["ADMIN_EMAILS"]);
-    expect(w.sigillo.secrets("acme-id", "staging").ADMIN_EMAILS).toBe("b@example.com");
-    expect(kept.lines).toContain(
-      "DIFF values differ: ADMIN_EMAILS (Sigillo's kept; --overwrite replaces them with NodeWarden's)",
-    );
-    expect(kept.lines).toContain("--   also in Sigillo acme-id/staging, not in fnox.toml: EXTRA");
-
-    const replaced = await run(w, { check: false, overwrite: true }).done;
-    expect(replaced.ok).toBe(true);
-    expect(w.sigillo.secrets("acme-id", "staging").ADMIN_EMAILS).toBe("a@example.com");
-  });
-
-  it("only compares with --check, and reports what is only on one side", async () => {
-    const w = world();
-    await w.staging.set({ GOOGLE_CLIENT_ID: "g" });
-    const check = run(w, { check: true, overwrite: false });
-    const result = await check.done;
-    expect(result.ok).toBe(false);
-    expect(result.wrote).toEqual([]);
-    expect(w.sigillo.events.filter((e) => e.op === "set")).toHaveLength(1);
-    expect(result.comparison.onlySigillo).toEqual(["GOOGLE_CLIENT_ID"]);
-    expect(result.comparison.onlyFnox).toEqual(
-      expect.arrayContaining(["BETTER_AUTH_SECRET", "CLOUDFLARE_API_TOKEN"]),
-    );
-  });
-
-  it("compares by value hash, never by printing", () => {
-    const one = [{ name: "A", from: "project", ifMissing: "warn" }] as const;
-    expect(compareSecrets(one, { A: "x" }, { A: "x" }, {}).same).toEqual(["A"]);
-    expect(compareSecrets(one, { A: "x" }, { A: "y" }, {}).differ).toEqual(["A"]);
-    expect(compareSecrets(one, {}, {}, {}).neither).toEqual(["A"]);
   });
 });
 

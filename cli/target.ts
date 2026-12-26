@@ -43,7 +43,7 @@
 // never needs a secret. With fnox or Sigillo nothing fnox.toml manages comes from the shell.
 // Rules: cli/target-args.ts; tests/deploy-targets.test.ts fails when a script skips the runner or a
 // staging-only script comes back.
-import { SECRETS_ORIGIN, SHARED_SECRETS, targetCommand } from "../src/lib/deploy-targets";
+import { SECRETS_ORIGIN, SHARED_SECRETS } from "../src/lib/deploy-targets";
 import type { DeployTarget } from "../src/lib/deploy-targets";
 import { INSTANCE } from "../src/lib/instance";
 import { pickAccount, tokenAccounts } from "./cloudflare-api";
@@ -53,7 +53,7 @@ import { MANAGED_SECRET_NAMES, targetSecretSpecs } from "./secret-manifest";
 import { instanceHome, installInstance } from "./instance-file";
 import { macKeychain } from "./keychain";
 import { alignLockSender } from "./lock-sender";
-import { COMPILED, checkoutRoot, cliCommand, interactive } from "./runtime";
+import { COMPILED, checkoutRoot, interactive } from "./runtime";
 import { pickStore, storeOverride } from "./secret-store";
 import { SigilloError, sigilloClient, sigilloToken } from "./sigillo";
 import { PromptCancelledError, ask } from "./terminal";
@@ -327,7 +327,7 @@ async function runWith(options: RunnerOptions): Promise<number | Refused> {
     const at = `Sigillo ${target.secrets.project}/${target.secrets.environment} or ${SHARED_SECRETS.project}/${SHARED_SECRETS.environment}`;
     if (values.missing.length > 0) {
       return {
-        refused: `Missing in ${at}: ${values.missing.join(", ")} (fnox.toml needs them). Nothing ran. Copy them across with: ${cliCommand(targetCommand("bun run secrets:move", target))}`,
+        refused: `Missing in ${at}: ${values.missing.join(", ")}. Nothing ran. Add them in Remy Secrets (${SECRETS_ORIGIN}) or run with REMY_ID_VAULT=env.`,
       };
     }
     if (values.warned.length > 0) {

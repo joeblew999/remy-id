@@ -1,25 +1,30 @@
-# ── NodeWarden ─────────────────────────────────────────────────────────────────
-# remy-id's secrets live in NodeWarden; only their names are here.
-#   provider "shared"  = folder "Shared"
-#   provider "project" = folder "Projects/remy-id"
-#   profile "staging"  = folder "Projects/remy-id-staging" for "project" (fnox -P staging)
-# Scripts pick the profile through cli/target.ts: bun run <script> -- --target staging.
-# Another environment <name>: a profile here reading folder Projects/remy-id-<name>, and <name> in
-# DEPLOY_TARGET_NAMES (src/lib/deploy-targets.ts); tests/deploy-targets.test.ts checks they agree.
-# Add or change a value: mise run vault:set NAME   (in the nodewarden repo)
-# ──────────────────────────────────────────────────────────────────────────────
+# Secrets live in Remy Secrets (https://remy-secrets.ubuntusoftware.net); only their names are here.
+#   provider "shared"  = project "shared" / env "production"
+#   provider "project" = project "remy-id" / env "production"
+#   profile "staging"  = project "remy-id" / env "staging" (fnox -P staging)
+# Scripts pick the target through cli/target.ts: bun run <script> -- --target staging.
+
+[plugins]
+remy-secrets = "joeblew999/remy-secrets"
+
+[providers.sigillo_keychain]
+type = "keychain"
+service = "sigillo-token"
 
 [providers.shared]
-type = "bitwarden"
-profile = "NodeWarden"
-folder = "Shared"
+type = "lua"
+plugin = "remy-secrets"
+options = { url = "https://remy-secrets.ubuntusoftware.net", project = "shared", env = "production", token = { secret = "REMY_SECRETS_SHARED_TOKEN" } }
 
 [providers.project]
-type = "bitwarden"
-profile = "NodeWarden"
-folder = "Projects/remy-id"
+type = "lua"
+plugin = "remy-secrets"
+options = { url = "https://remy-secrets.ubuntusoftware.net", project = "remy-id", env = "production", token = { secret = "REMY_SECRETS_PROJECT_TOKEN" } }
 
 [secrets]
+REMY_SECRETS_SHARED_TOKEN = { provider = "sigillo_keychain", value = "shared", env = false }
+REMY_SECRETS_PROJECT_TOKEN = { provider = "sigillo_keychain", value = "remy-id", env = false }
+
 CLOUDFLARE_API_TOKEN = { provider = "shared", value = "CLOUDFLARE_API_TOKEN" }
 CLOUDFLARE_ACCOUNT_ID = { provider = "shared", value = "CLOUDFLARE_ACCOUNT_ID" }
 # Optional read-only token for `bun run logs` (Account · Observability · Read; plans/observability.md).
@@ -61,14 +66,10 @@ CF_ACCESS_CLIENT_SECRET = { provider = "project", value = "CF_ACCESS_CLIENT_SECR
 REMY_ID_TARGET = { default = "production" }
 
 # ── Staging: fnox -P staging (AGENTS.md "Staging: deploy there first") ─────────
-# A second Remy ID with secrets of its own: the same names, read from its own folder, so staging
-# never gets a production value (fnox falls back to an item whose name contains the one asked for,
-# but only inside the folder). The shared Cloudflare token stays the same: one account.
-# Add a value: mise run vault:set NAME --folder Projects/remy-id-staging
 [profiles.staging.providers.project]
-type = "bitwarden"
-profile = "NodeWarden"
-folder = "Projects/remy-id-staging"
+type = "lua"
+plugin = "remy-secrets"
+options = { url = "https://remy-secrets.ubuntusoftware.net", project = "remy-id", env = "staging", token = { secret = "REMY_SECRETS_PROJECT_TOKEN" } }
 
 [profiles.staging.secrets]
 REMY_ID_TARGET = { default = "staging" }

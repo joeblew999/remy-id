@@ -113,11 +113,7 @@ describe("binaryCommand", () => {
   });
 
   it("leaves checkout-only scripts as they are", () => {
-    for (const text of [
-      "bun run check",
-      "bun run secrets:move -- --check",
-      "bun run email:status",
-    ]) {
+    for (const text of ["bun run check", "bun run email:status"]) {
       expect(binaryCommand(text)).toBe(text);
     }
   });

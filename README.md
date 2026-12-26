@@ -67,14 +67,17 @@ Full self-hosting guide: [`src/pages/docs/run-your-own.md`](src/pages/docs/run-y
 
 Prerequisites: [mise](https://mise.jdx.dev) (`mise install && bun install`).
 
-### Daily development & checks
+### Daily development & SDLC (Local → Staging → Production → Release)
 
-```sh
-bun run dev                            # local server (with target secrets); no secrets needed with `bunx vp dev`
-bun run check                          # format, lint, typecheck, build, and all server/CLI/JS tests
-bun run client:check                   # JS verifier + Capacitor checks and lint
-bun run verify:security                # live security audit against production (or -- --target staging / --url ...)
-```
+| Stage                       | Command                                                                                  | Typical time |
+| --------------------------- | ---------------------------------------------------------------------------------------- | ------------ |
+| Local dev                   | `bun run dev` (or `bunx vp dev` with no secrets)                                         | instant      |
+| Fast inner-loop check       | `bun run check:fast` (format, lint, typecheck, pure unit + client tests)                 | ~4s          |
+| Full gate (pre-deploy / CI) | `bun run check` (full build + all 75 integration/Worker suites, quiet output)            | ~45s         |
+| Mobile & JS client check    | `bun run client:check` (and `bun run client:prove` on iOS/Android)                       | ~10s         |
+| Stage & verify              | `bun run deploy -- --target staging && bun run verify:security -- --target staging`      | ~2m          |
+| Production & verify         | `bun run deploy && bun run verify:security`                                              | ~2m          |
+| Release                     | `bun run release` (verifies clean main + checks + CHANGELOG, tags & pushes `v<version>`) | ~1m          |
 
 ### Mobile E2E proof (Capacitor iOS & Android)
 

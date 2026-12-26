@@ -205,6 +205,9 @@ export function fnoxTargetSecrets(toml: string, profile: string): Array<FnoxSecr
       continue;
     }
     const body = pair[2] ?? "";
+    if (/\benv\s*=\s*false\b/.test(body)) {
+      continue;
+    }
     const provider = field(body, "provider");
     const value = field(body, "default");
     const ifMissing = field(body, "if_missing");
@@ -264,7 +267,7 @@ export function fnoxManagedNames(toml: string): Array<string> {
       continue;
     }
     const pair = /^([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-    if (inSecrets && pair?.[1]) {
+    if (inSecrets && pair?.[1] && !/\benv\s*=\s*false\b/.test(line)) {
       names.add(pair[1]);
     }
   }

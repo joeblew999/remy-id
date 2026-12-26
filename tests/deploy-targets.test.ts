@@ -342,18 +342,24 @@ describe("fnox.toml", () => {
   const text = read("../fnox.toml");
   const toml = tomlSections(text);
 
-  it("has a profile per target that sets its name and reads its own vault folder", () => {
+  it("has a profile per target that sets its name and points at its remy-secrets environment", () => {
     expect(toml.get("secrets")?.get("REMY_ID_TARGET")).toBe(
       `{ default = "${DEFAULT_TARGET.name}" }`,
     );
-    expect(toml.get("providers.project")?.get("folder")).toBe(`"${DEFAULT_TARGET.vaultFolder}"`);
+    expect(toml.get("providers.project")?.get("plugin")).toBe('"remy-secrets"');
+    expect(toml.get("providers.project")?.get("options")).toContain(
+      `env = "${DEFAULT_TARGET.name}"`,
+    );
     for (const target of OTHERS) {
       const profile = `profiles.${target.fnoxProfile}`;
       expect(toml.get(`${profile}.secrets`)?.get("REMY_ID_TARGET"), target.name).toBe(
         `{ default = "${target.name}" }`,
       );
-      expect(toml.get(`${profile}.providers.project`)?.get("folder"), target.name).toBe(
-        `"${target.vaultFolder}"`,
+      expect(toml.get(`${profile}.providers.project`)?.get("plugin"), target.name).toBe(
+        '"remy-secrets"',
+      );
+      expect(toml.get(`${profile}.providers.project`)?.get("options"), target.name).toContain(
+        `env = "${target.name}"`,
       );
       // A target adds no secret of its own from another provider (another target's folder).
       for (const [key, value] of toml.get(`${profile}.secrets`) ?? []) {
@@ -591,6 +597,8 @@ describe("package.json", () => {
   const LOCAL_ONLY = new Set([
     // The gate: production unless the runner already picked a target (cli/lock-sender.ts).
     "check",
+    "check:fast",
+    "test:fast",
     "upgrade:check",
     "fake:providers",
     // Compiles the remy-id binary; its commands go through the runner (tests/remy-id-cli.test.ts).
@@ -627,11 +635,9 @@ describe("package.json", () => {
     expect(scripts.get("void")).toBe("bun cli/target.ts void");
   });
 
-  it("reads fnox past Sigillo's tokens only for the move, which copies fnox into Sigillo", () => {
+  it("has no legacy --fnox bypass scripts left", () => {
     const pastSigillo = [...scripts].filter(([, command]) => /target\.ts --fnox /.test(command));
-    expect(pastSigillo).toEqual([
-      ["secrets:move", "bun cli/target.ts --fnox bun cli/secrets-move.ts"],
-    ]);
+    expect(pastSigillo).toEqual([]);
   });
 
   it("leaves every target fact to src/lib/deploy-targets.ts: no CLI hard-codes a target", () => {

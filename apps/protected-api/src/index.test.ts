@@ -64,7 +64,7 @@ async function makeSignedJwt(payload: JwtPayload) {
   return { token, verifier };
 }
 
-describe("apps/worker Cloudflare Worker API", () => {
+describe("apps/protected-api Cloudflare Worker API", () => {
   it("answers 200 on /health", async () => {
     const res = await handleRequest(new Request("https://api.example/health"), ENV);
     expect(res.status).toBe(200);

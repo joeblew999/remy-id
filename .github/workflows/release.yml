@@ -46,15 +46,15 @@ jobs:
       - name: Pack @joeblew999/remy-id-client tarball
         run: |
           bun run client:pack
-          cp packages/client/*.tgz build/cli/
+          cp sdk/*.tgz build/cli/
           (cd build/cli && sha256sum *.tgz >> SHA256SUMS)
       - name: Publish @joeblew999/remy-id-client to GitHub Packages
         env:
           NPM_CONFIG_TOKEN: ${{ github.token }}
         run: |
-          echo "//npm.pkg.github.com/:_authToken=${NPM_CONFIG_TOKEN}" > packages/client/.npmrc
-          (cd packages/client && bun publish --registry https://npm.pkg.github.com)
-          rm -f packages/client/.npmrc
+          echo "//npm.pkg.github.com/:_authToken=${NPM_CONFIG_TOKEN}" > sdk/.npmrc
+          (cd sdk && bun publish --registry https://npm.pkg.github.com)
+          rm -f sdk/.npmrc
       - name: Run the Linux binary without Bun, outside the checkout
         run: |
           cd "$RUNNER_TEMP"

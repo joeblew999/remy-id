@@ -65,7 +65,7 @@ export default defineConfig({
       "server/paraglide/**",
       // Their packages are their own (`bun run client:check` installs them, then lints these):
       // without them every Capacitor type is unknown here.
-      ...["packages/client", "apps/mobile", "apps/worker"].flatMap((dir) =>
+      ...["sdk", "apps/mobile", "apps/protected-api"].flatMap((dir) =>
         existsSync(join(import.meta.dirname, dir, "node_modules")) ? [] : [`${dir}/**`],
       ),
     ],

@@ -22,7 +22,7 @@
     "@capacitor/splash-screen": "^9.0.3",
     "@capacitor/status-bar": "^9.0.3",
     "@capgo/capacitor-social-login": "^9.0.3",
-    "@joeblew999/remy-id-client": "file:../../packages/client"
+    "@joeblew999/remy-id-client": "file:../../sdk"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",

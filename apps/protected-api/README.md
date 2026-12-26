@@ -1,4 +1,4 @@
-# `apps/worker` — Cloudflare Worker API
+# `apps/protected-api` — Cloudflare Worker API protected by Remy ID
 
 Real Cloudflare Worker API verifying Remy ID Ed25519 JWT access tokens locally via `@joeblew999/remy-id-client/verify` (zero per-request calls to Remy ID).
 

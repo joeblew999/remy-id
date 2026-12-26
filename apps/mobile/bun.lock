@@ -20,7 +20,7 @@
         "@capacitor/splash-screen": "^9.0.3",
         "@capacitor/status-bar": "^9.0.3",
         "@capgo/capacitor-social-login": "^9.0.3",
-        "@joeblew999/remy-id-client": "file:../../packages/client",
+        "@joeblew999/remy-id-client": "file:../../sdk",
       },
       "devDependencies": {
         "@capacitor/cli": "^9.2.1",
@@ -83,7 +83,7 @@
 
     "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.11", "", {}, "sha512-sOusAQgGncjOTVw+B4F9fZOiyW4Azu+iMCg7zGOSCCUE6G3NgYL7FITkl2vb1sKbSTbZq+7vbd9OYqcGi4ls2g=="],
 
-    "@joeblew999/remy-id-client": ["@joeblew999/remy-id-client@file:../../packages/client", { "devDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.1", "@capgo/capacitor-social-login": "^9.0.3", "@types/bun": "latest", "typescript": "latest" }, "peerDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.0", "@capgo/capacitor-social-login": "^9.0.3" }, "optionalPeers": ["@aparajita/capacitor-secure-storage", "@capacitor/app", "@capacitor/browser", "@capacitor/core", "@capgo/capacitor-social-login"] }],
+    "@joeblew999/remy-id-client": ["@joeblew999/remy-id-client@file:../../sdk", { "devDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.1", "@capgo/capacitor-social-login": "^9.0.3", "@types/bun": "latest", "typescript": "latest" }, "peerDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.0", "@capgo/capacitor-social-login": "^9.0.3" }, "optionalPeers": ["@aparajita/capacitor-secure-storage", "@capacitor/app", "@capacitor/browser", "@capacitor/core", "@capgo/capacitor-social-login"] }],
 
     "@rdlabo/ionic-theme-utils": ["@rdlabo/ionic-theme-utils@0.1.5", "", { "peerDependencies": { "@ionic/core": ">=8.8.1 <10" }, "optionalPeers": ["@ionic/core"], "bin": { "rdlabo-check-esm": "scripts/check-esm.mjs", "rdlabo-build-theme": "scripts/build-theme.mjs", "rdlabo-copy-structured-list": "scripts/copy-structured-list.mjs" } }, "sha512-LTf+GQ3S786xF1R6ITs9PtfDfSZxPcWJqzIzk046X9dvwgS+9+cCmdA5ENXYbo2Xbdv4KnxS/LKvm4fPL9THGQ=="],
 

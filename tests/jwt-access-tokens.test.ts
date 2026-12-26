@@ -9,7 +9,7 @@ import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 import type { JSONWebKeySet } from "jose";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { verifyAccessToken as clientVerify } from "../packages/client/src/verify";
+import { verifyAccessToken as clientVerify } from "../sdk/src/verify";
 import { addApp, removeApp } from "../server/lib/admin/app-registry";
 import { APP_ACCESS_TOKEN_SECONDS, appResource } from "../server/lib/admin/app-resource";
 import { updateClient } from "../server/lib/admin/clients";

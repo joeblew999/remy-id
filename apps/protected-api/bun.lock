@@ -5,7 +5,7 @@
     "": {
       "name": "remy-id-worker-api",
       "dependencies": {
-        "@joeblew999/remy-id-client": "file:../../packages/client",
+        "@joeblew999/remy-id-client": "file:../../sdk",
       },
       "devDependencies": {
         "@cloudflare/workers-types": "^4.20250401.0",
@@ -27,7 +27,7 @@
 
     "@cloudflare/workers-types": ["@cloudflare/workers-types@4.20260702.1", "", {}, "sha512-mOhf5TUEB1m2vPrxtqoIGfz0fUC9xyxRDx5gWHy5s+OCo6dcV+g7wI1R7gYCMFohhqF/2y2xeKVwMwCJjfn/WA=="],
 
-    "@joeblew999/remy-id-client": ["@joeblew999/remy-id-client@file:../../packages/client", { "devDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.1", "@capgo/capacitor-social-login": "^9.0.3", "@types/bun": "latest", "typescript": "latest" }, "peerDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.0", "@capgo/capacitor-social-login": "^9.0.3" }, "optionalPeers": ["@aparajita/capacitor-secure-storage", "@capacitor/app", "@capacitor/browser", "@capacitor/core", "@capgo/capacitor-social-login"] }],
+    "@joeblew999/remy-id-client": ["@joeblew999/remy-id-client@file:../../sdk", { "devDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.1", "@capgo/capacitor-social-login": "^9.0.3", "@types/bun": "latest", "typescript": "latest" }, "peerDependencies": { "@aparajita/capacitor-secure-storage": "^9.0.0", "@capacitor/app": "^9.0.3", "@capacitor/browser": "^9.0.3", "@capacitor/core": "^9.2.0", "@capgo/capacitor-social-login": "^9.0.3" }, "optionalPeers": ["@aparajita/capacitor-secure-storage", "@capacitor/app", "@capacitor/browser", "@capacitor/core", "@capgo/capacitor-social-login"] }],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 

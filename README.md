@@ -14,6 +14,17 @@ flowchart LR
   ID -->|"OAuth 2.1 + PKCE · Ed25519 JWTs"| APP["Your App (@joeblew999/remy-id-client)"]
 ```
 
+### Repo map
+
+| Folder                                      | What it is                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [`server/`](server)                         | Remy ID itself (OIDC / OAuth 2.1 Identity Provider on Cloudflare Workers + Web UI + `/docs`) |
+| [`cli/`](cli)                               | `remy-id` CLI (`setup`, `status`, `admin`, `deploy`, `logs`)                                 |
+| [`sdk/`](sdk)                               | `@joeblew999/remy-id-client` published package (`./capacitor` + `./verify`)                  |
+| [`apps/mobile/`](apps/mobile)               | Real Capacitor 9 iOS & Android app signing in with Remy ID                                   |
+| [`apps/protected-api/`](apps/protected-api) | Real Cloudflare Worker API verifying Remy ID JWTs locally                                    |
+| [`tests/`](tests)                           | Server and CLI test suite                                                                    |
+
 ---
 
 ## 1. App developers — add sign-in in 3 steps
@@ -48,7 +59,7 @@ flowchart LR
    const { sub } = await verifier.verify(bearerToken);
    ```
 
-Full client SDK docs: [`packages/client/README.md`](packages/client/README.md). Mobile app (iOS & Android): [`apps/mobile/`](apps/mobile). Cloudflare Worker API: [`apps/worker/`](apps/worker). Web OIDC guide: [`server/pages/docs/add-sign-in.md`](server/pages/docs/add-sign-in.md).
+Full SDK docs: [`sdk/README.md`](sdk/README.md). Mobile app (iOS & Android): [`apps/mobile/`](apps/mobile). Protected Cloudflare Worker API: [`apps/protected-api/`](apps/protected-api). Web OIDC guide: [`server/pages/docs/add-sign-in.md`](server/pages/docs/add-sign-in.md).
 
 ---
 

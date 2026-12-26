@@ -64,7 +64,7 @@ function main() {
   const skipCheck = args.has("--skip-check");
 
   const version = readVersion("package.json");
-  const clientVersion = readVersion("packages/client/package.json");
+  const clientVersion = readVersion("sdk/package.json");
   if (version !== clientVersion) {
     fail(
       `Version mismatch: package.json is ${version}, packages/client/package.json is ${clientVersion}. Keep them equal before releasing.`,

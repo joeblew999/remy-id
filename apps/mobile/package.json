@@ -6,6 +6,7 @@
   "scripts": {
     "build": "rm -rf dist && bun build ui/main.ts --outdir dist --target browser --define REMY_ID_ORIGIN=\"'${REMY_ID_ORIGIN:-https://remy-id.ubuntusoftware.net}'\" --define PROTECTED_API_ORIGIN=\"'${PROTECTED_API_ORIGIN:-https://remy-id-worker.gedw99.workers.dev}'\" && cp ui/index.html dist/",
     "ios": "bun run build && bun run.ts ios",
+    "ios:device": "bun ios-device.ts",
     "android": "bun run build && bun run.ts android",
     "prove": "bun prove.ts"
   },

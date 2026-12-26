@@ -116,17 +116,20 @@ Open your deployed app URL, click **Sign in with Remy ID**, and save notes into 
 
 ### Step 4 — Run the iOS & Android mobile app (`apps/mobile/`)
 
-`apps/mobile/` imports the **exact same** [`apps/contract.ts`](apps/contract.ts) and calls `apps/web/` via `@joeblew999/remy-id-client/rpc` (zero raw `fetch()`):
+Requires **Node.js 24+**, **iOS 16+ (Xcode 27)** for iOS, and **Android minSdk 26 / compileSdk 37** for Android. `apps/mobile/` imports the **exact same** [`apps/contract.ts`](apps/contract.ts) and calls `apps/web/` via `@joeblew999/remy-id-client/rpc` (zero raw `fetch()`):
 
 ```sh
 bun install --cwd apps/mobile
 bun run --cwd apps/mobile build
-bun run --cwd apps/mobile ios                    # launches on iOS Simulator (requires Xcode)
-bun run --cwd apps/mobile android                # launches on Android Emulator (requires Android Studio)
+bun run --cwd apps/mobile ios                    # launches on iOS Simulator
+bun run --cwd apps/mobile ios:device             # builds, signs & installs wirelessly onto your paired iPhone over Wi-Fi
+bun run --cwd apps/mobile android                # launches on Android Emulator
 bun run --cwd apps/mobile prove                  # runs Maestro end-to-end sign-in tests
 ```
 
-Tap **Sign in with email** → tap **Call typed oRPC (`me` + `notes.list`)** → tap **Create note in Void D1 (`notes.create`)**. Notes created on Mobile appear immediately on Web for the same Remy ID `sub`.
+_(First-time physical iPhone setup: run `bun run --cwd apps/mobile ios:device -- --open` once in Xcode to select your Apple Team under **Signing & Capabilities** and register your iPhone; every wireless install after that is a single command.)_
+
+Tap **Sign in with email** → tap **Load session, notes & devices** → tap **Create note in Void D1** or **Register push device in Void D1**. Notes and devices created on Mobile appear immediately on Web for the same Remy ID `sub`.
 
 ### Step 5 — Build your next Remy app with `sdk/` (`@joeblew999/remy-id-client`)
 
